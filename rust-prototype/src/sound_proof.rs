@@ -110,12 +110,16 @@ pub(super) fn check(timeline: &[Moment], kind: impl Fn(&str) -> Option<u16>) -> 
         }
         let sent = text.strip_prefix("Go! ").and_then(|t| t.strip_suffix('!')).or_else(|| text.split_once(" sent out ").map(|(_, w)| w.trim_end_matches('!')));
         if let Some(who) = sent {
-            p.rule("a send-out: SE_BALL_THROW, SE_BALL_OPEN, then its kind's cry, after its line");
-            let throw = place(&after, "SE_BALL_THROW");
+            // WS-12: FireRed plays the ball's opening, then the Pokemon's cry, and no throw (the throw is the catch's: pokeball.c
+            // 680-701, battle_anim_special.c 1438, 794). The window ends at the cry, not at the next line, so a later beat's
+            // sounds (a catch's throw) are never read as this one's.
+            p.rule("a send-out: SE_BALL_OPEN, then its kind's cry, after its line, and no SE_BALL_THROW");
             let open = place(&after, "SE_BALL_OPEN");
             let cry = after.iter().position(|r| cry_of(r, named(who), None));
-            if !matches!((throw, open, cry), (Some(t), Some(o), Some(c)) if t < o && o < c) {
-                p.fault(*frame, text, format!("throw at {throw:?}, open at {open:?}, cry at {cry:?} (in that order)"));
+            let window = &after[..cry.map_or(after.len(), |c| c + 1)];
+            let throw = place(window, "SE_BALL_THROW");
+            if !matches!((open, cry), (Some(o), Some(c)) if o < c) || throw.is_some() {
+                p.fault(*frame, text, format!("open at {open:?}, cry at {cry:?} (in that order, after the line), throw at {throw:?} (none)"));
             }
         }
         if text.contains(" grew to LV.") {
@@ -151,8 +155,9 @@ pub(super) fn check(timeline: &[Moment], kind: impl Fn(&str) -> Option<u16>) -> 
             }
         }
         if text.contains("is hurt by poison") {
-            p.rule("SE_M_TOXIC (the poison's own animation) before \"is hurt by poison!\"");
-            if !has(&before, "SE_M_TOXIC") {
+            // BattleScript_PoisonTurnDmg (battle_scripts_1.s 3676-3680): the line is printed first, then statusanimation.
+            p.rule("SE_M_TOXIC (the poison's own animation) after \"is hurt by poison!\"");
+            if !has(&after, "SE_M_TOXIC") {
                 p.fault(*frame, text, "no SE_M_TOXIC".into());
             }
         }
@@ -231,10 +236,6 @@ mod tests {
         let t = vec![
             cry(1, PIDGEY, CryMode::Encounter),
             line(2, "Wild PIDGEY appeared!"),
-            line(3, "Go! SKY!"),
-            fx(4, "SE_BALL_THROW"),
-            fx(5, "SE_BALL_OPEN"),
-            cry(6, 1, CryMode::Normal),
             line(7, "SKY used GUST!"),
             fx(8, "SE_SUPER_EFFECTIVE"),
             line(9, "It's super effective!"),
@@ -244,7 +245,7 @@ mod tests {
         ];
         let p = check(&t, kind);
         assert!(p.faults.is_empty(), "{:?}", p.faults);
-        assert_eq!(p.checked.len(), 4, "{:?}", p.checked);
+        assert_eq!(p.checked.len(), 3, "{:?}", p.checked);
     }
 
     /// A missing sound, a hit sound on a miss, a cry after the faint, and a beep never stopped are each named.

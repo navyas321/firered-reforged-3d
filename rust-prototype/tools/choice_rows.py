@@ -1,0 +1,49 @@
+"""The two readings tools/import_core.py makes of FireRed's script lists (choice_list.rs, LP-1 and LP-2), kept apart so a test
+(tools/test_import_choice_lists.py) can run them on made-up text.
+
+active_lines: the lines a build keeps of a source that has #if defined(X), #elif defined(X), #if REVISION >= 0xA, #else and
+#endif. Any other condition or directive fails the import: a list is never read by a guess.
+
+split_row: a row's two texts. FireRed moves the pen with {CLEAR_TO 0xNN} to line up a price or the coins; the text before
+it is the row's left text and the text after it the right one. {FONT_SMALL} is dropped (the game's fonts are its own) and each
+part is trimmed (FireRed pads numbers with spaces to line them up). Any other code in a row fails the import: no row is ever
+shown with a brace in it.
+"""
+import re
+
+
+def active_lines(text, defined):
+    out, stack = [], []  # each open #if: [this branch is kept, a branch of it was already kept]
+    for line in text.splitlines():
+        word = line.strip()
+        if word.startswith('#'):
+            if word.startswith('#if') or word.startswith('#elif'):
+                found = re.fullmatch(r'#(?:el)?if\s+(?:defined\((\w+)\)|(REVISION\s*>=\s*0xA))', word)
+                assert found, f'a condition the importer does not know: {word}'
+                value = (found[1] in defined) if found[1] else (defined['REVISION'] >= 0xA)
+                if word.startswith('#if'):
+                    stack.append([value, value])
+                elif stack[-1][1]:
+                    stack[-1][0] = False
+                else:
+                    stack[-1] = [value, value]
+            elif word == '#else':
+                stack[-1] = [not stack[-1][1], True]
+            elif word == '#endif':
+                stack.pop()
+            else:
+                raise AssertionError(f'a directive the importer does not know: {word}')
+            continue
+        if all(top[0] for top in stack):
+            out.append(line)
+    assert not stack, 'an #if with no #endif'
+    return '\n'.join(out)
+
+
+def split_row(text, label):
+    parts = re.split(r'\{CLEAR_TO 0x[0-9A-Fa-f]+\}', text)
+    assert len(parts) <= 2, f'{label}: more than one {{CLEAR_TO}} in the row {text!r}'
+    parts = [part.replace('{FONT_SMALL}', '').strip() for part in parts]
+    for part in parts:
+        assert '{' not in part and '}' not in part and '\\' not in part, f'{label}: a code in the row {text!r}'
+    return dict(left=parts[0], right=parts[1] if len(parts) == 2 else '')

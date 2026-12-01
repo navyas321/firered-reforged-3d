@@ -27,8 +27,6 @@ const fn row(key: KeyCode, label: &'static str, help: &'static str) -> Row {
 pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ("GAME", &[
         row(KeyCode::KeyO, "BATTLE STYLE", "SHIFT: when a trainer's POKéMON faints, you may change POKéMON before the next. SET: you may not."),
-        // BL-3046 (D-161): today's terms; what the two rows do is unchanged (both on by default).
-        row(KeyCode::KeyN, "WILD ENCOUNTERS", "Off: no wild battles at all."),
         row(KeyCode::KeyJ, "ENCOUNTER STYLE", "OVERWORLD: wild POKéMON are seen walking, and touching one starts a battle. RANDOM: FireRed's encounters as you walk."),
         row(KeyCode::KeyZ, "GAME SPEED", "How fast the game runs: 1x, 2x or 4x. Each time the game starts it is 1x."),
     ]),
@@ -38,8 +36,12 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
         row(KeyCode::F16, "MODERN BATTLES", "ON: battles as in today's games: moves physical or special by themselves; today's stats, numbers and types. OFF: FireRed's."),
         row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
+        // D-253 (CT-6a): the newest generation's catch, or FireRed's own.
+        row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // D-297 (RULES ES-1).
         row(KeyCode::F25, "EXP. SHARE", "ON: Pokémon in your team that did not battle get half the EXP. OFF: as in FireRed, only a Pokémon holding the EXP. SHARE."),
+        // BL-3151 (AB-1): each ability in the form it has in today's games, or FireRed's own.
+        row(KeyCode::F26, "ABILITIES", "MODERN: abilities work as in today's games. FIRERED: as in FireRed."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "FULLSCREEN", "Fill the screen, or play in a window."),
@@ -69,7 +71,6 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ("ADVANCED", &[
         // PA-5 (0.9.0 C-3): people walk by their own FireRed movement either way; this row keeps only the scenes.
         row(KeyCode::KeyM, "MAP SCENES", "Scenes start by themselves on the map: events where you step, trainers who see you."),
-        row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
         row(KeyCode::Digit6, "FIRERED TILE TEXTURES", "Ground drawn with FireRed's own tiles."),
         row(KeyCode::KeyV, "LET'S GO PLAYER MODEL", "Your character drawn as a 3D model."),
@@ -267,7 +268,9 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
         "MODERN BATTLES" => Some(on_off(rules.split)),
         "AUTOSAVE" => Some(on_off(rules.autosave())),
+        "CATCH FORMULA" => Some(if rules.catch_formula() { "MODERN" } else { "FIRERED" }.into()),
         "EXP. SHARE" => Some(on_off(rules.exp_share())),
+        "ABILITIES" => Some(if rules.abilities() { "MODERN" } else { "FIRERED" }.into()),
         _ => None,
     }
 }
@@ -426,27 +429,33 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), keys.len(), "a key on two rows");
         // Up from a group's first row wraps to its last; down from its last to its first.
-        let (_, first) = group_of(4);
-        assert_eq!(first, 4);
+        let (_, first) = group_of(3);
+        assert_eq!(first, 3);
         // BATTLE STYLE shows SHIFT or SET, not ON or OFF.
         let s = shown(0, |_| false, |l| special_value(l, false, 2, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
         // GAME SPEED shows the speed (D-24, BL-3025 point 10).
-        assert_eq!(s.rows[3], ("GAME SPEED".to_string(), "2x".to_string(), false));
-        // BL-3046 (D-161): WILD ENCOUNTERS above ENCOUNTER STYLE, whose values are OVERWORLD and RANDOM.
-        assert_eq!(s.rows[1].0, "WILD ENCOUNTERS");
-        assert_eq!(s.rows[2], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
+        assert_eq!(s.rows[2], ("GAME SPEED".to_string(), "2x".to_string(), false));
+        // ENCOUNTER STYLE is the one row about wild Pokemon (no WILD ENCOUNTERS switch): OVERWORLD or RANDOM.
+        assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
+        assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 4 to 9, EXP. SHARE the last: D-297): up from its first row wraps to its last; it shows the
+        // RULES (rows 3 to 10, ABILITIES the last: BL-3151): up from its first row wraps to its last; it shows the
         // preset's name.
-        assert_eq!(step(4, -1), 9);
-        assert_eq!(step(9, 1), 4);
-        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EXP. SHARE"));
-        let r = shown(4, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(step(3, -1), 10);
+        assert_eq!(step(10, 1), 3);
+        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("ABILITIES"));
+        assert_eq!(GROUPS[1].1[GROUPS[1].1.len() - 2].label, "EXP. SHARE");
+        // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
+        let m = shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
+        assert_eq!(m.rows[6], ("ABILITIES".to_string(), "MODERN".to_string(), true));
+        let r = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
+        let f = shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(f.rows[6], ("ABILITIES".to_string(), "FIRERED".to_string(), true));
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
-        assert_eq!(change_group(1, 1), 4);
+        assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
         // The ADVANCED group scrolls and keeps the cursor on screen.
         let last = count() - 1;
@@ -455,7 +464,8 @@ mod tests {
         assert!(s.rows.last().unwrap().2);
         // "More below" while rows are hidden below, not at the group's end or in a group that fits.
         assert!(!s.more_below);
-        assert!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below);
+        let advanced = GROUPS[GROUPS.len() - 1].1.len();
+        assert_eq!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below, advanced > ROWS_SHOWN);
         assert!(!shown(0, |_| true, |_| None, false, &Pad::default()).more_below);
     }
 }

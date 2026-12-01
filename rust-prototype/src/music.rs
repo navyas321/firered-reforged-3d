@@ -95,9 +95,11 @@ pub(super) fn map_song(song: u16) -> &'static str {
 /// theme, then the matching victory theme once you win or catch, until you return. `ball_in_play`: a ball
 /// is still flying or rocking, so a catch the battle already knows about has not been seen yet and the
 /// battle theme goes on (owner, 2026-11-29: the catch music played during the ball's animation).
-pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prototype::battle::Battle, ball_in_play: bool) -> &'static str {
+pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prototype::battle::Battle, ball_in_play: bool, win_reached: bool) -> &'static str {
     if battle_active {
-        let won = (battle.winner == Some(0) || battle.caught) && !ball_in_play;
+        // The win music is an event of the show at FireRed's own place in its script (the director's `win_music`), not the
+        // battle's state: the engine knows the win while the screen still shows the last turn.
+        let won = ((battle.winner == Some(0) && win_reached) || battle.caught) && !ball_in_play;
         return match (battle.is_wild, won) {
             (true, false) => "battle_wild",
             (true, true) => "victory_wild",
@@ -118,7 +120,8 @@ pub(super) fn update(
     director: Res<super::battle_director::Director>,
 ) {
     let song = s.world.map(&s.game.map).music;
-    let mut theme = theme(song, battle.active, &battle.battle, director.player.ball_in_play());
+    // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
+    let mut theme = theme(song, battle.active, &battle.battle, director.player.ball_in_play(), director.win_music() || !battle.integrated);
     // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
     if !battle.active && !music.base.join("music").join(format!("{theme}.wav")).exists() {
@@ -256,25 +259,25 @@ mod tests {
     fn music_follows_the_field_and_battles() {
         let data = Data::source();
         let mut b = Battle::new(&data, 1);
-        assert_eq!(theme(300, false, &b, false), "pallet");
-        assert_eq!(theme(291, false, &b, false), "route1");
+        assert_eq!(theme(300, false, &b, false, true), "pallet");
+        assert_eq!(theme(291, false, &b, false, true), "route1");
         // Each map's own song by its number: Cerulean City's is the one FireRed calls "Fuchsia" (308).
-        assert_eq!(theme(308, false, &b, false), "song-308");
-        assert_eq!(theme(9999, false, &b, false), "pallet", "a song this game does not render");
+        assert_eq!(theme(308, false, &b, false, true), "song-308");
+        assert_eq!(theme(9999, false, &b, false, true), "pallet", "a song this game does not render");
         b.is_wild = true;
-        assert_eq!(theme(291, true, &b, false), "battle_wild");
+        assert_eq!(theme(291, true, &b, false, true), "battle_wild");
         b.caught = true;
-        assert_eq!(theme(291, true, &b, false), "victory_wild", "a catch plays the victory theme");
-        assert_eq!(theme(291, true, &b, true), "battle_wild", "not while the ball is still flying or rocking");
+        assert_eq!(theme(291, true, &b, false, true), "victory_wild", "a catch plays the victory theme");
+        assert_eq!(theme(291, true, &b, true, true), "battle_wild", "not while the ball is still flying or rocking");
         b.caught = false;
         b.winner = Some(2); // ran away
-        assert_eq!(theme(291, true, &b, false), "battle_wild");
+        assert_eq!(theme(291, true, &b, false, true), "battle_wild");
         b.is_wild = false;
         b.winner = None;
-        assert_eq!(theme(300, true, &b, false), "battle_trainer");
+        assert_eq!(theme(300, true, &b, false, true), "battle_trainer");
         b.winner = Some(0);
-        assert_eq!(theme(300, true, &b, false), "victory_trainer");
-        assert_eq!(theme(291, false, &b, false), "route1", "back on the field after the battle");
+        assert_eq!(theme(300, true, &b, false, true), "victory_trainer");
+        assert_eq!(theme(291, false, &b, false, true), "route1", "back on the field after the battle");
     }
 }
 

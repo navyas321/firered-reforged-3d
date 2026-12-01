@@ -87,6 +87,9 @@ pub(super) struct Team {
     pub teaching: Option<(usize, u16, u16)>,
     /// What the screen goes to when the lines in `note` and `pages` are done (a question after them).
     pub after_note: Option<Mode>,
+    /// A script's `special ChangePokemonNickname` opened the screen on the name entry of one Pokemon (FireRed's
+    /// naming screen over the field): finishing or leaving closes the screen and the script goes on.
+    pub script_name: bool,
 }
 
 /// One press on the open screen.
@@ -125,6 +128,14 @@ impl Team {
         self.mode = Mode::List;
         self.order = order;
         self.note = None;
+    }
+    /// A script's naming screen for the team's Pokemon in `slot` (field_specials.c ChangePokemonNickname: the naming
+    /// screen opens empty, with the Pokemon's picture; naming_screen.h NAMING_SCREEN_NICKNAME, ten letters).
+    pub fn open_for_nickname(&mut self, slot: usize) {
+        self.open_at(false);
+        self.cursor = slot;
+        self.mode = Mode::Name(Entry::new("", name_entry::POKEMON_NAME_MAX));
+        self.script_name = true;
     }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
@@ -201,12 +212,20 @@ impl Team {
             name_entry::Outcome::Open => Effect::None,
             name_entry::Outcome::Cancelled => {
                 self.mode = Mode::Actions(2);
+                self.end_script_name();
                 Effect::None
             }
             name_entry::Outcome::Done(name) => {
                 self.mode = Mode::Actions(2);
+                self.end_script_name();
                 Effect::Rename(self.cursor, name)
             }
+        }
+    }
+    /// A script's name entry ends: the screen closes and the script goes on.
+    fn end_script_name(&mut self) {
+        if std::mem::take(&mut self.script_name) {
+            self.close();
         }
     }
     /// The screen is open, or closed this frame: the field leaves the keys alone. Keys are not reset
@@ -217,6 +236,15 @@ impl Team {
     /// The name entry is open (the controller's buttons mean other keys there).
     pub fn naming(&self) -> bool {
         self.open && matches!(self.mode, Mode::Name(_))
+    }
+}
+
+/// The name kept on the team's Pokemon in `slot`: what was typed, or, left empty (or the kind's own name typed back),
+/// no nickname, so its own name stays (naming_screen.c: an empty name is the species' name).
+pub(super) fn rename(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State, slot: usize, name: Option<String>) {
+    if let Some(m) = state.party.get_mut(slot) {
+        let kind = species_name(data, m.species);
+        m.nickname = name.filter(|n| *n != kind);
     }
 }
 
@@ -360,12 +388,13 @@ pub(super) fn controls(
         for press in name_presses(&keys, &typed) {
             if let Effect::Rename(slot, name) = team.name_press(press) {
                 let persistence::Session { data, state, .. } = &mut *session;
-                if let Some(m) = state.party.get_mut(slot) {
-                    let kind = species_name(data, m.species);
-                    // The kind's own name typed back is no nickname.
-                    m.nickname = name.filter(|n| *n != kind);
-                }
+                rename(data, state, slot, name);
             }
+        }
+        // A script's name entry closes the screen when it ends: the key that ended it must not also act on the field.
+        team.just_closed = !team.open;
+        if was_open && !team.open {
+            hand.by_key();
         }
         return;
     }
@@ -555,5 +584,36 @@ mod tests {
         t.press(Press::Down, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
+    }
+
+    /// A script's `special ChangePokemonNickname` (the starter's "Give a nickname...?" answered YES): the entry opens empty
+    /// on that Pokemon; typing and finishing keeps the name on it and closes the screen for the script; leaving, or an
+    /// empty name, keeps its own name.
+    #[test]
+    fn a_script_s_name_entry_keeps_the_name_or_the_pokemon_s_own() {
+        use firered_native_prototype::core::{Data, State};
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        let mut mon = firered_native_prototype::core::Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_BULBASAUR"], 5, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+        mon.nickname = None;
+        state.party = vec![mon];
+        let mut t = Team::default();
+        t.open_for_nickname(0);
+        assert!(t.open && t.naming() && t.script_name && t.cursor == 0);
+        for c in "SKY".chars() {
+            assert_eq!(t.name_press(name_entry::Press::Type(c)), Effect::None);
+        }
+        let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
+        assert!(!t.open && !t.script_name, "the screen closes and the script goes on");
+        rename(&data, &mut state, slot, name);
+        assert_eq!(state.party[0].nickname.as_deref(), Some("SKY"));
+        // Esc: closed, nothing changes. An empty name: the Pokemon's own name stays.
+        t.open_for_nickname(0);
+        assert_eq!(t.name_press(name_entry::Press::Cancel), Effect::None);
+        assert!(!t.open);
+        t.open_for_nickname(0);
+        let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
+        rename(&data, &mut state, slot, name);
+        assert_eq!(state.party[0].nickname, None, "empty: the kind's own name");
     }
 }

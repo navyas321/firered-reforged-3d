@@ -85,6 +85,7 @@ pub(super) fn run(
     s: Res<Simulation>,
     field: Res<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     session: Res<persistence::Session>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut commands: Commands,
@@ -196,7 +197,14 @@ pub(super) fn run(
             if battle.active {
                 bot.quiet = 0;
                 if t % 20 == 0 {
-                    keys.press(if battle.battle.winner.is_some() { KeyCode::Escape } else { KeyCode::Digit1 });
+                    // A page that waits for the button (a person's words, OAK's in the first battle) is passed as a player does.
+                    keys.press(if director.waiting_for_button() {
+                        KeyCode::Space
+                    } else if battle.battle.winner.is_some() {
+                        KeyCode::Escape
+                    } else {
+                        KeyCode::Digit1
+                    });
                 }
             } else if t > 60 * 120 {
                 bot.note("battle timed out".into());

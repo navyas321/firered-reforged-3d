@@ -3,6 +3,7 @@ use super::{persistence::Session, Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     actors::{Actors, Data as ActorData},
+    choice_list::{ChoiceList, Opened, Request},
     core::State,
     field::{Data, Host, Step, Vm},
 };
@@ -53,6 +54,12 @@ pub(super) struct Field {
     before: Option<State>,
     name: String,
     waiting: Option<Host>,
+    /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
+    choice: Option<ChoiceList>,
+    /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
+    choice_answer: Option<(u16, bool)>,
+    /// The real buttons of the device in use, by the Game Boy name a table line's {BUTTON:X} mark uses (own_words.rs, OW-3).
+    buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
@@ -63,6 +70,11 @@ pub(super) struct Field {
     pub(super) actor_data: ActorData,
     fixture: Option<firered_native_prototype::World>,
     entry: std::collections::VecDeque<u8>,
+    /// The map's OnTransition script is running: FireRed makes the map's people after it (Actors::make_from_templates).
+    transition: bool,
+    /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
+    /// table have been looked at; a scene they start then starts where the player came in.
+    entering: bool,
     /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
@@ -121,6 +133,9 @@ impl Field {
             before: None,
             name: String::new(),
             waiting: None,
+            choice: None,
+            choice_answer: None,
+            buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
             last_page: String::new(),
@@ -129,6 +144,8 @@ impl Field {
             actor_data: ActorData::source(),
             fixture: None,
             entry: Default::default(),
+            transition: false,
+            entering: false,
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
@@ -168,6 +185,10 @@ impl Field {
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
+    /// A map is being entered: its entry scripts and its ON_FRAME table have not all been looked at yet (the player is held).
+    pub fn entering(&self) -> bool {
+        self.entering
+    }
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
@@ -180,16 +201,20 @@ impl Field {
     pub fn sighting_focus(&self) -> Option<(u16, bool)> {
         self.sighting.as_ref().map(|s| (s.id, s.walking))
     }
-    /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
-    /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
-    pub fn multichoice_b_cancels(&self) -> Option<bool> {
-        match self.waiting {
-            Some(Host::Multichoice { ignore_b, .. }) => Some(!ignore_b),
-            _ => None,
-        }
-    }
+    /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
+        matches!(self.waiting, Some(Host::Choice(_))) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+    }
+    /// The script's list, open or suspended, for the part that draws it and the prompt bar.
+    pub fn choice(&self) -> Option<&ChoiceList> {
+        self.choice.as_ref()
+    }
+    pub(super) fn choice_mut(&mut self) -> Option<&mut ChoiceList> {
+        self.choice.as_mut()
+    }
+    /// The player answered the open list: the value to write into VAR_RESULT and whether the list closes.
+    pub(super) fn answer_choice(&mut self, value: u16, closes: bool) {
+        self.choice_answer = Some((value, closes));
     }
     pub fn reset_world(&mut self, simulation: &mut Simulation) {
         if let Some(world) = self.fixture.take() {
@@ -198,11 +223,14 @@ impl Field {
         }
     }
     fn stop(&mut self) {
+        self.transition = false;
         self.vm = None;
         self.money_box = false;
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
+        self.choice = None;
+        self.choice_answer = None;
         self.before = None;
         self.before_game = None;
         self.before_actors = None;
@@ -212,6 +240,7 @@ impl Field {
     /// script waits can act again after the move. What the script already did stays done.
     pub fn abandon(&mut self, simulation: &mut Simulation) {
         self.stop();
+        self.entering = false;
         self.remaining = 0.;
         self.message_ack = false;
         self.wild_mon = None;
@@ -229,6 +258,10 @@ impl Field {
             return Ok(());
         }
         if !enabled {
+            let map = simulation.game.map.clone();
+            if self.actors.map != map || !self.actors.fixture {
+                begin_map_load(session, &map);
+            }
             if let Some(fixture) = self.fixture.take() {
                 simulation.world = fixture;
                 simulation.dirty = true;
@@ -257,6 +290,7 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture {
+            begin_map_load(session, &map);
             // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
             self.actors.send_home(&mut simulation.world);
             self.actors.load(
@@ -270,13 +304,27 @@ impl Field {
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
             self.coord_cell = None;
+            // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
+            // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
+            // where the player came in and ends on FireRed's cell.
+            self.entering = true;
         }
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
+            // A line that is up when the map loads (the whiteout's, after a lost battle) is answered first: the entry
+            // scripts wait behind it, and the hold does not lock the player while it is up, or A could never close it.
+            if self.entering && self.vm.is_none() && simulation.game.dialogue.is_some() {
+                simulation.game.script_locked = false;
+            }
             return Ok(());
+        }
+        // The hold: no step before the entry scripts and the ON_FRAME table have been looked at (released below).
+        if self.entering {
+            simulation.game.script_locked = true;
         }
         // S-5: a trainer that has seen the player: its "!", its walk up, then its own script (its line, the battle).
         if let Some(sighting) = self.sighting.as_mut() {
             simulation.game.script_locked = true;
+            self.entering = false;
             if let Some(label) = sighting.advance(&mut self.actors) {
                 self.sighting = None;
                 if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
@@ -286,12 +334,14 @@ impl Field {
             return Ok(());
         }
         let mut address = None;
+        let mut entry_tag = None;
         while let Some(tag) = self.entry.pop_front() {
             if let Some(p) = self
                 .actor_data
                 .table(&self.data, &map, tag, &session.state)?
             {
                 address = Some(p);
+                entry_tag = Some(tag);
                 break;
             }
         }
@@ -338,6 +388,16 @@ impl Field {
             if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
                 simulation.game.pending_script = Some((label, "Original map scene".into()));
                 simulation.game.script_locked = true;
+                // Tag 3 is MAP_SCRIPT_ON_TRANSITION.
+                self.transition = entry_tag == Some(3);
+            }
+        }
+        // The hold ends once the entry scripts are done and the OnFrame table has been looked at: with no script
+        // started, the player is free; a scene started holds him itself, to its end.
+        if self.entering && self.entry.is_empty() && entry_tag.is_none() {
+            self.entering = false;
+            if simulation.game.pending_script.is_none() && self.vm.is_none() {
+                simulation.game.script_locked = false;
             }
         }
         Ok(())
@@ -357,7 +417,23 @@ impl Field {
             let _ = at;
             return decode_pages(raw, &vm.strings, &self.names);
         }
+        // The game's own line in place of FireRed's, with the device's real button names filled in (OW-1, OW-3).
+        if let Some(line) = self.data.own_line(address) {
+            let line = firered_native_prototype::own_words::fill(line, &|name| self.buttons.get(name).cloned())?;
+            return decode_pages(&line, &vm.strings, &self.names);
+        }
         decode_pages(self.data.text(address)?, &vm.strings, &self.names)
+    }
+}
+
+/// Before the field's update: the names of the device's buttons for a text's {BUTTON:X} mark. X is an action of the field's own
+/// prompt bar (MOVE, RUN, TALK, MENU, TEAM) and the name is the one the bar shows for it on the device in use, so a text and the
+/// bar never disagree (OW-3).
+pub(super) fn note_device(mut field: ResMut<Field>, pad: Res<super::gamepad::Pad>) {
+    let named: std::collections::HashMap<String, String> =
+        super::field_hud::prompts(pad.shows_pad(), &pad, false).into_iter().map(|(glyph, action)| (action, glyph)).collect();
+    if field.buttons != named {
+        field.buttons = named;
     }
 }
 
@@ -375,10 +451,11 @@ pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -
     // Existing native dialogue presents instant pages; print/fanfare timing is deferred.
     Ok(text
         .split("\\p")
-        .map(|page| {
-            page.replace("\\n", "\n")
-                .replace("\\l", "\n")
-                .replace("\\\"", "\"")
+        .flat_map(|page| {
+            let page = page.replace("\\n", "\n").replace("\\l", "\n").replace("\\\"", "\"");
+            // FireRed's box shows two lines: a longer page scrolls on, two lines at a time (Y-16).
+            let pages = firered_native_prototype::intro::scroll_pages(&page);
+            if pages.is_empty() { vec![page] } else { pages }
         })
         .collect())
 }
@@ -471,6 +548,7 @@ pub(super) fn practice_rival(
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
+    battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
     battle.set_badges(badge_bits(state));
     battle.flags = 0;
     battle.first_battle = true;
@@ -504,6 +582,7 @@ fn start_trainer_battle(
         session.state.rng.state,
     );
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
@@ -570,23 +649,6 @@ pub(super) fn send_in(
     say_battle_end(&mut field, &mut battle, &session);
 }
 
-/// OAK in the first battle (battle_message.c 514-515, battle_controller_oak_old_man.c 1774-1781): after the prize line
-/// when the player wins (gText_WinEarnsPrizeMoney), after the rival's victory text when the player loses
-/// (gText_HowDissapointing, OAK pays). One entry a page ("\p"), "{B_PLAYER_NAME}" filled in.
-const OAK_WIN_EARNS_PRIZE_MONEY: [&str; 3] = [
-    "OAK: Hm! Excellent!",
-    "If you win, you earn prize money,\nand your POKéMON will grow!",
-    "Battle other TRAINERS and make\nyour POKéMON strong!",
-];
-const OAK_HOW_DISAPPOINTING: [&str; 6] = [
-    "OAK: Hm…\nHow disappointing…",
-    "If you win, you earn prize money,\nand your POKéMON grow.",
-    "But if you lose, {B_PLAYER_NAME}, you end\nup paying prize money…",
-    "However, since you had no warning\nthis time, I'll pay for you.",
-    "But things won't be this way once\nyou step outside these doors.",
-    "That's why you must strengthen your\nPOKéMON by battling wild POKéMON.",
-];
-
 /// The battle's end in FireRed's words, said while the battle is still on screen (the field settles the money and the
 /// whiteout after it closes), once per battle:
 /// - Won against a trainer, its last Pokémon down (BattleScript_LocalTrainerBattleWon, battle_scripts_1.s 2911-2923):
@@ -608,8 +670,13 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         _ => return,
     };
     let player = session.state.player_name();
-    let script_text = |field: &Field, address: u32| if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
-    let mut lines = Vec::new();
+    // Each line with the id of FireRed's string it is, where it has one: the director waits for a button after the lines
+    // whose string says so (a page break in its text), and starts the win music at the trainer's defeat line.
+    let script_text = |field: &Field, address: u32| -> Vec<(String, Option<&'static str>)> {
+        if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default().into_iter().map(|l| (l, None)).collect() }
+    };
+    let oak = |id: &'static str| firered_native_prototype::engine::string_pages(id, player).into_iter().map(move |l| (l, Some(id)));
+    let mut lines: Vec<(String, Option<&'static str>)> = Vec::new();
     match battle.battle.winner {
         Some(0) => {
             // A trainer's next Pokemon is still to come (next_foe sends it in).
@@ -617,35 +684,35 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 return;
             }
             if let Some(trainer) = trainer {
-                lines.push(format!("Player defeated\n{}!", field.trainer_label));
+                lines.push((format!("Player defeated\n{}!", field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
                 let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                 let prize = if battle.battle.prize_doubled { base * 2 } else { base };
-                lines.push(format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)));
+                lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY")));
                 if battle.battle.first_battle {
-                    lines.extend(OAK_WIN_EARNS_PRIZE_MONEY.iter().map(|l| l.to_string()));
+                    lines.extend(oak("gText_WinEarnsPrizeMoney"));
                 }
             }
-            lines.extend(battle.battle.payday_line(player));
+            lines.extend(battle.battle.payday_line(player).map(|l| (l, None)));
         }
         Some(1) => {
             // Still the winner after team_in_battle: no one is left to send in (it clears the winner otherwise).
             if trainer.is_some() && mode == 9 {
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_victory_text)));
                 if battle.battle.first_battle {
-                    lines.extend(OAK_HOW_DISAPPOINTING.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)));
+                    lines.extend(oak("gText_HowDissapointing"));
                 }
             } else {
-                lines.push(format!("{player} is out of\nusable POKéMON!"));
+                lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
                 if trainer.is_some() {
-                    lines.push(format!("Player lost against\n{}!", field.trainer_label));
+                    lines.push((format!("Player lost against\n{}!", field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
                 }
             }
         }
         _ => return,
     }
     field.end_said = true;
-    battle.battle.log.extend(lines);
+    battle.battle.say_all(lines);
 }
 
 /// The battle-flow smoke's trainer battle (BL-2951): started as a script's trainerbattle would start it
@@ -733,10 +800,10 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     if let Some(kind) = kind {
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
-    b.say(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_SWITCHINMON"));
     // The faint before is resolved; a newcomer that faints on SPIKES as it comes in is a faint again (E-1b).
     b.winner = None;
-    if let Err(e) = b.send_in(&battle.data, 1, next) {
+    let line = format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase());
+    if let Err(e) = b.send_in_saying(&battle.data, 1, next, line, "STRINGID_SWITCHINMON") {
         battle.error = e;
     }
     // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
@@ -881,14 +948,16 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             }
             // A switch by choice that costs the turn comes before this turn's countdown of isFirstTurn
             // (Battle::switch_in); a forced one or BATTLE STYLE SHIFT's is between turns.
-            if !forced && !field.shift_pending {
-                if let Err(e) = screen.battle.switch_in(&screen.data, 0, incoming) {
-                    screen.error = e;
-                }
-            } else if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+            // WS-13: the line first, then the send-out (battle_scripts_1.s 2868-2870, 2879-2881).
+            let line = format!("Go! {name}!");
+            let sent = if !forced && !field.shift_pending {
+                screen.battle.switch_in_saying(&screen.data, 0, incoming, line, "STRINGID_SWITCHINMON")
+            } else {
+                screen.battle.send_in_saying(&screen.data, 0, incoming, line, "STRINGID_SWITCHINMON")
+            };
+            if let Err(e) = sent {
                 screen.error = e;
             }
-            screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
             // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
             if let Err(e) = screen.battle.after_replacement(&screen.data) {
                 screen.error = e;
@@ -1085,10 +1154,9 @@ fn send_now(
         return;
     };
     let name = incoming.name.to_uppercase();
-    if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+    if let Err(e) = screen.battle.send_in_saying(&screen.data, 0, incoming, format!("Go! {name}!"), "STRINGID_SWITCHINMON") {
         screen.error = e;
     }
-    screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
     if let Err(e) = screen.battle.after_replacement(&screen.data) {
         screen.error = e;
     }
@@ -1131,8 +1199,35 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
-/// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
-pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
+/// What a throw at this wild kind needs of the game (CT-1, CT-6d, CT-6i): its types, whether it was caught before, and
+/// the kinds caught, from the POKeDEX.
+fn wild_catch_context(
+    data: &firered_native_prototype::core::Data,
+    state: &firered_native_prototype::core::State,
+    species: u16,
+) -> Result<firered_native_prototype::battle::CatchContext, String> {
+    Ok(firered_native_prototype::battle::CatchContext {
+        target_is_water_or_bug: data.species_has_type(species, 11)? || data.species_has_type(species, 6)?,
+        // FireRed has no underwater map type, so Dive Ball remains x1.
+        underwater: false,
+        target_previously_caught: state.pokedex.caught(species),
+        // CT-6i: "on the water" is false until the game has water to meet a Pokemon on (no surfing or fishing
+        // encounter exists yet); the DIVE BALL's Modern condition waits for it.
+        on_water: false,
+        // CT-6d: the kinds caught, from the POKeDEX (the National list), for the critical capture's chance.
+        kinds_caught: state.pokedex.count(true, true),
+    })
+}
+
+/// CT-6a: the CATCH FORMULA row picks the battle's catch: MODERN's (the newest generation's way) or FireRed's own.
+pub(super) fn set_catch_rules(
+    battle: &mut firered_native_prototype::battle::Battle,
+    context: firered_native_prototype::battle::CatchContext,
+    state: &firered_native_prototype::core::State,
+) {
+    battle.set_catch_context(context);
+    battle.modern_catch = state.rules().catch_formula();
+}
 
 pub(super) fn begin_wild_battle(
     species_name: &str,
@@ -1173,14 +1268,7 @@ pub(super) fn begin_wild_battle(
         .ok_or("Missing source catch rate")?
         .parse::<u16>()
         .map_err(|_| "Invalid source catch rate")?;
-    let catch_context = firered_native_prototype::battle::CatchContext {
-        target_is_water_or_bug: data.species_has_type(wild.species, 11)?
-            || data.species_has_type(wild.species, 6)?,
-        // FireRed has no underwater map type, so Dive Ball remains x1.
-        underwater: false,
-        target_previously_caught: state.pokedex.caught(wild.species),
-        ..firered_native_prototype::battle::CatchContext::default()
-    };
+    let catch_context = wild_catch_context(data, state, wild.species)?;
     state.pokedex.set_seen(wild.species, wild.personality)?;
     state.meet_here(&simulation.game.map, wild.species);
     battle.battle = firered_native_prototype::battle::Battle::wild(
@@ -1190,9 +1278,10 @@ pub(super) fn begin_wild_battle(
         catch_rate,
         state.rng.state,
     );
-    battle.battle.set_catch_context(catch_context);
+    set_catch_rules(&mut battle.battle, catch_context, state);
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(state));
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
@@ -1271,20 +1360,42 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
     None
 }
 
-/// S-9 (Y-12): the story of this release ends at the BOULDERBADGE; the first step onto Route 3 after it (the road
-/// on from Pewter City) says so, once, in a Story game.
-const STORY_END_PLACE: &str = "route3";
-const STORY_END_SAID: &str = "FLAG_GAME_STORY_END_SAID_BOULDER";
 pub(super) const STORY_END_LINE: &str =
     "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
 
-/// Whether arriving on `map` is the moment for the story's end-for-now line: a Story game, the BOULDERBADGE won, the
-/// line not said before.
-fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> bool {
-    map == STORY_END_PLACE
+/// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
+/// BOULDERBADGE, 2 the CASCADEBADGE), the map whose arrival says the line, the game's own flag that remembers it was
+/// said, the line, and whether the stretch is in the game. Only the furthest built row is said, once, in a Story game;
+/// FireRed's own blocked ways do the rest.
+pub(super) struct StoryEnd {
+    pub badge: u16,
+    pub place: &'static str,
+    pub said: &'static str,
+    pub line: &'static str,
+    pub built: bool,
+}
+pub(super) const STORY_ENDS: [StoryEnd; 2] = [
+    // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
+    StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
+    // 0.12.0 (G-4): Bill's door on Route 25 (arriving in his SEA COTTAGE) while his scene is not built; built when the
+    // stretch to the CASCADEBADGE is in the game.
+    StoryEnd { badge: 2, place: "route25_sea_cottage", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: false },
+];
+
+/// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
+/// not said before.
+fn story_end_in<'a>(rows: &'a [StoryEnd], map: &str, state: &firered_native_prototype::core::State) -> Option<&'a StoryEnd> {
+    let row = rows.iter().rev().find(|r| r.built)?;
+    (map == row.place
         && state.play() == firered_native_prototype::core::Play::Story
-        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG)
-        && !state.events.flag_get(firered_native_prototype::game_flags::id(STORY_END_SAID))
+        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + row.badge - 1)
+        && !state.events.flag_get(firered_native_prototype::game_flags::id(row.said)))
+    .then_some(row)
+}
+
+/// Whether arriving on `map` is the moment for the story's end-for-now line (STORY_ENDS).
+fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> Option<&'static StoryEnd> {
+    story_end_in(&STORY_ENDS, map, state)
 }
 
 /// The line a player reads when a script ends early (Y-11).
@@ -1299,6 +1410,7 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
     field.blocked.insert(label);
     field.stop();
+    field.entering = false;
     mirror(session, game);
     game.script_locked = false;
     game.dialogue = Some(("Original field script".into(), vec![ENDS_EARLY.into()], 0));
@@ -1365,7 +1477,7 @@ pub(super) fn update(
     replay: Res<Replay>,
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
-    team: Res<super::team_screen::Team>,
+    mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
@@ -1577,9 +1689,9 @@ pub(super) fn update(
         if map_changed {
             field.encounters.reset_modifiers();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
-            if simulation.game.dialogue.is_none() && story_ends_here(&cur_cell.0, &session.state) {
-                session.state.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
-                simulation.game.dialogue = Some((String::new(), vec![STORY_END_LINE.into()], 0));
+            if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
+                session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
+                simulation.game.dialogue = Some((String::new(), vec![row.line.into()], 0));
             }
         }
         let walked = previous.is_some_and(|(map, cell)| {
@@ -1748,37 +1860,17 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
-                Host::YesNo(_, _) => {
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(1)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(0)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
+                // A list a script asked for (LP-12): choice_screen::controls takes the player's presses and leaves the
+                // answer; the script goes on with it in VAR_RESULT. A list that stays open (BADGES) is suspended, not closed.
+                Host::Choice(_) => {
+                    let Some((value, closes)) = field.choice_answer.take() else {
                         return Ok(());
                     };
-                    session.state.events.var_set(0x800d, choice)?;
+                    session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
                     simulation.game.dialogue = None;
-                }
-                Host::Multichoice { ignore_b, .. } => {
-                    // B cancels (MULTI_B_PRESSED) unless the choice ignores B, as in FireRed (D-103).
-                    let cancel = !ignore_b && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Backspace));
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(0)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(1)
-                    } else if cancel {
-                        Some(0x7f)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
-                        return Ok(());
-                    };
-                    session.state.events.var_set(0x800d, choice)?;
-                    simulation.game.dialogue = None;
+                    if closes {
+                        field.choice = None;
+                    }
                 }
                 Host::TrainerBattle {
                     mode,
@@ -1893,6 +1985,10 @@ pub(super) fn update(
             field.waiting = None;
         }
         for _ in 0..128 {
+            // A person whose hide flag the script just cleared is made again at its template.
+            if field.actors.spawn_cleared(&session.state) {
+                simulation.dirty = true;
+            }
             let Field { data, vm, .. } = &mut *field;
             let Session {
                 data: core, state, ..
@@ -1911,8 +2007,14 @@ pub(super) fn update(
                         .vm
                         .as_ref()
                         .map_or(field.comparison, |vm| vm.comparison);
+                    // FireRed makes a map's people after its OnTransition script: what it set decides who stands where.
+                    if std::mem::take(&mut field.transition) {
+                        field.actors.make_from_templates(&session.state);
+                        simulation.dirty = true;
+                    }
                     field.stop();
-                    simulation.game.script_locked = false;
+                    // The player stays held while a map's entry scripts and scenes are still to be looked at.
+                    simulation.game.script_locked = field.entering;
                     simulation.game.dialogue = None;
                     mirror(&session, &mut simulation.game);
                     if prefs.actor_scenes {
@@ -1963,41 +2065,11 @@ pub(super) fn update(
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
                                 firered_native_prototype::actors::direction(values[0] as u8)?;
-                        } else if command == "removeobject" || command == "removeobjectat" {
-                            // Gone, its own flag set (Actors::remove, RemoveObjectEventByLocalIdAndMap).
-                            field.actors.remove(id as u8 as u16, &mut session.state);
-                        } else if let Some(a) = field.actors.object(id as u8 as u16) {
-                            match command.as_str() {
-                                "addobject" | "addobjectat" => {
-                                    a.present = true;
-                                    a.reset();
-                                }
-                                "hideobjectat" => a.visible = false,
-                                "showobjectat" => a.visible = true,
-                                "setobjectxy" => {
-                                    a.at = firered_native_prototype::Cell(
-                                        values[0] as i16 as i32,
-                                        values[1] as i16 as i32,
-                                    );
-                                    a.walk = Default::default();
-                                }
-                                "setobjectxyperm" => {
-                                    a.object.at = firered_native_prototype::Cell(
-                                        values[0] as i16 as i32,
-                                        values[1] as i16 as i32,
-                                    )
-                                }
-                                "copyobjectxytoperm" => a.object.at = a.at,
-                                "turnobject" => {
-                                    a.facing = firered_native_prototype::actors::direction(
-                                        values[0] as u8,
-                                    )?
-                                }
-                                "setobjectmovementtype" => {
-                                    a.object.movement = values[0] as u8;
-                                    a.reset();
-                                }
-                                _ => return Err("Unsupported actor operation".into()),
+                        } else {
+                            // The object commands, each as FireRed does it (Actors::command): a person's template
+                            // and its place on screen are two things.
+                            if !field.actors.command(&mut session.state, &command, id, &values)? {
+                                return Err("Unsupported actor operation".into());
                             }
                             simulation.dirty = true;
                         }
@@ -2077,38 +2149,40 @@ pub(super) fn update(
                         field.waiting = Some(Host::Delay(frames));
                         return Ok(());
                     }
-                    Host::YesNo(x, y) => {
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { "1: Yes    2: No".to_string() } else { format!("{}\n\n1: Yes    2: No", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    // The lists a script asks (LP-12): one part for all of them. The page that is open stays shown under it,
+                    // unchanged (the last page a script's message left, when the box was closed to wait for a key).
+                    Host::Choice(Request::ReturnToListMenu) => {
+                        // Task_SuspendListMenu gives the list its input back at the same row and scroll; with no list
+                        // suspended the script just goes on (ReturnToListMenu, field_specials.c 1469-1482).
+                        if field.choice.as_mut().is_some_and(ChoiceList::resume) {
+                            field.choice_answer = None;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.waiting = Some(Host::Choice(Request::ReturnToListMenu));
+                            return Ok(());
                         }
-                        field.waiting = Some(Host::YesNo(x, y));
-                        return Ok(());
                     }
-                    Host::Multichoice {
-                        left,
-                        top,
-                        multichoice_id,
-                        ignore_b,
-                    } => {
-                        let answers = format!("1: Yes    2: No{}", if ignore_b { "" } else { MULTI_CANCEL });
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n{answers}", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { answers } else { format!("{}\n\n{answers}", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    Host::Choice(request) => {
+                        if !matches!(request, Request::ListMenu { .. }) {
+                            // gSpecialVar_Result = SCR_MENU_UNSET (script_menu.c 700, 727).
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                         }
-                        field.waiting = Some(Host::Multichoice {
-                            left,
-                            top,
-                            multichoice_id,
-                            ignore_b,
-                        });
-                        return Ok(());
+                        match ChoiceList::open(&request, &session.data.choice_lists)? {
+                            // A list FireRed does not know answers 127 at once (Task_CreateScriptListMenu's default).
+                            Opened::Answer(value) => {
+                                session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
+                            }
+                            Opened::List(list) => {
+                                if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                    simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                }
+                                field.choice = Some(list);
+                                field.choice_answer = None;
+                                field.waiting = Some(Host::Choice(request));
+                                return Ok(());
+                            }
+                        }
                     }
                     Host::Door { .. } => {}
                     Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),
@@ -2156,6 +2230,8 @@ pub(super) fn update(
                             let Field {
                                 actors, actor_data, ..
                             } = &mut *field;
+                            // A script's warp is a map load as any other, also onto the map it started on (LoadMapFromWarp).
+                            begin_map_load(&mut session, &target_map);
                             actors.send_home(&mut simulation.world);
                             actors.load(
                                 actor_data,
@@ -2166,7 +2242,13 @@ pub(super) fn update(
                         }
                         field.actors.sync(&mut simulation.world, &session.state);
                         field.stop();
-                        simulation.game.script_locked = false;
+                        // A warp a script makes enters the map as any warp does: its map scripts run (OnTransition
+                        // first), and then its people are made (FireRed's LoadMapFromWarp).
+                        field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
+                        field.blocked.clear();
+                        field.coord_cell = None;
+                        field.entering = true;
+                        simulation.game.script_locked = true;
                         simulation.game.dialogue = None;
                         return Ok(());
                     }
@@ -2376,10 +2458,19 @@ pub(super) fn update(
                         | "AnimatePcTurnOff"
                         | "BedroomPC"
                         | "ChangeBoxPokemonNickname" => {}
+                        // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
+                        // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
+                        // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
+                        "ChangePokemonNickname" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            if session.state.party.get(slot).is_some() {
+                                team.open_for_nickname(slot);
+                                return Ok(());
+                            }
+                        }
                         "NullFieldSpecial"
                         | "PlayTrainerEncounterMusic"
                         | "ShowTrainerIntroSpeech"
-                        | "ChangePokemonNickname"
                         | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
                         | "SetUsedPkmnCenterQuestLogEvent"
@@ -2456,7 +2547,7 @@ pub(super) fn check_first_battle(world: &firered_native_prototype::World) -> Res
     }
     let slot = b.mons[0].moves.iter().position(|m| m == "MOVE_SCRATCH").ok_or("CHARMANDER does not know SCRATCH")?;
     b.play(&screen.data, slot)?;
-    if !screen.battle.log.iter().any(|l| l == firered_native_prototype::engine::OAK_INFLICTING_DAMAGE) {
+    if !screen.battle.log.iter().any(|l| Some(l) == firered_native_prototype::engine::string_pages("gText_InflictingDamageIsKey", "").first()) {
         return Err(format!("no OAK lesson after the first hit: {:?}", screen.battle.log));
     }
     Ok(())
@@ -3176,6 +3267,76 @@ mod text_tests {
     }
 }
 
+/// The first thing of every map load, however the map is entered (a door, a stair, a crossing between areas, a script's warp,
+/// a whiteout, a loaded save): FireRed's LoadMapFromWarp and LoadMapFromCameraTransition (overworld.c 760-807) clear the
+/// temporary flags and variables (ClearTempFieldEventData) and load the entered map's object templates fresh from its header
+/// (LoadObjEventTemplatesFromHeader) BEFORE the map's ON_TRANSITION script runs and before its people are made. So the
+/// people are made from clean temporaries, what the map's own entry script sets stays set, and what a script set on this
+/// map's people on an earlier visit (or what a save from before 0.10.1 kept for ever) is gone before the entry script
+/// places them again.
+fn begin_map_load(session: &mut Session, map: &str) {
+    session.state.map_loaded();
+    firered_native_prototype::actors::forget_templates(&mut session.actors, map);
+}
+
+#[cfg(test)]
+mod map_load_tests {
+    use super::*;
+
+    /// BL-3199: the field's map load clears the temporary flags and variables FIRST, before the map's people are made and its entry
+    /// scripts queued: a temporary value left behind on the map before is gone after the scene's load, in both modes.
+    #[test]
+    fn the_field_clears_the_temporaries_as_the_first_thing_of_a_map_load() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for scripts in [true, false] {
+            let mut game = firered_native_prototype::Game::new(&world, "pallet");
+            let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let mut field = Field::new(0);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            // A temporary flag and variable left on the map behind; the player walks into the next.
+            session.state.events.flag_set(2);
+            session.state.events.var_set(0x4002, 7).unwrap();
+            // ... and templates a script set on the next map's people on an earlier visit, or that an old save kept.
+            session.actors.insert("route1".into(), Vec::new());
+            let at = simulation.world.map("route1").spawn;
+            simulation.place("route1", at, None);
+            // (This test runs no script: the entry script Pallet Town's load asked for is dropped, so it holds nothing here.)
+            simulation.game.pending_script = None;
+            // A line is up as the map loads (the whiteout's, after a lost battle).
+            simulation.game.dialogue = Some(("Whiteout".into(), vec!["a line".into()], 0));
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(!session.actors.contains_key("route1"), "scripts {scripts}: the entered map's templates are fresh from its header");
+            // The hold waits behind that line without locking the player, or A could never close it; once it is closed the
+            // entry scripts are looked at and the hold ends (Route 1 has none).
+            assert!(!simulation.game.script_locked, "scripts {scripts}: a line up at a map load can be answered");
+            simulation.game.dialogue = None;
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(!field.entering() && !simulation.game.script_locked, "scripts {scripts}: the hold ends after the line");
+            assert!(!session.state.events.flag_get(2) && session.state.events.var_get(0x4002).unwrap() == 0, "scripts {scripts}: cleared by the load");
+            // Standing on the map is not a map load: a value a script sets now lives on.
+            session.state.events.flag_set(2);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(session.state.events.flag_get(2), "scripts {scripts}: only a load clears");
+        }
+    }
+}
+
 #[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
@@ -3188,15 +3349,46 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        assert!(!story_ends_here("route3", st), "not before the badge");
+        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_BOULDER");
+        assert!(story_ends_here("route3", st).is_none(), "not before the badge");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_ends_here("route3", st));
-        assert!(!story_ends_here("pewter", st), "only on Route 3");
-        st.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
-        assert!(!story_ends_here("route3", st), "once");
+        assert!(story_ends_here("route3", st).is_some());
+        assert!(story_ends_here("pewter", st).is_none(), "only on Route 3");
+        st.events.flag_set(said);
+        assert!(story_ends_here("route3", st).is_none(), "once");
         st.play = Some(firered_native_prototype::core::Play::Free);
-        st.events.flag_clear(firered_native_prototype::game_flags::id(STORY_END_SAID));
-        assert!(!story_ends_here("route3", st), "not in Free play");
+        st.events.flag_clear(said);
+        assert!(story_ends_here("route3", st).is_none(), "not in Free play");
+    }
+
+    /// G-4: the story's end is the table's furthest built row. With the CASCADEBADGE's stretch built, Route 3 says
+    /// nothing any more and Bill's door says the line after the second badge, once; every row's flag is the game's own.
+    #[test]
+    fn only_the_furthest_built_stretch_says_where_the_story_ends() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for row in &STORY_ENDS {
+            assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
+            let _ = firered_native_prototype::game_flags::id(row.said);
+        }
+        // The built rows are the table's first ones, so exactly one is the furthest built; today it is 0.10.0's Route 3
+        // row (the CASCADEBADGE's row is turned on with the story smoke's pass to that badge, G-1).
+        let built = STORY_ENDS.iter().take_while(|r| r.built).count();
+        assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
+        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route3"), "today's end: Route 3");
+        let both = [
+            StoryEnd { built: true, ..STORY_ENDS[0] },
+            StoryEnd { built: true, ..STORY_ENDS[1] },
+        ];
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let st = &mut session.state;
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
+        assert!(story_end_in(&both, "route3", st).is_none(), "Route 3's row is no longer said");
+        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not before the CASCADEBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
+        assert_eq!(story_end_in(&both, "route25_sea_cottage", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"));
+        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE"));
+        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "once");
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
@@ -3641,5 +3833,49 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, true);
         assert!(screen.team.is_none() && field.trainer_bench.is_empty());
+    }
+
+    /// CT-6a, CH-9, CH-11 (f): the CATCH FORMULA row sets the battle's formula (MODERN in the Modern preset, FIRERED in
+    /// FireRed original); the kinds caught come from the POKeDEX; and a throw under each row uses its own formula: a
+    /// critical capture (Modern's) is met with 300 kinds caught or more under MODERN and never under FIRERED, over the same
+    /// seeds and the same foe.
+    #[test]
+    fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
+        use firered_native_prototype::battle::{Battle, Mon};
+        use firered_native_prototype::core::Rules;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let data = firered_native_prototype::battle::Data::source();
+        let pidgey = session.data.ids["SPECIES_PIDGEY"];
+        assert_eq!(wild_catch_context(&session.data, &session.state, pidgey).unwrap().kinds_caught, 0, "none caught yet");
+        for species in 1..=session.data.ids.values().copied().max().unwrap_or(0) {
+            let _ = session.state.pokedex.set_caught(species, 0);
+        }
+        let kinds = session.state.pokedex.count(true, true);
+        assert!(kinds > 300, "{kinds} kinds caught");
+        let context = wild_catch_context(&session.data, &session.state, pidgey).unwrap();
+        assert_eq!((context.kinds_caught, context.on_water), (kinds, false));
+        let me = Mon::create_at_level(&data, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let mut near = Mon::create_at_level(&data, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        (near.hp, near.status) = (1, 2);
+        let criticals = |session: &mut Session, rules: Rules| {
+            session.state.rules = Some(rules);
+            (0..200u32)
+                .filter(|seed| {
+                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, *seed);
+                    set_catch_rules(&mut b, context, &session.state);
+                    assert_eq!(b.modern_catch, rules.catch_formula());
+                    let _ = b.catch(4).unwrap();
+                    b.log.iter().any(|l| l == "A critical capture!")
+                })
+                .count()
+        };
+        assert!(criticals(&mut session, Rules::modern()) > 0, "MODERN: critical captures");
+        assert_eq!(criticals(&mut session, Rules::firered()), 0, "FIRERED: none");
+        // The row alone: a Modern preset with FIRERED's catch is Custom.
+        let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
+        assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
+        assert_eq!(criticals(&mut session, custom), 0);
     }
 }

@@ -51,8 +51,10 @@ pub enum ShowEvent {
     WaitMessage { frames: u16 },
     /// pause: a wait of its own, in sixtieths.
     Pause { frames: u16 },
-    /// playanimation / playanimation_var: a battle animation by FireRed's name (B_ANIM_...).
-    PlayAnimation { side: u8, anim: String },
+    /// playanimation / playanimation_var: a battle animation by FireRed's name (B_ANIM_...). `arg` is the animation's own
+    /// argument where the script passes sB_ANIM_ARG1 (gBattleScripting.animArg1, set by setgraphicalstatchangevalues: which
+    /// stat's arrows and which way); 0 where it passes none.
+    PlayAnimation { side: u8, anim: String, arg: u8 },
     /// playstatchangeanimation: the arrows. `stats` are the stats that change (STAT_ATK 1 to STAT_EVASION 7);
     /// `plays` false where FireRed's command shows nothing.
     PlayStatChangeAnimation { side: u8, stats: Vec<u8>, down: bool, by_two: bool, multiple: bool, plays: bool },
@@ -75,6 +77,10 @@ pub enum ShowEvent {
     /// The catch's five beats (WS-5): the throw (the ball item's number), one rock per shake, then the click or the
     /// break-out.
     BallThrow { ball: u16 },
+    /// The experience bar's fill (WS-7; Cmd_getexp's EmitExpUpdate, Task_GiveExpWithExpBar): whose bar, the experience
+    /// before and after within the level, the level's span (`max`); `level_up` when the fill ends at the full bar and a
+    /// level is gained (the next fill starts from empty).
+    ExpBar { side: u8, from: u32, to: u32, max: u32, level_up: bool },
     /// fanfare: a fanfare by FireRed's name (BattleScript_LevelUp's MUS_LEVEL_UP before "grew to LV.").
     Fanfare { song: String },
     BallRock,
@@ -104,6 +110,7 @@ impl ShowEvent {
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
+            Self::ExpBar { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut => return None,
         })
     }
@@ -135,6 +142,49 @@ pub fn bar_value(max: u16, from: u16, to: u16, frames: u32) -> u16 {
     v.min(u32::from(max)) as u16
 }
 
+/// The experience bar's fills for experience going from `before` to `after` (WS-7): one per level, each within its
+/// level's bounds (`table`: the growth curve's experience per level, from `level`); a fill that reaches the next level's
+/// experience ends full and marks a level gained (Task_GiveExpWithExpBar: currExp + gainedExp >= expOnNextLvl). Level
+/// 100 takes no fill.
+pub fn exp_fills(table: &[u32], level: u16, before: u32, after: u32) -> Vec<(u32, u32, u32, bool)> {
+    let mut fills = Vec::new();
+    let (mut level, mut at) = (usize::from(level), before);
+    while level < 100 {
+        let (Some(&lo), Some(&hi)) = (table.get(level), table.get(level + 1)) else { break };
+        let span = hi.saturating_sub(lo).max(1);
+        if after >= hi {
+            fills.push((at.saturating_sub(lo), span, span, true));
+            level += 1;
+            at = hi;
+        } else {
+            // A fill with nothing to fill (the experience lands exactly on a level's bound) is no fill.
+            if after > at {
+                fills.push((at.saturating_sub(lo), after.saturating_sub(lo), span, false));
+            }
+            break;
+        }
+    }
+    fills
+}
+
+/// The experience bar's pace (battle_interface.c MoveBattleBar for EXP_BAR, CalcNewBarValue with
+/// B_EXPBAR_NUM_PIXELS 64): a span under 64 moves span/64 a frame (in Q24.8); a larger one moves the fill's value by
+/// its pixels (GetReceivedValueInPixels), one pixel a frame. The value after `frames` frames, never past `to`.
+pub fn exp_bar_value(max: u32, from: u32, to: u32, frames: u32) -> u32 {
+    const PIXELS: u32 = 64;
+    if to <= from {
+        return to;
+    }
+    let max = max.max(1);
+    if max < PIXELS {
+        let step_q8 = max * 256 / PIXELS;
+        return ((from * 256 + step_q8.saturating_mul(frames)) / 256).min(to);
+    }
+    let pixels = (to * PIXELS / max).abs_diff(from * PIXELS / max).max(1);
+    let step = ((to - from) / pixels).max(1);
+    from.saturating_add(step.saturating_mul(frames)).min(to)
+}
+
 /// Frames the bar needs to go from `from` to `to`.
 pub fn bar_frames(max: u16, from: u16, to: u16) -> u32 {
     let mut n = 0;
@@ -147,6 +197,32 @@ pub fn bar_frames(max: u16, from: u16, to: u16) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WS-7: a gain within the level is one fill; one past the next level ends a fill full (a level gained) and starts
+    /// the next from empty; level 100 takes none.
+    #[test]
+    fn experience_fills_a_level_at_a_time() {
+        let table: Vec<u32> = (0..=101).map(|l| l * 100).collect();
+        assert_eq!(exp_fills(&table, 5, 520, 560), [(20, 60, 100, false)]);
+        assert_eq!(exp_fills(&table, 5, 520, 730), [(20, 100, 100, true), (0, 100, 100, true), (0, 30, 100, false)]);
+        assert!(exp_fills(&table, 100, 10_000, 10_500).is_empty());
+        // Landing exactly on the next level: the full fill and nothing after it; no gain: no fill.
+        assert_eq!(exp_fills(&table, 5, 520, 600), [(20, 100, 100, true)]);
+        assert!(exp_fills(&table, 5, 520, 520).is_empty());
+    }
+
+    /// WS-7: the bar's pace (CalcNewBarValue for 64 pixels): a span under 64 fills its whole bar in 64 frames; a larger
+    /// one moves a pixel's worth a frame, so a fill across n pixels takes n frames.
+    #[test]
+    fn the_experience_bar_moves_at_firered_s_pace() {
+        assert_eq!(exp_bar_value(32, 0, 32, 32), 16);
+        assert_eq!(exp_bar_value(32, 0, 32, 64), 32);
+        // 640 a level: 10 experience a pixel; 0 to 320 is 32 pixels, 10 a frame.
+        assert_eq!(exp_bar_value(640, 0, 320, 1), 10);
+        assert_eq!(exp_bar_value(640, 0, 320, 31), 310);
+        assert_eq!(exp_bar_value(640, 0, 320, 40), 320);
+        assert_eq!(exp_bar_value(640, 100, 100, 5), 100, "nothing to fill");
+    }
 
     /// battle_interface.c: a full bar of a Pokemon with 48 HP or more loses one HP a frame; one with fewer HP crosses its
     /// 48 pixels in 48 frames.

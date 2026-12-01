@@ -65,7 +65,7 @@ pub(super) fn selection(
 #[derive(Default)]
 pub(super) struct Seen {
     windows: bool,
-    shape: [bool; 9],
+    shape: [bool; 10],
     selection: String,
     /// A confirm or back was pressed last frame.
     covered: bool,
@@ -87,25 +87,38 @@ pub(super) fn update(
         Res<super::launcher::Launcher>,
         Res<super::shop_screen::ShopScreen>,
     ),
+    field: Res<super::field_screen::Field>,
     mut seen: Local<Seen>,
     mut sound: ResMut<SoundPlayer>,
 ) {
     // The windows that open on the field (the launcher is the title: FireRed's makes no opening sound).
     let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || shop.shop.open || p.menu;
-    let shape = [menu.open, bag.open, team.open, card.open, dex.open, boxes.open, p.menu, launcher.open, shop.shop.open];
-    let now = selection(&menu, &bag, &team, &dex, &boxes, &shop.shop, pad.row, &launcher);
+    // A list a script asks (choice_screen.rs, LP-6): FireRed plays SE_SELECT at its cursor, its confirm and its back, and no
+    // opening sound; a press that answers nothing (B where B is ignored) is silent.
+    let list = field.choice().filter(|_| field.wants_choice());
+    let choice = list.is_some();
+    let shape = [menu.open, bag.open, team.open, card.open, dex.open, boxes.open, p.menu, launcher.open, shop.shop.open, choice];
+    let now = format!("{}|{}", selection(&menu, &bag, &team, &dex, &boxes, &shop.shop, pad.row, &launcher), list.map_or(String::new(), |l| l.selection()));
     if windows && !seen.windows {
         sound.sounds.hook("menu.open");
-    } else if moved(&seen.selection, &now, shape == seen.shape && (windows || launcher.open), seen.covered) {
+    } else if moved(&seen.selection, &now, shape == seen.shape && (windows || launcher.open || choice), seen.covered) {
         sound.sounds.hook("menu.cursor");
     }
     let mut pressed = false;
-    if windows || launcher.open {
+    if windows || launcher.open || choice {
         for key in keys.get_just_pressed() {
             if let Some(hook) = hook_for(*key) {
+                if choice && !windows && hook == "menu.back" && !list.is_some_and(|l| l.b_answers()) {
+                    continue;
+                }
                 sound.sounds.hook(hook);
                 pressed = true;
             }
+        }
+        // A two-row list's direct keys answer at once: the confirm's sound.
+        if choice && !windows && list.is_some_and(|l| l.direct_keys()) && (keys.just_pressed(KeyCode::Digit1) || keys.just_pressed(KeyCode::Digit2)) {
+            sound.sounds.hook("menu.confirm");
+            pressed = true;
         }
     }
     seen.windows = windows;
@@ -128,7 +141,7 @@ mod tests {
             assert_eq!(hook_for(k), Some("menu.back"), "{k:?}");
         }
         // No key makes the cursor sound by itself.
-        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyZ, KeyCode::F25] {
+        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyZ, KeyCode::F25, KeyCode::F26, KeyCode::F27] {
             assert_eq!(hook_for(k), None, "{k:?}");
         }
         assert!(moved("a", "b", true, false));

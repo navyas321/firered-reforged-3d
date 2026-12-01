@@ -916,7 +916,7 @@ pub(super) fn drive(
                 bag.add(data, events, ids[name], 1);
             }
             if let Some(b) = state.party.iter_mut().find(|m| m.species == ids["SPECIES_BULBASAUR"]) {
-                b.moves = [ids["MOVE_TACKLE"], ids["MOVE_GROWL"], 0, 0];
+                b.set_moves(data, [ids["MOVE_TACKLE"], ids["MOVE_GROWL"], 0, 0]);
             }
             keys.press(KeyCode::KeyE);
             sm.step = 321;
@@ -988,9 +988,10 @@ pub(super) fn drive(
         }
         329 => {
             sm.check("A closes the lines: the TM CASE is back", !team.open && bag.open && !bag.hidden && bag_shown.shown.pocket == "TM CASE", format!("team {}, bag {}, {}", team.open, bag.open, bag_shown.shown.pocket));
-            let ids = session.data.ids.clone();
-            if let Some(b) = session.state.party.iter_mut().find(|m| m.species == ids["SPECIES_BULBASAUR"]) {
-                b.moves = [ids["MOVE_TACKLE"], ids["MOVE_CUT"], ids["MOVE_GROWL"], ids["MOVE_VINE_WHIP"]];
+            let persistence::Session { data, state, .. } = &mut *session;
+            let ids = &data.ids;
+            if let Some(b) = state.party.iter_mut().find(|m| m.species == ids["SPECIES_BULBASAUR"]) {
+                b.set_moves(data, [ids["MOVE_TACKLE"], ids["MOVE_CUT"], ids["MOVE_GROWL"], ids["MOVE_VINE_WHIP"]]);
             }
             keys.press(KeyCode::ArrowDown);
             sm.step = 330;

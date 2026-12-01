@@ -57,6 +57,7 @@ pub(super) fn repeat(
     boxes: Option<Res<super::boxes_screen::BoxesScreen>>,
     dex: Option<Res<super::pokedex_screen::PokedexScreen>>,
     launcher: Option<Res<super::launcher::Launcher>>,
+    field: Option<Res<super::field_screen::Field>>,
 ) {
     let list = p.menu
         || menu.is_some_and(|m| m.blocks_field())
@@ -65,7 +66,9 @@ pub(super) fn repeat(
         || shop.is_some_and(|s| s.blocks_field())
         || boxes.is_some_and(|b| b.blocks_field())
         || dex.is_some_and(|d| d.blocks_field())
-        || launcher.is_some_and(|l| l.blocks_field());
+        || launcher.is_some_and(|l| l.blocks_field())
+        // A list a script asks (choice_screen.rs, LP-6).
+        || field.is_some_and(|f| f.wants_choice());
     r.repeated = false;
     let held = KEYS.into_iter().find(|k| keys.pressed(*k));
     if !list || held.is_none() || held != r.key || keys.just_pressed(held.unwrap()) {

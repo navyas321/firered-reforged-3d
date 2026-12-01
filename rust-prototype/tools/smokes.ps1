@@ -12,7 +12,9 @@
 param(
     [string]$Exe,
     [string]$Assets,
-    # How many smokes run at the same time (each is its own hidden game, about 3 GB of commit each).
+    # How many smokes this set starts at the same time (each is its own hidden game, about 3 GB of commit each).
+    # Nothing here caps it at 2: how many games really run at once on the PC is the runner's slot count (2, or
+    # FR3D_GAME_SLOTS, see tools/run-smoke.ps1); runs above that count wait for a slot.
     [int]$Parallel = 2,
     # Only these runs (labels as the list below names them); default all.
     [string[]]$Only,
@@ -24,14 +26,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $root = Split-Path $PSScriptRoot -Parent
-# The battle-flow smoke plays 21 battles; it is split into four parts that
+# The battle-flow smoke plays 22 battles; it is split into four parts that
 # run side by side. A part plays its cases in order; each case sets up the team it needs.
 $flow = @(
     'win,twoturns,catch,failcatch,run,failrun',
     'sendin,switch,refused,choose,loseafterswitch,trainer',
     'levelup,forget,jump,keep,owed,lose',
     # WS-11c: the low-HP beep in and out of the red, and a status and a stat.
-    'red,redend,status'
+    'red,redend,status,ball'
 )
 $smokes = @(
     @{ Label = 'check'; Mode = 'check'; NoResult = $true },

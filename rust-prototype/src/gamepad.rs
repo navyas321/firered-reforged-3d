@@ -147,6 +147,9 @@ enum Source {
 enum Ctx {
     Menu,
     Battle { over: bool },
+    /// A page of a person's words in a battle that waits for the button (OAK's lessons, BL-3188): A and B pass it, as
+    /// FireRed's text printer takes A or B; nothing else acts while it is up.
+    BattlePage,
     /// The battle's team chooser (D-42): D-pad and A pick, B goes back; X, Y, LB, RB, LT, RT send in the
     /// first to the sixth Pokémon (CB-3).
     BattleTeam,
@@ -162,10 +165,9 @@ enum Ctx {
     /// Oak's welcome (0.10.0 S-3): D-pad moves, A is A, B is B; on the name entry B deletes, Y changes the page and
     /// Menu finishes, as on the nickname screen.
     Welcome,
-    Choice,
-    /// A script's multiple choice (D-103): A is the first answer, X the second; B cancels where the
-    /// choice lets B cancel (FireRed's ignore-B), else B is the second answer as on a yes / no.
-    MultiChoice { b_cancels: bool },
+    /// A list a script asks (choice_list.rs, LP-6): the D-pad and the stick move the cursor, A chooses, B backs out where the
+    /// list lets B answer (`back`); a two-row list (the Yes / No) keeps its direct button: X is the second row, NO (`direct`).
+    List { back: bool, direct: bool },
     Dialogue,
     Starter,
     Field,
@@ -333,6 +335,10 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::Select => vec![KeyCode::Escape],
             _ => vec![],
         },
+        Ctx::BattlePage => match button {
+            B::South | B::East => vec![KeyCode::Space],
+            _ => vec![],
+        },
         Ctx::SaveQuestion => match button {
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
@@ -379,16 +385,10 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::RightTrigger => vec![FORGET_JUMP[3]],
             _ => vec![],
         },
-        Ctx::Choice => match button {
-            B::South => vec![KeyCode::Digit1],
-            B::East => vec![KeyCode::Digit2],
-            _ => vec![],
-        },
-        Ctx::MultiChoice { b_cancels } => match button {
-            B::South => vec![KeyCode::Digit1],
-            B::West => vec![KeyCode::Digit2],
-            B::East if b_cancels => vec![KeyCode::Backspace],
-            B::East => vec![KeyCode::Digit2],
+        Ctx::List { back, direct } => match button {
+            B::South => vec![KeyCode::Space],
+            B::East if back => vec![KeyCode::Backspace],
+            B::West if direct => vec![KeyCode::Digit2],
             _ => vec![],
         },
         Ctx::Dialogue => match button {
@@ -492,7 +492,12 @@ fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
             }
             Dir::Left | Dir::Right => vec![super::option_screen::at(*row).key],
         },
-        Ctx::Battle { .. } => vec![],
+        // CH-5 (a): left and right step the selected ball on the battle's row; up and down do nothing there.
+        Ctx::Battle { over: false } => match d {
+            Dir::Left | Dir::Right => vec![arrow(d)],
+            _ => vec![],
+        },
+        Ctx::Battle { .. } | Ctx::BattlePage => vec![],
         _ => vec![arrow(d)],
     }
 }
@@ -505,6 +510,7 @@ fn context(
     session: &persistence::Session,
     menu: &super::start_menu::StartMenu,
     launcher: &super::launcher::Launcher,
+    page_waits: bool,
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
@@ -521,13 +527,13 @@ fn context(
         Ctx::BattleLearn
     } else if battle.active && (battle.team.is_some() || battle.bag.is_some() || battle.item_move.is_some()) {
         Ctx::BattleTeam
+    } else if battle.active && page_waits {
+        Ctx::BattlePage
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }
     } else if field.active() && field.wants_choice() {
-        match field.multichoice_b_cancels() {
-            Some(b_cancels) => Ctx::MultiChoice { b_cancels },
-            None => Ctx::Choice,
-        }
+        let list = field.choice();
+        Ctx::List { back: list.is_some_and(|l| l.b_answers()), direct: list.is_some_and(|l| l.direct_keys()) }
     } else if field.active() || s.game.dialogue.is_some() {
         Ctx::Dialogue
     } else if slice_start::needs_starter(p, session) {
@@ -578,14 +584,14 @@ pub(super) fn translate(
     pads: Query<(Entity, &Gamepad)>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pad: ResMut<Pad>,
-    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>, Res<super::start_menu::StartMenu>, Res<super::launcher::Launcher>),
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>, Res<super::start_menu::StartMenu>, Res<super::launcher::Launcher>, Res<super::battle_director::Director>),
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time, report, welcome): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
     shop: Res<super::shop_screen::ShopScreen>,
 ) {
-    let (p, s, battle, field, session, menu, launcher) = state;
+    let (p, s, battle, field, session, menu, launcher, director) = state;
     let pad = &mut *pad;
     pad.option_pick = None;
     pad.option_dir = 0;
@@ -595,7 +601,7 @@ pub(super) fn translate(
     // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
     // The report screen (RP-7) and Oak's welcome (S-3) take the keys over everything else.
     // The shop (S-6) is a screen of its own over a waiting script: it reads the buttons as the Bag does (the field's).
-    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
+    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher, director.waiting_for_button()) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
@@ -730,7 +736,7 @@ pub(super) fn translate(
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
-    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattleTeam | Ctx::BattleLearn);
+    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleLearn);
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
@@ -948,6 +954,21 @@ type Writers<'w> = (
     MessageWriter<'w, KeyboardFocusLost>,
     MessageWriter<'w, AppExit>,
 );
+
+/// BL-3139: the first button that one frame's events change twice (released and pressed, or pressed twice). The game
+/// reads only the frame's last value, so the second change is no new press: a smoke must split them over frames.
+fn same_button_twice(out: &[RawGamepadEvent]) -> Option<GamepadButton> {
+    let mut seen = Vec::new();
+    for ev in out {
+        if let RawGamepadEvent::Button(x) = ev {
+            if seen.contains(&x.button) {
+                return Some(x.button);
+            }
+            seen.push(x.button);
+        }
+    }
+    None
+}
 
 pub(super) fn pad_smoke(
     mut t: ResMut<PadSmoke>,
@@ -1620,6 +1641,10 @@ pub(super) fn pad_smoke(
             }
         }
     }
+    // BL-3139: a frame that changes one button twice fails the run (a check recorded only then, so the count is off too).
+    if let Some(button) = same_button_twice(&out) {
+        t.check("no frame changes one button twice", false, format!("step {step}: {button:?} twice in one frame"));
+    }
     for ev in out {
         match &ev {
             RawGamepadEvent::Connection(c) => {
@@ -1644,6 +1669,17 @@ pub(super) fn pad_smoke(
 
 #[cfg(test)]
 mod tests {
+    /// BL-3139: step 22 released and pressed right in one frame, so the EXP. SHARE row never flipped back. A frame that
+    /// changes one button twice is refused; one change per button per frame passes.
+    #[test]
+    fn one_frame_never_changes_one_button_twice() {
+        use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
+        let b = |button: GamepadButton, v: f32| RawGamepadEvent::from(RawGamepadButtonChangedEvent::new(Entity::PLACEHOLDER, button, v));
+        assert_eq!(super::same_button_twice(&[b(GamepadButton::DPadRight, 0.0), b(GamepadButton::DPadRight, 1.0)]), Some(GamepadButton::DPadRight));
+        assert_eq!(super::same_button_twice(&[b(GamepadButton::DPadUp, 0.0), b(GamepadButton::DPadRight, 1.0)]), None);
+        assert_eq!(super::same_button_twice(&[b(GamepadButton::RightTrigger, 0.0), b(GamepadButton::DPadUp, 1.0)]), None);
+    }
+
     /// RP-1: both sticks held in for a second report a problem, once per hold.
     #[test]
     fn both_sticks_for_a_second_report_a_problem_once() {
@@ -1704,8 +1740,10 @@ mod tests {
         assert_eq!(map(Ctx::Starter, B::South), [K::Space]);
         assert_eq!(map(Ctx::Dialogue, B::South), [K::Space]);
         assert_eq!(map(Ctx::Dialogue, B::East), [K::Space]);
-        assert_eq!(map(Ctx::Choice, B::South), [K::Digit1]);
-        assert_eq!(map(Ctx::Choice, B::East), [K::Digit2]);
+        let yes_no = Ctx::List { back: true, direct: true };
+        assert_eq!(map(yes_no, B::South), [K::Space]);
+        assert_eq!(map(yes_no, B::East), [K::Backspace]);
+        assert_eq!(map(yes_no, B::West), [K::Digit2]);
         let fight = Ctx::Battle { over: false };
         assert_eq!(map(fight, B::South), [K::Digit1]);
         assert_eq!(map(fight, B::East), [K::Digit2]);
@@ -1740,12 +1778,15 @@ mod tests {
         assert!(!CHOICE_BUTTONS.contains(&B::South) && !CHOICE_BUTTONS.contains(&B::East));
         assert_eq!(CHOICE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["X", "Y", "LB", "RB", "LT", "RT"]);
         assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
+        // A page that waits (OAK's lessons): A and B pass it, and no other button chooses a move behind it.
+        assert_eq!((map(Ctx::BattlePage, B::South), map(Ctx::BattlePage, B::East)), (vec![K::Space], vec![K::Space]));
+        assert!([B::West, B::North, B::Select, B::RightTrigger2, B::LeftTrigger2].iter().all(|b| map(Ctx::BattlePage, *b).is_empty()));
         assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
         // Outside battle View is the tap/hold gesture (view_gesture), so it maps to nothing on
         // press; in battle it still leaves the battle (asserted above).
         assert!(map(Ctx::Field, B::Select).is_empty());
         assert!(map(Ctx::Starter, B::Select).is_empty());
-        for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::Choice, fight, Ctx::Menu, Ctx::StartMenu] {
+        for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::List { back: true, direct: true }, Ctx::List { back: false, direct: false }, fight, Ctx::Menu, Ctx::StartMenu] {
             // Menu opens and closes the start menu where you can walk; elsewhere it is the settings key.
             let want = if matches!(ctx, Ctx::Field | Ctx::StartMenu) { K::Enter } else { K::Tab };
             assert_ne!(map(Ctx::SaveQuestion, B::Start), [K::Enter], "Menu never answers SAVE's question");
@@ -1763,7 +1804,7 @@ mod tests {
         let mut row = 0;
         // Up from GAME's first row wraps to GAME's last.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(row, 3);
+        assert_eq!(row, 2);
         assert_eq!(at(row).key, KeyCode::KeyZ, "GAME SPEED, GAME's last row");
         keys_for(Ctx::Menu, Source::Stick(Dir::Down), true, &mut row);
         assert_eq!(row, 0);
@@ -1786,6 +1827,13 @@ mod tests {
         let mut row = 0;
         assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
+        // BL-3151: ABILITIES is RULES' last row now (F26), EXP. SHARE the one above it.
+        keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
+        assert_eq!(at(row).label, "ABILITIES");
+        for button in [B::DPadRight, B::DPadLeft, B::South] {
+            let mut r = row;
+            assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [KeyCode::F26], "{button:?}");
+        }
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
         assert_eq!(at(row).label, "EXP. SHARE");
         for button in [B::DPadRight, B::DPadLeft, B::South] {
@@ -1852,7 +1900,7 @@ mod tests {
         assert_eq!(keyboard_keys_named("Q / E"), ["E", "Q"]);
         assert_eq!(keyboard_keys_named("Space / Enter"), ["Enter", "Space"]);
         assert_eq!(keyboard_keys_named("1  TACKLE  PP 35"), ["1"]);
-        assert_eq!(keyboard_keys_named("Take it?\n\n1: Yes    2: No"), ["1", "2"]);
+        assert_eq!(keyboard_keys_named("Take it?\n\n1: Yes   2: No"), ["1", "2"]);
         assert_eq!(keyboard_keys_named("WASD: Move   Shift: Run"), ["Shift", "WASD"]);
         assert_eq!(keyboard_keys_named("1-6, or arrows + Space: Send in"), ["Space", "arrows"]);
         assert_eq!(keyboard_keys_named("Press Esc to return"), ["Esc"]);
@@ -1865,12 +1913,15 @@ mod tests {
     fn prompts_name_the_buttons_the_mapping_uses() {
         let pad = Pad { connected: true, active: true, ..Default::default() };
         assert_eq!(starter_choices(&pad), "Choose your partner:   X  Bulbasaur     Y  Charmander     B  Squirtle");
-        // D-103: B cancels a multiple choice where it may, else answers the second; X is always the second.
-        let multi = |b_cancels, b| keys_for(Ctx::MultiChoice { b_cancels }, Source::Button(b), true, &mut 0);
-        assert_eq!(multi(true, B::East), [KeyCode::Backspace]);
-        assert_eq!(multi(false, B::East), [KeyCode::Digit2]);
-        assert_eq!(multi(true, B::West), [KeyCode::Digit2]);
-        assert_eq!(multi(true, B::South), [KeyCode::Digit1]);
+        // LP-6: A chooses at the cursor; B backs out only where the list lets B answer; a two-row list keeps X as its second row.
+        let list = |back, direct, b| keys_for(Ctx::List { back, direct }, Source::Button(b), true, &mut 0);
+        assert_eq!(list(true, false, B::East), [KeyCode::Backspace]);
+        assert!(list(false, false, B::East).is_empty());
+        assert_eq!(list(true, true, B::West), [KeyCode::Digit2]);
+        assert!(list(true, false, B::West).is_empty());
+        assert_eq!(list(false, false, B::South), [KeyCode::Space]);
+        // The D-pad and the stick are the cursor's keys, as on every list.
+        assert_eq!(keys_for(Ctx::List { back: true, direct: false }, Source::Button(B::DPadDown), true, &mut 0), [KeyCode::ArrowDown]);
         let ps = Pad { connected: true, active: true, style: Style::PlayStation, ..Default::default() };
         assert_eq!(ps.name(B::South), "Cross");
         assert_eq!(MOVE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["A", "B", "X", "Y"]);

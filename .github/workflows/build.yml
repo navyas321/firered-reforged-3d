@@ -8,9 +8,16 @@ name: Build and release
 # The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
 # - it runs the wording and licence checks first, so a documentation-only change is still checked;
 # - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
-# - a push to main whose tree already has a green run (the merged pull request's) is not built again;
+# - a push to main whose tree already has a green run (the merged pull request's) is built once more, only to
+#   save the build cache on main, where the next release pull request can read it (nobody waits for that run);
 # - pushes to the release's working branch (next/**) are built as a net nobody waits for.
 # - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
+# An EVERYDAY pull request (not a release pull request) is checked quickly: it runs only what its change can
+# touch. Setup is built, packaged and smoke-tested only when Setup's own files, the import tools or a shipped file
+# changed; the smoke runner's and the machine lock's tests only when their files changed; and when Setup is not
+# needed the game is tested in the quick profile and no standalone game exe is built. A release pull request, a tag,
+# a push and a run by hand run everything in the full release build, as before. Measured before: 477 s of steps,
+# of which 241 s to build and test the game, 50 s for Setup and 46 s for the two tool tests.
 
 on:
   push:
@@ -37,6 +44,8 @@ jobs:
     outputs:
       build: ${{ steps.decide.outputs.build }}
       publish: ${{ steps.decide.outputs.publish }}
+      setup: ${{ steps.decide.outputs.setup }}
+      tools: ${{ steps.decide.outputs.tools }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -83,6 +92,26 @@ jobs:
           if [[ -z "$from" || "$from" =~ ^0+$ ]] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then
             say true 'nothing to compare with'; exit 0
           fi
+          # What an everyday pull request's check must run beyond the game's tests ("windows" reads these; unset means
+          # run it). Setup: its own code, the versions, this workflow, or ANY file of the game's folder outside its
+          # source and tests, changed, added, removed or renamed (the import tools, the data, the shaders, the Cargo
+          # files: what Setup ships or builds from). The tool tests: the smoke runner's and the machine lock's own
+          # files. (--no-renames lists a renamed file under both names; a here-string, not a pipe, feeds grep: under
+          # pipefail a pipe into "grep -q" can read a match as none on a long list.)
+          if [[ "$EVENT" == pull_request ]]; then
+            names=$(git diff --name-only --no-renames "$from" "$HEAD")
+            beside=$(grep -E '^rust-prototype/' <<< "$names" | grep -Ev '^rust-prototype/(src|tests)/' || true)
+            if grep -Eq '^(installer/|VERSION$|\.github/)' <<< "$names" || [[ -n "$beside" ]]; then
+              echo "setup=true" >> "$GITHUB_OUTPUT"; echo 'setup=true: Setup, or a file it ships or builds from, changed'
+            else
+              echo "setup=false" >> "$GITHUB_OUTPUT"; echo 'setup=false: nothing Setup builds from changed'
+            fi
+            if grep -Eq '^(rust-prototype/tools/(run-smoke|smokes|pc-lock|test-run-smoke|test-pc-lock)\.ps1$|rust-prototype/tools/smoke-map\.json$|\.github/)' <<< "$names"; then
+              echo "tools=true" >> "$GITHUB_OUTPUT"; echo 'tools=true: the smoke runner or the machine lock changed'
+            else
+              echo "tools=false" >> "$GITHUB_OUTPUT"; echo 'tools=false: the smoke runner and the machine lock did not change'
+            fi
+          fi
           # README.md counts as a change that needs the build: its reach table is checked against the game.
           code=$(git diff --name-only "$from" "$HEAD" | grep -Ev '(\.md$|^docs/)' || true)
           code="$code$(git diff --name-only "$from" "$HEAD" | grep -Ex 'README\.md' || true)"
@@ -95,7 +124,11 @@ jobs:
               t=$(git rev-parse "$sha^{tree}" 2>/dev/null || gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
               [[ "$t" == "$tree" ]] || continue
               built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "windows") | .conclusion')
-              if [[ "$built" == success ]]; then say false "tree $tree already built and green in run $id ($sha)"; exit 0; fi
+              # The tree is green already, but it is built once more here, on main, for the build cache alone: a pull
+              # request into main reads the caches saved on main and no other branch's, and nothing else is ever built
+              # on main, so every release pull request compiled the third-party crates from scratch (22 minutes on
+              # 0.10.1). Nobody waits for this run.
+              if [[ "$built" == success ]]; then say true "tree $tree is green in run $id ($sha): built once more on main for the next release's build cache"; exit 0; fi
             done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=40" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
           fi
           say true 'code changed'
@@ -152,7 +185,7 @@ jobs:
             $release = $true
           } elseif ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and ("$env:GITHUB_HEAD_REF".StartsWith('release/') -or ("$env:GITHUB_BASE_REF" -eq 'main' -and -not (git ls-remote --tags origin "refs/tags/v$version")))) {
             # A release pull request builds the file that will be published: the release's own version,
-            # built clean (no cache, below). Its SHA-256 goes into the run's summary and the tag's message.
+            # built with its own code compiled fresh (the cache step below). Its SHA-256 goes into the run's summary and the tag's message.
             "Release pull request ($env:GITHUB_HEAD_REF into $env:GITHUB_BASE_REF): building $version as it will be published"
             $release = $true
           } else {
@@ -161,6 +194,26 @@ jobs:
           "release=$("$release".ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           "Building $version"
+          # What this check runs. Everything, unless this is an everyday pull request whose "decide" job said that
+          # Setup or the tool tests are not touched by the change; "quick" is an everyday pull request with no Setup.
+          $everyday = ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and (-not $release) -and ('${{ needs.decide.result }}' -eq 'success')
+          $setup = (-not $everyday) -or ('${{ needs.decide.outputs.setup }}' -ne 'false')
+          $tools = (-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')
+          $quick = $everyday -and (-not $setup)
+          # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
+          # push to next/**, which nobody waits for) also builds the quick profile and saves its cache entry: an
+          # everyday pull request then finds the third-party crates already compiled for the quick profile.
+          $warm = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
+          "setup=$("$setup".ToLower())" >> $env:GITHUB_OUTPUT
+          "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
+          "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
+          "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
+          $game = if ($quick) { 'the tests of the game in the quick profile, no game exe' } else { 'the game built and tested in the full release build' }
+          $setupSays = if ($setup) { 'built, packaged and smoke-tested' } else { 'not touched by this change: skipped' }
+          $toolsSay = if ($tools) { 'run' } else { 'skipped' }
+          $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Python packages for the importers
         run: python -m pip install --disable-pip-version-check pillow
@@ -187,11 +240,16 @@ jobs:
       # This keeps both build folders and the crate downloads between runs, keyed on the exact Rust
       # version and the lock files; an older entry is used as a starting point when they change, and
       # cargo rebuilds only what differs. (Swatinem/rust-cache cleaned the game's folder out of its
-      # cache, so the game still rebuilt in full; a plain cache keeps it.) Release builds (a tag, or a
-      # release pull request as the Version step defines one) skip it and build clean: about 26 minutes
-      # where a cached run takes about 9, so a release's timetable counts that.
+      # cache, so the game still rebuilt in full; a plain cache keeps it.)
+      # A release build (a tag, or a release pull request as the Version step defines one) built
+      # everything from scratch: on 0.10.0 the game's build step took 1015 s and Setup's 154 s, against
+      # 323 s and 26 s for an everyday check with the cache. Now a release keeps the third-party crates
+      # (Bevy and the rest) from the cache and compiles the project's own code fresh: it restores the
+      # cache but never saves one (only the everyday step below saves), then cleans the project's own
+      # packages in both build folders, so no object of the project's own code comes from a cache.
+      # When no cache entry is found, or the restore fails, it builds from scratch as before.
       - name: Cache compiled Rust builds
-        if: ${{ steps.version.outputs.release != 'true' }}
+        if: ${{ steps.version.outputs.release != 'true' && steps.version.outputs.quick != 'true' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -203,6 +261,69 @@ jobs:
           key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # The quick profile has its own cache entry: the quick profile's build folder (target/debug) and the crate
+      # downloads. It is restored after the entry above (whose copy of that folder is older) and saved by the working
+      # line's own build (the warm step below) and by an everyday pull request for its own later pushes.
+      - name: Cache compiled Rust builds (quick profile)
+        if: ${{ steps.version.outputs.quick == 'true' || steps.version.outputs.warm == 'true' }}
+        uses: actions/cache@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/debug
+          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
+          restore-keys: |
+            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Restore the third-party crates for a release build (restore only, never saved)
+        id: release-cache
+        if: ${{ steps.version.outputs.release == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Compile the project's own code fresh in a release build
+        if: ${{ steps.version.outputs.release == 'true' }}
+        run: |
+          # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          $failed = $false
+          cargo clean --release -p firered-native-prototype
+          if ($LASTEXITCODE) { $failed = $true }
+          Push-Location ../installer
+          cargo clean --release -p firered-setup
+          if ($LASTEXITCODE) { $failed = $true }
+          Pop-Location
+          $matched = '${{ steps.release-cache.outputs.cache-matched-key }}'
+          if ($failed) {
+            # A clean that fails falls back to a build from scratch: both build folders go, whole.
+            foreach ($dir in 'target', '../installer/target') {
+              if (Test-Path $dir) {
+                Remove-Item -Recurse -Force $dir
+                if (Test-Path $dir) { throw "could not remove the build folder $dir" }
+              }
+            }
+            $line = 'Release build: a clean failed; both build folders removed; everything compiled from scratch.'
+          }
+          elseif ($matched) { $line = "Release build: third-party crates came from the build cache ($matched); the game and Setup compiled fresh." }
+          else { $line = 'Release build: no build cache entry was restored; everything compiled from scratch.' }
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
+          # The step ends with the last native command's exit code; a failed clean was handled above.
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Fetch the pinned pret/pokefirered decomp
         run: ./tools/fetch-reference.ps1
@@ -222,7 +343,7 @@ jobs:
           python -I tools/import_modern.py
           if ($LASTEXITCODE) { throw 'import_modern failed' }
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
-          foreach ($t in 'test_import_modern', 'test_modern_class_a') {
+          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists') {
             python -I "tools/$t.py"
             if ($LASTEXITCODE) { throw "$t failed" }
           }
@@ -251,19 +372,22 @@ jobs:
             throw "these provenance files differ from what their importers write (BL-3157): $($differs -join ', ')"
           }
 
-      - name: Build and test the game (release)
-        run: ./tools/build.ps1 -Release -CI
-
+      # The cheap steps run BEFORE the long one (LG-54d): a release check on 0.10.1 failed at its 26th minute on
+      # one of Setup's tests, after the game's 22-minute build; in this order it fails after about six. None of
+      # these steps reads what the long build makes.
       - name: The README's "How far you can go today" table is what the game does
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --no-default-features --locked --test readme_facts
+          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
+          else { cargo test --release --no-default-features --locked --test readme_facts }
           if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
 
       - name: Smoke runner never takes an old result for a new run
+        if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-run-smoke.ps1
 
       - name: Machine lock for heavy jobs (LG-19; no game)
+        if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-pc-lock.ps1
 
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
@@ -272,6 +396,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'release page tests failed' }
 
       - name: Build and test the setup program
+        if: ${{ steps.version.outputs.setup == 'true' }}
         working-directory: installer
         run: |
           $tools = Resolve-Path ../rust-prototype/tools
@@ -282,13 +407,31 @@ jobs:
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
 
+      - name: Build and test the game (release)
+        if: ${{ steps.version.outputs.quick != 'true' }}
+        run: ./tools/build.ps1 -Release -CI
+
+      - name: Test the game (quick profile, no game exe; an everyday pull request)
+        if: ${{ steps.version.outputs.quick == 'true' }}
+        run: ./tools/build.ps1 -CI -TestsOnly
+
+      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
+        if: ${{ steps.version.outputs.warm == 'true' }}
+        run: |
+          ./tools/build.ps1 -CI -TestsOnly
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --no-default-features --locked --test readme_facts --no-run
+          if ($LASTEXITCODE) { throw 'the quick profile did not build' }
+
       - name: Package the setup exe (game + import tools)
+        if: ${{ steps.version.outputs.setup == 'true' }}
         working-directory: .
         run: |
           python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
           if ($LASTEXITCODE) { throw 'packaging failed' }
 
       - name: Smoke-test setup (unattended install, data check, leftover sweep, uninstall)
+        if: ${{ steps.version.outputs.setup == 'true' }}
         working-directory: .
         run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
 
@@ -309,6 +452,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'the update test failed' }
 
       - name: The Setup file's size and SHA-256 (a release tag's message names this value)
+        if: ${{ steps.version.outputs.setup == 'true' }}
         working-directory: .
         run: |
           $f = Get-Item "dist/$env:SETUP_EXE"
@@ -317,6 +461,7 @@ jobs:
           "**$($f.Name)**: $($f.Length) bytes`n`n``sha256: $sha``" >> $env:GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v7
+        if: ${{ steps.version.outputs.setup == 'true' }}
         with:
           name: FireRed-Reforged-3D-Setup
           path: dist/${{ env.SETUP_EXE }}

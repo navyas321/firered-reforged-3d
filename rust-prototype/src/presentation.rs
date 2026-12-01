@@ -491,7 +491,9 @@ pub(super) fn setup(
             bottom: px(super::ui_tokens::TEXT_BOX_BOTTOM),
             left: percent(4),
             width: percent(92),
-            padding: UiRect::all(px(16)),
+            // The same box as FireRed's other dialogue boxes (Y-16, Y-17): two lines of its type fill it.
+            min_height: px(super::ui_tokens::TEXT_BOX_H),
+            padding: UiRect::all(px(super::ui_tokens::PANEL_PAD)),
             ..default()
         },
         BackgroundColor(super::ui_tokens::TEXT_BOX_FILL),
@@ -2203,8 +2205,9 @@ pub(super) fn rebuild(
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
     }
-    // RC-14: no sky in a built room: black outside it and no outdoor sun colour.
-    let built = m.indoor && preferences.letsgo_scenery && rooms.look(m).is_some();
+    // RC-14: no sky outside an indoor map, built room or not: black outside it and no outdoor sun colour (the map's own
+    // indoor mark decides, FireRed's MAP_TYPE_INDOOR).
+    let built = m.indoor;
     clear.0 = if built { Color::BLACK } else { Color::srgb_u8(137, 201, 225) };
     for mut sun in &mut sun {
         sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };

@@ -51,6 +51,11 @@ pub(super) enum Beat {
     Line(String),
     /// A line that stays at least this many seconds (FireRed's waitmessage after it).
     Message(String, f32),
+    /// A page FireRed's text waits on (its "\\p": the text printer waits for A): shown until confirm, with the prompt.
+    Page(String),
+    /// The victory music starts (battle_script_commands.c 3219 at a wild battle's first experience line; battle_main.c
+    /// 3739-3758 at a trainer's defeat line): `wild` says it is the first, which only a wild battle has.
+    WinMusic { wild: bool },
     /// A line shown while that side's Pokemon comes out of its ball (the opening's "Go!" and "sent out").
     LineOut(String, usize),
     /// FireRed's pause, in seconds.
@@ -82,6 +87,8 @@ pub(super) enum Beat {
     /// What the battle box shows for the Pokemon that is about to come out (switchinanim), then it comes out of its
     /// ball (the ball's item number).
     SendOut(BoxMon, u16),
+    /// The experience bar fills (WS-7): FireRed's 13 frames' wait, then its pace; `level_up` ends it full.
+    ExpFill { side: usize, from: u32, to: u32, max: u32, level_up: bool },
     /// A sound, `after` seconds from now (W-3): FireRed's own at the event's moment.
     Sound(Ask, f32),
     /// The cry of the Pokemon on a side, in an occasion (W-3): the faint's low cry.
@@ -156,6 +163,7 @@ fn event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let side = match e {
         ShowEvent::EffectivenessSound { side, .. }
         | ShowEvent::PlayStatChangeAnimation { side, .. }
+        | ShowEvent::PlayAnimation { side, .. }
         | ShowEvent::StatusAnimation { side, .. }
         | ShowEvent::Status2Animation { side, .. } => Some(usize::from(*side)),
         _ => None,
@@ -171,6 +179,17 @@ fn event_sounds(e: &ShowEvent) -> Vec<Beat> {
         .collect()
 }
 
+/// AnimTask_StatsChange's switch on the animation's argument (battle_anim_utility_funcs.c; battle_anim.h 41-48): the arrows go
+/// up for STAT_ANIM_PLUS1 and PLUS2 (15 and 39, plus the stat) and the two MULTIPLE_PLUS (55, 56), down for MINUS1 and MINUS2
+/// (22 and 46, plus the stat) and the two MULTIPLE_MINUS (57, 58); any other argument ends the task with no arrows and no sound.
+fn stats_change_goes_down(arg: u8) -> Option<bool> {
+    match arg {
+        15..=21 | 39..=45 | 55 | 56 => Some(false),
+        22..=28 | 46..=52 | 57 | 58 => Some(true),
+        _ => None,
+    }
+}
+
 /// event_sounds before the side's pan.
 fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let hook = |h: &'static str| Beat::Sound(Ask::Hook(h), 0.);
@@ -182,6 +201,12 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
             show::Effect::Missed | show::Effect::NoEffect => vec![],
         },
         ShowEvent::PlayStatChangeAnimation { down, plays: true, .. } => vec![hook(if *down { "stat.down" } else { "stat.up" })],
+        // The same animation launched for ONE stat (BattleScript_StatUp and StatDown: playanimation B_ANIM_STATS_CHANGE with
+        // sB_ANIM_ARG1): AnimTask_StatsChange plays the sound for both ways it is launched (battle_anim_utility_funcs.c 521-523).
+        ShowEvent::PlayAnimation { anim, arg, .. } if anim == "B_ANIM_STATS_CHANGE" => match stats_change_goes_down(*arg) {
+            Some(down) => vec![hook(if down { "stat.down" } else { "stat.up" })],
+            None => vec![],
+        },
         // InitAndLaunchChosenStatusAnimation (battle_gfx_sfx_util.c 174-188), its order and tests: freeze, poison (or
         // toxic), burn, sleep, paralysis (Status_Paralysis has no sound).
         ShowEvent::StatusAnimation { status, .. } => {
@@ -225,9 +250,12 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..))
+        matches!(self, Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
+
+/// Frames of Special_LevelUp's healthbox flash (AnimTask_FlashHealthboxOnLevelUp: 8 up and 8 down in steps of 2), the bar full.
+const LEVEL_UP_FRAMES: u32 = 16;
 
 /// What a side's battle box shows (the director's own copy, so a switch or a bar can be shown in its time).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -299,14 +327,12 @@ const ACT_NO_STAGE_SECS: f32 = 0.3;
 /// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`). The smokes read the
 /// lines they saw with it; the stage does not.
 pub(super) fn catch_shakes(line: &str) -> Option<u8> {
-    match line {
-        "Oh no! The Pokémon broke free!" => Some(0),
-        "Aww! It appeared to be caught!" => Some(1),
-        "Aargh! Almost had it!" => Some(2),
-        "Shoot! It was so close too!" => Some(3),
-        l if l.starts_with("Gotcha! ") => Some(4),
-        _ => None,
+    if line.starts_with("Gotcha! ") {
+        return Some(4);
     }
+    // FireRed's four break-out lines, from its own table (gBallEscapeStringIds), not copied here.
+    let data = firered_native_prototype::engine::active()?;
+    (0..4).find(|&n| firered_native_prototype::battle::Battle::break_out_line(data, n).is_some_and(|(text, _)| text == line))
 }
 
 /// How long a flash, a line and each half of the return take (seconds at 1x).
@@ -327,17 +353,11 @@ const RETURN_FADE_SECS: f32 = 0.3;
 const HELD_LINE_SECS: f32 = 0.12;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
-/// 626-700: gText_ForPetesSake, gText_TheTrainerThat, gText_TryBattling, battle_message.c 507-509). One entry a page,
-/// "\l" read as a line break, "{B_PLAYER_NAME}" filled in where it is used.
-pub(super) const OAK_FIRST_BATTLE_START: [&str; 7] = [
-    "OAK: Oh, for Pete's sake…\nSo pushy, as always.",
-    "{B_PLAYER_NAME}.",
-    "You've never had a POKéMON battle\nbefore, have you?",
-    "A POKéMON battle is when TRAINERS\npit their POKéMON against each\nother.",
-    "The TRAINER that makes the other\nTRAINER's POKéMON faint by lowering\ntheir HP to “0,” wins.",
-    "But rather than talking about it,\nyou'll learn more from experience.",
-    "Try battling and see for yourself.",
-];
+/// 626-700): FireRed's own strings gText_ForPetesSake, gText_TheTrainerThat and gText_TryBattling (battle_message.c
+/// 507-509), page by page, each waiting for the button.
+pub(super) fn oak_first_battle_start(player: &str) -> Vec<String> {
+    ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"].iter().flat_map(|id| firered_native_prototype::engine::string_pages(id, player)).collect()
+}
 
 /// A battle's opening lines in FireRed's words, before "Go! {mon}!": a trainer's sText_Trainer1WantsToBattle and
 /// sText_Trainer1SentOutPkmn ("{class} {name}\nwould like to battle!", "{class} {name} sent\nout {mon}!",
@@ -366,7 +386,7 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
         beats.push(if trainer && i + 1 == opening.len() { Beat::LineOut(l.clone(), 1) } else { Beat::Line(l.clone()) });
     }
     beats.push(Beat::LineOut(format!("Go! {}!", own.to_uppercase()), 0));
-    beats.extend(after.iter().map(|l| Beat::Line(l.clone())));
+    beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
     beats.push(Beat::Choose);
     beats
 }
@@ -386,8 +406,16 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
         beats.extend(event_sounds(e));
         match e {
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
-            ShowEvent::Line { text, .. } => {
-                beats.push(Beat::Line(text.clone()));
+            ShowEvent::Line { text, id } => {
+                // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
+                match id.as_deref() {
+                    Some("STRINGID_PKMNGAINEDEXP") => beats.push(Beat::WinMusic { wild: true }),
+                    Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
+                    _ => {}
+                }
+                // A line whose FireRed string waits for a button waits for it here (from the string's own text).
+                let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
+                beats.push(if waits { Beat::Page(text.clone()) } else { Beat::Line(text.clone()) });
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
                 if std::mem::take(&mut clicked) {
                     let name = foe.to_uppercase();
@@ -413,6 +441,8 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 match beats.pop() {
                     Some(Beat::Line(l)) => beats.push(Beat::Message(l, secs)),
                     Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(secs))),
+                    // After a page that waited for its button the wait is over: no pause is added.
+                    Some(page @ Beat::Page(_)) => beats.push(page),
                     Some(other) => {
                         beats.push(other);
                         beats.push(Beat::Wait(secs));
@@ -434,6 +464,9 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
+            ShowEvent::ExpBar { side, from, to, max, level_up } => {
+                beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up });
+            }
             ShowEvent::BallRock => beats.push(Beat::Rock),
             ShowEvent::BallClick => {
                 clicked = true;
@@ -523,6 +556,13 @@ pub(super) struct Player {
     later: Vec<(f32, Ask)>,
     /// The low-HP beep is on (battlerData.lowHpSong for the player's Pokemon).
     low_hp: bool,
+    /// The victory music has been asked for (`Beat::WinMusic`, at FireRed's own place in the script); the battle's win
+    /// does not start it by itself.
+    pub win_music: bool,
+    /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
+    pub wild: bool,
+    /// The experience bar while the director fills it: (the experience within the level, the level's span).
+    pub exp_bar: Option<(u32, u32)>,
 }
 
 impl Player {
@@ -533,6 +573,10 @@ impl Player {
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
         matches!(self.current, Some(Beat::Choose))
+    }
+    /// A page is up that waits for a button (the prompt shows).
+    pub fn waiting_for_button(&self) -> bool {
+        matches!(self.current, Some(Beat::Page(_)))
     }
     /// Nothing queued or playing.
     #[cfg(test)]
@@ -555,7 +599,7 @@ impl Player {
     }
     fn text(beat: &Beat) -> Option<&str> {
         match beat {
-            Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _) => Some(l),
+            Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _) | Beat::Page(l) => Some(l),
             _ => None,
         }
     }
@@ -639,6 +683,9 @@ impl Player {
                 }
             }
             Beat::Gone(side) => self.gone[side] = true,
+            // A wild battle's victory music starts only while the player's own Pokemon stands (Cmd_getexp, battle_script_commands.c
+            // 3216-3220: gBattleMons[0].hp != 0); a trainer's defeat line always starts the trainer's.
+            Beat::WinMusic { wild } => self.win_music |= if wild { self.wild && !self.gone[0] } else { true },
             Beat::Sound(ask, after) => {
                 if after <= 0. {
                     self.sounds.push(ask);
@@ -661,13 +708,11 @@ impl Player {
             self.sounds.push(ask);
         }
     }
-    /// The send-out's sounds over `k` (0 to 1): the ball is thrown (pokeball.c Task_DoPokeballSendOutAnim:
-    /// SE_BALL_THROW), it opens (LoadBallParticleGfx: SE_BALL_OPEN) and the Pokemon cries (Task_PlayCryWhenReleasedFromBall:
-    /// NORMAL, or WEAK by ShouldPlayNormalMonCry), as it comes out.
+    /// The send-out's sounds over `k` (0 to 1) as FireRed plays them (WS-12): the ball opens (battle_anim_special.c 1438,
+    /// SE_BALL_OPEN) and the Pokemon cries (pokeball.c 680-701, Task_PlayCryWhenReleasedFromBall: NORMAL, or WEAK by
+    /// ShouldPlayNormalMonCry), as it comes out. No throw: SE_BALL_THROW is the ball thrown at a wild Pokemon
+    /// (battle_anim_special.c 794) and an unused branch (pokeball.c 435), never a send-out.
     fn send_out_sounds(&mut self, side: usize, k_before: f32, k: f32) {
-        if k_before == 0. {
-            self.sounds.push(Ask::Hook("ball.throw"));
-        }
         if k_before < 0.5 && k >= 0.5 {
             self.sounds.push(Ask::Hook("ball.open"));
             if let Some(b) = self.boxes[side].as_ref() {
@@ -742,6 +787,9 @@ impl Player {
                 }
                 confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
+            // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
+            // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
+            Beat::Page(_) => confirm,
             Beat::Wait(secs) => confirm || self.t >= *secs,
             Beat::Choose => false,
             Beat::Throw(item) => {
@@ -826,6 +874,29 @@ impl Player {
                     false
                 }
             }
+            // Task_PrepareToGiveExpWithExpBar: SE_EXP as the fill starts; Task_GiveExpWithExpBar: 13 frames, then the
+            // bar at MoveBattleBar's pace; m4aSongNumStop(SE_EXP) as it ends. A level gained: the bar stays full through
+            // Task_LaunchLvlUpAnim's Special_LevelUp (SE_EXP_MAX, the healthbox's flash: 16 frames) and is redrawn for the new
+            // level where Task_UpdateLvlInHealthbox redraws the box (UpdateHealthboxAttribute HEALTHBOX_ALL), before
+            // BattleScript_LevelUp's fanfare and line (battle_scripts_1.s 3113-3115).
+            Beat::ExpFill { from, to, max, level_up, .. } => {
+                self.at(before, 0., Ask::Hook("exp"));
+                let now = (self.t * 60.) as u32;
+                let value = show::exp_bar_value(*max, *from, *to, now.saturating_sub(13));
+                self.exp_bar = Some((value, *max));
+                let fill_end = 13 + (0..100_000).find(|f| show::exp_bar_value(*max, *from, *to, *f) == *to).unwrap_or(0);
+                if now >= fill_end && ((before * 60.) as u32) < fill_end {
+                    self.sounds.push(Ask::Stop("exp"));
+                    if *level_up {
+                        self.sounds.push(Ask::Hook("level.full"));
+                    }
+                }
+                let ended = now >= fill_end + if *level_up { LEVEL_UP_FRAMES } else { 0 };
+                if ended && *level_up {
+                    self.exp_bar = Some((0, *max));
+                }
+                ended
+            }
             Beat::Bar { side, from, to, max } => {
                 let frames = (self.t * 60.) as u32;
                 let hp = show::bar_value(*max, *from, *to, frames);
@@ -856,7 +927,7 @@ impl Player {
                 self.come_out(b.side, (self.t / SEND_OUT_SECS).min(1.));
                 self.t >= SEND_OUT_SECS
             }
-            Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) => true,
+            Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
             Beat::Return => {
                 if !self.fading_in {
                     self.black = (self.t / RETURN_FADE_SECS).min(1.);
@@ -937,6 +1008,14 @@ impl Director {
     pub fn directing(&self) -> bool {
         self.directing
     }
+    /// A page of FireRed's text is up that waits for the player's button.
+    pub fn waiting_for_button(&self) -> bool {
+        self.directing && self.player.waiting_for_button()
+    }
+    /// The victory music has been reached in the battle's script (the win itself does not start it).
+    pub fn win_music(&self) -> bool {
+        self.player.win_music
+    }
     /// The field is fading in after a battle: movement waits.
     pub fn returning(&self) -> bool {
         self.player.fading_in
@@ -990,12 +1069,13 @@ pub(super) fn run(
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
         let after: Vec<String> = if screen.battle.first_battle {
-            OAK_FIRST_BATTLE_START.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)).collect()
+            oak_first_battle_start(player)
         } else {
             Vec::new()
         };
         let trainer = opening.len() > 1;
         d.player.begin(start_beats_from(&opening, &own, &after));
+        d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         d.player.inside = [1., if trainer { 1. } else { 0. }];
@@ -1076,6 +1156,32 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 mod tests {
     use super::*;
 
+    /// WS-7: a fill asks SE_EXP as it starts and stops it as it ends; a level gained ends at the full bar with
+    /// SE_EXP_MAX; the bar the box shows ends where the fill goes.
+    #[test]
+    fn the_experience_bar_fills_with_firered_s_sounds() {
+        let fill = |level_up| ShowEvent::ExpBar { side: 0, from: 10, to: if level_up { 100 } else { 40 }, max: 100, level_up };
+        let mut p = Player::default();
+        p.queue.extend(turn_beats(&[fill(false)], false, "PIDGEY", true));
+        let mut asked = Vec::new();
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+        }
+        assert_eq!(asked, [Ask::Hook("exp"), Ask::Stop("exp")]);
+        assert_eq!(p.exp_bar, Some((40, 100)));
+        let mut p = Player::default();
+        p.queue.extend(turn_beats(&[fill(true)], false, "PIDGEY", true));
+        let mut asked = Vec::new();
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+        }
+        assert_eq!(asked, [Ask::Hook("exp"), Ask::Stop("exp"), Ask::Hook("level.full")]);
+        assert_eq!(p.exp_bar, Some((0, 100)), "the next level's bar starts empty");
+        assert!(firered_native_prototype::sound_hooks::lookup("level.full").is_some());
+    }
+
     /// W-3: the sounds a turn's events ask for, in order: the beats played to the end at 60 frames a second (a stage
     /// that never answers, so each act ends short), with what each side's box shows.
     fn sounds_of(events: Vec<ShowEvent>, boxes: [Option<BoxMon>; 2]) -> Vec<Ask> {
@@ -1084,7 +1190,7 @@ mod tests {
         p.queue.extend(turn_beats(&events, false, "PIDGEY", true));
         let mut asked = Vec::new();
         for _ in 0..2400 {
-            p.step(1. / 60., false, false);
+            p.step(1. / 60., p.waiting_for_button(), false);
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing(), "the turn played to its end");
@@ -1112,12 +1218,86 @@ mod tests {
         let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 15, 15, 0)];
         let cry = |species: &str, pan| Ask::Cry { species: species.into(), mode: CryMode::Normal, pan };
         let wild = opening_sounds(start_beats("PIDGEY", "BULBASAUR"), boxes.clone());
-        assert_eq!(wild, [cry("Pidgey", 25), Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]);
+        assert_eq!(wild, [cry("Pidgey", 25), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]);
         let trainer = opening_sounds(start_beats_from(&opening_lines(Some("BROCK"), "PIDGEY"), "BULBASAUR", &[]), boxes);
         assert_eq!(
             trainer,
-            [Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Pidgey", 25), Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]
+            [Ask::Hook("ball.open"), cry("Pidgey", 25), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]
         );
+    }
+
+    /// WS-14 (BL-3151's sibling, 0.10.1): the timeline the game itself produces for a send-out, and nothing made by hand: the
+    /// beats (`start_beats_from` for the opening, `turn_beats` over the events `Battle::send_in_saying` leaves), stepped
+    /// through the director at 60 frames a second, each sound asked recorded as the smoke records it (the requests the
+    /// sound player takes, before the frame's lines), each line as the director shows it.
+    fn game_timeline(beats: Vec<Beat>, boxes: [Option<BoxMon>; 2]) -> Vec<crate::sound_proof::Moment> {
+        use crate::sound_proof::Moment;
+        let data = firered_native_prototype::core::Data::source();
+        let mut p = Player::default();
+        p.boxes = boxes;
+        p.queue.extend(beats);
+        let mut sounds = firered_native_prototype::sound::Sounds::new(None);
+        let (mut timeline, mut seen) = (Vec::new(), 0);
+        for frame in 1..=3000u32 {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            for ask in std::mem::take(&mut p.sounds) {
+                play(&mut sounds, &data, ask).unwrap();
+            }
+            for r in sounds.take_requests() {
+                timeline.push(Moment::Sound(frame, r));
+            }
+            for l in &p.shown[seen.min(p.shown.len())..] {
+                timeline.push(Moment::Line(frame, l.clone()));
+            }
+            seen = p.shown.len();
+            if p.choosing() {
+                break;
+            }
+        }
+        assert!(p.choosing(), "the beats played to their end");
+        timeline
+    }
+    fn proof_of(timeline: &[crate::sound_proof::Moment]) -> crate::sound_proof::Proof {
+        let data = firered_native_prototype::core::Data::source();
+        crate::sound_proof::check(timeline, |name| cry_species(&data, name).ok())
+    }
+    fn is_throw(m: &crate::sound_proof::Moment) -> bool {
+        matches!(m, crate::sound_proof::Moment::Sound(_, r) if *r == firered_native_prototype::sound::Request::Effect(firered_native_prototype::sound::song_number("SE_BALL_THROW").unwrap()))
+    }
+    /// What a Pokemon sent in by the game's own `send_in_saying` leaves for the director: its events as beats.
+    fn sent_in_beats(side: usize, species: &str, line: &str) -> Vec<Beat> {
+        let d = firered_native_prototype::battle::Data::source();
+        let mut b = firered_native_prototype::battle::Battle::new(&d, 1);
+        b.log.clear();
+        b.events.clear();
+        b.events_synced = 0;
+        let index = d.species.iter().position(|s| s.name == species).unwrap();
+        let mon = firered_native_prototype::battle::Mon::create_at_level(&d, index, 5, [31; 6], [0; 6], 0).unwrap();
+        b.send_in_saying(&d, side, mon, line.into(), "STRINGID_SWITCHINMON").unwrap();
+        turn_beats(&b.show_events(), false, "RATTATA", true)
+    }
+
+    /// WS-12, WS-13, WS-14: a replacement (after a faint or a switch) and a trainer's next Pokemon: the line first, then the
+    /// ball opening, then the cry, and no throw, by the rule of the sound proof over what the game itself produces.
+    #[test]
+    fn a_send_in_says_its_line_then_opens_the_ball_then_cries() {
+        for (side, species, line) in [(0, "Pidgey", "Go! PIDGEY!"), (1, "Weedle", "BUG CATCHER RICK sent out WEEDLE!")] {
+            let timeline = game_timeline(sent_in_beats(side, species, line), [None, None]);
+            let proof = proof_of(&timeline);
+            assert!(proof.faults.is_empty(), "{line}: {:?}
+{timeline:?}", proof.faults);
+            assert_eq!(proof.checked.iter().map(|(_, n)| n).sum::<u32>(), 1, "the send-out rule was checked once: {:?}", proof.checked);
+            assert!(!timeline.iter().any(is_throw), "{line}: a send-out asks no throw: {timeline:?}");
+        }
+        // The battle's first send-outs, wild and a trainer's: the same rule over the opening's own beats.
+        let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 15, 15, 0)];
+        for beats in [start_beats("PIDGEY", "BULBASAUR"), start_beats_from(&opening_lines(Some("BROCK"), "PIDGEY"), "BULBASAUR", &[])] {
+            let timeline = game_timeline(beats, boxes.clone());
+            let proof = proof_of(&timeline);
+            assert!(proof.faults.is_empty(), "{:?}
+{timeline:?}", proof.faults);
+            assert!(!timeline.iter().any(is_throw), "{timeline:?}");
+        }
     }
 
     /// (b) A line whose FireRed string carries {PLAY_SE} plays it at the line: the rule over every string of the
@@ -1262,7 +1442,7 @@ mod tests {
         assert_eq!(asked, [Ask::Cry { species: "Pidgey".into(), mode: CryMode::Faint, pan: 25 }, Ask::HookAt("faint", 63)]);
     }
 
-    /// switchinanim: the ball is thrown, it opens, and the Pokemon cries as it comes out: NORMAL, or WEAK with a status
+    /// switchinanim: the ball opens, and the Pokemon cries as it comes out (no throw): NORMAL, or WEAK with a status
     /// or an HP bar at half or below (ShouldPlayNormalMonCry).
     #[test]
     fn a_pokemon_sent_out_comes_with_the_ball_and_its_cry() {
@@ -1271,10 +1451,10 @@ mod tests {
             sounds_of(vec![e], [None, None])
         };
         let cry = |mode| Ask::Cry { species: "Bulbasaur".into(), mode, pan: -25 };
-        assert_eq!(out(40, 0), [Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry(CryMode::Normal)]);
-        assert_eq!(out(21, 0)[2], cry(CryMode::Normal), "25 of 48 pixels is green");
-        assert_eq!(out(20, 0)[2], cry(CryMode::Weak), "24 of 48 pixels is yellow");
-        assert_eq!(out(40, 1 << 3)[2], cry(CryMode::Weak), "poisoned");
+        assert_eq!(out(40, 0), [Ask::Hook("ball.open"), cry(CryMode::Normal)], "the ball opens, then the cry, and no throw (WS-12)");
+        assert_eq!(out(21, 0)[1], cry(CryMode::Normal), "25 of 48 pixels is green");
+        assert_eq!(out(20, 0)[1], cry(CryMode::Weak), "24 of 48 pixels is yellow");
+        assert_eq!(out(40, 1 << 3)[1], cry(CryMode::Weak), "poisoned");
     }
 
     /// The catch: thrown, the Pokemon pulled in, the ball lands; SE_BALL at each shake; the click, or the burst.
@@ -1293,6 +1473,11 @@ mod tests {
     fn stats_statuses_and_the_level_up_ask_for_their_sounds() {
         let stat = |down, plays| ShowEvent::PlayStatChangeAnimation { side: 0, stats: vec![1], down, by_two: false, multiple: false, plays };
         assert_eq!(hooks(&sounds_of(vec![stat(false, true), stat(true, true), stat(true, false)], [None, None])), ["stat.up", "stat.down"]);
+        // One stat's change is the same animation launched by playanimation: GROWL's (ATTACK down one: 1 + 22 - 1), SWORDS
+        // DANCE's (ATTACK up two: 1 + 39 - 1); an animation that is not the arrows, or with no argument, has no such sound.
+        let one = |anim: &str, arg| ShowEvent::PlayAnimation { side: 0, anim: anim.into(), arg };
+        let got = sounds_of(vec![one("B_ANIM_STATS_CHANGE", 22), one("B_ANIM_STATS_CHANGE", 39), one("B_ANIM_STATS_CHANGE", 0), one("B_ANIM_SUBSTITUTE_FADE", 22)], [None, None]);
+        assert_eq!(hooks(&got), ["stat.down", "stat.up"]);
         let status = |status| hooks(&sounds_of(vec![ShowEvent::StatusAnimation { side: 1, status }], [None, None]));
         assert_eq!(status(1 << 3), ["status.poison"; 6]);
         assert_eq!(status(1 << 7), ["status.poison"; 6], "toxic is poison's animation");
@@ -1334,7 +1519,8 @@ mod tests {
     fn play_until_choose(p: &mut Player) -> (Vec<String>, Option<Cue>) {
         let mut cue = None;
         for _ in 0..10_000 {
-            if let Some(c) = p.step(1. / 60., false, false) {
+            // A page FireRed's text waits on is passed by the button, as a player does.
+            if let Some(c) = p.step(1. / 60., p.waiting_for_button(), false) {
                 cue = Some(c);
             }
             if p.choosing() || p.idle() {
@@ -1344,20 +1530,66 @@ mod tests {
         (p.shown.clone(), cue)
     }
 
+    /// The first battle's OAK, through the real path (the strings of FireRed's table, the opening's beats, the director's
+    /// steps): his first talk does not pass by itself, only the button passes a page (one a press); and the plain lines of a
+    /// turn ("CHARMANDER used SCRATCH!", the foe's reply) still pass by themselves.
+    #[test]
+    fn oak_waits_for_the_button_and_a_plain_line_does_not() {
+        let after = oak_first_battle_start("RED");
+        assert!(after.len() >= 7, "FireRed's three strings have seven pages: {after:?}");
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &after));
+        for _ in 0..3600 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button() && !p.choosing(), "a minute with no button: still on his first page");
+        assert_eq!(p.shown.len(), 3);
+        assert_eq!(p.shown.last(), Some(&after[0]));
+        p.step(1. / 60., true, false);
+        p.step(1. / 60., false, false);
+        assert_eq!((p.shown.len(), p.shown.last()), (4, Some(&after[1])), "one press, one page");
+        // A held button passes no page (FireRed waits for a new press): a minute of holding leaves the same page up.
+        for _ in 0..3600 {
+            p.step(1. / 60., false, true);
+        }
+        assert_eq!((p.shown.len(), p.waiting_for_button()), (4, true), "holding the button passes nothing");
+        // What the battle narrates passes by itself also where FireRed's string has a page break: the wild battle's pace stays.
+        let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
+        for id in ["STRINGID_ATTACKERFAINTED", "STRINGID_PKMNGAINEDEXP", "STRINGID_GOTAWAYSAFELY"] {
+            assert!(!firered_native_prototype::engine::waits_for_button(id), "{id} is narration");
+            let mut w = Player::default();
+            w.begin(turn_beats(&[said(id, "a narrated line")], false, "PIDGEY", true));
+            for _ in 0..1200 {
+                w.step(1. / 60., false, false);
+            }
+            assert!(!w.waiting_for_button() && w.shown == vec!["a narrated line".to_string()], "{id} passed by itself");
+        }
+        assert!(firered_native_prototype::engine::waits_for_button("gText_ForPetesSake"), "OAK's own words wait");
+        // A turn's lines with no string that waits pass on their own to the buttons.
+        let line = |t: &str| ShowEvent::Line { text: t.into(), id: None };
+        let mut q = Player::default();
+        q.begin(turn_beats(&[line("CHARMANDER used SCRATCH!"), line("Wild PIDGEY used TACKLE!")], false, "PIDGEY", true));
+        for _ in 0..1200 {
+            q.step(1. / 60., false, false);
+        }
+        assert!(q.choosing() && !q.waiting_for_button());
+        assert_eq!(q.shown, vec!["CHARMANDER used SCRATCH!".to_string(), "Wild PIDGEY used TACKLE!".to_string()]);
+    }
+
     /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then
     /// "Go! {mon}!", then (the first battle) OAK's pages, then the buttons; a wild one says "Wild {mon} appeared!".
     #[test]
     fn the_opening_is_firered_s() {
         let opening = opening_lines(Some("RIVAL BLUE"), "Squirtle");
         assert_eq!(opening, vec!["RIVAL BLUE\nwould like to battle!".to_string(), "RIVAL BLUE sent\nout SQUIRTLE!".to_string()]);
-        let after: Vec<String> = OAK_FIRST_BATTLE_START.iter().map(|l| l.replace("{B_PLAYER_NAME}", "RED")).collect();
+        let after = oak_first_battle_start("RED");
         let mut p = Player::default();
         p.begin(start_beats_from(&opening, "Charmander", &after));
         let (shown, _) = play_until_choose(&mut p);
         assert_eq!(&shown[..3], &[opening[0].clone(), opening[1].clone(), "Go! CHARMANDER!".to_string()]);
         assert_eq!(shown[3], "OAK: Oh, for Pete's sake…\nSo pushy, as always.");
         assert_eq!(shown[4], "RED.");
-        assert_eq!(shown.len(), 3 + OAK_FIRST_BATTLE_START.len());
+        assert_eq!(shown.len(), 3 + after.len());
         assert_eq!(opening_lines(None, "pidgey"), vec!["Wild PIDGEY appeared!".to_string()]);
     }
 

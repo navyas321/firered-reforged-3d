@@ -673,6 +673,52 @@ pub fn kinds(data: &Data) -> HashMap<u16, Kind> {
 mod tests {
     use super::*;
 
+    /// G-5: every stone and every kind FireRed's table lets it evolve (src/data/pokemon/evolution.h, its 21 EVO_ITEM
+    /// rows over all 386 kinds), and no other: stone_target gives each, and nothing else gives a stone's evolution.
+    #[test]
+    fn every_stone_evolves_the_kinds_firered_s_table_names() {
+        let d = Data::source();
+        const TABLE: [(&str, &str, &str); 21] = [
+            ("FIRE_STONE", "VULPIX", "NINETALES"),
+            ("FIRE_STONE", "GROWLITHE", "ARCANINE"),
+            ("FIRE_STONE", "EEVEE", "FLAREON"),
+            ("WATER_STONE", "POLIWHIRL", "POLIWRATH"),
+            ("WATER_STONE", "SHELLDER", "CLOYSTER"),
+            ("WATER_STONE", "STARYU", "STARMIE"),
+            ("WATER_STONE", "EEVEE", "VAPOREON"),
+            ("WATER_STONE", "LOMBRE", "LUDICOLO"),
+            ("THUNDER_STONE", "PIKACHU", "RAICHU"),
+            ("THUNDER_STONE", "EEVEE", "JOLTEON"),
+            ("LEAF_STONE", "GLOOM", "VILEPLUME"),
+            ("LEAF_STONE", "WEEPINBELL", "VICTREEBEL"),
+            ("LEAF_STONE", "EXEGGCUTE", "EXEGGUTOR"),
+            ("LEAF_STONE", "NUZLEAF", "SHIFTRY"),
+            ("MOON_STONE", "NIDORINA", "NIDOQUEEN"),
+            ("MOON_STONE", "NIDORINO", "NIDOKING"),
+            ("MOON_STONE", "CLEFAIRY", "CLEFABLE"),
+            ("MOON_STONE", "JIGGLYPUFF", "WIGGLYTUFF"),
+            ("MOON_STONE", "SKITTY", "DELCATTY"),
+            ("SUN_STONE", "GLOOM", "BELLOSSOM"),
+            ("SUN_STONE", "SUNKERN", "SUNFLORA"),
+        ];
+        let id = |name: String| d.ids[&name];
+        for (stone, from, into) in TABLE {
+            let got = stone_target(&d, id(format!("SPECIES_{from}")), id(format!("ITEM_{stone}")));
+            assert_eq!(got, Some(id(format!("SPECIES_{into}"))), "{stone} on {from}");
+        }
+        // And no other: every kind with every stone gives an evolution only where the table names one.
+        let stones = ["FIRE_STONE", "WATER_STONE", "THUNDER_STONE", "LEAF_STONE", "MOON_STONE", "SUN_STONE"];
+        let mut found = 0;
+        for &species in d.species.keys() {
+            for stone in stones {
+                if stone_target(&d, species, id(format!("ITEM_{stone}"))).is_some() {
+                    found += 1;
+                }
+            }
+        }
+        assert_eq!(found, TABLE.len(), "only the table's 21");
+    }
+
     fn mon(data: &Data, name: &str, level: u8) -> Pokemon {
         let mut rng = crate::core::Rng { state: 7, calls: 0 };
         let species = data.ids[name];

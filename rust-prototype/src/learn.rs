@@ -389,6 +389,26 @@ mod tests {
 mod give_move_tests {
     use super::*;
 
+    /// SetMonMoveSlot after RemoveMonPPBonus (party_menu.c 4304, 4929, 4953; pokemon.c 2248-2252, 3904-3909): a taught or
+    /// learned move takes the slot's full PP and that slot's PP Ups are cleared; the other slots keep theirs and their PP.
+    #[test]
+    fn a_replaced_slot_s_pp_ups_are_cleared_and_the_others_kept() {
+        let d = Data::source();
+        let mut rng = crate::core::Rng { state: 5, calls: 0 };
+        let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 15, Some(7), crate::core::OtId::Player, 1).unwrap();
+        m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_GROWL"], d.ids["MOVE_VINE_WHIP"], 0];
+        m.pp = [1, 2, 3, 0];
+        m.pp_bonuses = 0xFF;
+        let toxic = d.ids["MOVE_TOXIC"];
+        assert_eq!(answer(&d, &mut m, toxic, Some(1)).unwrap(), Some(d.ids["MOVE_GROWL"]));
+        assert_eq!((m.moves[1], m.pp[1]), (toxic, d.moves[&toxic].pp));
+        assert_eq!(m.pp_bonuses, 0xFF & !(3 << 2), "slot 1's PP Ups cleared, the others kept");
+        assert_eq!((m.pp[0], m.pp[2]), (1, 3), "the other slots' PP untouched");
+        let cut = d.ids["MOVE_CUT"];
+        assert_eq!(give_move(&d, &mut m, cut).unwrap(), Some(3));
+        assert_eq!((m.pp[3], m.pp_bonuses), (d.moves[&cut].pp, 0xFF & !(3 << 2) & !(3 << 6)));
+    }
+
     /// GiveMoveToMon: the one place a move is given. A free slot takes it with full PP; four known moves refuse it.
     #[test]
     fn a_move_goes_into_a_free_slot_with_its_pp_and_a_full_set_refuses() {
