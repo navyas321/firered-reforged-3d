@@ -97,6 +97,13 @@ pub(super) struct Portraits {
     pub framing: Vec<String>,
     /// The first (wide) pass's last copy of each drawn picture, RGBA8 (for the style sheet's checks).
     first: Vec<Vec<u8>>,
+    /// Each drawn picture's final view (aim, height of the view in metres), by draw index.
+    finals: std::collections::HashMap<usize, (Vec3, f32)>,
+    /// Each drawn model's own height in metres, by draw index: the bounds of its meshes as it stands (hair and ears
+    /// included), measured with the first view.
+    model_h: std::collections::HashMap<usize, f32>,
+    /// What each final picture shows of its model's size, by team slot (0.10.1, Y-13): see `stage_scale`.
+    stage_pics: std::collections::HashMap<usize, super::stage_scale::Pic>,
 }
 
 /// The player's model key (the Trainer Card's picture).
@@ -219,6 +226,24 @@ impl Portraits {
     pub fn extra(&self, key: &str) -> Option<Portrait> {
         let i = self.team + self.keys[self.team..].iter().position(|k| k == key)?;
         Some(self.picture(i)).filter(|p| matches!(p, Portrait::Model(_)))
+    }
+
+    /// How a drawn picture sits against its model's size (the view's metres across, where the model stands, the box
+    /// drawn), for a stage that shows figures at one scale (`stage_scale`): None until the picture is drawn.
+    pub fn stage_pic(&self, key: &str) -> Option<super::stage_scale::Pic> {
+        let i = self.team + self.keys[self.team..].iter().position(|k| k == key)?;
+        self.extra(key)?;
+        self.stage_pics.get(&i).copied()
+    }
+
+    /// A kind's picture cannot be made (its model never appeared, or drew nothing): the stage treats it as a model that is
+    /// not there (Y-13c). False while it is still being drawn.
+    pub fn unmakeable(&self, key: &str) -> bool {
+        if self.failed.contains(key) {
+            return true;
+        }
+        let Some(i) = self.keys.get(self.team..).and_then(|k| k.iter().position(|k| k == key)) else { return false };
+        self.done && !self.stage_pics.contains_key(&(self.team + i))
     }
 
     fn ask_copies(&mut self, c: &mut Commands) {
@@ -410,6 +435,7 @@ pub(super) fn update(
                     portraits.aim[i] = (centre, span);
                     let root = globals.get(portraits.models[i]).map_or(Vec3::NAN, |g| g.translation());
                     let key = portraits.keys[portraits.slots[i]].clone();
+                    portraits.model_h.insert(i, rest.1.y - rest.0.y);
                     let ((lo, hi), (plo, phi)) = (rest, posed);
                     portraits.framing.push(format!("{key}: first view: mesh boxes lo {lo:.3} hi {hi:.3}, posed parts lo {plo:.3} hi {phi:.3}, aim {centre:.3}, view {span:.3} m; model origin {root:.3}"));
                 }
@@ -447,6 +473,7 @@ pub(super) fn update(
                     continue;
                 };
                 let (new_aim, new_span) = reframe(aim, span, VIEW.normalize(), drawn);
+                portraits.finals.insert(i, (new_aim, new_span));
                 if let Ok((mut t, mut p)) = cameras.get_mut(portraits.cameras[i]) {
                     *t = Transform::from_translation(new_aim + VIEW.normalize() * STAND_OFF).looking_at(new_aim, Vec3::Y);
                     *p = view(new_span);
@@ -496,7 +523,12 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
         // The final picture's own drawn box (BL-3106): a drawn pixel on the picture's edge means the model is cut.
         let team = portraits.slots[slot];
         let key = portraits.keys.get(team).cloned().unwrap_or_default();
-        match drawn_box(&data, SIZE) {
+        let final_box = drawn_box(&data, SIZE);
+        if let (Some(b), Some((aim, span)), Some(model_h)) = (final_box, portraits.finals.get(&slot).copied(), portraits.model_h.get(&slot).copied()) {
+            let foot = super::stage_scale::foot_px(origin(team), aim, span, VIEW.normalize());
+            portraits.stage_pics.insert(team, super::stage_scale::Pic { span_m: span, foot, drawn: b, model_h });
+        }
+        match final_box {
             Some(b) if b[0] == 0 || b[1] == 0 || b[2] + 1 >= SIZE || b[3] + 1 >= SIZE => {
                 portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE} TOUCHES THE EDGE"));
             }

@@ -131,7 +131,7 @@ pub(super) fn drive(
     let talking = field.active() || s.game.dialogue.is_some() || s.game.script_locked;
     let converse = |keys: &mut ButtonInput<KeyCode>, field: &field_screen::Field, t: u32| {
         if t % 20 == 0 {
-            keys.press(if field.wants_choice() { KeyCode::Digit1 } else { KeyCode::Space });
+            keys.press(if field.wants_choice() && field.choice().is_some_and(|l| l.direct_keys()) { KeyCode::Digit1 } else { KeyCode::Space });
         }
     };
     if sm.frames > 30_000 {
@@ -176,7 +176,7 @@ pub(super) fn drive(
                 shot(sm, &mut c, "service-nurse");
             }
             // The question, once its answers are drawn in the bar and away from an answer's frame.
-            if field.wants_choice() && sm.choice_bar.is_none() && sm.t % 20 == 10 && field_hud.shown.prompts.iter().any(|x| x.1 == "YES") {
+            if field.wants_choice() && sm.choice_bar.is_none() && sm.t % 20 == 10 && field_hud.shown.prompts.iter().any(|x| x.1 == "CHOOSE") {
                 sm.choice_bar = Some(format!("{:?}; box: {text:?}", field_hud.shown.prompts));
                 c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("service-nurse-choice.png")));
                 sm.shots.push("service-nurse-choice.png".into());
@@ -194,7 +194,7 @@ pub(super) fn drive(
             let lines = sm.lines.clone();
             sm.check("the nurse is talked to across her counter, scripts off", !lines.is_empty() && !p.field_scripts, format!("{lines:?}"));
             let bar = sm.choice_bar.clone().unwrap_or_default();
-            sm.check("the nurse's question: its answers in the prompt bar, the question still in the box", bar.contains("YES") && !bar.contains("1: Yes") && !bar.ends_with("box: \"\""), bar);
+            sm.check("the nurse's question: the list's keys in the prompt bar, the question still in the box", bar.contains("CHOOSE") && bar.contains("BACK") && !bar.contains("1: Yes") && !bar.ends_with("box: \"\""), bar);
             sm.check("the nurse heals the team", healed(&session), format!("{:?}", session.state.party.iter().map(|m| (m.hp, m.stats[0])).collect::<Vec<_>>()));
             // W-3 (Z3): her scene has FireRed's sounds, and her script waited exactly the fanfare's length by the game's own
             // clock: a ball sound for each Pokemon, then the heal fanfare, 160 sixtieths of a second to the step.

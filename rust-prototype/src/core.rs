@@ -120,6 +120,10 @@ pub struct Data {
     /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
     #[serde(default)]
     pub tm_moves: Vec<u16>,
+    /// Every list a script asks (script_menu.c's multichoice sets and field_specials.c's ListMenu lists), rows as FireRed's
+    /// build shows them: tools/import_core.py, choice_list.rs.
+    #[serde(default)]
+    pub choice_lists: crate::choice_list::Lists,
     /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
     /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]

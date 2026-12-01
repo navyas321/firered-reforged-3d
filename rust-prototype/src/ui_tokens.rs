@@ -329,6 +329,25 @@ pub const MENU_Z: i32 = 300;
 pub const FIELD_HUD_Z: i32 = 90;
 /// The field's place chip: as high as the start menu's chips.
 pub const FIELD_CHIP_TOP: f32 = 24.;
+/// The lists a script asks (choice_list.rs, choice_screen.rs): over the text box (100) and the field's bar, under the menus.
+pub const CHOICE_Z: i32 = 110;
+/// A list row's height, the panel's padding, the gap between rows and between a grid's columns.
+pub const CHOICE_ROW_H: f32 = 44.;
+pub const CHOICE_PAD: f32 = 12.;
+pub const CHOICE_ROW_GAP: f32 = 4.;
+pub const CHOICE_COLUMN_GAP: f32 = 8.;
+/// A row's room at its left for the pointer and at its right, and the gap kept between its two texts.
+pub const CHOICE_ROW_PAD_L: f32 = 40.;
+pub const CHOICE_ROW_PAD_R: f32 = 20.;
+pub const CHOICE_TEXT_GAP: f32 = 28.;
+pub const CHOICE_POINTER: f32 = 18.;
+pub const CHOICE_POINTER_LEFT: f32 = 14.;
+/// A scroll arrow's disc and how far it stands out of the panel's edge.
+pub const CHOICE_ARROW: f32 = 22.;
+pub const CHOICE_ARROW_OUT: f32 = 11.;
+pub const CHOICE_ARROW_ART: f32 = 14.;
+/// The text box's height and a gap above it: a list stays clear of that much at the bottom of the screen.
+pub const CHOICE_CLEAR_GAP: f32 = 12.;
 /// The text box sits this far above the screen's bottom: over the prompt bar, which stays under it.
 pub const TEXT_BOX_BOTTOM: f32 = PROMPT_H + 14.;
 /// The speaker's chip straddles the text box's top edge, this far in from its left.
@@ -592,7 +611,7 @@ mod tests {
     }
 
     /// The menu files the literal test reads (new menu screens are added here).
-    const MENU_FILES: [&str; 2] = ["src/ui_parts.rs", "src/style_sheet.rs"];
+    const MENU_FILES: [&str; 3] = ["src/ui_parts.rs", "src/style_sheet.rs", "src/choice_screen.rs"];
 
     fn regex_lite_colour() -> [&'static str; 6] {
         ["Color::srgb", "Color::rgb", "Color::hsl", "Color::WHITE", "Color::BLACK", "Color::NONE"]

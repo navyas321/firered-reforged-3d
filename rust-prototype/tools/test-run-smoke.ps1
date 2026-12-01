@@ -45,6 +45,7 @@ exit 2
 $shell = (Get-Command powershell.exe).Source
 $commit = 'test-build-1'
 $wrong = @()
+$slotsWas = $env:FR3D_GAME_SLOTS
 try {
     # 'lost-early' is 'lost-once' with the pause after a start in force: the game has ended before the pause
     # is over, as a real lost start does, and its exit code must still be read.
@@ -70,6 +71,10 @@ try {
                 $inFile = Get-Content -Raw $out.result_file | ConvertFrom-Json
                 if ([string]$inFile.device_lost_retries -ne [string]$again) { throw "the result file says device_lost_retries '$($inFile.device_lost_retries)', the runner $again" }
                 if (-not $inFile.passed -or $inFile.commit -ne $stamp) { throw 'the result file lost the game''s own fields' }
+                # The slot taken and the count, in the object and in the file.
+                $wantSlots = if ($env:FR3D_GAME_SLOTS) { & $runner -Mode check -SlotCountFor $env:FR3D_GAME_SLOTS } else { 2 }
+                if ([string]$out.slots -ne [string]$wantSlots -or [string]$inFile.slots -ne [string]$wantSlots) { throw "slots is '$($out.slots)' / '$($inFile.slots)', not $wantSlots" }
+                if ([int]$out.slot -lt 1 -or [int]$out.slot -gt $wantSlots -or [string]$inFile.slot -ne [string]$out.slot) { throw "slot is '$($out.slot)' / '$($inFile.slot)', not 1 to $wantSlots" }
             }
         } catch {
             $passed = $false
@@ -84,6 +89,18 @@ try {
         }
         if ($case -eq 'alloc' -and -not $passed -and $why -notmatch 'OUT OF MEMORY') { $wrong += "alloc: the allocation line must be reported as out of memory ($why)" }
     }
+    # The game count (FR3D_GAME_SLOTS): 2 with no variable, a whole number from 1 to 8 as it is, anything else 2.
+    # Read through the runner's own function (-SlotCountFor); no game is started.
+    $parse = [ordered]@{ '' = 2; '1' = 1; '2' = 2; '3' = 3; '8' = 8; ' 4 ' = 4; '0' = 2; '9' = 2; '-1' = 2; 'x' = 2; '3x' = 2; '2.5' = 2; '99999' = 2 }
+    $bad = @()
+    foreach ($k in $parse.Keys) {
+        $got = [string](& $runner -Mode check -SlotCountFor $k)
+        if ($got -ne [string]$parse[$k]) { $bad += "'$k' gave '$got', not $($parse[$k])" }
+    }
+    Write-Output ('{0,-12} {1}' -f 'slot count', $(if ($bad) { "WRONG: $($bad -join '; ')" } else { 'default 2; 1 to 8 as given; 0, 9, x and the like give 2' }))
+    if ($bad) { $wrong += "FR3D_GAME_SLOTS parsing: $($bad -join '; ')" }
+    # The next test counts runs against the default of two, whatever this shell has set; the variable is put back after.
+    $env:FR3D_GAME_SLOTS = $null
     # At most two at once (LG-19): five stand-ins that each stay for two seconds, started side by side, each
     # noting how many are alive when it starts. More than two alive means the runner's slots do not hold.
     $alive = Join-Path $top 'alive'
@@ -155,6 +172,7 @@ Remove-Item $mine -Force
         Remove-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue
     }
 } finally {
+    $env:FR3D_GAME_SLOTS = $slotsWas
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
