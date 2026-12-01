@@ -142,6 +142,11 @@ pub(super) struct Field {
     shift_pending: bool,
 }
 impl Field {
+    /// A field effect plays and the script waits for it (the Pokemon Center's healing scene): the field is to be seen, with
+    /// no empty text box over it.
+    pub(super) fn effect_playing(&self) -> bool {
+        matches!(self.waiting, Some(Host::WaitFieldEffect(_)))
+    }
     /// The local id of the person talked to (the nurse, for the healing scene).
     pub(super) fn selected_person(&self) -> u16 {
         self.selected

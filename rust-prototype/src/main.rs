@@ -406,7 +406,7 @@ fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) 
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
     p.menu
         || s.game.dialogue.is_some()
-        || field.active()
+        || (field.active() && !field.effect_playing())
         || slice_start::needs_starter(p, session)
         || !session.error.is_empty()
         || p.speed_hint.left > 0.

@@ -79,7 +79,7 @@ impl ServiceSmoke {
 
 /// The frames of the heal effect (sixtieths from its start) the strip is taken at: each ball put down, the light's start,
 /// the pulses, the last flash and the end, for a team of three (the jingle starts at 82, the balls go at 232).
-const HEAL_SHOTS: [u64; 9] = [3, 28, 53, 90, 106, 138, 205, 225, 240];
+const HEAL_SHOTS: [u64; 9] = [10, 30, 55, 90, 106, 138, 205, 225, 240];
 
 fn balls(session: &persistence::Session) -> u16 {
     let ball = session.data.ids["ITEM_POKE_BALL"];
@@ -183,7 +183,8 @@ pub(super) fn drive(
         }
         // Across the counter: Space on the counter tile talks to the nurse behind it.
         Stage::Nurse => {
-            if sm.t < 60 {
+            // The people's and the balls' models are brought in as the room is entered; a player takes seconds to reach the counter.
+            if sm.t < 300 {
                 return;
             }
             if !sm.talked {
