@@ -1430,6 +1430,12 @@ fn free_after_script(field: &Field, simulation: &mut Simulation) {
         simulation.free.yaw = (facing.0 as f32).atan2(facing.1 as f32);
     } else {
         simulation.free = firered_native_prototype::free::Controller::new(&simulation.game);
+        // A short walk can end before the gap is walked off: what is left of it is where he stands (off his cell's
+        // centre by that much, as free movement allows), never a jump at the script's end.
+        if simulation.free_active {
+            simulation.free.position[0] += field.slide[0];
+            simulation.free.position[1] += field.slide[1];
+        }
     }
 }
 
@@ -3381,6 +3387,13 @@ mod map_load_tests {
         field.player_walked = true;
         free_after_script(&field, &mut simulation);
         assert_eq!(simulation.free.position, [cell.0 as f32, cell.1 as f32]);
+        // A walk that ended before the gap was walked off: he stands where he is drawn, not a jump away; asked twice
+        // (the script's end asks twice in one frame) it is the same place.
+        field.slide = [0.2, -0.1];
+        free_after_script(&field, &mut simulation);
+        free_after_script(&field, &mut simulation);
+        assert_eq!(simulation.free.position, [cell.0 as f32 + 0.2, cell.1 as f32 - 0.1]);
+        field.slide = [0.; 2];
         // A script that put him on another cell (a warp, a new place) does too.
         simulation.free.position = between;
         field.player_walked = false;
