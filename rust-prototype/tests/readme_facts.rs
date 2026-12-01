@@ -135,6 +135,10 @@ fn an_area_is_done_only_with_its_story_its_scenery_and_every_room() {
     assert_eq!(state(true, 0, 1, 0, 0), "Partly done", "the story alone");
     assert_eq!(state(false, 1, 1, 4, 4), "Partly done", "no story");
     assert_eq!(state(false, 0, 1, 0, 3), "Not done");
+    // An area with nothing outdoors has no scenery to wait for, as one with no buildings has no rooms to wait for.
+    assert_eq!(state(true, 0, 0, 1, 1), "Done", "rooms only, all built");
+    // The scenery alone, with no story yet, is some of it: Partly done.
+    assert_eq!(state(false, 1, 1, 0, 0), "Partly done", "the scenery alone");
 }
 
 /// One area's facts, in the README's words.
@@ -258,10 +262,12 @@ fn the_readme_box_names_how_far_the_game_is_built() {
     assert!(reached.contains(*id), "{town} has a story and cannot be walked to");
     let want = format!("The game is built from Pallet Town to {town}");
     let readme = std::fs::read_to_string(root().join("../README.md")).unwrap();
-    assert!(readme.contains(&want), "the README's box at the top should say: {want}");
+    // The box is the line that says so; a later town is not named in it, by its full name or its first word
+    // ("to Fuchsia").
+    let line = readme.lines().find(|l| l.contains(&want)).unwrap_or_else(|| panic!("the README's box at the top should say: {want}"));
     for (_, later) in towns.iter().skip_while(|(_, name)| name != town).skip(1) {
-        let line = readme.lines().find(|l| l.contains("work in progress")).expect("the box");
-        assert!(!line.contains(later), "the README's box names {later}, where the story does not play yet");
+        let short = later.split(' ').next().unwrap_or(later);
+        assert!(!line.contains(short), "the README's box names {later}, where the story does not play yet");
     }
 }
 
