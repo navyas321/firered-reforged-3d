@@ -92,30 +92,41 @@ impl LauncherSmoke {
 const WELCOME_NAMES: &str = "Oak's welcome names the player (typed) and the rival (GARY, the second preset)";
 
 /// One press on Oak's welcome every 12 frames: A through the pages; on the name entry A types the highlighted
-/// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes four pictures:
-/// the controls page, Oak with NIDORAN F, the name entry and the rival's menu, each once its stage is drawn.
-fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, pictures: bool, path: &std::path::Path) {
+/// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes a picture of the
+/// controls page, of every page that shows a figure (OAK alone, OAK with NIDORAN F, the player, the rival: 0.10.1,
+/// Y-13) and of the name entry, each once its stage is drawn (`ready`: every figure the page shows is on the stage).
+fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path) {
+    use super::welcome::Figure;
     if sm.hold > 0 {
         sm.hold -= 1;
         return;
     }
-    let rival_menu = matches!(w.asking(), Some(super::welcome::Ask::RivalMenu(_)));
     let moment = if w.on_controls() {
         Some("welcome-controls")
     } else if w.nidoran_shown() {
         Some("welcome-oak")
     } else if w.entry.is_some() {
         Some("welcome-name")
-    } else if rival_menu {
+    } else if w.asking().is_some() && w.figure() != Some(Figure::Rival) {
+        None
+    } else if w.figure() == Some(Figure::Oak) {
+        Some("welcome-oak-alone")
+    } else if w.figure() == Some(Figure::Player) {
+        Some("welcome-player")
+    } else if w.figure() == Some(Figure::Rival) {
         Some("welcome-rival")
     } else {
         None
     };
     if let Some(name) = moment.filter(|n| pictures && !sm.shots.iter().any(|s| s == &format!("{n}.png"))) {
+        if !ready {
+            // The figures take a moment to draw: wait for them (the step's own time limit ends a wait that never does).
+            return;
+        }
         if !sm.waited.contains(&name) {
-            // The portraits take a moment to draw: wait, then take it.
+            // Drawn: a few frames for the screen to show it, then the picture.
             sm.waited.push(name);
-            sm.hold = 150;
+            sm.hold = 8;
             return;
         }
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
@@ -210,7 +221,7 @@ pub(super) fn drive(
         // team yet; FireRed saves without one). SAVE proposes the first empty save, SAVE 1.
         1 | 6 => {
             if let Some(w) = &welcome.welcome {
-                walk_welcome(sm, &mut c, &mut keys, w, sm.step == 1, &path);
+                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path);
                 return;
             }
             if sm.step == 1 && sm.t > 0 && !sm.checks.iter().any(|c| c["check"] == WELCOME_NAMES) {
