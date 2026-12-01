@@ -43,6 +43,9 @@ pub(super) struct Shot {
 #[derive(Resource, Default)]
 pub(super) struct ViewOverride {
     pub boom: Option<f32>,
+    /// A picture of a room taken close (a hidden run's own, service_smoke.rs): the point the fixed camera looks at and how
+    /// many cells high its view is, in place of the whole room.
+    pub frame: Option<(Vec3, f32)>,
 }
 
 #[derive(Resource, Default)]

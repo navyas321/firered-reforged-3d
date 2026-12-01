@@ -31,19 +31,23 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyZ, "GAME SPEED", "How fast the game runs: 1x, 2x or 4x. Each time the game starts it is 1x."),
     ]),
     ("RULES", &[
-        row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
-        row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
-        row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
+        // BL-3218: the PRESET row first, pinned on top; then every rule, in the order of SECTIONS (a section's rows together).
+        row(KeyCode::F13, "PRESET", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
+        // BATTLES
         row(KeyCode::F16, "MODERN BATTLES", "ON: battles as in today's games: moves physical or special by themselves; today's stats, numbers and types. OFF: FireRed's."),
-        row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
-        // D-253 (CT-6a): the newest generation's catch, or FireRed's own.
-        row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // D-297 (RULES ES-1).
         row(KeyCode::F25, "EXP. SHARE", "ON: Pokémon in your team that did not battle get half the EXP. OFF: as in FireRed, only a Pokémon holding the EXP. SHARE."),
         // BL-3151 (AB-1): each ability in the form it has in today's games, or FireRed's own.
         row(KeyCode::F26, "ABILITIES", "MODERN: abilities work as in today's games. FIRERED: as in FireRed."),
-        // BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
+        // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
+        row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
+        // TEAM
+        row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
+        row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
+        // THE FIELD. BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
         row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
+        // SAVING
+        row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "FULLSCREEN", "Fill the screen, or play in a window."),
@@ -95,6 +99,55 @@ pub(super) fn help_for(row: &Row, changed_since_start: bool) -> String {
 pub(super) const ACTIONS: [KeyCode; 2] = [KeyCode::KeyU, KeyCode::F18];
 /// Rows on screen at once (the ADVANCED group scrolls).
 pub(super) const ROWS_SHOWN: usize = 7;
+
+/// The group of rows with the PRESET row on top.
+const RULES_GROUP: &str = "RULES";
+/// Rules shown under the PRESET row at once (the rest scrolls). Six do not fit under the headings: a window of six rules
+/// can carry five headings, and the page's height holds the PRESET row, six rows, four headings and the scroll line.
+pub(super) const RULES_SHOWN: usize = 5;
+/// The headings of the RULES page and the rules under each, in the order the rows are in.
+pub(super) const SECTIONS: [(&str, &[&str]); 5] = [
+    ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES"]),
+    ("CATCHING", &["CATCH FORMULA"]),
+    ("TEAM", &["BOXES FROM THE MENU", "REMEMBER MOVES"]),
+    ("THE FIELD", &["POISON IN THE FIELD"]),
+    ("SAVING", &["AUTOSAVE"]),
+];
+fn section_of(label: &str) -> Option<&'static str> {
+    SECTIONS.iter().find(|(_, rows)| rows.contains(&label)).map(|(name, _)| *name)
+}
+
+/// A rule's value as a switch (the PRESET row and the other pages' rows are not rules).
+fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<bool> {
+    Some(match label {
+        "BOXES FROM THE MENU" => r.boxes_from_menu,
+        "REMEMBER MOVES" => r.remember_moves,
+        "MODERN BATTLES" => r.split,
+        "AUTOSAVE" => r.autosave(),
+        "CATCH FORMULA" => r.catch_formula(),
+        "EXP. SHARE" => r.exp_share(),
+        "ABILITIES" => r.abilities(),
+        "POISON IN THE FIELD" => r.poison_in_field(),
+        _ => return None,
+    })
+}
+/// The preset the rules are measured against: the one shown, and while CUSTOM is shown the nearer of the two (MODERN when
+/// they are as near).
+pub(super) fn reference(r: firered_native_prototype::core::Rules) -> firered_native_prototype::core::Rules {
+    use firered_native_prototype::core::{Preset, Rules};
+    match r.preset() {
+        Preset::Modern => Rules::modern(),
+        Preset::FireRed => Rules::firered(),
+        Preset::Custom => {
+            let apart = |p: Rules| all().filter(|row| rule_value(row.label, r) != rule_value(row.label, p)).count();
+            if apart(Rules::firered()) < apart(Rules::modern()) { Rules::firered() } else { Rules::modern() }
+        }
+    }
+}
+/// Whether the row's value differs from the shown preset's (the dot on the row).
+pub(super) fn differs(label: &str, r: firered_native_prototype::core::Rules) -> bool {
+    rule_value(label, r).is_some_and(|v| Some(v) != rule_value(label, reference(r)))
+}
 
 /// Every row in order, as one list (the settings cursor is an index into it).
 pub(super) fn all() -> impl Iterator<Item = &'static Row> {
@@ -175,6 +228,8 @@ pub(super) struct Shown {
     pub more_below: bool,
     /// The group has rows above the ones shown (BL-3202): the same one line says so, so no row moves when it appears.
     pub more_above: bool,
+    /// Which shown rows differ from the shown preset (RULES, BL-3218); set when the screen is drawn.
+    pub differs: Vec<bool>,
 }
 
 impl Shown {
@@ -206,12 +261,13 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
     // The group's rows the game shows (`visible`), the cursor counted among them.
     let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story)).collect();
     let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
-    let top = cursor.saturating_sub(ROWS_SHOWN - 1).min(rows.len().saturating_sub(ROWS_SHOWN));
+    // RULES keeps its first row (PRESET) on top and scrolls the rules under it; the other groups scroll all their rows.
+    let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, RULES_SHOWN) } else { (0, ROWS_SHOWN) };
+    let top = if cursor < pinned { 0 } else { (cursor - pinned).saturating_sub(n - 1).min((rows.len() - pinned).saturating_sub(n)) };
     let shown_rows = rows
         .iter()
         .enumerate()
-        .skip(top)
-        .take(ROWS_SHOWN)
+        .filter(|(k, _)| *k < pinned || (*k >= pinned + top && *k < pinned + top + n))
         .map(|(k, r)| {
             let value = if ACTIONS.contains(&r.key) {
                 String::new()
@@ -236,8 +292,8 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
     } else {
         vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Esc / Tab", "BACK")]
     };
-    let more_below = top + ROWS_SHOWN < rows.len();
-    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below, more_above: top > 0 }
+    let more_below = pinned + top + n < rows.len();
+    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below, more_above: top > 0, ..Default::default() }
 }
 
 /// The keyboard on OPTION: up and down move the cursor the controller's D-pad moves, Q / E change the
@@ -274,7 +330,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "BATTLE STYLE" => Some(if battle_set { "SET" } else { "SHIFT" }.into()),
         "GAME SPEED" => Some(format!("{}x", game_speed.max(1))),
         "ENCOUNTER STYLE" => Some(if overworld { "OVERWORLD" } else { "RANDOM" }.into()),
-        "RULES" => Some(match rules.preset() {
+        "PRESET" => Some(match rules.preset() {
             Preset::Modern => "MODERN",
             Preset::FireRed => "FIRERED ORIGINAL",
             Preset::Custom => "CUSTOM",
@@ -289,6 +345,30 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "ABILITIES" => Some(if rules.abilities() { "MODERN" } else { "FIRERED" }.into()),
         "POISON IN THE FIELD" => Some(on_off(rules.poison_in_field())),
         _ => None,
+    }
+}
+
+/// A heading's line.
+const HEADING_H: f32 = 22.;
+
+/// The RULES page (BL-3218): PRESET pinned on top, the rules under their headings, the "More above / below" line.
+fn rules_body(col: &mut ChildSpawnerCommands, kit: &Kit, shown: &Shown, accent: Accent) {
+    let preset = shown.rows.first().cloned().unwrap_or_default();
+    parts::list_row_marked(col, kit, Icon::Options, &preset.0, &preset.1, preset.2, accent, t::OPTION_ROW_W, false);
+    col.spawn(Node { height: px(6.), flex_shrink: 0., ..default() });
+    let mut section = None;
+    for (k, (name, value, selected)) in shown.rows.iter().enumerate().skip(1) {
+        if section_of(name) != section {
+            section = section_of(name);
+            if let Some(heading) = section {
+                col.spawn(Node { height: px(HEADING_H), flex_shrink: 0., align_items: AlignItems::End, padding: UiRect::left(px(t::PAD_DISC)), ..default() })
+                    .with_child(kit.text(t::TAB, heading, t::INK_SOFT));
+            }
+        }
+        parts::list_row_marked(col, kit, Icon::Options, name, value, *selected, accent, t::OPTION_ROW_W, shown.differs.get(k).copied().unwrap_or(false));
+    }
+    if let Some(mark) = shown.hidden_mark() {
+        col.spawn(kit.text(t::BODY_SMALL, mark, t::INK_SOFT));
     }
 }
 
@@ -321,6 +401,7 @@ pub(super) fn draw(
     if at(pad.row).label == "GPU PREPROCESSING" {
         shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);
     }
+    shown.differs = shown.rows.iter().map(|(name, _, _)| differs(name, rules)).collect();
     let state = format!("{shown:?}");
     if screen.drawn.as_ref() == Some(&state) {
         return;
@@ -351,6 +432,10 @@ pub(super) fn draw(
                 ..default()
             })
             .with_children(|col| {
+                if GROUPS[shown.group].0 == RULES_GROUP {
+                    rules_body(col, &kit, &shown, accent);
+                    return;
+                }
                 for (name, value, selected) in &shown.rows {
                     parts::list_row(col, &kit, Icon::Options, name, value, *selected, accent, t::OPTION_ROW_W);
                 }
@@ -438,6 +523,37 @@ mod tests {
         assert!(width(medium, TAKES_EFFECT) <= widest_help);
     }
 
+    /// BL-3218: every rule is under exactly one heading, in the order the rows are in; the dot marks the rows that differ
+    /// from the shown preset, none under either preset and, under CUSTOM, only against the nearer preset.
+    #[test]
+    fn rules_are_sorted_and_marked_against_the_shown_preset() {
+        use firered_native_prototype::core::Rules;
+        let rules: Vec<&str> = GROUPS[1].1.iter().skip(1).map(|r| r.label).collect();
+        let sorted: Vec<&str> = SECTIONS.iter().flat_map(|(_, rows)| rows.iter().copied()).collect();
+        assert_eq!(rules, sorted, "each rule under one heading, rows in the headings' order");
+        // The dot's own list of rules (`rule_value`) knows every rule row of the page: a row added to RULES and missing there
+        // would silently get no dot.
+        for row in GROUPS[1].1.iter().skip(1) {
+            for rules in [Rules::modern(), Rules::firered()] {
+                assert!(rule_value(row.label, rules).is_some(), "{} has no value for the dot", row.label);
+            }
+        }
+        for rules in [Rules::modern(), Rules::firered()] {
+            assert!(!all().any(|r| differs(r.label, rules)), "nothing marked while a preset is shown");
+        }
+        // One rule moved off Modern: only it is marked; the preset row shows CUSTOM through the real page's values.
+        let one = Rules { remember_moves: false, ..Rules::modern() };
+        let marked: Vec<&str> = all().filter(|r| differs(r.label, one)).map(|r| r.label).collect();
+        assert_eq!(marked, ["REMEMBER MOVES"]);
+        assert_eq!(special_value("PRESET", false, 1, true, one).as_deref(), Some("CUSTOM"));
+        // Most rules FireRed's: measured against FIRERED ORIGINAL.
+        let near = Rules { autosave: Some(true), ..Rules::firered() };
+        assert_eq!(all().filter(|r| differs(r.label, near)).map(|r| r.label).collect::<Vec<_>>(), ["AUTOSAVE"]);
+        // Moving onto a preset by the row, and back, leaves the page showing that preset's name and no dot.
+        assert_eq!(special_value("PRESET", false, 1, true, one.step_preset(-1)).as_deref(), Some("FIRERED ORIGINAL"));
+        assert_eq!(special_value("PRESET", false, 1, true, one.step_preset(0)).as_deref(), Some("MODERN"));
+    }
+
     #[test]
     fn every_row_once_and_the_cursor_stays_in_its_group() {
         let keys: Vec<KeyCode> = all().map(|r| r.key).collect();
@@ -457,23 +573,26 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 11, POISON IN THE FIELD the last: BL-3217): up from its first row wraps to its last; it shows the
+        // RULES (rows 3 to 11, AUTOSAVE the last: BL-3218): up from its first row wraps to its last; PRESET shows the
         // preset's name.
         assert_eq!(step(3, -1), 11);
         assert_eq!(step(11, 1), 3);
-        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("POISON IN THE FIELD"));
-        assert_eq!(GROUPS[1].1[GROUPS[1].1.len() - 2].label, "ABILITIES");
+        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("AUTOSAVE"));
+        let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
-        let m = shown(11, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
-        assert_eq!(m.rows[5], ("ABILITIES".to_string(), "MODERN".to_string(), false));
+        let modern = || shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
+        assert_eq!(find(&modern(), "ABILITIES"), ("ABILITIES".to_string(), "MODERN".to_string(), false));
         // POISON IN THE FIELD shows ON or OFF: OFF in Modern, ON in FireRed original (BL-3217).
-        assert_eq!(m.rows[6], ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
-        let r = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
-        assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
-        assert_eq!(r.rows[1].1, "OFF");
-        let f = shown(11, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
-        assert_eq!(f.rows[5], ("ABILITIES".to_string(), "FIRERED".to_string(), false));
-        assert_eq!(f.rows[6], ("POISON IN THE FIELD".to_string(), "ON".to_string(), true));
+        assert_eq!(find(&modern(), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
+        let pfirst = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
+        assert_eq!(pfirst.rows[1].1, "OFF");
+        let plast = shown(11, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(find(&plast, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), false));
+        assert_eq!(find(&plast, "AUTOSAVE"), ("AUTOSAVE".to_string(), "OFF".to_string(), true));
+        // PRESET stays on top while the rules scroll under it.
+        assert_eq!(plast.rows[0].0, "PRESET");
+        assert_eq!(plast.rows.len(), 1 + RULES_SHOWN);
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
         assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
@@ -495,9 +614,9 @@ mod tests {
         assert!(!first.more_above);
         assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
         assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
-        // RULES has 9 rows where 7 are shown: its last row (POISON IN THE FIELD) hides the first two.
-        assert!(f.more_above && !f.more_below && f.hidden_mark() == Some("More above"));
-        assert!(!r.more_above && r.more_below);
+        // RULES has 8 rules where 5 are shown under PRESET: its last row hides the first three, its first row the last three.
+        assert!(plast.more_above && !plast.more_below && plast.hidden_mark() == Some("More above"));
+        assert!(!pfirst.more_above && pfirst.more_below);
         let both = Shown { more_above: true, more_below: true, ..Default::default() };
         assert_eq!(both.hidden_mark(), Some("More above and below"));
     }

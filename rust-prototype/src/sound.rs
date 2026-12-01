@@ -541,6 +541,8 @@ pub struct Sounds {
     /// Sounds to start later (the Pokemon Center's heal): when, in `frames60`, and what.
     scheduled: Vec<(u64, Request)>,
     heal_active: bool,
+    /// `frames60` when the heal effect began.
+    heal_started: u64,
 }
 const LOG_CAP: usize = 4096;
 impl Sounds {
@@ -563,6 +565,7 @@ impl Sounds {
             log: Vec::new(),
             scheduled: Vec::new(),
             heal_active: false,
+            heal_started: 0,
         }
     }
     pub fn mixer(&mut self) -> &mut Mixer {
@@ -644,6 +647,7 @@ impl Sounds {
     /// fanfare's wait is over.
     pub fn heal_effect(&mut self, mons: usize) {
         self.heal_active = true;
+        self.heal_started = self.frames60;
         let ball = song_number("SE_BALL").unwrap_or(0);
         let heal = song_number("MUS_HEAL").unwrap_or(0);
         self.effect_number(ball);
@@ -655,6 +659,11 @@ impl Sounds {
     }
     pub fn heal_effect_waiting(&self) -> bool {
         self.heal_active
+    }
+    /// The sixtieths since the heal effect began while it lasts: the clock the healing scene is drawn on (heal_scene.rs),
+    /// so the sight and the sounds cannot part, and nothing a player holds hurries it.
+    pub fn heal_frame(&self) -> Option<u64> {
+        self.heal_active.then(|| self.frames60 - self.heal_started)
     }
     /// `waitfanfare`: a script waits while this is true.
     pub fn fanfare_waiting(&self) -> bool {

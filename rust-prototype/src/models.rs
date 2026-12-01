@@ -1523,6 +1523,10 @@ impl Character {
     pub(super) fn animated(&self) -> bool {
         self.ready && self.animated
     }
+    /// A person of the field with this local id (the healing scene turns and bows the nurse's).
+    pub(super) fn is_person(&self, id: u16) -> bool {
+        matches!(self.role, Role::Npc(i) if i == id)
+    }
     /// The player's own model.
     pub(super) fn is_player(&self) -> bool {
         matches!(self.role, Role::Player)
