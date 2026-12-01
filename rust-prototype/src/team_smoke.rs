@@ -43,6 +43,10 @@ pub(super) struct TeamSmoke {
     hidden: Vec<String>,
     /// Added to every picture's name in those runs.
     suffix: String,
+    /// `--evolution-strip`: after the evolution check, the evolution scene's pictures, step by step, for a few kinds and a stop.
+    strip: bool,
+    strip_case: usize,
+    strip_shot: usize,
 }
 
 impl TeamSmoke {
@@ -51,7 +55,8 @@ impl TeamSmoke {
         let no_models = args.iter().any(|a| a == "--no-models");
         let hidden: Vec<String> = args.iter().position(|a| a == "--hide-model").and_then(|i| args.get(i + 1)).map(|l| l.split(',').map(String::from).collect()).unwrap_or_default();
         let suffix = if no_models { "-no-models" } else if hidden.is_empty() { "" } else { "-one-missing" }.to_string();
-        Self { result: enabled.then_some(result), no_models, hidden, suffix, ..default() }
+        let strip = args.iter().any(|a| a == "--evolution-strip");
+        Self { result: enabled.then_some(result), no_models, hidden, suffix, strip, ..default() }
     }
     /// What a card should show for a kind in this run: its model, else FireRed's battle picture when the
     /// ROM provided one, else its first letter.
@@ -69,6 +74,25 @@ impl TeamSmoke {
             eprintln!("[team-smoke] FAIL {name}: {detail}");
         }
         self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
+    }
+}
+
+/// The evolution scene's pictures (--evolution-strip): the kind, what it evolves into, its level, whether the case is stopped.
+const STRIP: [(&str, &str, usize, bool); 3] = [("SPECIES_WEEDLE", "KAKUNA", 7, false), ("SPECIES_CHARMANDER", "CHARMELEON", 16, false), ("SPECIES_WEEDLE", "KAKUNA", 7, true)];
+
+/// Which picture of the case is due (a letter) once the scene is where it should be: the steps of the table by their seconds
+/// (a start, b charge, c white, d ball, e burst, f reveal, g the line that waits); a stopped case has the white before the tap,
+/// the old kind growing back, and its line.
+fn strip_due(stop: bool, shot: usize, phase: evolution_screen::Phase) -> Option<&'static str> {
+    use evolution_screen::Phase;
+    const AT: [(f32, &str); 6] = [(0.8, "a"), (3.2, "b"), (5.4, "c"), (7.5, "d"), (9.15, "e"), (11.0, "f")];
+    match (stop, shot, phase) {
+        (false, 0..=5, Phase::Hold(t)) if t >= AT[shot].0 => Some(AT[shot].1),
+        (false, 6, Phase::Done) => Some("g"),
+        (true, 0, Phase::Hold(t)) if t >= 5.4 => Some("a"),
+        (true, 1, Phase::Stopping(_, s)) if s >= 0.3 => Some("b"),
+        (true, 2, Phase::Stopped) => Some("c"),
+        _ => None,
     }
 }
 
@@ -163,9 +187,10 @@ pub(super) fn drive(
         out
     };
     let species = |session: &persistence::Session| session.state.party.iter().map(|m| m.species).collect::<Vec<_>>();
-    let finish = sm.frames > 20_000 || sm.step == 99;
+    let limit = if sm.strip { 60_000 } else { 20_000 };
+    let finish = sm.frames > limit || sm.step == 99;
     if finish {
-        if sm.frames > 20_000 {
+        if sm.frames > limit {
             let step = sm.step;
             sm.check("finishes in time", false, format!("stopped at step {step}"));
         }
@@ -1451,8 +1476,71 @@ pub(super) fn drive(
         }
         124 => {
             sm.check("A ends the scene", evo.run.is_none(), format!("{:?}", evo.run));
-            sm.step = 99;
+            sm.step = if sm.strip { 400 } else { 99 };
             sm.wait = 5;
+        }
+        // The evolution scene's pictures (--evolution-strip): each case puts its kind at the level it evolves at, then one
+        // picture per step of the scene's table (a to g); the last case is stopped by a tap of B in the white.
+        400 => {
+            let Some(&(from, _, level, _)) = STRIP.get(sm.strip_case) else {
+                sm.step = 99;
+                return;
+            };
+            let persistence::Session { data, state, .. } = &mut *session;
+            let id = data.ids[from];
+            let m = &mut state.party[0];
+            m.species = id;
+            m.nickname = None;
+            m.experience = data.experience[data.species[&id].growth][level];
+            let _ = m.recalculate(data);
+            m.hp = 1;
+            fight.evolve_after.push(0);
+            sm.strip_shot = 0;
+            sm.step = 401;
+            sm.wait = 1;
+        }
+        401 if evo.run.is_none() && sm.frames < limit - 1_000 => {
+            sm.wait = 1;
+        }
+        401 => {
+            sm.step = 402;
+            sm.wait = 1;
+        }
+        402 => {
+            let (from, into, _, stop) = STRIP[sm.strip_case];
+            let Some(run) = evo.run.as_ref() else {
+                // The scene is over: the next case.
+                sm.check(&format!("{from} to {into}: every step of the scene was pictured"), sm.strip_shot >= if stop { 3 } else { 7 }, format!("{} pictures", sm.strip_shot));
+                sm.strip_case += 1;
+                sm.step = 400;
+                sm.wait = 5;
+                return;
+            };
+            let phase = run.phase;
+            if let Some(label) = strip_due(stop, sm.strip_shot, phase) {
+                let kind = from.trim_start_matches("SPECIES_").to_lowercase();
+                let name = if stop { format!("evo-stop-{kind}-{label}") } else { format!("evo-{kind}-{label}") };
+                // Each picture is of the step the table names for its moment.
+                if let (false, evolution_screen::Phase::Hold(t)) = (stop, phase) {
+                    use evolution_screen::Step::*;
+                    let want = [Start, Charge, White, Ball, Burst, Reveal][sm.strip_shot];
+                    sm.check(&format!("{kind}: picture {label} is of the {want:?} step"), evolution_screen::step_at(t) == want, format!("at {t:.2} s: {:?}", evolution_screen::step_at(t)));
+                }
+                shot(sm, &mut c, &name);
+                sm.strip_shot += 1;
+                // The tap that stops it, once the white is on (the stop cases' first picture).
+                if stop && sm.strip_shot == 1 {
+                    keys.press(KeyCode::ShiftLeft);
+                }
+                sm.wait = 4;
+                return;
+            }
+            // The end of the scene: A closes the line that waits (the last picture is taken first).
+            let waits = matches!(phase, evolution_screen::Phase::Done | evolution_screen::Phase::Stopped);
+            if waits && sm.strip_shot >= if stop { 3 } else { 7 } {
+                keys.press(KeyCode::Space);
+                sm.wait = 20;
+            }
         }
         _ => {}
     }

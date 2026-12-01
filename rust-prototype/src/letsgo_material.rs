@@ -123,6 +123,8 @@ pub(super) struct LgParams {
     scroll_a: Vec4,
     scroll_b: Vec4,
     tune: Vec4,
+    /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
+    white: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -276,6 +278,7 @@ pub(super) fn swap(
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
+                    white: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -295,6 +298,11 @@ pub(super) fn swap(
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
+}
+
+/// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
+pub(super) fn set_white(m: &mut FieldMaterial, amount: f32) {
+    m.extension.p.white.x = amount.clamp(0., 1.);
 }
 
 /// Settings toggle: flip the shading flag on every field material.
