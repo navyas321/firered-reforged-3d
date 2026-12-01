@@ -86,6 +86,39 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
+SCENERY_RECIPE = 4  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+
+
+def import_recipe(letsgo_dir):
+    """The recipe a Let's Go scenery import was made by: Setup's own note (letsgo/import.json) when there is one;
+    otherwise read from what the import wrote (every map with its fills' scenes: SCENERY_RECIPE, else older).
+    None when there is no import."""
+    note = os.path.join(letsgo_dir, 'import.json')
+    if os.path.exists(note):
+        try:
+            for n in json.load(open(note, encoding='utf-8')):
+                if n.get('group') == 'letsgo_scenery' and isinstance(n.get('recipe'), int):
+                    return n['recipe']
+        except (ValueError, AttributeError):
+            pass
+    path = os.path.join(letsgo_dir, 'scenery.json')
+    if not os.path.exists(path):
+        return None
+    manifest = json.load(open(path, encoding='utf-8'))
+    return SCENERY_RECIPE if manifest and all('models' in e and 'buildings' in e.get('fit', {}) for e in manifest.values()) else SCENERY_RECIPE - 1
+
+
+def older_import(letsgo_dir, need=SCENERY_RECIPE):
+    """One line when the import here is older than a tool needs (which recipe it has, which it needs, what to do),
+    else None: a tool that reads an import says this instead of failing on a field the old import lacks."""
+    have = import_recipe(letsgo_dir)
+    if have is None or have >= need:
+        return None
+    what = f'recipe {have}' if os.path.exists(os.path.join(letsgo_dir, 'import.json')) else f'an importer older than recipe {need}'
+    return (f"The Let's Go scenery in {letsgo_dir} was made by {what}; this tool needs recipe {need}: make the scenery "
+            f"again (Setup, or tools/letsgo/import_letsgo_field.py).")
+
+
 def unclassified(materials):
     """The materials of a list that no row covers."""
     return sorted({m for m in materials if kind(m) is None})

@@ -39,7 +39,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge  # noqa: E402
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -50,6 +50,9 @@ PAIR_REACH = 8.0  # SF-4b
 MAPS = {
     'pallet': dict(released=True),
     'route1': dict(released=True),
+    'viridian': dict(),
+    'route22': dict(),
+    'route2': dict(),
 }
 
 
@@ -78,7 +81,8 @@ def edge_level(fm, grid, res, maps, made, log=print):
     """WR-7: how much to raise a map's own ground (made with base 0) so it meets the maps already made beside it:
     along each shared edge, the neighbour's height at the edge minus this map's, over the cells open in both maps
     (all the edge's cells if none is open). Several neighbours: the mean, weighted by their cells. Returns
-    (offset, [(connection, residual)])."""
+    (offset, [(connection, [(edge cell's coordinate along the edge, residual)])]): what is left after the offset,
+    cell by cell along every shared edge (blend_edges takes it out near the edge, so no step is left at any cell)."""
     measured = []
     for c in fm['connections']:
         nb = made.get(c['map'])
@@ -88,7 +92,8 @@ def edge_level(fm, grid, res, maps, made, log=print):
         cells = [(a, b) for a, b, both in edge if both] or [(a, b) for a, b, _ in edge]
         opposite = world_fit.OPPOSITE[c['direction']]
         diffs = []
-        for a, b in cells:
+        along = []
+        for a, b in [(a, b) for a, b, _ in edge]:
             ax, az = world_fit.edge_point(fm, a, c['direction'])
             bx, bz = world_fit.edge_point(maps[c['map']], b, opposite)
             # Just inside each map's edge (a sample at the edge itself would read the other side's slope).
@@ -97,27 +102,40 @@ def edge_level(fm, grid, res, maps, made, log=print):
             ib = {'up': (0, -ins), 'down': (0, ins), 'left': (-ins, 0), 'right': (ins, 0)}[c['direction']]
             own = terrain.sample(res, grid, ax + ia[0], az + ia[1])
             theirs = terrain.sample(nb['res'], nb['grid'], bx + ib[0], bz + ib[1])
-            diffs.append(theirs - own)
+            along.append((a[0] if c['direction'] in ('up', 'down') else a[1], theirs - own))
+            if (a, b) in cells:
+                diffs.append(theirs - own)
         if diffs:
-            measured.append((c, sum(diffs) / len(diffs), len(diffs)))
+            measured.append((c, sum(diffs) / len(diffs), len(diffs), along))
             log(f"{fm['id']}: edge with {c['map']} ({c['direction']}): {len(diffs)} cell(s), the neighbour {sum(diffs) / len(diffs):+.3f} higher")
     if not measured:
         return 0.0, []
-    total = sum(n for _, _, n in measured)
-    offset = sum(d * n for _, d, n in measured) / total
-    return offset, [(c, d - offset) for c, d, _ in measured if abs(d - offset) > 0.005]
+    total = sum(n for _, _, n, _ in measured)
+    offset = sum(d * n for _, d, n, _ in measured) / total
+    return offset, [(c, [(k, r - offset) for k, r in along]) for c, _, _, along in measured
+                    if any(abs(r - offset) > 0.005 for _, r in along)]
 
 
 def blend_edges(fm, grid, res, residuals, rows=3):
     """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
     nearest it, so no step is left at any seam."""
     H, W = len(grid), len(grid[0])
-    for c, r in residuals:
+    for c, cells in residuals:
+        cells = sorted(cells)
+        def at(k):
+            # The residual along the edge, between the cells' middles (the end cells' beyond them).
+            if k <= cells[0][0]:
+                return cells[0][1]
+            for (k0, r0), (k1, r1) in zip(cells, cells[1:]):
+                if k <= k1:
+                    return r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
+            return cells[-1][1]
         for j in range(H):
             for i in range(W):
                 x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
                 d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
                 if d < rows:
+                    r = at(x if c['direction'] in ('up', 'down') else z)
                     grid[j][i] = round(grid[j][i] + r * (1 - d / rows), 3)
 
 
@@ -514,12 +532,44 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
     others = sorted(((n, v) for n, v in kept_by_model.items() if n not in mine), key=lambda nv: nv[1][0] not in areas)
     things_by_model += [(n, v[1]) for n, v in others]
     rocks_by_model += [(n, v[2]) for n, v in others]
-    heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model)
+    heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
+                                      ground=lambda x, z: terrain.sample(res, grid, x, z))
     grassy = set()
     for _, mat, tri in mat_tris:
         if scenery_kinds.is_encounter_grass(mat):
             grassy.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     heights['grass_missing'] = [[x, z] for x, z in sorted(g_cells - grassy)]
+    # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
+    # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
+    # written once), the last of its scenes.
+    rows_by_model = {r['model']: r for rows_ in plan().values() for r in rows_}
+    placed_at, sources = {}, []
+    for f in heights['fill']:
+        src = f['source']
+        if src is None or src['model'] not in rows_by_model:
+            continue
+        key = (src['model'], tuple(tuple(k) for k in src['parts']))
+        if key not in placed_at:
+            row = rows_by_model[src['model']]
+            rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+            keep = {tuple(k) for k in src['parts']}
+            skip = {(p['group'], p['first']) for p in rec['wparts']} - keep
+            froot = (rec['root'][0] - src['at'][0], rec['root'][1] - src['at'][1], SCALE)
+            tmp = os.path.join(models.work, 'fill_%s_%d.glb' % (mid, len(sources)))
+            gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
+                           lift=lambda x, z, low=src['low']: -low / SCALE)
+            placed_at[key] = []
+            sources.append((tmp, placed_at[key]))
+        x, z = f['cell']
+        placed_at[key].append((float(x), round(terrain.sample(res, grid, x, z), 3), float(z), f.get('scale', 1.0)))
+        f['drawn'] = True
+    fill_scenes = []
+    if sources:
+        dst = os.path.join(out, '%s_fills.glb' % mid)
+        glb_merge.merge(sources, dst)
+        entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='SF-6 fills', fills=True,
+                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()))
+        log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
