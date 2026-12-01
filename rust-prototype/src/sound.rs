@@ -549,6 +549,8 @@ pub struct Sounds {
     fanfare_held_music: bool,
     cry_left: u32,
     ducking: bool,
+    /// FadeOutBGM's fall of the song, 1 (full) to 0: set by the game's music (music.rs) while a song fades out.
+    music_fade: f32,
     skip: bool,
     pub music_volume: u8,
     pub sound_volume: u8,
@@ -578,6 +580,7 @@ impl Sounds {
             fanfare_held_music: false,
             cry_left: 0,
             ducking: false,
+            music_fade: 1.0,
             skip: false,
             music_volume: 10,
             sound_volume: 10,
@@ -718,7 +721,11 @@ impl Sounds {
     }
     /// How loud the music is now, 0 to 1: the OPTION row, turned down while a cry plays.
     pub fn music_gain(&self) -> f32 {
-        volume_gain(self.music_volume) * if self.ducking { CRY_DUCK } else { 1.0 }
+        volume_gain(self.music_volume) * if self.ducking { CRY_DUCK } else { 1.0 } * self.music_fade
+    }
+    /// The song fades out (FireRed's FadeOutBGM): 1 is full, 0 is none.
+    pub fn set_music_fade(&mut self, fade: f32) {
+        self.music_fade = fade.clamp(0., 1.);
     }
     /// Confirm held: a fanfare is shortened to its first half second (Z-7).
     pub fn set_skip(&mut self, skip: bool) {

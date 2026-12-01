@@ -558,6 +558,8 @@ pub(super) struct RoomLook {
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
     pub pieces: HashMap<String, RoomPiece>,
+    /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
+    pub panels: HashMap<String, Handle<StandardMaterial>>,
 }
 pub(super) struct RoomPiece {
     /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
@@ -579,6 +581,8 @@ pub(super) struct RoomPiece {
     pub bottom: f32,
     /// RC-19: the piece was scaled as a whole because none of its kind fits within the squeeze bound: its room is not drawn.
     pub unbound: bool,
+    /// RC-19 (i): laid as N whole pieces side by side over its cells.
+    pub repeat: bool,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -613,7 +617,10 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         let mut surface = |key: &str| {
             let t = r[key]["texture"].as_str()?;
             let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
+            // The colour Let's Go multiplies the picture by (its vertex colours), when it is not white.
+            let tint = r[key]["tint"].as_array().filter(|a| a.len() == 3).map(|a| Color::srgb(a[0].as_f64().unwrap_or(1.) as f32, a[1].as_f64().unwrap_or(1.) as f32, a[2].as_f64().unwrap_or(1.) as f32)).unwrap_or(Color::WHITE);
             Some((materials.add(StandardMaterial {
+                base_color: tint,
                 base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
                 perceptual_roughness: 1.,
                 reflectance: 0.,
@@ -628,7 +635,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -643,10 +650,20 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     base_back: p["base_back"].as_f64().unwrap_or(0.) as f32,
                     bottom: p["y"][0].as_f64().unwrap_or(0.) as f32,
                     unbound: p["unbound"].is_number(),
+                    repeat: p["repeat"].as_bool().unwrap_or(false),
                 }))
             })
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces });
+        let panels = r["panels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, p)| {
+                let t = p.as_str()?.to_owned();
+                Some((kind.clone(), materials.add(StandardMaterial { base_color_texture: Some(server.load(t)), perceptual_roughness: 1., reflectance: 0., ..default() })))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces, panels });
     }
     out
 }
@@ -1553,6 +1570,10 @@ impl Character {
     /// both framing passes and the copy, BL-3106).
     pub(super) fn hold_at(&mut self, t: f32) {
         self.hold = Some(t);
+    }
+    /// The model sheet's `--motion walk|run` (BL-3241): plays the field clip `motion` (1 Walk, 2 Run) for good.
+    pub(super) fn play_motion(&mut self, motion: usize) {
+        self.action = Some((motion, f32::INFINITY));
     }
     /// Holds the Idle pose at `t` seconds (None plays it again).
     pub(super) fn hold(&mut self, t: Option<f32>) {
