@@ -126,6 +126,9 @@ pub(super) struct StorySmoke {
     /// The moments' pictures (MOMENTS): frames each has stood on screen, and whether it is taken.
     moment_wait: [u32; 6],
     moment_taken: [bool; 6],
+    /// Frames the starter's name entry has stood since its picture was asked for (a picture is written some frames after
+    /// it is asked for: leaving the entry at once pictured the lab behind it).
+    after_naming: u32,
 }
 
 impl StorySmoke {
@@ -283,6 +286,7 @@ pub(super) fn drive(
         // The name entry the script opens for the starter (the answer YES to the nickname question).
         team.naming(),
     ];
+    let oak_at_his_table = ready[4];
     for (i, now) in ready.into_iter().enumerate() {
         if sm.moment_taken[i] {
             continue;
@@ -301,10 +305,19 @@ pub(super) fn drive(
     if field.mon_pic.is_some() && !sm.moment_taken[2] {
         return;
     }
-    // The starter's name entry: pictured, then left with Esc (the name stays the kind's).
+    // OAK at his table after the lab's scene is pictured where he stands: no key until then (the run's next press
+    // walked on before the picture's ninety frames had passed, and the picture was never taken).
+    if oak_at_his_table && !sm.moment_taken[4] {
+        return;
+    }
+    // The starter's name entry: pictured, left standing until the picture is written, then left with Esc (the name
+    // stays the kind's).
     if team.naming() {
-        if sm.moment_taken[5] && sm.frames % 20 == 0 {
-            keys.press(KeyCode::Escape);
+        if sm.moment_taken[5] {
+            sm.after_naming += 1;
+            if sm.after_naming >= 30 && sm.frames % 20 == 0 {
+                keys.press(KeyCode::Escape);
+            }
         }
         return;
     }
