@@ -147,6 +147,9 @@ enum Source {
 enum Ctx {
     Menu,
     Battle { over: bool },
+    /// A page of a person's words in a battle that waits for the button (OAK's lessons, BL-3188): A and B pass it, as
+    /// FireRed's text printer takes A or B; nothing else acts while it is up.
+    BattlePage,
     /// The battle's team chooser (D-42): D-pad and A pick, B goes back; X, Y, LB, RB, LT, RT send in the
     /// first to the sixth Pokémon (CB-3).
     BattleTeam,
@@ -332,6 +335,10 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::Select => vec![KeyCode::Escape],
             _ => vec![],
         },
+        Ctx::BattlePage => match button {
+            B::South | B::East => vec![KeyCode::Space],
+            _ => vec![],
+        },
         Ctx::SaveQuestion => match button {
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
@@ -490,7 +497,7 @@ fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
             Dir::Left | Dir::Right => vec![arrow(d)],
             _ => vec![],
         },
-        Ctx::Battle { .. } => vec![],
+        Ctx::Battle { .. } | Ctx::BattlePage => vec![],
         _ => vec![arrow(d)],
     }
 }
@@ -503,6 +510,7 @@ fn context(
     session: &persistence::Session,
     menu: &super::start_menu::StartMenu,
     launcher: &super::launcher::Launcher,
+    page_waits: bool,
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
@@ -519,6 +527,8 @@ fn context(
         Ctx::BattleLearn
     } else if battle.active && (battle.team.is_some() || battle.bag.is_some() || battle.item_move.is_some()) {
         Ctx::BattleTeam
+    } else if battle.active && page_waits {
+        Ctx::BattlePage
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }
     } else if field.active() && field.wants_choice() {
@@ -574,14 +584,14 @@ pub(super) fn translate(
     pads: Query<(Entity, &Gamepad)>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pad: ResMut<Pad>,
-    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>, Res<super::start_menu::StartMenu>, Res<super::launcher::Launcher>),
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>, Res<super::start_menu::StartMenu>, Res<super::launcher::Launcher>, Res<super::battle_director::Director>),
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time, report, welcome): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
     shop: Res<super::shop_screen::ShopScreen>,
 ) {
-    let (p, s, battle, field, session, menu, launcher) = state;
+    let (p, s, battle, field, session, menu, launcher, director) = state;
     let pad = &mut *pad;
     pad.option_pick = None;
     pad.option_dir = 0;
@@ -591,7 +601,7 @@ pub(super) fn translate(
     // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
     // The report screen (RP-7) and Oak's welcome (S-3) take the keys over everything else.
     // The shop (S-6) is a screen of its own over a waiting script: it reads the buttons as the Bag does (the field's).
-    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
+    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher, director.waiting_for_button()) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
@@ -726,7 +736,7 @@ pub(super) fn translate(
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
-    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattleTeam | Ctx::BattleLearn);
+    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleLearn);
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
@@ -1768,6 +1778,9 @@ mod tests {
         assert!(!CHOICE_BUTTONS.contains(&B::South) && !CHOICE_BUTTONS.contains(&B::East));
         assert_eq!(CHOICE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["X", "Y", "LB", "RB", "LT", "RT"]);
         assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
+        // A page that waits (OAK's lessons): A and B pass it, and no other button chooses a move behind it.
+        assert_eq!((map(Ctx::BattlePage, B::South), map(Ctx::BattlePage, B::East)), (vec![K::Space], vec![K::Space]));
+        assert!([B::West, B::North, B::Select, B::RightTrigger2, B::LeftTrigger2].iter().all(|b| map(Ctx::BattlePage, *b).is_empty()));
         assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
         // Outside battle View is the tap/hold gesture (view_gesture), so it maps to nothing on
         // press; in battle it still leaves the battle (asserted above).

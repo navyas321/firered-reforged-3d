@@ -95,6 +95,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "step the selected ball", &[K::ArrowLeft, K::ArrowRight], Key(FIGHT, b(B::DPadLeft))),
     ("battle_screen.rs", "restart the practice battle (hidden runs only)", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),
     ("battle_screen.rs", "leave the practice battle (hidden runs only)", &[K::Escape], Key(FIGHT, b(B::Select))),
+    ("battle_director.rs", "pass a page that waits (a person's words in battle)", &[K::Space, K::Enter], Key(Ctx::BattlePage, b(B::South))),
     ("battle_screen.rs", "chooser and Forget which move?: move", &[K::ArrowUp, K::ArrowDown, K::ArrowLeft, K::ArrowRight], Key(Ctx::BattleTeam, b(B::DPadUp))),
     ("battle_screen.rs", "chooser and Forget which move?: choose", &[K::Enter, K::Space], Key(Ctx::BattleTeam, b(B::South))),
     ("battle_screen.rs", "chooser and Forget which move?: back", &[K::Escape, K::ShiftLeft], Key(Ctx::BattleTeam, b(B::East))),
