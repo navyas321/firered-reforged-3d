@@ -272,10 +272,12 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris, fill_cells):
 def water_on(c, tx, tz, wet):
     """SF-9: whether a water surface (triangle `c` as gf2glb.convert gives it to a drop: middle, top, corners; model
     units) lies over a cell of `wet` (FireRed's water and the cells beside it): any wet cell's middle inside it.
-    Judged by what the triangle covers, not by its middle or its corners: a pond of two big triangles has both off
+    Judged by its middle, and by what it covers (a big surface has its middle off the pond): a pond of two big triangles has both off
     the pond."""
+    if area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in wet:
+        return True                     # a small piece is judged by its middle, as before
     if len(c) < 4:
-        return area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in wet
+        return False
     (ax, az), (bx, bz), (cx, cz) = [(p[0] * SCALE + tx, p[1] * SCALE + tz) for p in c[3]]
     d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
     if abs(d) < 1e-9:
@@ -570,7 +572,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
         md['entries'] = [e for e in all_entries if not area_rules.beyond(md['seam'], *e['at'])
                          and next(m2 for m2 in md_list if not area_rules.beyond(m2['seam'], *e['at'])) is md]
     W_cells = area_rules.cells_of(fm, 'W')
-    wet = {(x + dx, z + dz) for x, z in W_cells for dx in (-1, 0, 1) for dz in (-1, 0, 1)}
+    wet = {(x + dx, z + dz) for x, z in W_cells for dx in (-2, -1, 0, 1, 2) for dz in (-2, -1, 0, 1, 2)}
     g_cells = area_rules.cells_of(fm, 'g')
     inside = lambda c: -0.5 <= c[0] <= w - 0.5 and -0.5 <= c[1] <= h - 0.5
     entries_out, report = [], dict(doors=[], signs=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[],

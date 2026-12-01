@@ -497,7 +497,7 @@ pub(super) fn sky(
 
 #[cfg(test)]
 mod tests {
-    use super::{CharShading, is_eye_material};
+    use super::{CharShading, is_eye_material, tree_has_ramp};
 
     #[test]
     fn eye_materials_are_told_by_their_name() {
@@ -521,5 +521,14 @@ mod tests {
         // A misspelt or missing value keeps the default.
         assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
+    }
+
+    /// S-6: a tree is lit from its colour ramp only where its second picture is one: the importer's area files have
+    /// 64 x 256 pictures there for FieldTreeShader04 and 05 (the ramp) and a 512 x 1024 picture, as large as the
+    /// colour picture, for the conifers' FieldTreeShader02, which read as a ramp drew every pine grey-white.
+    #[test]
+    fn only_the_trees_with_a_ramp_are_lit_from_it() {
+        assert!(tree_has_ramp("FieldTreeShader04") && tree_has_ramp("FieldTreeShader05"));
+        assert!(!tree_has_ramp("FieldTreeShader02") && !tree_has_ramp("FieldTreeShader01"));
     }
 }
