@@ -114,8 +114,8 @@ pub fn sample_job(finished: bool) -> crate::install::Job {
     let mid = if finished { State::Done } else { State::Running };
     let last = if finished { State::Done } else { State::Waiting };
     let status = Status {
-        parts: vec![part("Install the game", State::Done), part("Battle sprites and music from Pokémon FireRed", mid), part("Shortcuts", last)],
-        activity: "Adding battle sprites and music".into(),
+        parts: vec![part("Install the game", State::Done), part("Battle sprites, music and sounds from Pokémon FireRed", mid), part("Shortcuts", last)],
+        activity: "Adding battle sprites, music and sounds".into(),
         fraction: Some(0.42),
         finished,
         ..Default::default()
