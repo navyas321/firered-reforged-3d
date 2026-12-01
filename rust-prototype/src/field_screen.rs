@@ -733,10 +733,10 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     if let Some(kind) = kind {
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
-    b.say(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_SWITCHINMON"));
     // The faint before is resolved; a newcomer that faints on SPIKES as it comes in is a faint again (E-1b).
     b.winner = None;
-    if let Err(e) = b.send_in(&battle.data, 1, next) {
+    let line = format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase());
+    if let Err(e) = b.send_in_saying(&battle.data, 1, next, line, "STRINGID_SWITCHINMON") {
         battle.error = e;
     }
     // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
@@ -881,14 +881,16 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             }
             // A switch by choice that costs the turn comes before this turn's countdown of isFirstTurn
             // (Battle::switch_in); a forced one or BATTLE STYLE SHIFT's is between turns.
-            if !forced && !field.shift_pending {
-                if let Err(e) = screen.battle.switch_in(&screen.data, 0, incoming) {
-                    screen.error = e;
-                }
-            } else if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+            // WS-13: the line first, then the send-out (battle_scripts_1.s 2868-2870, 2879-2881).
+            let line = format!("Go! {name}!");
+            let sent = if !forced && !field.shift_pending {
+                screen.battle.switch_in_saying(&screen.data, 0, incoming, line, "STRINGID_SWITCHINMON")
+            } else {
+                screen.battle.send_in_saying(&screen.data, 0, incoming, line, "STRINGID_SWITCHINMON")
+            };
+            if let Err(e) = sent {
                 screen.error = e;
             }
-            screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
             // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
             if let Err(e) = screen.battle.after_replacement(&screen.data) {
                 screen.error = e;
@@ -1085,10 +1087,9 @@ fn send_now(
         return;
     };
     let name = incoming.name.to_uppercase();
-    if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+    if let Err(e) = screen.battle.send_in_saying(&screen.data, 0, incoming, format!("Go! {name}!"), "STRINGID_SWITCHINMON") {
         screen.error = e;
     }
-    screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
     if let Err(e) = screen.battle.after_replacement(&screen.data) {
         screen.error = e;
     }

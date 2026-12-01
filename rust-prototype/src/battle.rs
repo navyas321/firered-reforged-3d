@@ -3262,6 +3262,18 @@ impl Battle {
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
     }
+    /// WS-13: a Pokemon sent in with its line (SWITCHINMON's "Go! X!", or "X sent out Y!"). FireRed prints the line, then
+    /// runs switchinanim (battle_scripts_1.s 2868-2870, 2879-2881, 3072-3074); every send-in of the game says its line
+    /// through this one function, so the newcomer's ball and cry never come before the words.
+    pub fn send_in_saying(&mut self, data: &Data, side: usize, mon: Mon, line: String, id: &str) -> Result<(), String> {
+        self.say(line, Some(id));
+        self.send_in(data, side, mon)
+    }
+    /// `send_in_saying` for a switch by choice (`switch_in`).
+    pub fn switch_in_saying(&mut self, data: &Data, side: usize, mon: Mon, line: String, id: &str) -> Result<(), String> {
+        self.say(line, Some(id));
+        self.switch_in(data, side, mon)
+    }
     /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed sets it to 2 at
     /// every send-in and counts it down at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the
     /// fainted ones are replaced, and once before turn 1). Today's turn code (shared with today's rules) counts it
