@@ -217,6 +217,18 @@ def squeeze(e, quarter, want):
     return sx, sz, fits
 
 
+def repeat_squeeze(e, quarter, want):
+    """RC-19 (i): a kind that repeats (bookshelf, counter, display case, shelf, table) is laid as N whole pieces side by
+    side (and in rows) at their true size where its cells are longer than one piece: N = the nearest whole number of pieces,
+    each squeezed only by what the rounding leaves. (sx, sz, fits, N across, N deep); fits when neither is below a half."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    if (quarter or 0) % 2:
+        w, d = d, w
+    nw, nd = max(1, round(want[0] / max(w, 0.01))), max(1, round(want[1] / max(d, 0.01)))
+    sx, sz = min(1.0, want[0] / (nw * max(w, 0.01))), min(1.0, want[1] / (nd * max(d, 0.01)))
+    return sx, sz, min(sx, sz) >= 0.5, nw, nd
+
+
 def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
     """RC-11k: how much of each cell a part's own solid footprint covers, laid centred on (cx, cz) in cells and
     scaled (sx, sz): its triangles' floor projections sampled n x n per cell."""
@@ -1356,7 +1368,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 across = (ext_m[2][1] - ext_m[2][0] if q % 2 else ext_m[0][1] - ext_m[0][0]) / UNIT
                                 if across > 0.05 and cells[0] / across < 0.75:
                                     continue
-                            if cells is want and len(wants_of.get(kind, [])) > 1:
+                            if info.get("repeat") and cells is want and (name, kind) not in whole and not info.get("group"):
+                                sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
+                                sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+                            elif cells is want and len(wants_of.get(kind, [])) > 1:
                                 sqs = [squeeze(ext_m, q, w) for w in wants_of[kind]]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
                             else:
@@ -1487,7 +1502,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                item["worst"] = 1.0 if (name, kind) in whole_stairs else round(min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
+                if info.get("repeat") and (name, kind) not in whole:
+                    item["repeat"] = True
+                item["worst"] = 1.0 if (name, kind) in whole_stairs else round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True

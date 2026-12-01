@@ -193,7 +193,8 @@
     "center": [
      "fb2558fe88db4a06964ca92fd6"
     ]
-   }
+   },
+   "repeat": true
   },
   "table": {
    "class": "piece",
@@ -203,7 +204,8 @@
    ],
    "plain": [
     "house"
-   ]
+   ],
+   "repeat": true
   },
   "rock": {
    "class": "piece",
@@ -218,7 +220,8 @@
     "shelf",
     "books",
     "book"
-   ]
+   ],
+   "repeat": true
   },
   "PC": {
    "class": "piece",
@@ -252,7 +255,8 @@
    "class": "piece",
    "letsgo": [
     "shelf"
-   ]
+   ],
+   "repeat": true
   },
   "statue": {
    "class": "piece",
@@ -272,7 +276,8 @@
    "class": "piece",
    "letsgo": [
     "showcase"
-   ]
+   ],
+   "repeat": true
   },
   "gym statue": {
    "class": "piece",

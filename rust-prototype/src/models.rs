@@ -581,6 +581,8 @@ pub(super) struct RoomPiece {
     pub unbound: bool,
     /// RC-19 (ii): a staircase none of whose kind fits its cells is scaled whole by this one factor (0: not).
     pub whole_scale: f32,
+    /// RC-19 (i): laid as N whole pieces side by side over its cells.
+    pub repeat: bool,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -630,7 +632,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, whole_scale: 0. }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, whole_scale: 0., repeat: false }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -646,6 +648,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     bottom: p["y"][0].as_f64().unwrap_or(0.) as f32,
                     unbound: p["unbound"].is_number(),
                     whole_scale: p["whole_scale"].as_f64().unwrap_or(0.) as f32,
+                    repeat: p["repeat"].as_bool().unwrap_or(false),
                 }))
             })
             .collect();

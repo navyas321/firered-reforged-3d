@@ -61,6 +61,8 @@ DEVICE = {"PC", "TV", "game console", "computer"}
 HEAD = {"TV": 1.75}
 # RC-20: a table is a table. Outside a house a table takes no piece under a cloth (the kotatsu, which reads as a bed).
 PLAIN = {"table": ["house"]}
+# RC-19 (i): kinds that repeat are laid as N whole pieces side by side where their cells are longer than one piece.
+REPEAT = {"bookshelf", "counter", "display case", "shelf", "table"}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
@@ -157,6 +159,8 @@ def make(names, root):
         kinds[kind]["head"] = top
     for kind, rooms in PLAIN.items():
         kinds[kind]["plain"] = rooms
+    for kind in REPEAT:
+        kinds[kind]["repeat"] = True
     # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}

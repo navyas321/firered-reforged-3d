@@ -1905,7 +1905,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
         // piece keeps its height and may be squeezed along its depth or width alone.
-        let scale = if p.stairs.is_some() && art.whole_scale > 0. {
+        // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
+        let repeat = (art.repeat && whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
+            .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
+        let scale = if let Some((nw, nd)) = repeat {
+            squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
+        } else if p.stairs.is_some() && art.whole_scale > 0. {
             // RC-19 (ii): one factor on every axis, proportions kept.
             Vec3::splat(art.whole_scale)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
@@ -1926,7 +1931,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             at += front * art.size.z * s / 2.;
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
-        } else if p.against_wall && p.stairs.is_none() {
+        } else if p.against_wall && p.stairs.is_none() && repeat.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17).
             at -= front * ((want_d - art.size.z * scale.z) / 2. + art.base_back * scale.z);
         }
@@ -1962,6 +1967,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             ] {
                 block(c, a, at, size, DARK);
             }
+        }
+        if let Some((nw, nd)) = repeat {
+            let (cw, cd) = (want_w / nw as f32, want_d / nd as f32);
+            for ix in 0..nw {
+                for iz in 0..nd {
+                    let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - want_d / 2.);
+                    c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
+                }
+            }
+            continue;
         }
         c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
     }

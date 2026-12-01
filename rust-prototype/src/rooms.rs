@@ -517,6 +517,19 @@ pub fn plan(map: &Map) -> Plan {
             } else {
                 toward(&feet, entrance)
             };
+            // RC-11n, RC-19: a long thin piece faces across its run, never along it (a booth counter along a wall faces the
+            // room, not the wall's end): the side of its long edge that is room.
+            let (run_w, run_d) = (x1 - x0 + 1, z1 - z0 + 1);
+            let room_on = |d: Side| feet.iter().all(|&c| inside(c.offset(d.step())));
+            let front = if stairs || info.class != Class::Piece || info.stand || event.is_some() || whole.is_some() {
+                front
+            } else if run_w >= 2 * run_d && matches!(front, Side::East | Side::West) {
+                [Side::South, Side::North].into_iter().find(|&d| room_on(d)).unwrap_or(front)
+            } else if run_d >= 2 * run_w && matches!(front, Side::North | Side::South) {
+                [Side::East, Side::West].into_iter().find(|&d| room_on(d)).unwrap_or(front)
+            } else {
+                front
+            };
             let stairs = stairs.then(|| {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
                 let landing = group.iter().copied().find(|&c| !blocked(c));
