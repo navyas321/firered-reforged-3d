@@ -1,0 +1,785 @@
+//! The game's own scenes (0.12.0, design OS-1 to OS-5): people and scripts FireRed does not have, kept as ONE file of data,
+//! `own-scenes.json`, beside `own-words.json`. A person is a row (map, cell, facing, kind, the conditions it is there under,
+//! its script); a script is FireRed's own commands, one to a line, as FireRed's scripts.inc writes them. This module turns
+//! the lines into the bytes of the commands and puts them after FireRed's in the field's one script archive
+//! (`field::Data::source`), and puts the people among the map's own (`actors::Data::source`): from there the field's runner
+//! runs an own script exactly as it runs FireRed's, and the presence rule shows the person as it shows FireRed's (one
+//! test, `actors::Object::here`). No second interpreter: a command the runner lacks is an error here and in the tests.
+use crate::actors::{Data as ActorData, Object};
+use crate::core::State;
+use crate::field::Data as Scripts;
+use crate::Cell;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+pub struct File {
+    pub range: Range,
+    pub names: Vec<Name>,
+    pub people: Vec<Person>,
+    pub scripts: Vec<Script>,
+    pub texts: Vec<Text>,
+}
+/// The flags and variables kept for the game's own use.
+#[derive(Deserialize)]
+pub struct Range {
+    pub flags: [String; 2],
+    pub variables: [String; 2],
+    pub why: String,
+}
+/// What a script may do with a name: a constant is only read as a number; `read` is FireRed's own flag or variable the
+/// scripts and conditions may look at but never change; `own` is the game's (game-flags.json), which they may set;
+/// `scratch` is a variable FireRed's own scripts use as a scratch (VAR_RESULT, VAR_TEMP_1), which they may write.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    Constant,
+    Read,
+    Own,
+    Scratch,
+}
+#[derive(Deserialize)]
+pub struct Name {
+    pub name: String,
+    pub number: String,
+    pub access: Access,
+}
+#[derive(Deserialize)]
+pub struct Person {
+    pub id: String,
+    pub map: String,
+    pub at: Cell,
+    pub facing: String,
+    pub kind: String,
+    pub local_id: u16,
+    pub when: Vec<When>,
+    pub script: String,
+    pub built: bool,
+    #[serde(default)]
+    pub not_built: Option<String>,
+    pub why: String,
+}
+/// One condition of a person's presence: a flag (`flag`, `set` true or false) or a variable (`var`, `op`, `value`).
+#[derive(Deserialize, Clone, Debug)]
+pub struct When {
+    #[serde(default)]
+    pub flag: Option<String>,
+    #[serde(default)]
+    pub set: Option<bool>,
+    #[serde(default)]
+    pub var: Option<String>,
+    #[serde(default)]
+    pub op: Option<String>,
+    #[serde(default)]
+    pub value: Option<u16>,
+}
+#[derive(Deserialize)]
+pub struct Script {
+    pub label: String,
+    pub commands: Vec<String>,
+}
+#[derive(Deserialize)]
+pub struct Text {
+    pub label: String,
+    pub line: String,
+}
+
+pub fn file() -> &'static File {
+    static FILE: OnceLock<File> = OnceLock::new();
+    FILE.get_or_init(|| serde_json::from_str(include_str!("../own-scenes.json")).expect("the own-scenes table"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+}
+impl Cmp {
+    fn of(op: &str) -> Result<Self, String> {
+        Ok(match op {
+            "eq" => Self::Eq,
+            "ne" => Self::Ne,
+            "lt" => Self::Lt,
+            "gt" => Self::Gt,
+            "le" => Self::Le,
+            "ge" => Self::Ge,
+            _ => return Err(format!("No comparison named {op}")),
+        })
+    }
+    fn holds(self, a: u16, b: u16) -> bool {
+        match self {
+            Self::Eq => a == b,
+            Self::Ne => a != b,
+            Self::Lt => a < b,
+            Self::Gt => a > b,
+            Self::Le => a <= b,
+            Self::Ge => a >= b,
+        }
+    }
+}
+/// A person's condition with its numbers: the terms FireRed's scripts test (a flag set or clear, a variable against a value).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cond {
+    Flag { id: u16, set: bool },
+    Var { id: u16, op: Cmp, value: u16 },
+}
+impl Cond {
+    pub fn holds(&self, state: &State) -> bool {
+        match *self {
+            Self::Flag { id, set } => state.events.flag_get(id) == set,
+            Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
+        }
+    }
+}
+
+fn parse_number(s: &str) -> Option<u32> {
+    match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => u32::from_str_radix(h, 16).ok(),
+        None => s.parse().ok(),
+    }
+}
+/// The number and the access of a name a script or a condition uses: a plain number, a row of `names`, or one of the game's
+/// own flags (game-flags.json).
+pub fn term(name: &str) -> Result<(u32, Access), String> {
+    if let Some(n) = parse_number(name) {
+        return Ok((n, Access::Constant));
+    }
+    if let Some(n) = file().names.iter().find(|n| n.name == name) {
+        let number = parse_number(&n.number).ok_or_else(|| format!("{name}: {} is not a number", n.number))?;
+        return Ok((number, n.access));
+    }
+    if let Some(f) = crate::game_flags::all().iter().find(|f| f.name == name) {
+        return Ok((u32::from(f.id()), Access::Own));
+    }
+    Err(format!("No name {name} (own-scenes.json names, game-flags.json)"))
+}
+fn term16(name: &str, allowed: &[Access], what: &str) -> Result<u16, String> {
+    let (n, access) = term(name)?;
+    if !allowed.contains(&access) {
+        return Err(format!("{name} is {access:?}: not allowed as {what}"));
+    }
+    u16::try_from(n).map_err(|_| format!("{name} does not fit 16 bits"))
+}
+
+/// A person's conditions with their numbers.
+pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
+    p.when
+        .iter()
+        .map(|w| match (&w.flag, &w.var) {
+            (Some(flag), None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
+            (None, Some(var)) => Ok(Cond::Var {
+                id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
+                op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
+                value: w.value.ok_or("A variable condition says `value`")?,
+            }),
+            _ => Err(format!("{}: a condition is a flag or a variable", p.id)),
+        })
+        .collect()
+}
+/// FireRed's movement type that stands facing a way (MOVEMENT_TYPE_FACE_UP/DOWN/LEFT/RIGHT).
+pub fn movement_of(facing: &str) -> Result<u8, String> {
+    Ok(match facing {
+        "north" => 0x07,
+        "south" => 0x08,
+        "west" => 0x09,
+        "east" => 0x0a,
+        _ => return Err(format!("No facing named {facing}")),
+    })
+}
+
+/// The commands of FireRed's script archive (data/script_cmd_table.inc order) an own script assembles to.
+struct Asm<'a> {
+    data: &'a Scripts,
+    /// The own labels' addresses (texts and scripts); empty while the sizes are worked out.
+    own: &'a HashMap<String, u32>,
+    /// The sizes pass: a label not known yet is 0.
+    sizing: bool,
+    bytes: Vec<u8>,
+    ops: Vec<String>,
+}
+impl Asm<'_> {
+    fn op(&mut self, name: &str) -> Result<(), String> {
+        let at = self.data.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(name)).ok_or_else(|| format!("FireRed has no command {name}"))?;
+        self.bytes.push(at as u8);
+        if !self.ops.iter().any(|o| o == name) {
+            self.ops.push(name.to_string());
+        }
+        Ok(())
+    }
+    fn half(&mut self, n: u16) {
+        self.bytes.extend(n.to_le_bytes());
+    }
+    fn word(&mut self, n: u32) {
+        self.bytes.extend(n.to_le_bytes());
+    }
+    /// An address: an own label, else FireRed's.
+    fn label(&self, name: &str) -> Result<u32, String> {
+        if let Some(&a) = self.own.get(name) {
+            return Ok(a);
+        }
+        match self.data.labels.get(name) {
+            Some(&a) => Ok(a),
+            None if self.sizing => Ok(0),
+            None => Err(format!("No label {name}")),
+        }
+    }
+    fn assemble(&mut self, line: &str) -> Result<(), String> {
+        let line = line.trim();
+        let (cmd, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let args: Vec<&str> = if rest.trim().is_empty() { Vec::new() } else { rest.split(',').map(str::trim).collect() };
+        let want = |n: usize| if args.len() == n { Ok(()) } else { Err(format!("{cmd} takes {n} operands, not {}", args.len())) };
+        use Access::*;
+        match cmd {
+            "nop" | "end" | "return" | "lock" | "release" | "faceplayer" | "waitmessage" | "closemessage" | "waitbuttonpress" | "waitfanfare" => {
+                want(0)?;
+                self.op(cmd)?;
+            }
+            "message" => {
+                want(1)?;
+                self.op("message")?;
+                let a = self.label(args[0])?;
+                self.word(a);
+            }
+            // asm/macros/event.inc: msgbox text, type=MSGBOX_DEFAULT = loadword 0, text; callstd type.
+            "msgbox" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err("msgbox takes a text and a type".into());
+                }
+                self.op("loadword")?;
+                self.bytes.push(0);
+                let a = self.label(args[0])?;
+                self.word(a);
+                self.op("callstd")?;
+                let kind = term16(args.get(1).copied().unwrap_or("MSGBOX_DEFAULT"), &[Constant], "a message box type")?;
+                self.bytes.push(kind as u8);
+            }
+            "playfanfare" | "delay" => {
+                want(1)?;
+                self.op(cmd)?;
+                let n = term16(args[0], &[Constant], "a number")?;
+                self.half(n);
+            }
+            "setflag" | "clearflag" => {
+                want(1)?;
+                self.op(cmd)?;
+                let n = term16(args[0], &[Own], "a flag a script sets or clears")?;
+                self.half(n);
+            }
+            "checkflag" => {
+                want(1)?;
+                self.op("checkflag")?;
+                let n = term16(args[0], &[Read, Own], "a flag")?;
+                self.half(n);
+            }
+            "setvar" | "addvar" | "subvar" => {
+                want(2)?;
+                self.op(cmd)?;
+                let (var, value) = (term16(args[0], &[Own, Scratch], "a variable a script writes")?, term16(args[1], &[Constant, Read, Own, Scratch], "a value")?);
+                self.half(var);
+                self.half(value);
+            }
+            "copyvar" => {
+                want(2)?;
+                self.op(cmd)?;
+                let (var, from) = (term16(args[0], &[Own, Scratch], "a variable a script writes")?, term16(args[1], &[Read, Own, Scratch], "a variable")?);
+                self.half(var);
+                self.half(from);
+            }
+            "compare" => {
+                want(2)?;
+                self.op("compare_var_to_value")?;
+                let (var, value) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Constant], "a value")?);
+                self.half(var);
+                self.half(value);
+            }
+            "goto" | "call" => {
+                want(1)?;
+                self.op(cmd)?;
+                let a = self.label(args[0])?;
+                self.word(a);
+            }
+            "givemon" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err("givemon takes a species, a level and (as FireRed's) an item".into());
+                }
+                self.op("givemon")?;
+                let species = term16(args[0], &[Constant], "a species")?;
+                let level = term16(args[1], &[Constant], "a level")?;
+                let item = term16(args.get(2).copied().unwrap_or("0"), &[Constant], "an item")?;
+                self.half(species);
+                self.bytes.push(level as u8);
+                self.half(item);
+                // asm/macros/event.inc givemon: item, then two unused words and a byte.
+                self.word(0);
+                self.word(0);
+                self.bytes.push(0);
+            }
+            "bufferspeciesname" => {
+                want(2)?;
+                self.op(cmd)?;
+                let (buffer, species) = (term16(args[0], &[Constant], "a string buffer")?, term16(args[1], &[Constant, Scratch], "a species")?);
+                self.bytes.push(buffer as u8);
+                self.half(species);
+            }
+            // goto_if_set / goto_if_unset flag, label and goto_if_eq .. ge var, value, label; the call_ forms alike
+            // (asm/macros/event.inc: checkflag or compare_var_to_value, then goto_if / call_if with the condition).
+            c if c.starts_with("goto_if_") || c.starts_with("call_if_") => {
+                let (jump, test) = if c.starts_with("goto") { ("goto_if", &c["goto_if_".len()..]) } else { ("call_if", &c["call_if_".len()..]) };
+                let condition = match test {
+                    "unset" | "lt" => 0u8,
+                    "set" | "eq" => 1,
+                    "gt" => 2,
+                    "le" => 3,
+                    "ge" => 4,
+                    "ne" => 5,
+                    _ => return Err(format!("FireRed has no command {c}")),
+                };
+                if matches!(test, "set" | "unset") {
+                    want(2)?;
+                    self.op("checkflag")?;
+                    let n = term16(args[0], &[Read, Own], "a flag")?;
+                    self.half(n);
+                } else {
+                    want(3)?;
+                    self.op("compare_var_to_value")?;
+                    let (var, value) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Constant], "a value")?);
+                    self.half(var);
+                    self.half(value);
+                }
+                self.op(jump)?;
+                self.bytes.push(condition);
+                let a = self.label(args[args.len() - 1])?;
+                self.word(a);
+            }
+            _ => return Err(format!("{cmd}: not a command own scripts can use (see own_scenes.rs)")),
+        }
+        Ok(())
+    }
+}
+
+/// What the own scenes add to the script archive: where it starts, the bytes, the own labels' addresses, the texts by
+/// address, and the names of the FireRed commands the scripts are made of.
+pub struct Built {
+    pub start: u32,
+    pub bytes: Vec<u8>,
+    pub labels: HashMap<String, u32>,
+    pub texts: HashMap<u32, String>,
+    pub ops: Vec<String>,
+}
+/// The own scenes' texts and scripts assembled after `data`'s bytes (FireRed's archive, nothing own yet).
+pub fn assemble(data: &Scripts) -> Result<Built, String> {
+    let f = file();
+    let start = data.bytes.len() as u32;
+    let mut built = Built { start, bytes: Vec::new(), labels: HashMap::new(), texts: HashMap::new(), ops: Vec::new() };
+    let claim = |built: &mut Built, label: &str, at: u32| -> Result<(), String> {
+        if !label.starts_with("OwnScene_") {
+            return Err(format!("{label}: an own label starts with OwnScene_"));
+        }
+        if data.labels.contains_key(label) || built.labels.insert(label.to_string(), at).is_some() {
+            return Err(format!("{label}: a label already taken"));
+        }
+        Ok(())
+    };
+    // Each text takes room in the archive (its bytes and an end) so that its address is one nothing else has.
+    for t in &f.texts {
+        let at = start + built.bytes.len() as u32;
+        claim(&mut built, &t.label, at)?;
+        built.bytes.extend(t.line.as_bytes());
+        built.bytes.push(0);
+        built.texts.insert(at, format!("{}$", t.line));
+    }
+    // The scripts: sizes first, so that a script may name one that follows.
+    let size_of = |script: &Script, own: &HashMap<String, u32>, sizing: bool| -> Result<(Vec<u8>, Vec<String>), String> {
+        let mut asm = Asm { data, own, sizing, bytes: Vec::new(), ops: Vec::new() };
+        for line in &script.commands {
+            asm.assemble(line).map_err(|e| format!("{}: {line}: {e}", script.label))?;
+        }
+        Ok((asm.bytes, asm.ops))
+    };
+    let mut at = start + built.bytes.len() as u32;
+    let mut sized = Vec::new();
+    for s in &f.scripts {
+        let (bytes, _) = size_of(s, &built.labels, true)?;
+        sized.push((s, at));
+        at += bytes.len() as u32;
+    }
+    for (s, at) in &sized {
+        claim(&mut built, &s.label, *at)?;
+    }
+    for (s, at) in sized {
+        let (bytes, ops) = size_of(s, &built.labels, false)?;
+        assert_eq!(start + built.bytes.len() as u32, at, "{}: laid out where the sizes said", s.label);
+        built.bytes.extend(bytes);
+        for op in ops {
+            if !built.ops.contains(&op) {
+                built.ops.push(op);
+            }
+        }
+    }
+    Ok(built)
+}
+
+/// Puts the own scenes' scripts and texts into the field's archive (called by `field::Data::source`).
+pub fn merge_scripts(data: &mut Scripts) {
+    data.firered_len = data.bytes.len();
+    let built = assemble(data).unwrap_or_else(|e| panic!("own-scenes.json: {e}"));
+    data.bytes.extend(built.bytes);
+    data.labels.extend(built.labels);
+    data.texts.extend(built.texts);
+}
+
+/// Puts the built people among their maps' own (called by `actors::Data::source`): the same rows as FireRed's people, so the
+/// field draws, collides and talks to them as it does to any.
+pub fn merge_people(data: &mut ActorData) {
+    for p in file().people.iter().filter(|p| p.built) {
+        let object = object_of(p).unwrap_or_else(|e| panic!("own-scenes.json: {}: {e}", p.id));
+        let map = data.maps.get_mut(&p.map).unwrap_or_else(|| panic!("own-scenes.json: {}: no map {}", p.id, p.map));
+        assert!(!map.objects.iter().any(|o| o.local_id == object.local_id), "own-scenes.json: {}: local id {} taken", p.id, object.local_id);
+        map.objects.push(object);
+    }
+}
+/// The map object an own person is.
+pub fn object_of(p: &Person) -> Result<Object, String> {
+    Ok(Object {
+        local_id: p.local_id,
+        at: p.at,
+        elevation: 3,
+        flag: 0,
+        movement: movement_of(&p.facing)?,
+        graphics: p.kind.clone(),
+        script: p.script.clone(),
+        trainer_type: 0,
+        trainer_sight: 0,
+        range: [0, 0],
+        when: conditions(p)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actors::Actors;
+    use crate::core::{Data as CoreData, Rules};
+    use crate::field::{Host, Step, Vm};
+    use crate::{Game, World};
+    use std::collections::HashSet;
+    use std::path::Path;
+
+    fn world() -> World {
+        World::load(Path::new("data/world.json")).unwrap()
+    }
+    fn person(id: &str) -> &'static Person {
+        file().people.iter().find(|p| p.id == id).unwrap()
+    }
+    /// The commands the runner has: each one the own scripts are made of, run once on empty operands in a throwaway game; it
+    /// must not answer "Unported original command" (FireRed's list of commands is longer than the runner's).
+    #[test]
+    fn every_command_of_an_own_script_is_one_the_runner_has() {
+        let (data, core) = (Scripts::source(), CoreData::source());
+        let built = assemble(&clone_without_own(&data)).unwrap();
+        assert!(!built.ops.is_empty());
+        for op in &built.ops {
+            let mut probe = clone_without_own(&data);
+            let at = probe.bytes.len() as u32;
+            let opcode = probe.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(op.as_str())).unwrap() as u8;
+            probe.bytes.extend([opcode, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let mut vm = Vm::at(&probe, at).unwrap();
+            let mut state = State::new(&core, 1, 1);
+            if let Err(e) = vm.run(&probe, &core, &mut state, 1) {
+                assert!(!e.contains("Unported"), "the runner lacks {op}: {e}");
+            }
+        }
+    }
+    /// FireRed's archive alone (the data before `merge_scripts`).
+    fn clone_without_own(data: &Scripts) -> Scripts {
+        let n = data.firered_len;
+        Scripts {
+            revision: data.revision.clone(),
+            bytes: data.bytes[..n].to_vec(),
+            labels: data.labels.iter().filter(|(k, _)| !k.starts_with("OwnScene_")).map(|(k, v)| (k.clone(), *v)).collect(),
+            imports: data.imports.clone(),
+            handlers: data.handlers.clone(),
+            std: data.std.clone(),
+            texts: data.texts.iter().filter(|(a, _)| (**a as usize) < n).map(|(a, t)| (*a, t.clone())).collect(),
+            rating: Default::default(),
+            own: HashMap::new(),
+            firered_len: n,
+        }
+    }
+
+    /// A `#define NAME value` of a decomp header, the value a number or a sum of numbers and names (`SYS_FLAGS + 0x20`).
+    fn define(text: &str, name: &str) -> Option<u32> {
+        let line = text.lines().find(|l| l.starts_with("#define") && l.split_whitespace().nth(1) == Some(name))?;
+        line.split_whitespace()
+            .skip(2)
+            .take_while(|t| !t.starts_with("//"))
+            .flat_map(|t| t.trim_matches(|c| c == '(' || c == ')').split('+'))
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .try_fold(0u32, |sum, t| Some(sum + parse_number(t).or_else(|| define(text, t))?))
+    }
+
+    /// The names the file gives numbers to are FireRed's: the game's own tables where it has them, and the decomp's headers
+    /// where they are at hand (the importer's reference folder).
+    #[test]
+    fn the_names_are_firered_s_numbers() {
+        let core = CoreData::source();
+        for n in &file().names {
+            let (number, _) = term(&n.name).unwrap();
+            if let Some(species) = n.name.strip_prefix("SPECIES_") {
+                assert_eq!(core.ids[&format!("SPECIES_{species}")] as u32, number, "{}", n.name);
+            }
+            if n.name.starts_with("MUS_") {
+                assert_eq!(crate::sound::song_number(&n.name).map(u32::from), Some(number), "{}", n.name);
+            }
+        }
+        // flags.h: FLAG_BADGE01_GET is SYS_FLAGS + 0x20 (0x820), a badge each flag after it (the decomp's own header is read below).
+        assert_eq!((term("FLAG_BADGE02_GET").unwrap().0, term("FLAG_BADGE03_GET").unwrap().0), (0x821, 0x822));
+        assert_eq!(term("VAR_STARTER_MON").unwrap().0, u32::from(crate::starter::VAR_STARTER_MON));
+        let scripts = Scripts::source();
+        let constants: serde_json::Value = serde_json::from_str(include_str!("../data/field.json")).unwrap();
+        for k in ["TRUE", "FALSE", "YES", "NO", "MSGBOX_NPC", "MSGBOX_DEFAULT", "MSGBOX_YESNO"] {
+            assert_eq!(constants["constants"][k].as_u64().map(|v| v as u32), term(k).ok().map(|t| t.0), "{k}");
+        }
+        assert!(!scripts.labels.is_empty());
+        // The decomp's own headers, when the importer's reference folder is here: each FLAG_ and VAR_ name's number.
+        let headers = ["reference/pokefirered/include/constants/flags.h", "reference/pokefirered/include/constants/vars.h"].map(|p| std::fs::read_to_string(p).ok());
+        if let [Some(flags), Some(vars)] = headers {
+            let sys_flags = define(&flags, "SYS_FLAGS");
+            assert_eq!(sys_flags, Some(0x800));
+            for n in file().names.iter().filter(|n| n.name.starts_with("FLAG_") || n.name.starts_with("VAR_")) {
+                let text = if n.name.starts_with("FLAG_") { &flags } else { &vars };
+                let found = define(text, &n.name).or_else(|| define(&flags, &n.name));
+                if n.name != "VAR_RESULT" {
+                    assert_eq!(found, term(&n.name).ok().map(|t| t.0), "{} in the decomp's headers", n.name);
+                }
+            }
+        }
+    }
+
+    /// Own flags and variables come from the range kept for the game and FireRed's scripts never use it; an own script
+    /// changes only an own flag, an own variable or a scratch variable (the assembler's access rule, walked here as data too).
+    #[test]
+    fn own_flags_and_variables_are_in_the_range_nobody_else_uses() {
+        let f = file();
+        let (flags_lo, flags_hi) = (parse_number(&f.range.flags[0]).unwrap(), parse_number(&f.range.flags[1]).unwrap());
+        let (vars_lo, vars_hi) = (parse_number(&f.range.variables[0]).unwrap(), parse_number(&f.range.variables[1]).unwrap());
+        assert!(flags_lo <= flags_hi && vars_lo <= vars_hi && !f.range.why.is_empty());
+        assert!((0x20..0x800).contains(&flags_lo) && (0x4000 + 0x10..0x8000).contains(&vars_lo), "outside the temporary flags and variables, below the system's");
+        for flag in crate::game_flags::all() {
+            assert!((flags_lo..=flags_hi).contains(&u32::from(flag.id())), "{} outside the range", flag.name);
+        }
+        let scripts = Scripts::source();
+        let firered = &scripts.bytes[..scripts.firered_len];
+        // FireRed's variable commands: setvar addvar subvar copyvar (22-25) and compare_var_to_value / _var (33, 34), and its
+        // flag commands (41-43): none names a number of the range as its first operand.
+        let handler = |name: &str| scripts.handlers.iter().position(|h| h == &format!("ScrCmd_{name}")).unwrap() as u8;
+        let var_ops: Vec<u8> = ["setvar", "addvar", "subvar", "copyvar", "compare_var_to_value", "compare_var_to_var"].map(handler).to_vec();
+        for w in firered.windows(3) {
+            let n = u32::from(u16::from_le_bytes([w[1], w[2]]));
+            assert!(!(var_ops.contains(&w[0]) && (vars_lo..=vars_hi).contains(&n)), "FireRed's scripts use own variable {n:#x}");
+        }
+        // The people's conditions name FireRed's flags to read or the game's own, nothing else.
+        for p in &f.people {
+            conditions(p).unwrap();
+        }
+    }
+
+    /// Every own person stands on a cell FireRed's map lets a person stand on, that no other person, door, sign, trigger or
+    /// hidden item holds, in front of which there is a cell to talk from, and takes no way from the player: the walkable cells
+    /// of the map are as connected with it as without it. Its kind has a model, its script and map exist.
+    #[test]
+    fn every_own_person_stands_where_it_blocks_nothing() {
+        let (world, actors, scripts) = (world(), crate::actors::Data::source(), Scripts::source());
+        let mut local_ids = HashSet::new();
+        for p in &file().people {
+            let map = world.map(&p.map);
+            assert!(local_ids.insert((p.map.clone(), p.local_id)), "{}: a local id twice", p.id);
+            assert!(scripts.labels.contains_key(&p.script), "{}: script {} is not in the archive", p.id, p.script);
+            assert!(crate::people_models::table().kinds.contains_key(p.kind.trim_start_matches("OBJ_EVENT_GFX_")), "{}: {} has no model row", p.id, p.kind);
+            assert!(map.terrain_walkable(p.at), "{}: {:?} is blocked by the map", p.id, p.at);
+            let source = &actors.maps[&p.map];
+            assert!(!map.npcs.iter().any(|n| n.at == p.at), "{}: another person holds {:?}", p.id, p.at);
+            assert!(!source.objects.iter().any(|o| o.at == p.at && o.local_id != p.local_id), "{}: another object holds {:?}", p.id, p.at);
+            assert!(!map.warps.iter().any(|w| w.at == p.at) && !map.signs.iter().any(|s| s.at == p.at), "{}: a door or sign is there", p.id);
+            assert!(!source.coords.iter().any(|c| c.at == p.at) && !source.hidden.iter().any(|h| h.at == p.at), "{}: a trigger or hidden item is there", p.id);
+            let d = match p.facing.as_str() {
+                "north" => Cell(0, -1),
+                "south" => Cell(0, 1),
+                "west" => Cell(-1, 0),
+                _ => Cell(1, 0),
+            };
+            let front = p.at.offset(d);
+            assert!(map.terrain_walkable(front) && !map.npcs.iter().any(|n| n.at == front), "{}: nowhere to talk from", p.id);
+            // The flood from the cell in front: with the person's cell open and with it shut, the cells reached differ by that
+            // cell alone.
+            let flood = |shut: Option<Cell>| {
+                let (mut seen, mut todo) = (HashSet::from([front]), vec![front]);
+                while let Some(c) = todo.pop() {
+                    for step in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+                        let n = c.offset(step);
+                        if map.terrain_walkable(n) && Some(n) != shut && seen.insert(n) {
+                            todo.push(n);
+                        }
+                    }
+                }
+                seen.len()
+            };
+            assert_eq!(flood(None), flood(Some(p.at)) + 1, "{}: the person cuts off part of the map", p.id);
+        }
+    }
+
+    /// OS-3: the gifts as data. Each gift's kind, level and badge are FireRed's script commands: the people's conditions name
+    /// the badge, the script gives that species at that level, offers only a kind the player did not choose at OAK's, and
+    /// sets its own flag once. The built ones are put on their maps; Vermilion's is data only.
+    #[test]
+    fn the_three_gifts_are_what_the_design_says() {
+        let rows = [
+            ("CERULEAN_BULBASAUR", "cerulean", "SPECIES_BULBASAUR", 12, "FLAG_BADGE02_GET", 0, "FLAG_GAME_GIFT_BULBASAUR_CERULEAN", true),
+            ("ROUTE24_CHARMANDER", "route24", "SPECIES_CHARMANDER", 14, "FLAG_BADGE02_GET", 2, "FLAG_GAME_GIFT_CHARMANDER_ROUTE24", true),
+            ("VERMILION_SQUIRTLE", "vermilion", "SPECIES_SQUIRTLE", 16, "FLAG_BADGE03_GET", 1, "FLAG_GAME_GIFT_SQUIRTLE_VERMILION", false),
+        ];
+        let actors = crate::actors::Data::source();
+        let script = |label: &str| file().scripts.iter().find(|s| s.label == label).unwrap();
+        for (id, map, species, level, badge, own_var, flag, built) in rows {
+            let p = person(id);
+            assert_eq!((p.map.as_str(), p.built), (map, built), "{id}");
+            assert_eq!(p.built, p.not_built.is_none(), "{id}: an unbuilt person says why");
+            assert_eq!(crate::starter::var_of(species.trim_start_matches("SPECIES_")), Some(own_var), "{id}: the player's own kind is {own_var} in OAK's lab");
+            assert_eq!(conditions(p).unwrap(), [Cond::Flag { id: term16(badge, &[Access::Read], "").unwrap(), set: true }], "{id}: only once its badge is held");
+            let main = script(&p.script);
+            let all: Vec<&str> = file().scripts.iter().filter(|s| s.label.starts_with(&p.script)).flat_map(|s| s.commands.iter().map(String::as_str)).collect();
+            assert!(main.commands.iter().any(|c| c.starts_with(&format!("goto_if_eq VAR_STARTER_MON, {own_var},"))), "{id}: the player's own kind gets no gift");
+            assert_eq!(all.iter().filter(|c| c.starts_with("givemon ")).collect::<Vec<_>>(), [&format!("givemon {species}, {level}").as_str()], "{id}: one gift, its kind and level");
+            assert!(main.commands.iter().any(|c| c.starts_with(&format!("goto_if_set {flag},"))) && all.contains(&format!("setflag {flag}").as_str()), "{id}: once");
+            assert_eq!(actors.maps[map].objects.iter().any(|o| o.script == p.script), built, "{id}: put on its map only when built");
+        }
+    }
+
+    // ---- the gifts as the player meets them ----
+
+    /// A game of `rules` in which the player holds `badges`, chose `starter` at OAK's (VAR_STARTER_MON) and has `team` Pokemon.
+    fn game(core: &CoreData, rules: Rules, badges: &[&str], starter: u16, team: usize) -> State {
+        let mut state = State::new(core, 42, 1234);
+        state.rules = Some(rules);
+        for b in badges {
+            state.events.flag_set(term(b).unwrap().0 as u16);
+        }
+        state.events.var_set(crate::starter::VAR_STARTER_MON, starter).unwrap();
+        let rattata = core.ids["SPECIES_RATTATA"];
+        while state.party.len() < team {
+            let mon = crate::core::Pokemon::create(core, &mut state.rng, rattata, 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+            state.party.push(mon);
+        }
+        state
+    }
+    /// The player talks to whoever stands on `map` where the script is, through the game's own parts: the presence rule,
+    /// the world, `Game::interact`, then the runner with every question answered YES for the gift and NO for a nickname.
+    /// Returns the texts shown, by address, and whether anyone was there to talk to.
+    fn talk(field: &Scripts, core: &CoreData, actor_data: &crate::actors::Data, world: &mut World, state: &mut State, map: &str, script: &str) -> Option<Vec<u32>> {
+        let mut actors = Actors::default();
+        actors.load(actor_data, map, state, &[]).unwrap();
+        actors.sync(world, state);
+        let at = world.map(map).npcs.iter().find(|n| n.script == script)?.at;
+        let mut game = Game::new(world, map);
+        game.field_scripts = true;
+        let towards = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| world.map(map).terrain_walkable(at.offset(*d)) && !world.map(map).npcs.iter().any(|n| n.at == at.offset(*d))).unwrap();
+        game.position = at.offset(towards);
+        game.facing = Cell(-towards.0, -towards.1);
+        game.interact(world);
+        let (label, _) = game.pending_script.clone().expect("a script to run");
+        assert_eq!(label, script);
+        let mut vm = Vm::start(field, &label).unwrap();
+        let (mut shown, mut questions) = (Vec::new(), 0);
+        for _ in 0..1024 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return Some(shown),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => {
+                    // The first question is the gift's (YES); the nickname's is answered NO.
+                    state.events.var_set(0x800d, u16::from(questions == 0)).unwrap();
+                    questions += 1;
+                }
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("{script} did not end");
+    }
+
+    /// OS-3, OS-4 through the real path, under BOTH presets: after the CASCADEBADGE the girl in Cerulean City offers a
+    /// BULBASAUR to a player who chose SQUIRTLE or CHARMANDER: YES, the "obtained" line after FireRed's fanfare, the nickname
+    /// question (FireRed's own text), a level 12 BULBASAUR in the team, the POKeDEX marked, her flag set; talked to again she only
+    /// talks and gives nothing. Before the badge she is not there. To a player who chose BULBASAUR she is there and says one line.
+    #[test]
+    fn the_girl_in_cerulean_gives_her_bulbasaur_once_after_the_badge() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let (girl, bulbasaur) = (person("CERULEAN_BULBASAUR"), core.ids["SPECIES_BULBASAUR"]);
+        for rules in [Rules::firered(), Rules::modern()] {
+            for starter in [1, 2] {
+                let mut state = game(&core, rules, &[], starter, 1);
+                assert!(talk(&field, &core, &actor_data, &mut world, &mut state, "cerulean", &girl.script).is_none(), "not there before the badge");
+                state.events.flag_set(term("FLAG_BADGE02_GET").unwrap().0 as u16);
+                let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "cerulean", &girl.script).expect("there after the badge");
+                assert_eq!(shown[0], field.labels["OwnScene_Text_CeruleanGirlOffer"]);
+                assert!(shown.contains(&field.labels["OwnScene_Text_ObtainedBulbasaur"]) && shown.contains(&field.labels["Text_GiveNicknameToThisMon"]), "{shown:?}");
+                assert_eq!((state.party.len(), state.party[1].species, state.party[1].level), (2, bulbasaur, 12), "{rules:?}");
+                assert!(state.pokedex.caught_national(1), "the POKeDEX is marked");
+                assert!(state.events.flag_get(term(&format!("FLAG_GAME_GIFT_BULBASAUR_CERULEAN")).unwrap().0 as u16));
+                let again = talk(&field, &core, &actor_data, &mut world, &mut state, "cerulean", &girl.script).unwrap();
+                assert_eq!((again, state.party.len()), (vec![field.labels["OwnScene_Text_CeruleanGirlGiven"]], 2), "once");
+            }
+            // The player's own kind is never given: she is there and talks, one line.
+            let mut state = game(&core, rules, &["FLAG_BADGE02_GET"], 0, 1);
+            let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "cerulean", &girl.script).unwrap();
+            assert_eq!((shown, state.party.len()), (vec![field.labels["OwnScene_Text_CeruleanGirlOwnKind"]], 1));
+        }
+    }
+
+    /// The same for Route 24's boy and his CHARMANDER at level 14 (to a player who chose BULBASAUR or SQUIRTLE), and, with the
+    /// team full, the gift goes to the PC's box with FireRed's own box line and the flag is set; with the boxes full too, nothing is
+    /// given, FireRed's "no more room" line is said, and the flag stays clear so he can be asked again.
+    #[test]
+    fn the_boy_on_route_24_gives_his_charmander_to_the_team_or_the_box() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let (boy, charmander) = (person("ROUTE24_CHARMANDER"), core.ids["SPECIES_CHARMANDER"]);
+        let flag = term("FLAG_GAME_GIFT_CHARMANDER_ROUTE24").unwrap().0 as u16;
+        for rules in [Rules::firered(), Rules::modern()] {
+            for starter in [0, 1] {
+                let mut state = game(&core, rules, &["FLAG_BADGE02_GET"], starter, 6);
+                let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "route24", &boy.script).unwrap();
+                assert!(shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "FireRed's box line: {shown:?}");
+                let boxed: Vec<_> = state.storage.boxes.iter().flatten().flatten().collect();
+                let in_box = boxed[0].clone().into_pokemon(&core).unwrap();
+                assert_eq!((state.party.len(), boxed.len(), in_box.species, in_box.level), (6, 1, charmander, 14), "{rules:?}");
+                assert!(state.events.flag_get(flag) && state.pokedex.caught_national(4));
+            }
+            let mut state = game(&core, rules, &["FLAG_BADGE02_GET"], 1, 6);
+            let filler = state.party[0].clone();
+            for b in state.storage.boxes.iter_mut() {
+                for slot in b.iter_mut() {
+                    *slot = Some(filler.clone().into());
+                }
+            }
+            let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "route24", &boy.script).unwrap();
+            assert!(shown.contains(&field.labels["Text_NoMoreRoomForPokemon"]), "{shown:?}");
+            assert!(!state.events.flag_get(flag) && !state.pokedex.caught_national(4), "nothing given, he can be asked again");
+            let mut state = game(&core, rules, &["FLAG_BADGE02_GET"], 0, 3);
+            talk(&field, &core, &actor_data, &mut world, &mut state, "route24", &boy.script).unwrap();
+            assert_eq!((state.party.len(), state.party[3].level), (4, 14), "a team with room takes it into the team");
+        }
+        // The one who chose CHARMANDER at OAK's is told one line and given nothing.
+        let mut state = game(&core, Rules::modern(), &["FLAG_BADGE02_GET"], 2, 1);
+        let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "route24", &boy.script).unwrap();
+        assert_eq!((shown, state.party.len()), (vec![field.labels["OwnScene_Text_Route24BoyOwnKind"]], 1));
+    }
+}

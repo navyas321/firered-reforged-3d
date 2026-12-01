@@ -20,6 +20,17 @@ pub struct Object {
     /// movement_range_x / movement_range_y of the template; 0 is no limit on that axis.
     #[serde(default)]
     pub range: [u8; 2],
+    /// What else a person needs to be there, besides its hide flag being clear: the conditions of a person of the game's
+    /// own (own-scenes.json, own_scenes.rs). Empty for every one of FireRed's.
+    #[serde(skip)]
+    pub when: Vec<crate::own_scenes::Cond>,
+}
+impl Object {
+    /// Whether the person is there: its hide flag is clear (FireRed's rule) and every condition of its own holds. The one
+    /// rule every place that makes or brings a person back asks.
+    pub fn here(&self, state: &State) -> bool {
+        (self.flag == 0 || !state.events.flag_get(self.flag)) && self.when.iter().all(|c| c.holds(state))
+    }
 }
 #[derive(Deserialize)]
 pub struct Coord {
@@ -72,7 +83,9 @@ impl Data {
         !m.changed_on_entry(o) && (o.flag == 0 || !flag(o.flag))
     }
     pub fn source() -> Self {
-        serde_json::from_str(include_str!("../data/actors.json")).expect("Original actor data")
+        let mut data: Self = serde_json::from_str(include_str!("../data/actors.json")).expect("Original actor data");
+        crate::own_scenes::merge_people(&mut data);
+        data
     }
     pub fn map_id(&self, number: [u8; 2]) -> Result<&str, String> {
         self.maps
@@ -488,7 +501,7 @@ impl Actors {
                     object.at = t.at;
                     object.movement = t.movement;
                 }
-                let present = object.flag == 0 || !state.events.flag_get(object.flag);
+                let present = object.here(state);
                 let visible = object.movement != 0x4c;
                 Actor::new(object, present, visible)
             })
@@ -739,7 +752,7 @@ impl Actors {
     /// which way they face and whether they are there. This makes them so, once that script has ended.
     pub fn make_from_templates(&mut self, state: &State) {
         for a in &mut self.actors {
-            a.present = a.object.flag == 0 || !state.events.flag_get(a.object.flag);
+            a.present = a.object.here(state);
             a.visible = a.object.movement != 0x4c;
             a.reset();
         }
@@ -749,7 +762,7 @@ impl Actors {
     pub fn spawn_cleared(&mut self, state: &State) -> bool {
         let mut any = false;
         for a in &mut self.actors {
-            if !a.present && a.object.flag != 0 && !state.events.flag_get(a.object.flag) {
+            if !a.present && (a.object.flag != 0 || !a.object.when.is_empty()) && a.object.here(state) {
                 a.present = true;
                 a.visible = a.object.movement != 0x4c;
                 a.reset();

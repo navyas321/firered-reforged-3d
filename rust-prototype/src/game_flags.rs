@@ -58,7 +58,8 @@ mod tests {
             assert!(!f.meaning.is_empty() && !f.design.is_empty(), "{}", f.name);
         }
         let scripts = crate::field::Data::source();
-        let b = &scripts.bytes;
+        // FireRed's own bytes only: the game's own scenes' scripts follow them and set these flags on purpose.
+        let b = &scripts.bytes[..scripts.firered_len];
         // Strict: any 0x29-0x2B byte followed by a listed number counts, command or not (a false hit is resolved by
         // choosing another number).
         for w in b.windows(3) {

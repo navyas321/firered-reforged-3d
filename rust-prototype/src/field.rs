@@ -20,6 +20,9 @@ pub struct Data {
     /// The texts this game says differently (own-words.json, own_words.rs), by the address of FireRed's text: the game's line.
     #[serde(skip)]
     pub own: HashMap<u32, String>,
+    /// How many bytes of the archive are FireRed's: the game's own scenes' scripts follow them (own_scenes.rs).
+    #[serde(skip)]
+    pub firered_len: usize,
 }
 
 /// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
@@ -78,6 +81,7 @@ impl Data {
             let at = data.label(&row.label).unwrap_or_else(|e| panic!("own-words.json: {e}"));
             data.own.insert(at, row.line);
         }
+        crate::own_scenes::merge_scripts(&mut data);
         data
     }
     /// The game's own line for FireRed's text at `address`, when the table has one (OW-1).

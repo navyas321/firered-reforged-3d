@@ -1,0 +1,340 @@
+{
+  "_about": "The scenes and people this game adds to FireRed's maps (0.12.0, design OS-1 to OS-5; src/own_scenes.rs reads it). ONE file, beside own-words.json. A person is a row of `people` (the map, the cell, the way it faces, its kind as FireRed's people are named so the Let's Go model is found the same way, the conditions under which it is there, the script it runs). A script is a row of `scripts`: a label and FireRed's own script commands, one per line, written as FireRed's scripts.inc writes them (msgbox, givemon, setflag, goto_if_eq ...); own_scenes.rs puts their bytes after FireRed's in the field's one script archive, so the field's runner runs them exactly as it runs FireRed's: no second interpreter. A line of words is a row of `texts`, written as FireRed writes a text (\\n, \\p, {PLAYER}, {STR_VAR_1}). `names` gives the number of each FireRed name these scripts and conditions use (checked by the tests against the game's own tables and, where the decomp is at hand, against its headers); an own flag is one of game-flags.json's (FLAG_GAME_...), and a script may set or clear only those, and change only its scratch variables. A script that names a command the runner lacks, a person on a cell FireRed's map blocks or another person holds, or a flag or variable of FireRed's own to change, fails the tests.",
+  "range": {
+    "flags": ["0x4A7", "0x4AF"],
+    "variables": ["0x40BD", "0x40C6"],
+    "why": "The game's own flags are FireRed's unused flags 0x4A7 to 0x4AF (flags.h FLAG_UNUSED_0x4A7 to _0x4AF, one list: game-flags.json; the first three were taken before this file); the game's own variables, none needed yet, are FireRed's unused VAR_0x40BD to VAR_0x40C6 (vars.h), which no script of FireRed's reads or writes (a test scans the archive for them)."
+  },
+  "names": [
+    {"name": "TRUE", "number": "1", "access": "constant"},
+    {"name": "FALSE", "number": "0", "access": "constant"},
+    {"name": "YES", "number": "1", "access": "constant"},
+    {"name": "NO", "number": "0", "access": "constant"},
+    {"name": "MSGBOX_NPC", "number": "2", "access": "constant"},
+    {"name": "MSGBOX_DEFAULT", "number": "4", "access": "constant"},
+    {"name": "MSGBOX_YESNO", "number": "5", "access": "constant"},
+    {"name": "STR_VAR_1", "number": "0", "access": "constant"},
+    {"name": "SPECIES_BULBASAUR", "number": "1", "access": "constant"},
+    {"name": "SPECIES_CHARMANDER", "number": "4", "access": "constant"},
+    {"name": "SPECIES_SQUIRTLE", "number": "7", "access": "constant"},
+    {"name": "MUS_LEVEL_UP", "number": "257", "access": "constant"},
+    {"name": "FLAG_BADGE02_GET", "number": "0x821", "access": "read"},
+    {"name": "FLAG_BADGE03_GET", "number": "0x822", "access": "read"},
+    {"name": "VAR_STARTER_MON", "number": "0x4031", "access": "read"},
+    {"name": "VAR_TEMP_1", "number": "0x4001", "access": "scratch"},
+    {"name": "VAR_RESULT", "number": "0x800D", "access": "scratch"}
+  ],
+  "people": [
+    {
+      "id": "CERULEAN_BULBASAUR",
+      "map": "cerulean",
+      "at": [25, 19],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_LASS",
+      "local_id": 200,
+      "when": [{"flag": "FLAG_BADGE02_GET", "set": true}],
+      "script": "OwnScene_CeruleanCity_GirlBulbasaur",
+      "built": true,
+      "why": "Gift starter D-457 ST-6: BULBASAUR, level 12, from a girl beside the Pokemon Center, once the CASCADEBADGE is held. She stands in the pocket of three cells between the Center's east wall and the Gym's: the plaza row below it stays open on every side, so she blocks no way (a test floods the map with and without her)."
+    },
+    {
+      "id": "ROUTE24_CHARMANDER",
+      "map": "route24",
+      "at": [7, 4],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_BOY",
+      "local_id": 201,
+      "when": [{"flag": "FLAG_BADGE02_GET", "set": true}],
+      "script": "OwnScene_Route24_BoyCharmander",
+      "built": true,
+      "why": "Gift starter D-457 ST-6: CHARMANDER, level 14, from a boy on the plateau at the north end of Route 24, past NUGGET BRIDGE, once the CASCADEBADGE is held (D-457 names no badge for the route: Cerulean's, the one the place lies beside). He stands above the two cells that lead up onto the plateau; the row beside him is open, so he blocks no way."
+    },
+    {
+      "id": "VERMILION_SQUIRTLE",
+      "map": "vermilion",
+      "at": [13, 8],
+      "facing": "south",
+      "kind": "OBJ_EVENT_GFX_BEAUTY",
+      "local_id": 202,
+      "when": [{"flag": "FLAG_BADGE03_GET", "set": true}],
+      "script": "OwnScene_VermilionCity_WomanSquirtle",
+      "built": false,
+      "not_built": "Vermilion City's story is a later release: the person is written here and tested as data only, and is not put on the map.",
+      "why": "Gift starter D-457 ST-6: SQUIRTLE, level 16, once the THUNDERBADGE is held, on the open square below the Pokemon Center."
+    }
+  ],
+  "scripts": [
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur",
+      "commands": [
+        "lock",
+        "faceplayer",
+        "goto_if_set FLAG_GAME_GIFT_BULBASAUR_CERULEAN, OwnScene_CeruleanCity_GirlBulbasaur_Given",
+        "goto_if_eq VAR_STARTER_MON, 0, OwnScene_CeruleanCity_GirlBulbasaur_OwnKind",
+        "msgbox OwnScene_Text_CeruleanGirlOffer, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_CeruleanCity_GirlBulbasaur_Declined",
+        "setvar VAR_TEMP_1, SPECIES_BULBASAUR",
+        "givemon SPECIES_BULBASAUR, 12",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_CeruleanCity_GirlBulbasaur_Party",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_CeruleanCity_GirlBulbasaur_PC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur_Party",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_ObtainedBulbasaur",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_BULBASAUR",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_CeruleanCity_GirlBulbasaur_SetGiven",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_CeruleanCity_GirlBulbasaur_SetGiven"
+      ]
+    },
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur_PC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_ObtainedBulbasaur",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_BULBASAUR",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_CeruleanCity_GirlBulbasaur_ToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_CeruleanCity_GirlBulbasaur_ToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur_ToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_CeruleanCity_GirlBulbasaur_SetGiven"
+      ]
+    },
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur_SetGiven",
+      "commands": [
+        "setflag FLAG_GAME_GIFT_BULBASAUR_CERULEAN",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur_Declined",
+      "commands": [
+        "msgbox OwnScene_Text_CeruleanGirlDeclined",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur_Given",
+      "commands": [
+        "msgbox OwnScene_Text_CeruleanGirlGiven",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_CeruleanCity_GirlBulbasaur_OwnKind",
+      "commands": [
+        "msgbox OwnScene_Text_CeruleanGirlOwnKind",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander",
+      "commands": [
+        "lock",
+        "faceplayer",
+        "goto_if_set FLAG_GAME_GIFT_CHARMANDER_ROUTE24, OwnScene_Route24_BoyCharmander_Given",
+        "goto_if_eq VAR_STARTER_MON, 2, OwnScene_Route24_BoyCharmander_OwnKind",
+        "msgbox OwnScene_Text_Route24BoyOffer, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Route24_BoyCharmander_Declined",
+        "setvar VAR_TEMP_1, SPECIES_CHARMANDER",
+        "givemon SPECIES_CHARMANDER, 14",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_Route24_BoyCharmander_Party",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_Route24_BoyCharmander_PC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander_Party",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_ObtainedCharmander",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CHARMANDER",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Route24_BoyCharmander_SetGiven",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_Route24_BoyCharmander_SetGiven"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander_PC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_ObtainedCharmander",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_CHARMANDER",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_Route24_BoyCharmander_ToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_Route24_BoyCharmander_ToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander_ToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_Route24_BoyCharmander_SetGiven"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander_SetGiven",
+      "commands": [
+        "setflag FLAG_GAME_GIFT_CHARMANDER_ROUTE24",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander_Declined",
+      "commands": [
+        "msgbox OwnScene_Text_Route24BoyDeclined",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander_Given",
+      "commands": [
+        "msgbox OwnScene_Text_Route24BoyGiven",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_Route24_BoyCharmander_OwnKind",
+      "commands": [
+        "msgbox OwnScene_Text_Route24BoyOwnKind",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle",
+      "commands": [
+        "lock",
+        "faceplayer",
+        "goto_if_set FLAG_GAME_GIFT_SQUIRTLE_VERMILION, OwnScene_VermilionCity_WomanSquirtle_Given",
+        "goto_if_eq VAR_STARTER_MON, 1, OwnScene_VermilionCity_WomanSquirtle_OwnKind",
+        "msgbox OwnScene_Text_VermilionWomanOffer, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_VermilionCity_WomanSquirtle_Declined",
+        "setvar VAR_TEMP_1, SPECIES_SQUIRTLE",
+        "givemon SPECIES_SQUIRTLE, 16",
+        "goto_if_eq VAR_RESULT, 0, OwnScene_VermilionCity_WomanSquirtle_Party",
+        "goto_if_eq VAR_RESULT, 1, OwnScene_VermilionCity_WomanSquirtle_PC",
+        "goto_if_eq VAR_RESULT, 2, EventScript_NoMoreRoomForPokemon",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle_Party",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_ObtainedSquirtle",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_SQUIRTLE",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_VermilionCity_WomanSquirtle_SetGiven",
+        "call EventScript_GetGiftMonPartySlot",
+        "call EventScript_ChangePokemonNickname",
+        "goto OwnScene_VermilionCity_WomanSquirtle_SetGiven"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle_PC",
+      "commands": [
+        "playfanfare MUS_LEVEL_UP",
+        "message OwnScene_Text_ObtainedSquirtle",
+        "waitmessage",
+        "waitfanfare",
+        "bufferspeciesname STR_VAR_1, SPECIES_SQUIRTLE",
+        "msgbox Text_GiveNicknameToThisMon, MSGBOX_YESNO",
+        "goto_if_eq VAR_RESULT, NO, OwnScene_VermilionCity_WomanSquirtle_ToPC",
+        "call EventScript_NameReceivedBoxMon",
+        "goto OwnScene_VermilionCity_WomanSquirtle_ToPC"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle_ToPC",
+      "commands": [
+        "call EventScript_TransferredToPC",
+        "goto OwnScene_VermilionCity_WomanSquirtle_SetGiven"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle_SetGiven",
+      "commands": [
+        "setflag FLAG_GAME_GIFT_SQUIRTLE_VERMILION",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle_Declined",
+      "commands": [
+        "msgbox OwnScene_Text_VermilionWomanDeclined",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle_Given",
+      "commands": [
+        "msgbox OwnScene_Text_VermilionWomanGiven",
+        "release",
+        "end"
+      ]
+    },
+    {
+      "label": "OwnScene_VermilionCity_WomanSquirtle_OwnKind",
+      "commands": [
+        "msgbox OwnScene_Text_VermilionWomanOwnKind",
+        "release",
+        "end"
+      ]
+    }
+  ],
+  "texts": [
+    {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
+    {"label": "OwnScene_Text_ObtainedBulbasaur", "line": "{PLAYER} obtained a BULBASAUR!"},
+    {"label": "OwnScene_Text_CeruleanGirlDeclined", "line": "Oh... Come back if you\\nchange your mind."},
+    {"label": "OwnScene_Text_CeruleanGirlGiven", "line": "Please be kind to BULBASAUR!"},
+    {"label": "OwnScene_Text_CeruleanGirlOwnKind", "line": "You have a BULBASAUR, too!\\nRaise it well."},
+    {"label": "OwnScene_Text_Route24BoyOffer", "line": "You beat MISTY, right?\\pI trained this CHARMANDER myself.\\nWill you take it?"},
+    {"label": "OwnScene_Text_ObtainedCharmander", "line": "{PLAYER} obtained a CHARMANDER!"},
+    {"label": "OwnScene_Text_Route24BoyDeclined", "line": "Aw, OK. Come back if you\\nchange your mind."},
+    {"label": "OwnScene_Text_Route24BoyGiven", "line": "Keep CHARMANDER's tail flame\\nburning!"},
+    {"label": "OwnScene_Text_Route24BoyOwnKind", "line": "You have a CHARMANDER, too!\\nIts tail flame shows its mood."},
+    {"label": "OwnScene_Text_VermilionWomanOffer", "line": "You beat LT. SURGE! Great!\\pI have a SQUIRTLE here.\\nWill you take it?"},
+    {"label": "OwnScene_Text_ObtainedSquirtle", "line": "{PLAYER} obtained a SQUIRTLE!"},
+    {"label": "OwnScene_Text_VermilionWomanDeclined", "line": "Oh, all right. Come back if you\\nchange your mind."},
+    {"label": "OwnScene_Text_VermilionWomanGiven", "line": "SQUIRTLE loves the water.\\nPlease be kind to it!"},
+    {"label": "OwnScene_Text_VermilionWomanOwnKind", "line": "You have a SQUIRTLE, too!\\nRaise it well."}
+  ]
+}
