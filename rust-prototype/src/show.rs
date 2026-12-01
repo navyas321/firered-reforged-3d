@@ -74,6 +74,8 @@ pub enum ShowEvent {
     /// The catch's five beats (WS-5): the throw (the ball item's number), one rock per shake, then the click or the
     /// break-out.
     BallThrow { ball: u16 },
+    /// fanfare: a fanfare by FireRed's name (BattleScript_LevelUp's MUS_LEVEL_UP before "grew to LV.").
+    Fanfare { song: String },
     BallRock,
     BallClick,
     BallBreakOut,
@@ -100,6 +102,7 @@ impl ShowEvent {
             Self::MakeVisible { .. } => "makevisible",
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
+            Self::Fanfare { .. } => "fanfare",
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut => return None,
         })
     }

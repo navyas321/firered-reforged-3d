@@ -3638,6 +3638,8 @@ impl Battle {
         let p_name = self.mons[0].name.to_uppercase();
         self.log.push(gained_exp_line(&p_name, gain));
         for level in self.mons[0].gain_levels(data, player_idx) {
+            // BattleScript_LevelUp: the level-up fanfare, then the line.
+            self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
             self.log.push(grew_line(&p_name, level));
         }
     }

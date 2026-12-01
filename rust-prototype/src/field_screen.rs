@@ -1001,6 +1001,8 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             let before = m.level;
             if m.recalculate(data).is_ok() {
                 for level in before + 1..=m.level {
+                    // BattleScript_LevelUp: the level-up fanfare, then the line.
+                    screen.battle.show(firered_native_prototype::show::ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
                     screen.battle.log.push(firered_native_prototype::battle::grew_line(&name, u16::from(level)));
                 }
                 if m.level > before {
