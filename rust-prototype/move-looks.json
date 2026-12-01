@@ -633,13 +633,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -775,13 +768,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -901,13 +887,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.025
     }
    ]
   },
@@ -999,13 +978,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.03
     }
    ]
   },
@@ -1095,13 +1067,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -1454,13 +1419,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -1565,13 +1523,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -1786,13 +1737,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -1927,13 +1871,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -2129,13 +2066,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -2375,13 +2305,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -2507,13 +2430,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -2817,13 +2733,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -3039,13 +2948,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -3083,7 +2985,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -3101,7 +3005,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -3129,7 +3035,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -3196,13 +3104,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -3418,7 +3319,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -3436,7 +3339,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -3464,7 +3369,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -3531,13 +3438,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -3752,13 +3652,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -3884,13 +3777,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -4016,13 +3902,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -4157,13 +4036,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -4289,13 +4161,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -4400,13 +4265,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -4597,13 +4455,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -4641,7 +4492,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -4659,7 +4512,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -4687,7 +4542,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -4754,13 +4611,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -4798,7 +4648,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -4816,7 +4668,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -4844,7 +4698,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -4911,13 +4767,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -4955,7 +4804,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -4973,7 +4824,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -5001,7 +4854,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -5068,13 +4923,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -5200,13 +5048,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -5332,13 +5173,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -5443,13 +5277,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -5600,13 +5427,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -5735,7 +5555,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -5753,7 +5575,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -5781,7 +5605,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -5848,13 +5674,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -6340,13 +6159,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -6472,13 +6284,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -6650,13 +6455,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.03
     }
    ]
   },
@@ -6782,13 +6580,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -7248,13 +7039,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -7380,13 +7164,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -7512,13 +7289,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -7644,13 +7414,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -7776,13 +7539,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -7908,13 +7664,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -8105,13 +7854,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -8504,13 +8246,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -8701,13 +8436,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -8833,13 +8561,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -8974,13 +8695,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -9106,13 +8820,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -9238,13 +8945,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -9370,13 +9070,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -9616,13 +9309,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -9748,13 +9434,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -9996,13 +9675,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -10109,13 +9781,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.06
     }
    ]
   },
@@ -10241,13 +9906,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -10373,13 +10031,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -10484,13 +10135,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -10528,7 +10172,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -10546,7 +10192,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -10574,7 +10222,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -10641,13 +10291,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -10798,13 +10441,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -10995,13 +10631,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -11195,13 +10824,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -11306,13 +10928,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -11419,13 +11034,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.042
     }
    ]
   },
@@ -11551,13 +11159,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -11683,13 +11284,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -11815,13 +11409,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -11947,13 +11534,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -12170,13 +11750,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -12402,13 +11975,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -12534,13 +12100,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -12691,13 +12250,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -12735,7 +12287,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -12753,7 +12307,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -12781,7 +12337,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -12848,13 +12406,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -12980,13 +12531,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -13121,13 +12665,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.035
     }
    ]
   },
@@ -13253,13 +12790,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -13515,13 +13045,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -13736,13 +13259,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -14031,13 +13547,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -14163,13 +13672,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -14295,13 +13797,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -14427,13 +13922,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -14559,13 +14047,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -14672,13 +14153,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.06
     }
    ]
   },
@@ -14829,13 +14303,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -15005,13 +14472,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -15116,13 +14576,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -15428,13 +14881,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -15585,13 +15031,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -15696,13 +15135,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -15896,13 +15328,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -16028,13 +15453,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -16139,13 +15557,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -16250,13 +15661,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -16496,13 +15900,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -16628,13 +16025,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -16760,13 +16150,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -16892,13 +16275,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -17003,13 +16379,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -17144,13 +16513,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -17285,13 +16647,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -17426,13 +16781,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -17558,13 +16906,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -17669,13 +17010,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -17866,13 +17200,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -18007,13 +17334,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.035
     }
    ]
   },
@@ -18139,13 +17459,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -18183,7 +17496,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -18201,7 +17516,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -18229,7 +17546,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -18296,13 +17615,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -18407,13 +17719,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -18806,13 +18111,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -18938,13 +18236,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -19070,13 +18361,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -19267,13 +18551,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -19399,13 +18676,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -19531,13 +18801,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -19819,13 +19082,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -20170,13 +19426,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -20283,13 +19532,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.042
     }
    ]
   },
@@ -20415,13 +19657,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -20572,13 +19807,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -20772,13 +20000,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -21060,13 +20281,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -21217,13 +20431,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -21349,13 +20556,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -21481,13 +20681,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -21704,13 +20897,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -21815,13 +21001,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -21947,13 +21126,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -22457,13 +21629,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.03
     }
    ]
   },
@@ -22768,13 +21933,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -23057,13 +22215,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -23214,13 +22365,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -23371,13 +22515,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -23482,13 +22619,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -23679,13 +22809,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -23857,13 +22980,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.03
     }
    ]
   },
@@ -24014,13 +23130,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -24211,13 +23320,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -24352,13 +23454,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -24461,7 +23556,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -24479,7 +23576,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -24507,7 +23606,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -24574,13 +23675,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -24706,13 +23800,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -24817,13 +23904,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -24949,13 +24029,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -24993,7 +24066,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -25011,7 +24086,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -25039,7 +24116,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -25106,13 +24185,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -25238,13 +24310,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -25412,7 +24477,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -25430,7 +24497,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -25458,7 +24527,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -25525,13 +24596,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -25657,13 +24721,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -25789,13 +24846,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -25900,13 +24950,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -25944,7 +24987,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -25962,7 +25007,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -25990,7 +25037,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -26057,13 +25106,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -26259,13 +25301,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.042
     }
    ]
   },
@@ -26372,13 +25407,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.042
     }
    ]
   },
@@ -26485,13 +25513,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.06
     }
    ]
   },
@@ -26663,13 +25684,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.03
     }
    ]
   },
@@ -26795,13 +25809,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -26927,13 +25934,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -27059,13 +26059,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -27170,13 +26163,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -27302,13 +26288,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -27413,13 +26392,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -27524,13 +26496,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -28101,13 +27066,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -28233,13 +27191,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -28365,13 +27316,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -28476,13 +27420,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -28520,7 +27457,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -28538,7 +27477,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -28566,7 +27507,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -28633,13 +27576,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -28744,13 +27680,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -28876,13 +27805,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -28920,7 +27842,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -28938,7 +27862,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -28966,7 +27892,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -29033,13 +27961,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -29077,7 +27998,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -29095,7 +28018,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -29123,7 +28048,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -29190,13 +28117,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -29387,13 +28307,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -29519,13 +28432,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -29563,7 +28469,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -29581,7 +28489,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -29609,7 +28519,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -29676,13 +28588,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -29876,13 +28781,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -29985,7 +28883,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -30003,7 +28903,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -30031,7 +28933,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -30098,13 +29002,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -30321,13 +29218,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -30432,13 +29322,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -30476,7 +29359,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -30494,7 +29379,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -30522,7 +29409,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -30589,13 +29478,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -30721,13 +29603,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -30832,13 +29707,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -30989,13 +29857,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -31121,13 +29982,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -31369,13 +30223,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -31526,13 +30373,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -31683,13 +30523,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -31840,13 +30673,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -31951,13 +30777,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -32213,13 +31032,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -32257,7 +31069,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -32275,7 +31089,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -32303,7 +31119,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -32370,13 +31188,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -32502,13 +31313,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -32723,13 +31527,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -32855,13 +31652,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -33166,13 +31956,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -33323,13 +32106,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -33455,13 +32231,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -33612,13 +32381,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -33877,13 +32639,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -34107,13 +32862,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -34264,13 +33012,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -34396,13 +33137,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -34572,13 +33306,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -34616,7 +33343,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -34634,7 +33363,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -34662,7 +33393,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -34729,13 +33462,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -34951,13 +33677,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -35237,13 +33956,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -35458,13 +34170,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -35590,13 +34295,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -35813,13 +34511,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -36010,13 +34701,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -36210,13 +34894,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -36342,13 +35019,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -36453,13 +35123,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -36585,13 +35248,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -36696,13 +35352,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -37117,13 +35766,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -37429,13 +36071,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -37743,13 +36378,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -38094,13 +36722,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -38226,13 +36847,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -38367,13 +36981,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -38508,13 +37115,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.035
     }
    ]
   },
@@ -38640,13 +37240,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -38797,13 +37390,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -39345,13 +37931,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -39502,13 +38081,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -39546,7 +38118,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -39564,7 +38138,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -39592,7 +38168,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -39659,13 +38237,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -39770,13 +38341,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -39881,13 +38445,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -40013,13 +38570,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -40145,13 +38695,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -40277,13 +38820,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -40409,13 +38945,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -40541,13 +39070,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -40698,13 +39220,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -40839,13 +39354,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.035
     }
    ]
   },
@@ -40950,13 +39458,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -41061,13 +39562,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -41218,13 +39712,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -41375,13 +39862,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -41637,13 +40117,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -41947,13 +40420,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -42169,13 +40635,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -42326,13 +40785,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -42458,13 +40910,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -42769,13 +41214,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -42990,13 +41428,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -43211,13 +41642,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -43343,13 +41767,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -43655,13 +42072,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -43887,13 +42297,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -43998,13 +42401,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -44130,13 +42526,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -44287,13 +42676,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -44419,13 +42801,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -44530,13 +42905,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -44641,13 +43009,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -44773,13 +43134,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -44914,13 +43268,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -45160,13 +43507,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -45292,13 +43632,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -45449,13 +43782,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -45581,13 +43907,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -45982,13 +44301,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -46123,13 +44435,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.035
     }
    ]
   },
@@ -46234,13 +44539,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -46410,13 +44708,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -46521,13 +44812,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -46653,13 +44937,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -46794,13 +45071,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -46926,13 +45196,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -47058,13 +45321,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -47199,13 +45455,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.035
     }
    ]
   },
@@ -47331,13 +45580,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -47463,13 +45705,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -47595,13 +45830,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -47727,13 +45955,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -47859,13 +46080,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -47991,13 +46205,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -48132,13 +46339,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.035
     }
    ]
   },
@@ -48243,13 +46443,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -48445,13 +46638,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -48602,13 +46788,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -48759,13 +46938,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -48937,13 +47109,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.03
     }
    ]
   },
@@ -48981,7 +47146,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -48999,7 +47166,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -49027,7 +47196,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -49094,13 +47265,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -49226,13 +47390,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -49337,13 +47494,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -49469,13 +47619,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -49601,13 +47744,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -49733,13 +47869,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -49890,13 +48019,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -49934,7 +48056,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -49952,7 +48076,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -49980,7 +48106,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -50047,13 +48175,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -50158,13 +48279,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -50315,13 +48429,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -50447,13 +48554,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -50579,13 +48679,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -50736,13 +48829,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -50893,13 +48979,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -51090,13 +49169,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -51201,13 +49273,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -51333,13 +49398,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -51444,13 +49502,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -51618,7 +49669,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -51636,7 +49689,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -51664,7 +49719,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -51731,13 +49788,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -51863,13 +49913,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -51995,13 +50038,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -52127,13 +50163,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -52413,13 +50442,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -52526,13 +50548,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.042
     }
    ]
   },
@@ -52658,13 +50673,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -52890,13 +50898,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -53022,13 +51023,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -53066,7 +51060,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -53084,7 +51080,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -53112,7 +51110,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -53179,13 +51179,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -53223,7 +51216,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -53241,7 +51236,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -53269,7 +51266,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -53336,13 +51335,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -53447,13 +51439,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -53588,13 +51573,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -53720,13 +51698,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -53852,13 +51823,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -54073,13 +52037,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -54184,13 +52141,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -54228,7 +52178,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -54246,7 +52198,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -54274,7 +52228,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -54341,13 +52297,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -54482,13 +52431,6 @@
      "white": 0.3,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.05
     }
    ]
   },
@@ -54639,13 +52581,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -54860,13 +52795,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -54992,13 +52920,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -55124,13 +53045,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -55235,13 +53149,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -55457,7 +53364,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -55475,7 +53384,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -55503,7 +53414,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -55570,13 +53483,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -55681,13 +53587,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -55794,13 +53693,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.042
     }
    ]
   },
@@ -56017,13 +53909,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -56128,13 +54013,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -56260,13 +54138,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -56371,13 +54242,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -56503,13 +54367,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -56614,13 +54471,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -56746,13 +54596,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -56969,13 +54812,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -57101,13 +54937,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -57233,13 +55062,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -57390,13 +55212,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -57741,13 +55556,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -57873,13 +55681,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -57984,13 +55785,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -58028,7 +55822,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -58046,7 +55842,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -58074,7 +55872,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -58141,13 +55941,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -58319,13 +56112,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.042
     }
    ]
   },
@@ -58785,13 +56571,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -58982,13 +56761,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -59273,13 +57045,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -59430,13 +57195,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -59474,7 +57232,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -59492,7 +57252,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -59520,7 +57282,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -59587,13 +57351,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -59719,13 +57476,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -59851,13 +57601,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.04
     }
    ]
   },
@@ -60051,7 +57794,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -60069,7 +57814,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -60097,7 +57844,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -60164,13 +57913,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -60275,13 +58017,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -60540,13 +58275,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -60651,13 +58379,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -60783,13 +58504,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -60827,7 +58541,9 @@
       1,
       1
      ],
-     "white": 0.3
+     "white": 0.3,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -60845,7 +58561,9 @@
      "alpha": [
       0.6,
       0.6
-     ]
+     ],
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "emitter",
@@ -60873,7 +58591,9 @@
      "trail": true,
      "white": 0.0,
      "rises": false,
-     "dense": false
+     "dense": false,
+     "path": "arc",
+     "bend": 0.15
     },
     {
      "kind": "mesh",
@@ -60940,13 +58660,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.06
     }
    ]
   },
@@ -61053,13 +58766,6 @@
      "white": 0.2,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.35,
-     "t1": 0.85,
-     "amp": 0.03
     }
    ]
   },
@@ -61229,13 +58935,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -61361,13 +59060,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -61738,13 +59430,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -61870,13 +59555,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -61981,13 +59659,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -62157,13 +59828,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -62289,13 +59953,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -62446,13 +60103,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -62668,13 +60318,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -62825,13 +60468,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.6,
-     "t1": 0.9,
-     "amp": 0.042
     }
    ]
   },
@@ -63046,13 +60682,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -63157,13 +60786,6 @@
      "white": 0.1,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.45,
-     "t1": 0.9,
-     "amp": 0.03
     }
    ]
   },
@@ -63289,13 +60911,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.08
     }
    ]
   },
@@ -63577,13 +61192,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   },
@@ -63709,13 +61317,6 @@
      "white": 0.0,
      "rises": false,
      "dense": false
-    },
-    {
-     "kind": "shake",
-     "side": "target",
-     "t0": 0.5,
-     "t1": 0.85,
-     "amp": 0.056
     }
    ]
   }

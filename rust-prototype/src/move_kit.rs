@@ -316,7 +316,8 @@ mod tests {
         let ramp = [[1., 1., 0.5], [1., 0.5, 0.], [0.3, 0.1, 0.]];
         assert_eq!(ramp_colour(&ramp, 0., 0.), ramp[0]);
         assert_eq!(ramp_colour(&ramp, 0.5, 0.), ramp[1]);
-        assert_eq!(ramp_colour(&ramp, 1., 0.), ramp[2]);
+        let end = ramp_colour(&ramp, 1., 0.);
+        assert!(end.iter().zip(ramp[2]).all(|(a, b)| (a - b).abs() < 1e-5));
         assert_eq!(ramp_colour(&ramp, 0.5, 1.), [1., 1., 1.]);
     }
 

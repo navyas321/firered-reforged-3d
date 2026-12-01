@@ -242,14 +242,14 @@ def all_moves(modern, showdown_rows):
 
 
 # ---- the parts of the recipes (an effect is data): the game draws any recipe from these (step L3, the kit) ----
-# A piece is one of three kinds. `mesh`: a plain shape (sphere, cone, ring, streak, cylinder, slash arc, a soft `glow` that faces
+# A piece is one of two kinds. `mesh`: a plain shape (sphere, cone, ring, streak, cylinder, slash arc, a soft `glow` that faces
 # the camera) that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the row's "start" and "end"
 # places) by its `path` (straight, an arc, or homing: a swing that closes on the joint), and changes in size and opacity.
 # `emitter`: billboards born one after the other from `t0` to `t1` at a point that travels from `from` to `to`, each living `life`
 # (a part of the look), thrown at `speed` (heights a second) within `spread` degrees of its `aim`, pulled by `gravity`, growing
 # `size`[0] to `size`[1] and fading `alpha`[0] to [1], coloured along the type's ramp, wearing a kit picture (`type` takes the
 # type's own) of `frames` sheet frames; `trail` leaves them where the point was (a ribbon); `dense` marks the ones a particle
-# library may take over (L7's seam). `shake`: the model of `side` shakes by `amp` heights from `t0` to `t1`.
+# library may take over (L7's seam). (A model's shake, tint and the like are FireRed's screen tasks, step L4's, not the kit's.)
 # Sizes are fractions of the height of the model `ref` names (floored at half the larger model's, so a 0.35 m Pokemon's shot is
 # seen); `lift` is how far a mesh rises over its life (times the row's `dir`), `plane` where a ring or glow faces, `count` copies
 # of a mesh `lag` of the look apart, `white` how much the type's colour is washed to white, `tail` a streak's length behind its head.
@@ -266,20 +266,15 @@ def emitter(frm, to, t0, t1, count, life, speed, spread, size, alpha=(1, 0), ref
             'picture': picture, 'frames': frames, 'trail': trail, 'white': white, 'rises': rises, 'dense': dense}
 
 
-def shake(side, t0, t1, amp):
-    return {'kind': 'shake', 'side': side, 't0': t0, 't1': t1, 'amp': amp}
-
-
 PARTS = {
     # A streak crosses from the user's joint to the target; where it lands a slash, a flash, a ring and sparks open on it, and
-    # the target is shaken.
+    # and sparks fly.
     'strike': [
         mesh('streak', 'start', 'end', 0.08, 0.50, 0.07, tail=0.45, white=0.35),
         mesh('slash', 'end', 'end', 0.48, 0.80, 0.55, ref='target', grow=(0.6, 1.2), alpha=(1, 0), plane='screen', white=0.55),
         mesh('glow', 'end', 'end', 0.50, 0.80, 0.55, ref='target', grow=(0.35, 1.2), alpha=(0.9, 0), white=0.6),
         mesh('ring', 'end', 'end', 0.50, 1.0, 0.45, ref='target', grow=(0.3, 1.7), alpha=(0.9, 0), plane='screen'),
         emitter('end', 'end', 0.50, 0.56, 14, 0.30, 2.6, 180, (0.12, 0.02), gravity=2.5, picture='spark'),
-        shake('target', 0.50, 0.85, 0.04),
     ],
     # A ball leaves the user's mouth and flies to the target in a ribbon of sparks; it bursts there.
     'projectile': [
@@ -289,7 +284,6 @@ PARTS = {
         mesh('glow', 'end', 'end', 0.60, 1.0, 0.50, ref='target', grow=(0.3, 1.3), alpha=(1, 0), white=0.45),
         mesh('ring', 'end', 'end', 0.60, 1.0, 0.40, ref='target', grow=(0.3, 1.5), alpha=(0.8, 0), plane='screen'),
         emitter('end', 'end', 0.60, 0.64, 12, 0.32, 2.2, 180, (0.12, 0.02), gravity=2.0, picture='spark'),
-        shake('target', 0.60, 0.9, 0.03),
     ],
     # A ray grows from the user's shooting joint to the target, holds and fades; sparks fly off where it lands.
     'beam': [
@@ -298,7 +292,6 @@ PARTS = {
         mesh('glow', 'end', 'end', 0.40, 1.0, 0.50, ref='target', grow=(0.4, 1.4), alpha=(1, 0), white=0.5),
         emitter('end', 'end', 0.42, 0.85, 22, 0.22, 1.6, 160, (0.1, 0.02), gravity=1.5, picture='spark'),
         emitter('start', 'end', 0.12, 0.50, 14, 0.25, 0.2, 25, (0.12, 0.02), ref='user', aim='path', trail=True, white=0.3),
-        shake('target', 0.45, 0.9, 0.025),
     ],
     # A mind or dark blast: a thin thread to the target, then a blast, rings and a swirl of motes open on it.
     'burst': [
@@ -306,7 +299,6 @@ PARTS = {
         mesh('sphere', 'end', 'end', 0.30, 0.85, 0.50, ref='target', grow=(0.2, 1.4), alpha=(0.9, 0), white=0.2),
         mesh('ring', 'end', 'end', 0.35, 0.95, 0.50, ref='target', grow=(0.2, 2.0), alpha=(1, 0), plane='screen', count=2, lag=0.18),
         emitter('end', 'end', 0.32, 0.50, 16, 0.40, 1.0, 180, (0.16, 0.03), aim='out', picture='type', white=0.2),
-        shake('target', 0.35, 0.85, 0.03),
     ],
     # Rings leave the user's feet and spread across the ground to the target, three after one another, over a rolling dust.
     'wave': [
@@ -314,7 +306,6 @@ PARTS = {
         mesh('glow', 'start', 'start', 0.0, 0.35, 0.35, alpha=(0.8, 0), grow=(0.6, 1.2)),
         mesh('glow', 'end', 'end', 0.45, 1.0, 0.45, ref='target', grow=(0.4, 1.3), alpha=(0.9, 0)),
         emitter('start', 'end', 0.05, 0.60, 16, 0.35, 0.35, 70, (0.2, 0.06), ref='user', aim='up', gravity=-0.2, picture='puff', frames=4, white=0.1, trail=True),
-        shake('target', 0.45, 0.9, 0.03),
     ],
     # A glow about the user, rings rising round it, sparks lifting.
     'aura': [
@@ -376,8 +367,6 @@ def specialise(parts, size):
             q['count'] = min(MAX_PARTICLES, max(1, round(q['count'] * SIZE_COUNT[size])))
             q['size'] = [round(v * k, 4) for v in q['size']]
             q['speed'] = round(q['speed'] * k ** 0.5, 4)
-        elif q['kind'] == 'shake':
-            q['amp'] = round(q['amp'] * k, 4)
         out.append(q)
     return out
 

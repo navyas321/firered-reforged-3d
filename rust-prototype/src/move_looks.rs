@@ -17,14 +17,13 @@ pub const MAX_PARTICLES: u32 = 40;
 /// Rows are in frames at 60 a second, FireRed's own.
 const FRAMES_PER_SEC: f32 = 60.;
 
-/// A piece of a look (step L3, the kit): a mesh part, an emitter of billboards, or a shake of a model. Data only: a row is a list
+/// A piece of a look (step L3, the kit): a mesh part or an emitter of billboards. Data only: a row is a list
 /// of these.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Piece {
     Mesh(Part),
     Emitter(Emitter),
-    Shake(Shake),
 }
 
 /// Billboards born one after the other from `t0` to `t1` at a point that travels from `from` to `to`, each living `life` (a part
@@ -81,15 +80,6 @@ pub enum Aim {
     Up,
     /// Every way.
     Out,
-}
-
-/// The model of `side` shakes by `amp` (heights) from `t0` to `t1`.
-#[derive(Clone, Debug, Deserialize)]
-pub struct Shake {
-    pub side: Side,
-    pub t0: f32,
-    pub t1: f32,
-    pub amp: f32,
 }
 
 /// One mesh part of a recipe: a shape that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the
@@ -351,7 +341,6 @@ fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
                 }
                 (e.t0, e.t1, "emitter")
             }
-            Piece::Shake(s) => (s.t0, s.t1, "shake"),
         };
         if !(0. ..=1.).contains(&t0) || !(0. ..=1.).contains(&t1) || t1 < t0 {
             return Err(format!("{id}: a {what} lives from {t0} to {t1}"));
@@ -430,7 +419,7 @@ mod tests {
         let looks = looks();
         for t in TYPES {
             let m = looks.types.get(t).unwrap_or_else(|| panic!("{t}"));
-            assert!(m.ramp[0].iter().sum::<u8>() as u32 >= m.ramp[2].iter().sum::<u8>() as u32, "{t}: hot first, dark last");
+            assert!(m.ramp[0].iter().map(|c| u32::from(*c)).sum::<u32>() >= m.ramp[2].iter().map(|c| u32::from(*c)).sum::<u32>(), "{t}: hot first, dark last");
             assert!(["soft", "spark", "ring", "puff", "streak", "drop", "shard", "leaf"].contains(&m.picture.as_str()), "{t}");
         }
         assert_eq!(looks.types.len(), 18);

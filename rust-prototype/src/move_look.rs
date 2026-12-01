@@ -1,6 +1,6 @@
 //! 0.11.0 "a look for every move", steps L1 and L3 (ML-5, ML-8, ML-9, ML-10, ML-15): draws the move the director is playing
 //! (battle_director's `MoveLook` beat) from its row's pieces (move_looks.rs) with the kit (move_kit.rs): plain shapes, billboard
-//! emitters and ribbons, a model shake; additive, unlit, never shadowed, coloured along the move's type's ramp. A piece leaves the
+//! emitters and ribbons; additive, unlit, never shadowed, coloured along the move's type's ramp. A piece leaves the
 //! user's joint and arrives at the target's, both read from the models' bones EVERY frame (the pattern the ball uses for the
 //! trainer's hand); sizes follow the larger of the two models' real heights. The user's own body moves with it (ML-15 a) and the
 //! target is pushed back at the hit: that is `Player::body`, which the models add to the spots and which is exactly zero outside a
@@ -80,7 +80,7 @@ pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, tar
     (mine, theirs)
 }
 
-/// Makes every piece of a row as an entity (hidden until it is drawn): a mesh part and its copies, an emitter's particles; a shake
+/// Makes every piece of a row as an entity (hidden until it is drawn): a mesh part and its copies, an emitter's particles.
 /// has none. Returns how many.
 pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, materials: &mut Assets<StandardMaterial>, parts: &[Piece]) -> usize {
     let mut made = 0;
@@ -103,7 +103,6 @@ pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, materials: &mut Assets<S
                 }
                 (e.count, kit.quad.clone(), Some(kit.picture(if e.picture == "type" { "soft" } else { &e.picture })))
             }
-            Piece::Shake(_) => continue,
         };
         for copy in 0..count {
             let material = materials.add(StandardMaterial {
@@ -192,7 +191,7 @@ pub(super) fn update(
         *live = Some(look.serial);
         spawn_pieces(&mut c, kit, &mut materials, &row.parts);
     }
-    // The bodies (ML-15 a): the user's own way to the target and back, the target's push, and any shake.
+    // The bodies (ML-15 a): the user's own way to the target and back, the target's push, and nothing else (FireRed's screen tasks are step L4's).
     let u = (look.t / look.length).clamp(0., 1.);
     let spots = [battle_stage::spot(look.side), battle_stage::spot(target_side)];
     let (mine, theirs) = body_offsets(&row, look.at_self, spots[0], spots[1], [user.height, target.height], u);
@@ -200,16 +199,6 @@ pub(super) fn update(
     body[look.side] += mine;
     if target_side != look.side {
         body[target_side] += theirs;
-    }
-    for piece in &row.parts {
-        if let Piece::Shake(s) = piece {
-            if u >= s.t0 && u <= s.t1 && s.t1 > s.t0 {
-                let (who, h) = if s.side == Side::User { (look.side, user.height) } else { (target_side, target.height) };
-                let w = (u - s.t0) / (s.t1 - s.t0);
-                let wobble = Vec3::new((look.t * 97.).sin(), 0., (look.t * 83.).cos());
-                body[who] += wobble * s.amp * h * (1. - w);
-            }
-        }
     }
     if director.player.body != body {
         director.player.body = body;
@@ -233,7 +222,6 @@ pub(super) fn update(
     for (_, lp, mut tr, mut vis) in &mut parts {
         let Some(piece) = row.parts.get(lp.piece) else { continue };
         match piece {
-            Piece::Shake(_) => {}
             Piece::Emitter(e) => {
                 let height = height_of(e.on);
                 let (from, to) = (at(e.from), at(e.to));
@@ -380,8 +368,7 @@ mod spawn_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
 
-    /// The real path of a look's pieces: a row's parts are spawned (a mesh and its copies, every particle of an emitter, nothing for a
-    /// shake) and are all gone when the look ends, or is cut off, with their materials; and the next look starts from nothing.
+    /// The real path of a look's pieces: a row's parts are spawned (a mesh and its copies, every particle of an emitter) and are all gone when the look ends, or is cut off, with their materials; and the next look starts from nothing.
     #[test]
     fn a_rows_pieces_are_spawned_and_gone_when_the_look_ends_or_is_cut() {
         let mut world = bevy::ecs::world::World::new();
@@ -390,7 +377,7 @@ mod spawn_tests {
         world.insert_resource(Assets::<Image>::default());
         for id in ["MOVE_TACKLE", "MOVE_EMBER", "MOVE_HYPER_BEAM", "MOVE_CONFUSION", "MOVE_GROWL", "MOVE_SWORDS_DANCE", "MOVE_SLEEP_POWDER", "MOVE_HARDEN"] {
             let row = move_looks::looks().row(id).unwrap().clone();
-            let want: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize, Piece::Shake(_) => 0 }).sum();
+            let want: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum();
             let made = world
                 .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<StandardMaterial>>| {
                     let kit = Kit::new(&mut meshes, &mut images);
