@@ -64,7 +64,7 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
         }
     };
     bare.species[index].moves.clear();
-    let mut m = battle::Mon::create_at_level(&bare, index, level, [31; 6], [0; 6], 0);
+    let mut m = battle::Mon::create_at_level(&bare, index, level, [31; 6], [0; 6], 0)?;
     // The simulator's side has the case's ability; "No Ability" is FireRed's ABILITY_NONE (CLEFAIRY's CUTE CHARM would
     // otherwise draw on every contact move, MB-7's cases).
     if p["ability"].as_str() == Some("No Ability") {
@@ -91,7 +91,7 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
             .ok_or_else(|| format!("no move {id}"))?;
         moves.push(name.clone());
     }
-    m.pp = moves.iter().map(|mv| all.moves[mv].pp as u8).collect();
+    m.pp = moves.iter().map(|mv| all.moves.get(mv).map(|d| d.pp as u8).ok_or_else(|| format!("{id}'s move {mv} is in no move table", id = m.species))).collect::<Result<_, _>>()?;
     m.moves = moves;
     if let Some(hp) = p["hp"].as_u64() {
         m.hp = hp as u16;

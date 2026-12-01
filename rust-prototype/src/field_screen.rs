@@ -172,6 +172,10 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
+    /// What the field is waiting for, in words (the story smoke's stop line).
+    pub fn waiting_on(&self) -> String {
+        format!("{:?}", self.waiting)
+    }
     /// The trainer of a sighting under way, and whether it is walking up yet (TS-4's camera follows it).
     pub fn sighting_focus(&self) -> Option<(u16, bool)> {
         self.sighting.as_ref().map(|s| (s.id, s.walking))
@@ -396,7 +400,7 @@ pub(super) fn trainer_foes(
         let key = kind_key(*kind);
         let index = battle_data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&key)).ok_or_else(|| format!("Trainer {trainer}'s {key} is not battle-ready"))?;
         let fixed = u16::from(*iv) * 31 / 255;
-        let mut mon = firered_native_prototype::battle::Mon::create_at_level(battle_data, index, u16::from(*level), [fixed; 6], [0; 6], personality);
+        let mut mon = firered_native_prototype::battle::Mon::create_at_level(battle_data, index, u16::from(*level), [fixed; 6], [0; 6], personality)?;
         // E-1c (D-362 points 1 and 2): the trainer's own moves, else FireRed's for its kind and level
         // (GiveMonInitialMoveset, core::Data::initial_moves), each through the one gate: a move the engine claims
         // under the battle's rules. One it does not claim yet stays out (it opens with its script); none at all keeps
@@ -2868,7 +2872,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         [0; 6],
         [0; 6],
         battle_data.rival_personality,
-    );
+    )?;
     let mut resolved =
         firered_native_prototype::battle::Battle::from_matchup(&battle_data, player, rival, seed);
     resolved.mons[0].hp = 0;
@@ -3236,6 +3240,41 @@ mod trainer_battle_tests {
         assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
     }
     use firered_native_prototype::core::{OtId, Pokemon};
+
+    /// 0.9.1 (Brock's ONIX, SCREECH): every trainer in the game's data has its party made, under both rule sets, with
+    /// no panic and no error, except a party with a kind the battle data does not hold yet (the Sevii Islands' kinds
+    /// past the 151): that is an Err naming the kind ("is not battle-ready"), counted and printed.
+    #[test]
+    fn every_trainer_s_party_is_made_under_both_rules() {
+        let data = firered_native_prototype::core::Data::source();
+        let fire = firered_native_prototype::battle::Data::source();
+        let kanto = |kind: u16| (1..=151).contains(&kind);
+        for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
+            let (mut trainers, mut made, mut beyond, mut failures) = (0, 0, 0, Vec::new());
+            let mut numbers: Vec<u16> = data.trainers.keys().filter_map(|k| k.parse().ok()).collect();
+            numbers.sort_unstable();
+            for number in numbers {
+                let party = &data.trainer(number).unwrap().party;
+                trainers += 1;
+                match trainer_foes(&rules, &data, number) {
+                    Ok((_, foes)) => {
+                        assert_eq!(foes.len(), party.len(), "trainer {number}");
+                        assert!(foes.iter().all(|m| !m.moves.is_empty() && m.moves.len() == m.pp.len()), "trainer {number}");
+                        made += foes.len();
+                    }
+                    Err(e) if party.iter().any(|p| !kanto(p.0)) && e.contains("is not battle-ready") => beyond += 1,
+                    Err(e) => failures.push(format!("trainer {number}: {e}")),
+                }
+            }
+            println!(
+                "{} rules: {trainers} trainers, {made} Pokemon made; {beyond} trainers with a kind past the 151 (not battle-ready yet); {} failures",
+                if rules.modern_numbers { "Modern" } else { "FireRed" },
+                failures.len()
+            );
+            assert!(failures.is_empty(), "{failures:?}");
+            assert_eq!(trainers, data.trainers.len());
+        }
+    }
 
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
     /// the prize line, once; in the first battle OAK's lesson follows; a loss says the player is out of usable POKéMON
