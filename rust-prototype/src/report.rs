@@ -131,6 +131,7 @@ pub(super) fn rules_words(r: firered_native_prototype::core::Rules) -> String {
                 ("MODERN BATTLES", r.split, m.split),
                 ("AUTOSAVE", r.autosave.unwrap_or(true), m.autosave.unwrap_or(true)),
                 ("CATCH FORMULA MODERN", r.catch_formula(), m.catch_formula()),
+                ("POISON IN THE FIELD", r.poison_in_field(), m.poison_in_field()),
             ] {
                 if mine != theirs {
                     rows.push(format!("{name} {}", on(mine)));

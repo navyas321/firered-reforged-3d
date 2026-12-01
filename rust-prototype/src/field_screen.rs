@@ -104,6 +104,8 @@ pub(super) struct Field {
     pub(super) mon_pic: Option<u16>,
     pub encounter_data: firered_native_prototype::encounter::Data,
     pub last_step_cell: Option<(String, firered_native_prototype::Cell)>,
+    /// FldEffPoison_Start was called this frame: the mosaic pulse begins (mosaic.rs takes it).
+    pub(super) poison_fx: bool,
     encounters: firered_native_prototype::encounter::EncounterState,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
@@ -174,6 +176,7 @@ impl Field {
             mon_pic: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
+            poison_fx: false,
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             wild_mon: None,
             wild_party_slot: 0,
@@ -1541,6 +1544,9 @@ pub(super) fn update(
     }
     // battle_setup.c resets immunity when entering any battle.
     if battle.active && !replay.active {
+        // A battle's start ends the field poison's pulse (BL-3217): one that was asked for never begins (mosaic.rs ends
+        // the one on screen as it sees the battle).
+        field.poison_fx = false;
         field.encounters.reset_modifiers();
         return;
     }
@@ -1744,13 +1750,23 @@ pub(super) fn update(
                 simulation.game.dialogue = Some((String::new(), vec![row.line.into()], 0));
             }
         }
+        // One step: a cell on, or a finished ledge jump (FireRed counts the jump as one step: two cells straight over a
+        // ledge tile). Every step counter below goes through this one detection.
         let walked = previous.is_some_and(|(map, cell)| {
-            map == cur_cell.0
-                && (cell.0 - cur_cell.1 .0).abs() <= 1
-                && (cell.1 - cur_cell.1 .1).abs() <= 1
+            if map != cur_cell.0 {
+                return false;
+            }
+            let (dx, dy) = (cur_cell.1 .0 - cell.0, cur_cell.1 .1 - cell.1);
+            if dx.abs() <= 1 && dy.abs() <= 1 {
+                return true;
+            }
+            let jump = (dx == 0) != (dy == 0) && dx.abs().max(dy.abs()) == 2;
+            let d = firered_native_prototype::Cell(dx.signum(), dy.signum());
+            let over = firered_native_prototype::Cell(cell.0 + d.0, cell.1 + d.1);
+            jump && firered_native_prototype::ledge_jump(simulation.world.map(&cur_cell.0).behavior(over), d)
         });
+        // The step poison is FireRed's step rule, not a script: it runs in Story and in Free Play alike.
         if walked
-            && prefs.field_scripts
             && !field.active()
             && !started
             && simulation.game.dialogue.is_none()
@@ -1761,11 +1777,14 @@ pub(super) fn update(
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
-            if let Err(e) = session.state.massage_step() {
-                session.error = format!("Original step counter unavailable: {e}");
-                return;
+            if prefs.field_scripts {
+                if let Err(e) = session.state.massage_step() {
+                    session.error = format!("Original step counter unavailable: {e}");
+                    return;
+                }
             }
-            if !firered_native_prototype::encounter::forced_movement(behavior) {
+            // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
+            if session.state.rules().poison_in_field() && !firered_native_prototype::encounter::forced_movement(behavior) {
                 let poison = match {
                     let Session { data, state, .. } = &mut *session;
                     state.field_poison_step(data, secret_base)
@@ -1776,11 +1795,18 @@ pub(super) fn update(
                         return;
                     }
                 };
+                // DoPoisonFieldEffect: FldEffPoison_Start, its sound and its mosaic, whenever a Pokémon was poisoned.
+                if poison.poisoned > 0 {
+                    field.poison_fx = true;
+                    sound.sounds.hook("field.poison");
+                }
                 if !poison.fainted.is_empty() {
-                    let mut pages = vec![
-                        "A party Pokémon fainted from poison.".to_string();
-                        poison.fainted.len()
-                    ];
+                    // Task_TryFieldPoisonWhiteOut: gText_PkmnFainted3 for each, in the team's order, then the whiteout.
+                    let mut pages: Vec<String> = poison
+                        .fainted
+                        .iter()
+                        .map(|&i| format!("{} fainted…", mon_name(&session.data, &session.state.party[i])))
+                        .collect();
                     if session.state.party.iter().all(|mon| mon.hp == 0) {
                         let (more, problem) = {
                             let Session { data, state, .. } = &mut *session;
@@ -2799,6 +2825,62 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     app.update();
     assert!(app.world().resource::<Simulation>().game.dialogue.is_some());
 
+    // BL-3217 (read): a finished ledge jump is ONE step for every step counter (the same detection): two cells straight
+    // over a ledge tile raise the step counter by one.
+    {
+        let width = map.width() as i32;
+        let height = (map.encounter_types.len() as i32) / width;
+        let over = (1..height - 1)
+            .flat_map(|y| (0..width).map(move |x| Cell(x, y)))
+            .find(|c| map.behavior(*c) == 0x3b)
+            .ok_or("Route 1 has no south ledge")?;
+        let (from, to) = (Cell(over.0, over.1 - 1), Cell(over.0, over.1 + 1));
+        let steps = |app: &App| app.world().resource::<Session>().state.events.var_get(0x4025);
+        let mut field = Field::new(0);
+        field.last_step_cell = Some(("route1".into(), from));
+        app.insert_resource(field);
+        {
+            let mut simulation = app.world_mut().resource_mut::<Simulation>();
+            simulation.game.dialogue = None;
+            simulation.game.script_locked = false;
+            simulation.game.pending_script = None;
+            simulation.game.position = to;
+        }
+        let before_steps = steps(&app)?;
+        app.update();
+        assert_eq!(steps(&app)?, before_steps + 1, "a ledge jump is one step");
+        app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
+    }
+    // BL-3217: a battle's start ends the pulse. With the pulse asked for, a wild battle starts at once (no wait), and
+    // the pulse that was asked for never begins.
+    {
+        let mut field = Field::new(0);
+        field.last_step_cell = Some(("route1".into(), before));
+        field.encounters.previous_behavior = map.behavior(target);
+        field.encounters.steps_since_encounter = 8;
+        for slot in &mut field.encounter_data.encounters.get_mut("route1").unwrap().land.as_mut().unwrap().slots {
+            slot.species = "Charmander".into();
+        }
+        field.poison_fx = true;
+        app.insert_resource(field);
+        {
+            let mut simulation = app.world_mut().resource_mut::<Simulation>();
+            simulation.game.map = "route1".into();
+            simulation.game.position = target;
+            simulation.game.dialogue = None;
+            simulation.game.script_locked = false;
+            simulation.game.pending_script = None;
+        }
+        app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
+        app.update();
+        assert!(app.world().resource::<super::battle_screen::Screen>().active, "the battle starts at once, the pulse does not hold it");
+        app.update();
+        assert!(!app.world().resource::<Field>().poison_fx, "the battle's start ended the pulse");
+        app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
+        let mut simulation = app.world_mut().resource_mut::<Simulation>();
+        simulation.game.script_locked = false;
+        simulation.game.dialogue = None;
+    }
     // Force a successful rate roll to test the real battle bridge, not the UI replay bypass.
     for supported in [true, false] {
         let mut field = Field::new(0);
@@ -3107,10 +3189,57 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         session.state.events.var_set(0x4022, 4)?;
         session.state.whiteout_money_loss()
     };
+    app.world_mut().resource_mut::<Preferences>().battle_slice = false;
+    // BL-3217, field_control_avatar.c UpdatePoisonStepCounter (every fifth step) and field_poison.c DoPoisonFieldEffect (1 HP
+    // each, then FldEffPoison_Start: SE_FIELD_POISON and the mosaic). POISON IN THE FIELD OFF (Modern): the same five steps
+    // change nothing and play nothing; ON (FireRed original): the fifth takes the 1 HP, asks for the sound by its name and
+    // starts the effect. Every step is a real walk through the field's update.
+    for (scripts, rules, hurts) in [
+        (true, firered_native_prototype::core::Rules::modern(), false),
+        (true, firered_native_prototype::core::Rules::firered(), true),
+        (false, firered_native_prototype::core::Rules::modern(), false),
+        (false, firered_native_prototype::core::Rules::firered(), true),
+    ] {
+        // Story (scripts on) and Free Play (scripts off) alike: the row decides.
+        app.world_mut().resource_mut::<Preferences>().field_scripts = scripts;
+        {
+            let mut session = app.world_mut().resource_mut::<Session>();
+            session.state.rules = Some(rules);
+            session.state.party[0].hp = 3;
+            session.state.events.var_set(0x4022, 0)?;
+        }
+        let mut walking = Field::new(0);
+        walking.last_step_cell = Some(("viridian_center".into(), poison_from));
+        app.insert_resource(walking);
+        app.world_mut().resource_mut::<super::sound_device::SoundPlayer>().sounds.take_requests();
+        for step in 1..=5 {
+            {
+                let mut simulation = app.world_mut().resource_mut::<Simulation>();
+                simulation.game.map = "viridian_center".into();
+                simulation.game.position = if step % 2 == 1 { poison_to } else { poison_from };
+                simulation.game.dialogue = None;
+                simulation.game.script_locked = false;
+            }
+            app.update();
+            let hp = app.world().resource::<Session>().state.party[0].hp;
+            let fifth = hurts && step == 5;
+            assert_eq!(hp, if fifth { 2 } else { 3 }, "step {step}, poison in the field {hurts}");
+            assert_eq!(app.world().resource::<Field>().poison_fx, fifth, "step {step}: the mosaic starts on the fifth step only");
+        }
+        let asked = app.world_mut().resource_mut::<super::sound_device::SoundPlayer>().sounds.take_requests();
+        let poison_sound = firered_native_prototype::sound::song_number("SE_FIELD_POISON").ok_or("no SE_FIELD_POISON")?;
+        assert_eq!(asked, if hurts { vec![firered_native_prototype::sound::Request::Effect(poison_sound)] } else { vec![] });
+        assert_eq!(app.world().resource::<Session>().state.party[0].status, 1 << 3, "a poison that did not faint stays");
+    }
+    app.world_mut().resource_mut::<Preferences>().field_scripts = true;
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.state.party[0].hp = 1;
+        session.state.events.var_set(0x4022, 4)?;
+    }
     let mut poison_field = Field::new(0);
     poison_field.last_step_cell = Some(("viridian_center".into(), poison_from));
     app.insert_resource(poison_field);
-    app.world_mut().resource_mut::<Preferences>().battle_slice = false;
     {
         let mut simulation = app.world_mut().resource_mut::<Simulation>();
         simulation.game.map = "viridian_center".into();
@@ -3138,6 +3267,9 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
             .map(|dialogue| dialogue.1.len()),
         Some(3)
     );
+    // Task_TryFieldPoisonWhiteOut: the faint's line is FireRed's gText_PkmnFainted3 with the nickname or the kind's name.
+    let line = &simulation.game.dialogue.as_ref().ok_or("no dialogue")?.1[0];
+    assert!(line.ends_with(" fainted…") && !line.starts_with(' '), "{line}");
     Ok(())
 }
 

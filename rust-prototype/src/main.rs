@@ -45,6 +45,7 @@ mod prompt_keys;
 mod palette;
 mod dex_model;
 mod fade;
+mod mosaic;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -1132,6 +1133,11 @@ fn main() {
         .add_systems(Startup, battle_director::setup)
         .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
+        // The field poison's mosaic pulse (BL-3217).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
+        .add_systems(Startup, mosaic::setup)
+        .add_systems(Update, mosaic::update.after(roaming::update))
+        .init_resource::<mosaic::Mosaic>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
@@ -1537,6 +1543,12 @@ fn input(
         if pick == Some(KeyCode::F26) {
             let mut r = session.state.rules();
             r.abilities = Some(!r.abilities());
+            session.state.rules = Some(r);
+        }
+        // POISON IN THE FIELD (BL-3217): FireRed's step poison, or none.
+        if pick == Some(KeyCode::F28) {
+            let mut r = session.state.rules();
+            r.poison_field = Some(!r.poison_in_field());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
