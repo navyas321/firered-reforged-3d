@@ -41,7 +41,11 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - Choosing which ball to throw, and berries in battle.
 - The starter balls on Oak's table as models.
 - The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
-- Mega Evolution and Alolan forms; Pokémon from beyond Kanto.
+- Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
+- Evolution's full scene: a Pokémon evolves in a plain picture for now.
+- In BOXES a Pokémon shows its 3D model only when one of its kind is in your team, otherwise FireRed's picture; the POKéDEX shows the 3D model only for a Pokémon you have caught.
+- GASTLY, KOFFING and WEEZING without their gas.
+- NIDORAN F and NIDORAN M are written without FireRed's female and male signs.
 
 ### In 0.9.1: the first real rooms
 
@@ -177,20 +181,5 @@ This is a new 0.7.3. The first one was withdrawn because it only worked around a
 - **Every screen works with a controller alone.** B also backs out of FireRed's multiple choices where FireRed allows it.
 - **Doors, stairs and exits inside buildings are marked** on the floor: a lit mat with an arrow at an exit, a step with an arrow at a stair.
 - **After a whiteout** the nurse heals your team with FireRed's own lines, or Mom at home. Healing at home makes home the place you wake up after a whiteout.
-
-**Not yet:**
-
-- The story stops after your first rival battle. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED).
-- These moves the battle-ready Pokémon learn by level 25 don't work in battles yet, so they are remembered for later: ACID, ASTONISH, AURORA BEAM, BITE, CAMOUFLAGE, DISABLE, DOUBLE KICK, DOUBLE SLAP, DOUBLE TEAM, ENCORE, FLAIL, FOCUS ENERGY, FOLLOW ME, FURY ATTACK, FURY SWIPES, GLARE, GROWTH, HEAT WAVE, HELPING HAND, HYPER FANG, ICICLE SPEAR, MAGNITUDE, METAL CLAW, MINIMIZE, MUD SPORT, PSYBEAM, PURSUIT, RAGE, REFLECT, ROLLOUT, SCARY FACE, SCREECH, SELF DESTRUCT, SWEET SCENT, TWINEEDLE, WHIRLWIND.
-- Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled; in Mt. Moon only some can.
-- Evolution is plain for now: the full scene comes with the battle animations.
-- In BOXES a Pokémon shows FireRed's battle picture or its first letter, not its 3D model. So does a Pokémon in the POKéDEX that you have seen but not caught.
-- There is no shop: Poké Balls come free from Mart clerks.
-- The game has no sound effects outside the music yet.
-- Gastly, Koffing and Weezing are shown without their gas.
-- NIDORAN F and NIDORAN M show without their signs.
-- Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
-
-Every one of FireRed's moves is next.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
