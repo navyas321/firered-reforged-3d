@@ -213,15 +213,11 @@ pub(super) fn update(
             let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level));
             match (picked, party_slot) {
                 (Some((species, level)), Some(slot)) => {
-                    match field_screen::request_wild_battle(&species, level, slot, Some(id), &mut field, &mut s, &mut session, &mut battle) {
-                        Ok(field_screen::WildStart::Started) => {
+                    match field_screen::begin_wild_battle(&species, level, slot, &mut field, &mut s, &mut session, &mut battle) {
+                        Ok(()) => {
                             roamers.in_battle = Some(id);
                             roamers.battles += 1;
                         }
-                        // Held for the poison's pulse (the field's update starts it, and counts it, when it has ended).
-                        Ok(field_screen::WildStart::Held) => {}
-                        // Another battle is held: this touch never became one, so it is released and the Pokémon stays.
-                        Ok(field_screen::WildStart::Dropped) => roamers.state.release_touch(id),
                         Err(e) => {
                             session.error = format!("Wild battle unavailable: {e}");
                             eprintln!("{}", session.error);

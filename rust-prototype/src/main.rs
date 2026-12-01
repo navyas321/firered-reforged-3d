@@ -1136,7 +1136,7 @@ fn main() {
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
         .add_systems(Startup, mosaic::setup)
-        .add_systems(Update, mosaic::update)
+        .add_systems(Update, mosaic::update.after(field_screen::update))
         .init_resource::<mosaic::Mosaic>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))

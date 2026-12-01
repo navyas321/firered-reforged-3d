@@ -74,10 +74,22 @@ pub(super) fn update(
     mut mosaic: ResMut<Mosaic>,
     time: Res<Time<Real>>,
     p: Res<super::Preferences>,
+    battle: Res<super::battle_screen::Screen>,
     scene: Res<SceneTarget>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut materials: ResMut<Assets<MosaicMaterial>>,
 ) {
+    // A battle's start ends the pulse (FireRed waits for it, battle_setup.c 192; here the battle opens at once): the node
+    // goes and the picture is whole again before the battle's own opening. Every battle, wild or trainer's or a script's,
+    // is a battle on screen, which is what this sees.
+    if battle.active {
+        field.poison_fx = false;
+        if let Some((_, node, _)) = mosaic.running.take() {
+            c.entity(node).despawn();
+        }
+        mosaic.level = 0;
+        return;
+    }
     let aspect = window.map_or(16. / 9., |w| w.width() / w.height().max(1.));
     // A new pulse starts the task over (FldEffPoison_Start creates another task; one picture shows the latest).
     if std::mem::take(&mut field.poison_fx) {
@@ -98,7 +110,6 @@ pub(super) fn update(
     }
     let Some((elapsed, node, material)) = mosaic.running.take() else {
         mosaic.level = 0;
-        field.pulse_on = false;
         return;
     };
     let frame = (elapsed * 60. * f64::from(p.game_speed.max(1))) as u32;
@@ -115,6 +126,4 @@ pub(super) fn update(
             mosaic.level = 0;
         }
     }
-    // FldEffPoison_IsActive: what a wild battle's start waits for (field_screen.rs request_wild_battle).
-    field.pulse_on = mosaic.running.is_some();
 }
