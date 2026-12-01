@@ -22,6 +22,7 @@ By rule, nothing named:
 This is a new kind of import (MR-8): it reads room models only and changes nothing the other importers make.
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
+import bisect
 import json
 import math
 import os
@@ -219,16 +220,25 @@ def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
         d2 = (x - x3) * (z2 - z3) - (x2 - x3) * (z - z3)
         d3 = (x - x1) * (z3 - z1) - (x3 - x1) * (z - z1)
         return not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0))
-    out = {}
-    for c in cells:
-        hit = 0
-        for i in range(n):
-            for j in range(n):
-                x, z = c[0] - 0.5 + (i + 0.5) / n, c[1] - 0.5 + (j + 0.5) / n
-                if any(a <= x <= b and lo <= z <= hi and inside(x, z, pts) for pts, a, b, lo, hi in flat):
-                    hit += 1
-        out[c] = hit / (n * n)
-    return out
+    uniq = list(dict.fromkeys(cells))
+    samples = {c: ([c[0] - 0.5 + (i + 0.5) / n for i in range(n)], [c[1] - 0.5 + (j + 0.5) / n for j in range(n)]) for c in uniq}
+    hits = {c: set() for c in uniq}
+    for pts, a, b, lo, hi in flat:
+        for c in uniq:
+            # the cell's own span first (a sliver of float noise allowed), then the exact tests on its samples
+            if c[0] + 0.5 < a - 1e-6 or c[0] - 0.5 > b + 1e-6 or c[1] + 0.5 < lo - 1e-6 or c[1] - 0.5 > hi + 1e-6:
+                continue
+            xs, zs = samples[c]
+            got = hits[c]
+            for i in range(n):
+                x = xs[i]
+                if not a <= x <= b:
+                    continue
+                for j in range(n):
+                    z = zs[j]
+                    if (i, j) not in got and lo <= z <= hi and inside(x, z, pts):
+                        got.add((i, j))
+    return {c: len(hits[c]) / (n * n) for c in uniq}
 
 
 raster_cover.centre = (0.0, 0.0)
@@ -267,6 +277,15 @@ class Model:
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
+        # What is worked out once per model (a part's extent, a surface, the lumps, the candidates) and kept: the
+        # search looks at the same parts for every kind of every room. A part's triangles never change once made.
+        self.extents = {}
+        self.surfaces = {}
+        self.lump_cache = {}   # read-only once made: lumps(), lump_tops() and the centres are shared, never changed
+        self.near_cache = {}
+        self.cand_cache = {}
+        self.box = None
+        self.made_cache = {}
 
     def name(self, i):
         if i in self.objects:
@@ -312,14 +331,23 @@ class Model:
         return out
 
     def extent(self, bones):
-        pts = [t[2][0][v] for t in self.triangles(bones) for v in t[1]]
-        if not pts:
-            return None
-        xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
-        return [min(xs), max(xs)], [min(ys), max(ys)], [min(zs), max(zs)]
+        key = tuple(bones)
+        if key not in self.extents:
+            pts = [t[2][0][v] for t in self.triangles(bones) for v in t[1]]
+            if not pts:
+                self.extents[key] = None
+            else:
+                xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
+                self.extents[key] = ((min(xs), max(xs)), (min(ys), max(ys)), (min(zs), max(zs)))
+        return self.extents[key]
 
     def surface(self, word):
         """The largest part with `word` in its name (the room's floor or wall)."""
+        if word not in self.surfaces:
+            self.surfaces[word] = self.find_surface(word)
+        return self.surfaces[word]
+
+    def find_surface(self, word):
         best, area = None, 0
         for i, b in enumerate(self.m["bones"]):
             if word in tokens(b["name"]) and not (set(STAIR_WORDS) & tokens(b["name"])):
@@ -396,6 +424,11 @@ class Model:
 
     def lumps(self, bone):
         """The part's lumps: its triangles joined by shared vertices, each with its floor outline (x0, x1, z0, z1)."""
+        if bone not in self.lump_cache:
+            self.lump_cache[bone] = self.find_lumps(bone)
+        return self.lump_cache[bone]
+
+    def find_lumps(self, bone):
         tris = self.triangles([bone])
         parent = {}
 
@@ -433,28 +466,41 @@ class Model:
             return []
         wmax, dmax = want[0] * UNIT * 1.25, want[1] * UNIT * 1.25
         need = 0.5 * want[0] * want[1] * UNIT * UNIT
-        centre = lambda b: ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
         found = []
+        boxes = [lump[0] for lump in lumps]
         for i, (box, tris) in enumerate(lumps):
             if box[1] - box[0] > wmax or box[3] - box[2] > dmax:
                 continue
             members, b = [i], list(box)
             # Add the nearest lumps while the outline stays within the cells, until it covers half of them.
-            near = sorted(range(len(lumps)), key=lambda j: (centre(lumps[j][0])[0] - centre(box)[0]) ** 2 + (centre(lumps[j][0])[1] - centre(box)[1]) ** 2)
-            for j in near:
-                if (b[1] - b[0]) * (b[3] - b[2]) >= need:
+            reach = (wmax * wmax + dmax * dmax) * (1 + 1e-9) + 1e-6
+            near, dist = self.nearest_lumps(bone, i, reach)
+            joined = {i}
+            bx0, bx1, bz0, bz1 = b
+            filled = (bx1 - bx0) * (bz1 - bz0) >= need
+            for j, d2 in zip(near, dist):
+                if filled:
                     break
-                if j in members:
+                if d2 > reach:
+                    break   # this lump and every later one lies beyond what the cells allow: none can join
+                if j in joined:
                     continue
-                o = lumps[j][0]
-                nb = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3])]
-                if nb[1] - nb[0] <= wmax and nb[3] - nb[2] <= dmax:
+                o = boxes[j]
+                x0 = o[0] if o[0] < bx0 else bx0
+                x1 = o[1] if o[1] > bx1 else bx1
+                z0 = o[2] if o[2] < bz0 else bz0
+                z1 = o[3] if o[3] > bz1 else bz1
+                if x1 - x0 <= wmax and z1 - z0 <= dmax:
                     members.append(j)
-                    b = nb
+                    joined.add(j)
+                    bx0, bx1, bz0, bz1 = x0, x1, z0, z1
+                    filled = (bx1 - bx0) * (bz1 - bz0) >= need
+            b = [bx0, bx1, bz0, bz1]
             if (b[1] - b[0]) * (b[3] - b[2]) >= need:
                 found.append((frozenset(members), b))
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
-        top = lambda members: max(t[2][0][v][1] for j in members for t in lumps[j][1] for v in t[1])
+        tops = self.lump_tops(bone)
+        top = lambda members: max(tops[j] for j in members)
         ids, seen = [], set()
         for members, b in sorted(found, key=lambda f: -(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0)):
             if members in seen:
@@ -468,9 +514,42 @@ class Model:
         self.splits[key] = ids
         return ids
 
+    def lump_tops(self, bone):
+        """The highest point of each of the part's lumps."""
+        key = ("tops", bone)
+        if key not in self.near_cache:
+            self.near_cache[key] = [max(t[2][0][v][1] for t in tris for v in t[1]) for _, tris in self.lumps(bone)]
+        return self.near_cache[key]
+
+    def nearest_lumps(self, bone, i, reach):
+        """The part's lumps whose middles lie within sqrt(reach) of lump i's, nearest first (ties by index), with the
+        squared distances in that order. Memory stays linear in the part's lumps: only the middles, and their order
+        along x, are kept; the window of an x-range is cut out of that order and sorted for the one lump asked."""
+        ckey = ("centres", bone)
+        if ckey not in self.near_cache:
+            cs = [((b[0] + b[1]) / 2, (b[2] + b[3]) / 2) for b, _ in self.lumps(bone)]
+            along = sorted(range(len(cs)), key=lambda j: cs[j][0])
+            self.near_cache[ckey] = (cs, along, [cs[j][0] for j in along])
+        cs, along, xs = self.near_cache[ckey]
+        cx, cz = cs[i]
+        r = math.sqrt(reach) * (1 + 1e-9) + 1e-6   # a lump farther along x than this is farther than the reach
+        out = []
+        for j in along[bisect.bisect_left(xs, cx - r):bisect.bisect_right(xs, cx + r)]:
+            d2 = (cs[j][0] - cx) ** 2 + (cs[j][1] - cz) ** 2
+            if d2 <= reach:
+                out.append((d2, j))
+        out.sort()
+        return [j for _, j in out], [d for d, _ in out]
+
     def candidates(self, words, stairs, names=()):
         """Parts whose name has one of the words (the topmost bone of each match), or that the kind table names for
-        this kind of room, with their extents."""
+        this kind of room, with their extents. Worked out once for a set of words; each caller gets its own list."""
+        key = (tuple(words), bool(stairs), tuple(names))
+        if key not in self.cand_cache:
+            self.cand_cache[key] = self.find_candidates(words, stairs, names)
+        return list(self.cand_cache[key])
+
+    def find_candidates(self, words, stairs, names=()):
         out = []
         bones = self.m["bones"]
         for i, b in enumerate(bones):
@@ -538,20 +617,26 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
-def made(mdl, bones, stairs):
+def made(mdl, bones, stairs, tris_wanted=True):
     """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
     room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
     The side it then faces in the room is the plan's (room-plans.json), never decided here. Selection, the count and
-    the cut all call this, so the part is fitted in the frame it is made in."""
-    drop = wall_parts(mdl, bones[0]) if stairs else []
-    tris = mdl.triangles(bones, drop)
-    pts = [t[2][0][v] for t in tris for v in t[1]]
-    if not pts:
-        return tris, None, 0, drop
-    e = ([min(p[0] for p in pts), max(p[0] for p in pts)], [min(p[1] for p in pts), max(p[1] for p in pts)],
-         [min(p[2] for p in pts), max(p[2] for p in pts)])
-    q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
-    return tris, e, q, drop
+    the cut all call this, so the part is fitted in the frame it is made in. The shape is worked out once for a part
+    set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
+    key = (tuple(bones), bool(stairs))
+    if key not in mdl.made_cache:
+        drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
+        tris = mdl.triangles(bones, drop)
+        pts = [t[2][0][v] for t in tris for v in t[1]]
+        if not pts:
+            mdl.made_cache[key] = (None, 0, drop)
+        else:
+            e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
+                 (min(p[2] for p in pts), max(p[2] for p in pts)))
+            q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
+            mdl.made_cache[key] = (e, q, drop)
+    e, q, drop = mdl.made_cache[key]
+    return (mdl.triangles(bones, drop) if tris_wanted else None), e, q, drop
 
 
 def stairs_entry(model, tris, e):
@@ -777,11 +862,13 @@ def doubled_bases(manifest):
 
 
 def room_box(model):
-    f = model.surface("floor")
-    if f is None:
-        f = model.surface("wall")
-    e = model.extent([f]) if f is not None else None
-    return ((e[0][0], e[0][1]), (e[2][0], e[2][1])) if e else ((-1e9, 1e9), (-1e9, 1e9))
+    if model.box is None:
+        f = model.surface("floor")
+        if f is None:
+            f = model.surface("wall")
+        e = model.extent([f]) if f is not None else None
+        model.box = ((e[0][0], e[0][1]), (e[2][0], e[2][1])) if e else ((-1e9, 1e9), (-1e9, 1e9))
+    return model.box
 
 
 def import_rooms(romfs, out, proto=PROTO, log=print):
@@ -794,6 +881,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     os.makedirs(dest, exist_ok=True)
     folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
     cache = {}
+    lent = set()
 
     def model(key):
         if key not in cache:
@@ -869,7 +957,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 e = mdl.extent([bone])
                 under = support(mdl, bone, e)
                 ext = mdl.extent([bone] + ([under] if under is not None else []))
-                _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs)
+                _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                 sqh = squeeze(ext_h, qh, want)
                 sc = min(sqh[0], sqh[1])
                 if info["class"] == "piece" and sc < 0.5:
@@ -909,7 +997,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             for rank, bone, e in mdl.candidates(words, stairs, names):
                                 if e[1][0] > 150:
                                     continue
-                                _, e_m, q, _ = made(mdl, [bone], False)
+                                _, e_m, q, _ = made(mdl, [bone], False, False)
                                 sq = squeeze(e_m, q, gbox)
                                 if not sq[2]:
                                     continue
@@ -968,7 +1056,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             if info["class"] == "piece" and ext[1][0] >= 20:
                                 continue  # RC-13b: a top whose base is the room's own shell is no piece alone
                             # The orientation the piece is made in: stairs face their entry, the rest by front_of.
-                            _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs)
+                            _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
                                 continue
                             sq = squeeze(ext_m, q, cells)
@@ -990,7 +1078,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 if not found and nearest:
                     item, place = nearest
                     if item[6] < 0.5:
-                        _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs)
+                        _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
                         sx_, sz_, _ = squeeze(e_, q_, want)
                         found = item[1:] + (place + f", none fits: squeezed to width {sx_:.2f}, depth {sz_:.2f}, height kept, counted",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
@@ -1002,7 +1090,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             mdl, bone, e, under, joins_kind, scale, place = found
             own_e = mdl.extent([bone])
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
-            _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs)
+            _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
             counted = squeeze(e_c, q_c, want)[:2] if e_c else (1.0, 1.0)
             chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=0.0)
@@ -1037,9 +1125,14 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             ptex = textures_for(romfs, mdl.folder, work)
             # A piece from another room may use pictures of the own room's pack too.
-            for f in os.listdir(texdir):
-                if not os.path.exists(os.path.join(ptex, f)):
-                    shutil.copy2(os.path.join(texdir, f), ptex)
+            names = os.listdir(texdir)
+            if (texdir, ptex, len(names)) not in lent:
+                # Once for a pair of folders and what the first holds (pictures are only ever added to a folder), so
+                # what the second lacked is there after the first.
+                lent.add((texdir, ptex, len(names)))
+                for f in names:
+                    if not os.path.exists(os.path.join(ptex, f)):
+                        shutil.copy2(os.path.join(texdir, f), ptex)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
             pts = [(p[0], p[1] - floor, p[2]) for t in tris for v in t[1] for p in (t[2][0][v],)]

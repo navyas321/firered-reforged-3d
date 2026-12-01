@@ -111,7 +111,7 @@ class Rules(unittest.TestCase):
         tris = quad(0, 0, 100) + quad(300, 0, 100) + quad(600, 0, 100) + quad(101, 0, 1)
         m = object.__new__(self.R.Model)
         m.m = {"bones": [{"name": "rock", "parent": -1}]}
-        m.objects, m.splits, m.folder = {}, {}, "t003gym"
+        m.objects, m.splits, m.folder, m.extents = {}, {}, "t003gym", {}
         m.triangles = lambda bones, drop=(), _t=tris, _m=m: [t for b in bones for t in (_m.objects[b][1] if b in _m.objects else _t)]
         m.extent = lambda bones, _m=m: self.R.Model.extent(_m, bones)
         ids = m.split(0)
@@ -179,6 +179,39 @@ class Rules(unittest.TestCase):
         tall = ([0, 100], [0, 180], [0, 50])
         self.assertLess(self.R.size_cost(tall, 0, (1, 0.5, True)), self.R.size_cost(small, 0, (1, 0.5, True)))
         self.assertEqual(self.R.size_cost(small, 0, (1, 0.5, False)), self.R.size_cost(small, 0, (1, 0.5)))
+
+    def test_a_part_is_measured_once_however_often_the_search_asks(self):
+        # BL-3211: the search asks about the same parts for every kind of every room; a model works a part out once.
+        import tempfile
+        R = self.R
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "bin", "field", "model", "a_house"))
+            open(os.path.join(romfs, "bin", "field", "model", "a_house", "a_house01.gfbmdl"), "wb").close()
+            real = R.gfbmdl.load
+            R.gfbmdl.load = lambda data: {"bones": [{"name": "root", "parent": -1}, {"name": "bm_tv01", "parent": 0}], "groups": [], "meshes": [], "materials": []}
+            try:
+                mdl = R.Model(romfs, "a_house/a_house01")
+            finally:
+                R.gfbmdl.load = real
+        cols = {0: [(0.0, 0.0, 0.0), (40.0, 30.0, 0.0), (0.0, 0.0, 20.0)]}
+        asked = []
+
+        def triangles(bones, drop=()):
+            asked.append(tuple(bones))
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 3)]
+        mdl.triangles = triangles
+        first, found = mdl.extent([1]), mdl.candidates(["tv"], False)
+        worked = len(asked)
+        for _ in range(3):
+            self.assertEqual(mdl.extent([1]), first)
+            self.assertEqual(mdl.candidates(["tv"], False), found)
+        self.assertEqual(len(asked), worked, "asked again: the part's triangles were gone through again")
+        # the caller owns the list it gets: one that adds to it leaves the model's own alone
+        mdl.candidates(["tv"], False).append("more")
+        self.assertEqual(len(mdl.candidates(["tv"], False)), 1)
+        # the selection reads a part's shape without its triangles, and the cut gets them
+        self.assertIsNone(R.made(mdl, [1], False, False)[0])
+        self.assertEqual(len(R.made(mdl, [1], False)[0]), 1)
 
 
 if __name__ == "__main__":
