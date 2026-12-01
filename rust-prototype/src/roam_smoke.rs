@@ -27,6 +27,8 @@ use std::path::PathBuf;
 /// times, and takes one picture (`<dir>/count.png`). A measurement: it passes when the run completes.
 const COUNT_SETTLE_S: f32 = 4.;
 const COUNT_S: f32 = 60.;
+/// A run that has not counted its minute after this many frames ends with what it has (a minute is about 14000).
+const COUNT_FRAME_CAP: u32 = 24_000;
 static COUNT_ARGS: std::sync::OnceLock<(String, bool, Option<PathBuf>)> = std::sync::OnceLock::new();
 fn count_args() -> &'static (String, bool, Option<PathBuf>) {
     COUNT_ARGS.get_or_init(|| {
@@ -47,6 +49,9 @@ struct CountStats {
     out_frames: u32,
     ms: Vec<f32>,
     shot: bool,
+    /// Frames spent in a battle (a touch starts one), and whether the run ended on its frame cap, not its minute.
+    battle_frames: u32,
+    capped: bool,
     patch_size: usize,
     stand: Option<Cell>,
 }
@@ -417,6 +422,9 @@ pub(super) fn check(
                 sm.moved = true;
             }
         }
+        if sm.mode == Mode::Count && battle.active {
+            sm.count.battle_frames += 1;
+        }
         if sm.mode == Mode::Count && sm.stage == Stage::Count && sm.seconds >= COUNT_SETTLE_S && !battle.active {
             let n = roamers.state.roamers.len();
             let out = roamers
@@ -479,7 +487,8 @@ pub(super) fn check(
             }
         }
         Mode::Count => {
-            if sm.seconds >= COUNT_SETTLE_S + COUNT_S || sm.frame > 60_000 || error.is_some() {
+            if sm.seconds >= COUNT_SETTLE_S + COUNT_S || sm.frame > COUNT_FRAME_CAP || error.is_some() {
+                sm.count.capped = sm.seconds < COUNT_SETTLE_S + COUNT_S;
                 finish = Some(error.is_none() && sm.count.frames > 0 && sm.bad_ground.is_empty());
             }
         }
@@ -546,7 +555,8 @@ pub(super) fn check(
             "frame_ms_mean": ms.iter().sum::<f32>() / ms.len().max(1) as f32,
             "frame_ms_p99": ms.get((ms.len() as f32 * 0.99) as usize).copied(),
             "frame_ms_worst": ms.last().copied(), "frames_over_25ms": ms.iter().filter(|m| **m > HITCH_MS).count(),
-            "battles": roamers.battles,
+            "battles": roamers.battles, "battle_frames": c.battle_frames, "ended_on_frame_cap": c.capped,
+            "seconds_counted": sm.seconds - COUNT_SETTLE_S,
         })
     });
     let json = serde_json::json!({
