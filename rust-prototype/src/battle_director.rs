@@ -661,13 +661,11 @@ impl Player {
             self.sounds.push(ask);
         }
     }
-    /// The send-out's sounds over `k` (0 to 1): the ball is thrown (pokeball.c Task_DoPokeballSendOutAnim:
-    /// SE_BALL_THROW), it opens (LoadBallParticleGfx: SE_BALL_OPEN) and the Pokemon cries (Task_PlayCryWhenReleasedFromBall:
-    /// NORMAL, or WEAK by ShouldPlayNormalMonCry), as it comes out.
+    /// The send-out's sounds over `k` (0 to 1) as FireRed plays them (WS-12): the ball opens (battle_anim_special.c 1438,
+    /// SE_BALL_OPEN) and the Pokemon cries (pokeball.c 680-701, Task_PlayCryWhenReleasedFromBall: NORMAL, or WEAK by
+    /// ShouldPlayNormalMonCry), as it comes out. No throw: SE_BALL_THROW is the ball thrown at a wild Pokemon
+    /// (battle_anim_special.c 794) and an unused branch (pokeball.c 435), never a send-out.
     fn send_out_sounds(&mut self, side: usize, k_before: f32, k: f32) {
-        if k_before == 0. {
-            self.sounds.push(Ask::Hook("ball.throw"));
-        }
         if k_before < 0.5 && k >= 0.5 {
             self.sounds.push(Ask::Hook("ball.open"));
             if let Some(b) = self.boxes[side].as_ref() {
@@ -1112,12 +1110,86 @@ mod tests {
         let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 15, 15, 0)];
         let cry = |species: &str, pan| Ask::Cry { species: species.into(), mode: CryMode::Normal, pan };
         let wild = opening_sounds(start_beats("PIDGEY", "BULBASAUR"), boxes.clone());
-        assert_eq!(wild, [cry("Pidgey", 25), Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]);
+        assert_eq!(wild, [cry("Pidgey", 25), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]);
         let trainer = opening_sounds(start_beats_from(&opening_lines(Some("BROCK"), "PIDGEY"), "BULBASAUR", &[]), boxes);
         assert_eq!(
             trainer,
-            [Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Pidgey", 25), Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]
+            [Ask::Hook("ball.open"), cry("Pidgey", 25), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]
         );
+    }
+
+    /// WS-14 (BL-3151's sibling, 0.10.1): the timeline the game itself produces for a send-out, and nothing made by hand: the
+    /// beats (`start_beats_from` for the opening, `turn_beats` over the events `Battle::send_in_saying` leaves), stepped
+    /// through the director at 60 frames a second, each sound asked recorded as the smoke records it (the requests the
+    /// sound player takes, before the frame's lines), each line as the director shows it.
+    fn game_timeline(beats: Vec<Beat>, boxes: [Option<BoxMon>; 2]) -> Vec<crate::sound_proof::Moment> {
+        use crate::sound_proof::Moment;
+        let data = firered_native_prototype::core::Data::source();
+        let mut p = Player::default();
+        p.boxes = boxes;
+        p.queue.extend(beats);
+        let mut sounds = firered_native_prototype::sound::Sounds::new(None);
+        let (mut timeline, mut seen) = (Vec::new(), 0);
+        for frame in 1..=3000u32 {
+            p.step(1. / 60., false, false);
+            for ask in std::mem::take(&mut p.sounds) {
+                play(&mut sounds, &data, ask).unwrap();
+            }
+            for r in sounds.take_requests() {
+                timeline.push(Moment::Sound(frame, r));
+            }
+            for l in &p.shown[seen.min(p.shown.len())..] {
+                timeline.push(Moment::Line(frame, l.clone()));
+            }
+            seen = p.shown.len();
+            if p.choosing() {
+                break;
+            }
+        }
+        assert!(p.choosing(), "the beats played to their end");
+        timeline
+    }
+    fn proof_of(timeline: &[crate::sound_proof::Moment]) -> crate::sound_proof::Proof {
+        let data = firered_native_prototype::core::Data::source();
+        crate::sound_proof::check(timeline, |name| cry_species(&data, name).ok())
+    }
+    fn is_throw(m: &crate::sound_proof::Moment) -> bool {
+        matches!(m, crate::sound_proof::Moment::Sound(_, r) if *r == firered_native_prototype::sound::Request::Effect(firered_native_prototype::sound::song_number("SE_BALL_THROW").unwrap()))
+    }
+    /// What a Pokemon sent in by the game's own `send_in_saying` leaves for the director: its events as beats.
+    fn sent_in_beats(side: usize, species: &str, line: &str) -> Vec<Beat> {
+        let d = firered_native_prototype::battle::Data::source();
+        let mut b = firered_native_prototype::battle::Battle::new(&d, 1);
+        b.log.clear();
+        b.events.clear();
+        b.events_synced = 0;
+        let index = d.species.iter().position(|s| s.name == species).unwrap();
+        let mon = firered_native_prototype::battle::Mon::create_at_level(&d, index, 5, [31; 6], [0; 6], 0).unwrap();
+        b.send_in_saying(&d, side, mon, line.into(), "STRINGID_SWITCHINMON").unwrap();
+        turn_beats(&b.show_events(), false, "RATTATA", true)
+    }
+
+    /// WS-12, WS-13, WS-14: a replacement (after a faint or a switch) and a trainer's next Pokemon: the line first, then the
+    /// ball opening, then the cry, and no throw, by the rule of the sound proof over what the game itself produces.
+    #[test]
+    fn a_send_in_says_its_line_then_opens_the_ball_then_cries() {
+        for (side, species, line) in [(0, "Pidgey", "Go! PIDGEY!"), (1, "Weedle", "BUG CATCHER RICK sent out WEEDLE!")] {
+            let timeline = game_timeline(sent_in_beats(side, species, line), [None, None]);
+            let proof = proof_of(&timeline);
+            assert!(proof.faults.is_empty(), "{line}: {:?}
+{timeline:?}", proof.faults);
+            assert_eq!(proof.checked.iter().map(|(_, n)| n).sum::<u32>(), 1, "the send-out rule was checked once: {:?}", proof.checked);
+            assert!(!timeline.iter().any(is_throw), "{line}: a send-out asks no throw: {timeline:?}");
+        }
+        // The battle's first send-outs, wild and a trainer's: the same rule over the opening's own beats.
+        let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 15, 15, 0)];
+        for beats in [start_beats("PIDGEY", "BULBASAUR"), start_beats_from(&opening_lines(Some("BROCK"), "PIDGEY"), "BULBASAUR", &[])] {
+            let timeline = game_timeline(beats, boxes.clone());
+            let proof = proof_of(&timeline);
+            assert!(proof.faults.is_empty(), "{:?}
+{timeline:?}", proof.faults);
+            assert!(!timeline.iter().any(is_throw), "{timeline:?}");
+        }
     }
 
     /// (b) A line whose FireRed string carries {PLAY_SE} plays it at the line: the rule over every string of the
@@ -1262,7 +1334,7 @@ mod tests {
         assert_eq!(asked, [Ask::Cry { species: "Pidgey".into(), mode: CryMode::Faint, pan: 25 }, Ask::HookAt("faint", 63)]);
     }
 
-    /// switchinanim: the ball is thrown, it opens, and the Pokemon cries as it comes out: NORMAL, or WEAK with a status
+    /// switchinanim: the ball opens, and the Pokemon cries as it comes out (no throw): NORMAL, or WEAK with a status
     /// or an HP bar at half or below (ShouldPlayNormalMonCry).
     #[test]
     fn a_pokemon_sent_out_comes_with_the_ball_and_its_cry() {
@@ -1271,10 +1343,10 @@ mod tests {
             sounds_of(vec![e], [None, None])
         };
         let cry = |mode| Ask::Cry { species: "Bulbasaur".into(), mode, pan: -25 };
-        assert_eq!(out(40, 0), [Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry(CryMode::Normal)]);
-        assert_eq!(out(21, 0)[2], cry(CryMode::Normal), "25 of 48 pixels is green");
-        assert_eq!(out(20, 0)[2], cry(CryMode::Weak), "24 of 48 pixels is yellow");
-        assert_eq!(out(40, 1 << 3)[2], cry(CryMode::Weak), "poisoned");
+        assert_eq!(out(40, 0), [Ask::Hook("ball.open"), cry(CryMode::Normal)], "the ball opens, then the cry, and no throw (WS-12)");
+        assert_eq!(out(21, 0)[1], cry(CryMode::Normal), "25 of 48 pixels is green");
+        assert_eq!(out(20, 0)[1], cry(CryMode::Weak), "24 of 48 pixels is yellow");
+        assert_eq!(out(40, 1 << 3)[1], cry(CryMode::Weak), "poisoned");
     }
 
     /// The catch: thrown, the Pokemon pulled in, the ball lands; SE_BALL at each shake; the click, or the burst.
