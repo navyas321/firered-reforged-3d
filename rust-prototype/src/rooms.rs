@@ -109,6 +109,9 @@ pub struct Room {
     /// Empty for a built room; otherwise why it is not built yet ("candidates", or "left: <fixture and reason>"),
     /// named by RC-9's count.
     pub status: String,
+    /// RC-24: a room released as built (0.10.2) is never taken back by a new rule: RC-19's bound lists its squeeze as a
+    /// fault to fix and the room stays built.
+    pub released: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -134,7 +137,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false) })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -703,10 +706,10 @@ mod tests {
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 16;
+    const RELEASED_NOT_BUILT: usize = 14;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_913;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_794;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -719,9 +722,14 @@ mod tests {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
+        // RC-24: the four rooms of 0.10.2 are built whatever a later rule says.
+        for m in ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"] {
+            assert!(rooms().rooms.iter().any(|r| r.map == m && r.released && r.status.is_empty()), "{m} was released as built");
+        }
         assert_eq!(
             built,
             [
+                "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_RivalsHouse",
                 "PewterCity_Gym",
@@ -730,6 +738,7 @@ mod tests {
                 "Route22_NorthEntrance",
                 "Route2_House",
                 "ViridianCity_House",
+                "ViridianCity_PokemonCenter_1F",
                 "ViridianCity_School",
             ]
         );

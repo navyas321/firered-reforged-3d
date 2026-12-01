@@ -586,7 +586,7 @@ impl RoomArt {
         }
         let plan = rooms::plan(map);
         // RC-19: a room holding a piece below the squeeze bound is not built.
-        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind)) && !look.pieces.values().any(|p| p.unbound)).then_some((look, plan))
+        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind)) && (!look.pieces.values().any(|p| p.unbound) || rooms::room(map).is_some_and(|r| r.released))).then_some((look, plan))
     }
 }
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {

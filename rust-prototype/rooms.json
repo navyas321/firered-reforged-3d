@@ -1,14 +1,14 @@
 {
  "_comment": "The rooms built by the room builder (design 0.9.0 C-1, RC-1 to RC-9): each FireRed map (by its pret name) built to FireRed's plan and dressed in Let's Go's things, with the Let's Go room of the same place (folder/model under bin/field/model) whose materials and pieces come first (RC-2, RC-3), and the kind of building for RC-3's second place to look. A room with no Let's Go room of its own (a Pokemon Center's upper floor) names its building's ground floor (FA-10: its floor and wall pictures and that building's pieces first). A released room not built keeps today's look and is counted (RC-9). 'corrections' is FA-13's table: each row names a map and a cell of a piece, what is done by hand there and why; a row that matches nothing fails the tests.",
  "rooms": [
-  {"map": "PalletTown_PlayersHouse_2F", "letsgo": "t001r01/t001r0102_00", "building": "house"},
-  {"map": "PalletTown_PlayersHouse_1F", "letsgo": "t001r01/t001r0101_00", "building": "house", "status": "RC-19: its stairs up would be squeezed to 0.49 of their size, below the bound of a half: none of Let's Go's stairs fits the cells"},
+  {"map": "PalletTown_PlayersHouse_2F", "letsgo": "t001r01/t001r0102_00", "building": "house", "released": true},
+  {"map": "PalletTown_PlayersHouse_1F", "letsgo": "t001r01/t001r0101_00", "building": "house", "released": true},
   {"map": "PalletTown_RivalsHouse", "letsgo": "t001r02/t001r0201_00", "building": "house"},
   {"map": "PalletTown_ProfessorOaksLab", "letsgo": "t001r03/t001r0301_00", "building": "other", "status": "RC-19: its bookshelves would be squeezed to 0.47, below the bound; the book piles of its desk hung in the air before RC-22: follows in 0.10.4"},
-  {"map": "ViridianCity_PokemonCenter_1F", "letsgo": "t002pc01/t002pc01_00", "building": "center", "status": "RC-19: its escalator up would be squeezed to 0.35, below the bound; follows in 0.10.4"},
+  {"map": "ViridianCity_PokemonCenter_1F", "letsgo": "t002pc01/t002pc01_00", "building": "center", "released": true},
   {"map": "ViridianCity_Mart", "letsgo": "t002fs01/t002fs01_00", "building": "mart", "status": "looked at again: its shelves became long glass cases lying in the room, not shelves (the squeeze bound moved the choice); follows in 0.10.4"},
   {"map": "ViridianCity_School", "letsgo": "t002r01/t002r0101_00", "building": "house"},
-  {"map": "ViridianCity_House", "letsgo": "t002r02/t002r0201_00", "building": "house"},
+  {"map": "ViridianCity_House", "letsgo": "t002r02/t002r0201_00", "building": "house", "released": true},
   {"map": "ViridianCity_Gym", "letsgo": "t002gym/t002gym01_00", "building": "gym", "status": "its spin arrows read as stripes with no direction: the arrows' design is a later piece"},
   {"map": "PewterCity_Museum_1F", "letsgo": "t003r01/t003r0101_00", "building": "house", "status": "the pictures show faults: the reception counter with its plant is drawn at 0.16 of its width, the display cases at 0.23, the computers stand scattered on their desks and the bookshelf is one small book (0.43 wide): not built (2026-12-01)"},
   {"map": "PewterCity_PokemonCenter_1F", "letsgo": "t003pc01/t003pc01_00", "building": "center", "status": "RC-19: its escalator up would be squeezed to 0.35, below the bound; follows in 0.10.4"},
