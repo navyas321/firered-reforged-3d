@@ -56,7 +56,6 @@ NOT_YET = {
     'ShowBerryCrushRankings': "Cerulean House 5's BERRY CRUSH rankings (link play)",
     'ListMenu': "the list menu: Cerulean House 1's badge guide and House 5's vendor",
     'ReturnToListMenu': "the list menu: Cerulean House 1's badge guide",
-    'WonderNews_GetRewardInfo': "Cerulean House 4's WONDER NEWS berry man (Mystery Gift)",
 }
 
 

@@ -54,12 +54,13 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 7] = [
+pub const VM_SPECIALS: [&str; 8] = [
     "GetProfOaksRatingMessage",
     "HasAllMons",
     "ShouldTryRematchBattle",
     "CalculatePlayerPartyCount",
     "ValidateSavedWonderCard",
+    "WonderNews_GetRewardInfo",
     "GetPCBoxToSendMon",
     "ShouldShowBoxWasFullMessage",
 ];
@@ -790,6 +791,12 @@ impl Vm {
                     // ValidateSavedWonderCard (mystery_gift.c 180-189): TRUE only for a saved Wonder Card. The game has no
                     // Mystery Gift, so no card can be saved: FALSE, and a Center's 2F hides its deliveryman as FireRed does.
                     "ValidateSavedWonderCard" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // WonderNews_GetRewardInfo (wonder_news.c 68-75): NEWS_REWARD_NONE (0) when Mystery Gift is off or no
+                    // Wonder News is saved; the game has neither, so Cerulean House 4's man says there is nothing new.
+                    "WonderNews_GetRewardInfo" => {
                         state.events.var_set(result, 0)?;
                         return Ok(None);
                     }
@@ -1662,6 +1669,34 @@ mod tests {
         let skipped = [151u16, 249, 250, 251, 385, 386];
         assert!(has_all_mons(|n| !skipped.contains(&n)));
         assert!(!has_all_mons(|n| n != 1 && !skipped.contains(&n)));
+    }
+
+    /// Cerulean House 4's WONDER NEWS berry man with no Wonder News saved (the game has no Mystery Gift):
+    /// WonderNews_GetRewardInfo answers NEWS_REWARD_NONE and he says FireRed's "nothing entertaining" line, then the
+    /// script ends.
+    #[test]
+    fn the_wonder_news_man_has_no_news_without_mystery_gift() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "CeruleanCity_House4_EventScript_WonderNewsBerryMan").unwrap();
+        let mut shown = Vec::new();
+        let mut ended = false;
+        for _ in 0..256 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => {
+                    ended = true;
+                    break;
+                }
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        assert!(ended, "the script ends");
+        assert_eq!(shown, [field.labels["CeruleanCity_House4_Text_NothingEntertaining"]]);
     }
 
     /// Talks to Oak from RatePokedexOrTryGiveBalls (the lab's scene 6, from the POKeDEX on) to the script's end as the
