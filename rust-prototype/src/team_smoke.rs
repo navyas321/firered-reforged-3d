@@ -1292,7 +1292,7 @@ pub(super) fn drive(
         76 => {
             let rows = &card.shown.rows;
             let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
-            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with(crate::money_sign::SIGN) && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with(firered_native_prototype::POKE_DOLLAR) && !label("TIME").is_empty() && card.shown.badges == [false; 8];
             sm.check("the player's name in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
