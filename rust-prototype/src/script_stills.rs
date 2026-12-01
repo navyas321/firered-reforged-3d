@@ -170,22 +170,27 @@ fn finish(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
         st.notes.push("the scene did not run to its end".into());
     }
     for p in &st.pictures {
-        // The frame the scene's first line opens in is drawn while the map's frame shifts: the camera is not placed yet.
-        if p["boom"].as_f64().unwrap_or(0.) > 100. {
-            continue;
-        }
         if p["on_ground"].as_bool() != Some(true) {
             ok = false;
             st.notes.push(format!("{} {}: the player is at height {} where the ground is {}", p["label"], p["n"], p["player"][1], p["ground"]));
+        }
+        if p["empty_box"].as_bool() == Some(true) {
+            ok = false;
+            st.notes.push(format!("{} {}: the text box is up with nothing in it", p["label"], p["n"]));
+        }
+        if p["controls_bar"].as_bool() == Some(true) {
+            ok = false;
+            st.notes.push(format!("{} {}: the controls bar is drawn while the script runs", p["label"], p["n"]));
+        }
+        // Only the camera check is skipped, and only for the frame the scene's first line opens in: the map's frame shifts
+        // there and the camera is not placed yet (its eye is thousands of metres away). Every other check holds for every still.
+        if p["boom"].as_f64().unwrap_or(0.) > 100. {
+            continue;
         }
         let above = p["eye_above_player"].as_f64().unwrap_or(0.);
         if above < f64::from(MIN_EYE_ABOVE) {
             ok = false;
             st.notes.push(format!("{} {}: the camera is {above:.2} above the player", p["label"], p["n"]));
-        }
-        if p["empty_box"].as_bool() == Some(true) {
-            ok = false;
-            st.notes.push(format!("{} {}: the text box is up with nothing in it", p["label"], p["n"]));
         }
     }
     let json = serde_json::json!({"passed": ok, "during": st.taken, "after": st.after_taken, "notes": st.notes, "pictures": st.pictures});
@@ -209,6 +214,7 @@ pub(super) fn capture(
     field: Res<field_screen::Field>,
     time: Res<Time>,
     scenery: Option<Res<super::models::Scenery>>,
+    hud: Res<super::field_hud::FieldHud>,
 ) {
     if !st.enabled() || st.done {
         return;
@@ -230,6 +236,7 @@ pub(super) fn capture(
         "eye": [eye.x, eye.y, eye.z], "player": [s.displayed.x, s.displayed.y, s.displayed.z], "boom": boom,
         "eye_above_player": eye.y - s.displayed.y, "ground": ground, "on_ground": (s.displayed.y - ground).abs() < 0.05,
         "dialogue": s.game.dialogue.is_some(), "script": field.active(),
+        "controls_bar": field.active() && s.game.dialogue.is_none() && !hud.shown.prompts.is_empty(),
         "empty_box": box_up && field.active() && s.game.dialogue.is_none() && session.notice.is_none() && session.error.is_empty() && p.speed_hint.left <= 0.,
     }));
     if label == "during" {

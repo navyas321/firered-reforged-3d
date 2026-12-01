@@ -440,7 +440,7 @@ pub(super) fn warm(
     }
     if w.current.is_none() && !animating {
         // In a battle only its calm moments count; there the half-second walking rule never applies.
-        let hidden = if battle.active { true } else { w.started < 3. || w.since_cut < 0.6 || super::text_box_needed(&p, &s, &session, &field) };
+        let hidden = if battle.active { true } else { w.started < 3. || w.since_cut < 0.6 || !super::field_free(&p, &s, &session, &field) };
         if hidden || w.cooldown <= 0. {
             let next = cache.wanted.iter().find(|k| {
                 !w.warm.contains(k.as_str()) && catalog.has(k) && cache.is_held(k) && server.is_loaded_with_dependencies(&catalog.gltf(k))

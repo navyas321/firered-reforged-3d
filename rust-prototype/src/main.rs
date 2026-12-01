@@ -416,6 +416,12 @@ fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Sessi
         || p.speed_hint.left > 0.
         || session.notice.is_some()
 }
+/// The field is free: no script runs and nothing is in the box. The controls bar, the hint and the calm moments of
+/// loading belong to a free field; a script that walks the player, plays an effect or waits has none of them, and no
+/// empty box either (FireRed shows neither during a scene).
+fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
+    !field.active() && !text_box_needed(p, s, session, field)
+}
 impl Simulation {
     /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
     /// progress is cancelled, the free-movement position is rebuilt from the tile (a whiteout that
@@ -454,6 +460,11 @@ fn test_run(args: &[String]) -> bool {
     args.iter().any(|a| TEST_FLAGS.contains(&a.as_str()) || a.starts_with("--battle"))
 }
 
+/// The height the player is drawn at: the ground the map draws at his place and what lifts him there (a jump's arc,
+/// free movement's own height). The one answer for a played step, a grid step and a script's step.
+fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
+    rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
+}
 fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
@@ -1419,7 +1430,7 @@ fn input(
     }
     // F1 (View on a controller) hides or shows the text box while exploring. It has no effect
     // while the box is needed (a dialogue, a choice, settings), which always show it.
-    if keys.just_pressed(KeyCode::F1) && !text_box_needed(&p, &s, &session, &field) {
+    if keys.just_pressed(KeyCode::F1) && field_free(&p, &s, &session, &field) {
         p.hud_hidden = !p.hud_hidden;
     }
     // A script is running, or a map is being entered (its entry scripts and scenes not yet looked at): the player's keys
@@ -1800,14 +1811,13 @@ fn advance(
             }
             _ => now,
         };
-        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, x, z);
-        s.displayed = Vec3::new(x, height + ground, z);
+        s.displayed = Vec3::new(x, drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, x, z, height), z);
         s.moving = s.free.moving;
         return;
     }
     s.moving = s.game.busy();
     s.displayed = cell_position(s.game.position);
-    s.displayed.y += scenery.ground(p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z);
+    s.displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z, 0.);
     if let Some(m) = &s.game.motion {
         if m.target_map == s.game.map {
             let t = match between {
@@ -1819,10 +1829,7 @@ fn advance(
             } else {
                 cell_position(m.to)
             };
-            if m.jump {
-                displayed.y = (t * std::f32::consts::PI).sin() * 0.6;
-            }
-            displayed.y += scenery.ground(p.letsgo_scenery, &s.game.map, displayed.x, displayed.z);
+            displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, displayed.x, displayed.z, firered_native_prototype::jump_rise(m.jump, t));
             s.displayed = displayed;
         }
     }
