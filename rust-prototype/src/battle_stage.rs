@@ -250,6 +250,13 @@ pub(super) fn ball_model(
     let on = director.player.ball.is_some() && state.spawned;
     let key = ball_key(director.player.ball_item);
     let has = catalog.has(key);
+    if on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static LOGGED: AtomicU32 = AtomicU32::new(0);
+        if LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
+            ball_log(&format!("ball_model: key {key} has {has} models {} spawned {}", models.iter().count(), models.iter().map(|(_, m, _)| format!("{}:{}", m.key, m.ready)).collect::<Vec<_>>().join(",")));
+        }
+    }
     let Ok((parent, mut parent_at)) = parent.single_mut() else { return };
     // The model is brought in the first time its ball is shown.
     if on && has && !models.iter().any(|(_, m, _)| m.key == key) {
@@ -268,9 +275,15 @@ pub(super) fn ball_model(
     for (entity, mut model, mut visibility) in &mut models {
         if !model.ready {
             // Its clips: the glTF's named animations, once the file and its scene are both there.
-            let Some(gltf) = gltfs.get(&catalog.gltf(model.key)) else { continue };
+            let Some(gltf) = gltfs.get(&catalog.gltf(model.key)) else {
+                if std::env::args().any(|a| a == "--battle-flow-ball-close") {
+                    ball_log("gltf not loaded");
+                }
+                continue;
+            };
             let names: Vec<Handle<AnimationClip>> = BALL_CLIP_NAMES.iter().filter_map(|n| gltf.named_animations.get(*n).cloned()).collect();
             if names.len() != BALL_CLIP_NAMES.len() {
+                ball_log(&format!("clips found {} of {}: {:?}", names.len(), BALL_CLIP_NAMES.len(), gltf.named_animations.keys().collect::<Vec<_>>()));
                 continue;
             }
             let (graph, indices) = AnimationGraph::from_clips(names);
