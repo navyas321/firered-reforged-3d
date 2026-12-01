@@ -92,10 +92,12 @@
    "class": "structure"
   },
   "spin arrow": {
-   "class": "structure"
+   "class": "structure",
+   "panel": "panel_green01_02"
   },
   "stop pad": {
-   "class": "structure"
+   "class": "structure",
+   "panel": "panel_yellow01_01"
   },
   "warp pad": {
    "class": "structure"
@@ -193,7 +195,8 @@
     "center": [
      "fb2558fe88db4a06964ca92fd6"
     ]
-   }
+   },
+   "repeat": true
   },
   "table": {
    "class": "piece",
@@ -203,7 +206,8 @@
    ],
    "plain": [
     "house"
-   ]
+   ],
+   "repeat": true
   },
   "rock": {
    "class": "piece",
@@ -218,7 +222,8 @@
     "shelf",
     "books",
     "book"
-   ]
+   ],
+   "repeat": true
   },
   "PC": {
    "class": "piece",
@@ -251,9 +256,19 @@
   "shelf": {
    "class": "piece",
    "letsgo": [
-    "shelf",
-    "showcase"
-   ]
+    "shelf"
+   ],
+   "repeat": true,
+   "parts": {
+    "mart": [
+     "objset05_a_01",
+     "objset05_b_01",
+     "objset05_a_02",
+     "objset05_b_02",
+     "objset04_01",
+     "objset04_02"
+    ]
+   }
   },
   "statue": {
    "class": "piece",
@@ -272,9 +287,9 @@
   "display case": {
    "class": "piece",
    "letsgo": [
-    "showcase",
-    "shelf"
-   ]
+    "showcase"
+   ],
+   "repeat": true
   },
   "gym statue": {
    "class": "piece",
