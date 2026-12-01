@@ -127,7 +127,7 @@ pub(super) fn draw(
         .game
         .dialogue
         .as_ref()
-        .filter(|_| !screen_over)
+        .filter(|_| !screen_over && field.waits_for_button())
         .map(|(_, lines, i)| reading(&lines[*i], pad_ui, &pad, field.choice()).1)
         .or_else(|| list_items(field.choice(), pad_ui, &pad).filter(|_| !screen_over));
     let shown = Shown {
