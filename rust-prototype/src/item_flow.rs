@@ -11,6 +11,7 @@ use super::team_screen::{Mode, Press, Team};
 use firered_native_prototype::core::{Data, Pokemon, State};
 use firered_native_prototype::item_use as iu;
 use firered_native_prototype::learn;
+use firered_native_prototype::list_move::Along;
 use firered_native_prototype::tm_case;
 use std::collections::HashSet;
 
@@ -56,6 +57,11 @@ fn leave(team: &mut Team) {
 }
 
 /// One line is said and waits for A or B; the lines after it follow one by one.
+/// YES / NO side by side: left and right (the arrows) answer between them; LB and RB (Prev, Next) turn it over too.
+fn row_toggle(yes: bool, press: Press) -> bool {
+    press.dir().map_or(!yes, |d| Along::Row.toggle(yes, d))
+}
+
 fn say(team: &mut Team, lines: Vec<String>) {
     let mut lines: std::collections::VecDeque<String> = lines.into();
     team.note = lines.pop_front();
@@ -333,7 +339,9 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
         (Mode::UseMove(c), Press::Confirm) => return choose_move(team, state, data, runnable, c),
         (Mode::UseMove(_), Press::Back) => team.mode = Mode::UseItem,
         // A TM or HM with four moves known: YES / NO, which move to forget (never an HM's), "Stop trying to teach?".
-        (Mode::TeachAsk(y), Press::Up | Press::Down | Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::TeachAsk(!y),
+        // YES and NO are side by side: left and right (and LB / RB) answer between them, up and down do nothing (BL-3244).
+        (Mode::TeachAsk(_) | Mode::TeachStop(_), Press::Up | Press::Down) => {}
+        (Mode::TeachAsk(y), Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::TeachAsk(row_toggle(y, press)),
         (Mode::TeachAsk(true), Press::Confirm) => {
             let Some((slot, _, mv)) = team.teaching else { return Then::Stay };
             let name = state.party.get(slot).map_or_else(String::new, |m| name_of(data, m));
@@ -341,7 +349,7 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
             say(team, words(data, "gText_WhichMoveToForget", &name, ""));
         }
         (Mode::TeachAsk(_), _) => team.mode = Mode::TeachStop(true),
-        (Mode::TeachStop(y), Press::Up | Press::Down | Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::TeachStop(!y),
+        (Mode::TeachStop(y), Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::TeachStop(row_toggle(y, press)),
         (Mode::TeachStop(true), Press::Confirm) => {
             let Some((slot, _, mv)) = team.teaching.take() else { return Then::Stay };
             let name = state.party.get(slot).map_or_else(String::new, |m| name_of(data, m));
@@ -646,10 +654,12 @@ mod tests {
         teach(&mut team, &mut state, &data, &run, tm, slot);
         dismiss(&mut team, &mut state, &data, &run);
         press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::TeachAsk(true), "side by side: down does nothing");
+        press(&mut team, Press::Right, &mut state, &data, &run);
         assert_eq!(team.mode, Mode::TeachAsk(false));
         press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert_eq!(team.mode, Mode::TeachStop(true));
-        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Right, &mut state, &data, &run);
         press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert_eq!(team.mode, Mode::TeachAsk(true), "NO: the question again");
         dismiss(&mut team, &mut state, &data, &run);

@@ -68,7 +68,8 @@ fn prompts(shop: &Shop, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String,
     match shop.mode {
         Mode::Message(..) => vec![p(a, "OK")],
         Mode::BuyCount { .. } | Mode::SellCount { .. } => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
-        Mode::BuyConfirm { .. } | Mode::SellConfirm { .. } => vec![p(a, "OK"), p(b, "NO")],
+        Mode::BuyConfirm { .. } | Mode::SellConfirm { .. } => vec![p(firered_native_prototype::list_move::Along::Row.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::Menu => vec![p(firered_native_prototype::list_move::Along::Row.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
         Mode::Sell => vec![p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
         _ => vec![p(a, "OK"), p(b, "BACK")],
     }

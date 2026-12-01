@@ -11,6 +11,7 @@ use super::name_entry::{self, Entry};
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
+use firered_native_prototype::list_move::{Along, Dir};
 
 /// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +111,19 @@ pub(super) enum Press {
     Next,
 }
 
+impl Press {
+    /// The arrow this press is, for the shared rule of moving a drawn list (list_move.rs).
+    pub(super) fn dir(self) -> Option<Dir> {
+        match self {
+            Press::Up => Some(Dir::Up),
+            Press::Down => Some(Dir::Down),
+            Press::Left => Some(Dir::Left),
+            Press::Right => Some(Dir::Right),
+            _ => None,
+        }
+    }
+}
+
 /// What a press changed in the team.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Effect {
@@ -175,8 +189,12 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            (Mode::Actions(i), Press::Up) => *i = (*i + ACTIONS.len() - 1) % ACTIONS.len(),
-            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % ACTIONS.len(),
+            // SUMMARY, SWITCH, NICKNAME and CANCEL are drawn side by side: left and right move them (BL-3244).
+            (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let Some(d) = press.dir() {
+                    *i = Along::Row.wrap(*i, ACTIONS.len(), d);
+                }
+            }
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
             (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
@@ -189,7 +207,6 @@ impl Team {
                 Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
-            (Mode::Actions(_), Press::Left | Press::Right) => {}
             (Mode::Summary(p), Press::Left) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
             (Mode::Summary(p), Press::Right) => *p = (*p + 1) % PAGES.len(),
             (Mode::Summary(_), Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
@@ -564,14 +581,16 @@ mod tests {
         assert_eq!(t.mode, Mode::Actions(0));
         // SWITCH picks the card up; A on another swaps.
         t.press(Press::Down, 3, "SKY");
+        assert_eq!(t.mode, Mode::Actions(0), "a row is not moved by up and down");
+        t.press(Press::Right, 3, "SKY");
         t.press(Press::Confirm, 3, "SKY");
         assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(1)));
         t.press(Press::Up, 3, "SKY");
         assert_eq!(t.press(Press::Confirm, 3, "SKY"), Effect::Swap(1, 0));
         // NICKNAME: the entry opens with the shown name; Esc there leaves it, not the screen.
         t.press(Press::Confirm, 3, "SKY");
-        t.press(Press::Down, 3, "SKY");
-        t.press(Press::Down, 3, "SKY");
+        t.press(Press::Right, 3, "SKY");
+        t.press(Press::Right, 3, "SKY");
         t.press(Press::Confirm, 3, "SKY");
         assert!(t.naming());
         t.press(Press::Close, 3, "SKY");
@@ -581,7 +600,7 @@ mod tests {
         assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
         assert_eq!(t.mode, Mode::Actions(2));
         // CANCEL goes back to the cards.
-        t.press(Press::Down, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
     }

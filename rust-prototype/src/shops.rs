@@ -8,6 +8,7 @@
 //! question, FireRed's lines, the money and the bag. The screens (shop_screen.rs, shop_draw.rs) turn keys into
 //! `Press`es and draw what `Shop` holds.
 use crate::core::{Data, State};
+use crate::list_move::{Along, Dir};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -229,6 +230,19 @@ pub enum Press {
     NextTab,
 }
 
+impl Press {
+    /// The arrow this press is, for the shared rule of moving a drawn list (list_move.rs).
+    pub fn dir(self) -> Option<Dir> {
+        match self {
+            Press::Up => Some(Dir::Up),
+            Press::Down => Some(Dir::Down),
+            Press::Left => Some(Dir::Left),
+            Press::Right => Some(Dir::Right),
+            _ => None,
+        }
+    }
+}
+
 /// Where a message goes when it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
@@ -354,8 +368,12 @@ impl Shop {
         let wrap = |c: usize, len: usize, back: bool| if len == 0 { 0 } else if back { (c + len - 1) % len } else { (c + 1) % len };
         match self.mode.clone() {
             Mode::Menu => match press {
-                Press::Up => self.menu_cursor = self.menu_cursor.saturating_sub(1),
-                Press::Down => self.menu_cursor = (self.menu_cursor + 1).min(MENU.len() - 1),
+                // BUY, SELL and EXIT are drawn side by side: left and right move them (BL-3244).
+                Press::Up | Press::Down | Press::Left | Press::Right => {
+                    if let Some(d) = press.dir() {
+                        self.menu_cursor = Along::Row.clamp(self.menu_cursor, MENU.len(), d);
+                    }
+                }
                 Press::Confirm => match self.menu_cursor {
                     0 => {
                         self.buy_cursor = 0;
@@ -391,7 +409,7 @@ impl Shop {
                 _ => {}
             },
             Mode::BuyConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: !yes },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: press.dir().map_or(yes, |d| Along::Row.toggle(yes, d)) },
                 Press::Confirm if yes => {
                     self.mode = match buy(data, state, item, n) {
                         Ok(_) => {
@@ -439,7 +457,7 @@ impl Shop {
                 _ => {}
             },
             Mode::SellConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: !yes },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: press.dir().map_or(yes, |d| Along::Row.toggle(yes, d)) },
                 Press::Confirm if yes => {
                     self.mode = match sell(data, shops, state, item, n) {
                         Ok(pay) => {
@@ -614,7 +632,7 @@ mod tests {
         assert_eq!(shop.mode, Mode::BuyConfirm { item: potion, n: 3, yes: true });
         assert_eq!(say(&shop, &shops, &data), "POTION, and you want 3.\nThat will be ¥900. Okay?");
         // NO goes back to the list and spends nothing.
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!((shop.mode.clone(), st.money, bag_count(&data, &st, "ITEM_POTION")), (Mode::Buy, 3000, 0));
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Up, Confirm, Confirm]);
@@ -628,7 +646,7 @@ mod tests {
         // B leaves the list for the menu with FireRed's question; SEE YA! closes.
         keys(&mut shop, &shops, &data, &mut st, &[Back]);
         assert_eq!((shop.mode.clone(), shop.line.as_str()), (Mode::Menu, "Is there anything else I can do?"));
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Right, Confirm]);
         assert!(!shop.open && shop.just_closed && shop.blocks_field());
     }
 
@@ -726,7 +744,7 @@ mod tests {
         bag.add(&data, events, data.ids["ITEM_TOWN_MAP"], 1);
         bag.add(&data, events, data.ids["ITEM_ANTIDOTE"], 1);
         let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!(shop.mode, Mode::Sell);
         assert_eq!(shop.sell_items(&st, 0), [(potion, 5), (data.ids["ITEM_ANTIDOTE"], 1)]);
         assert_eq!(sell_price(&data, &shops, potion), 150);
@@ -737,7 +755,7 @@ mod tests {
         keys(&mut shop, &shops, &data, &mut st, &[Up, Confirm]);
         assert_eq!(say(&shop, &shops, &data), "I can pay ¥300.\nWould that be okay?");
         // NO keeps everything.
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!((shop.mode.clone(), st.money, in_bag(&data, &st, potion)), (Mode::Sell, 100, 5));
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Confirm, Confirm]);
@@ -774,7 +792,7 @@ mod tests {
         assert_eq!(sell(&data, &shops, &mut st, potion, 99), Ok(14_850));
         assert_eq!((st.money, in_bag(&data, &st, potion)), (999_999, 201));
         let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm, Confirm]);
         assert_eq!(shop.mode, Mode::SellCount { item: potion, n: 1, max: 99 });
         assert_eq!(sell(&data, &shops, &mut st, potion, 202), Err(SellError::NotEnough));
         assert_eq!(sell(&data, &shops, &mut st, data.ids["ITEM_TOWN_MAP"], 1), Err(SellError::CantBuy));
@@ -868,7 +886,7 @@ mod tests {
         bag.add(&data, events, ball, 3);
         for label in shops.marts.keys() {
             let mut shop = open(&shops, &data, label);
-            keys(&mut shop, &shops, &data, &mut st, &[Down, Down, Confirm]);
+            keys(&mut shop, &shops, &data, &mut st, &[Right, Right, Confirm]);
             assert!(!shop.open, "{label}");
             assert_eq!(in_bag(&data, &st, ball), 3, "{label}");
         }

@@ -9,6 +9,7 @@
 use super::persistence;
 use bevy::prelude::*;
 use firered_native_prototype::core::Data;
+use firered_native_prototype::list_move::{Along, Dir};
 
 /// The pockets shown, in FireRed's order (TM Case and Berry Pouch are their own screens later, E-11).
 pub(super) const POCKETS: [&str; 3] = ["ITEMS", "KEY ITEMS", "POKé BALLS"];
@@ -94,6 +95,19 @@ pub(super) enum Press {
     Back,
     PrevTab,
     NextTab,
+}
+
+impl Press {
+    /// The arrow this press is, for the shared rule of moving a drawn list (list_move.rs).
+    pub(super) fn dir(self) -> Option<Dir> {
+        match self {
+            Press::Up => Some(Dir::Up),
+            Press::Down => Some(Dir::Down),
+            Press::Left => Some(Dir::Left),
+            Press::Right => Some(Dir::Right),
+            _ => None,
+        }
+    }
 }
 
 /// What a press asks the bag to do.
@@ -201,8 +215,12 @@ impl BagScreen {
                 self.open = false;
                 self.just_closed = true;
             }
-            (Mode::Actions(i), Press::Up) => *i = (*i + actions(pocket).len() - 1) % actions(pocket).len(),
-            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % actions(pocket).len(),
+            // USE, TOSS and CANCEL are drawn side by side: left and right move them (BL-3244).
+            (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let Some(d) = press.dir() {
+                    *i = Along::Row.wrap(*i, actions(pocket).len(), d);
+                }
+            }
             (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
                 // An item for a Pokemon says nothing here: the POKéMON screen opens to choose one (0.10.0 S-7).
                 Action::Use if use_says.is_empty() => {
@@ -239,7 +257,11 @@ impl BagScreen {
             }
             (Mode::TossCount(n), Press::Confirm) => self.mode = Mode::TossConfirm(*n, true),
             (Mode::TossCount(_), Press::Back) => self.mode = Mode::Actions(1),
-            (Mode::TossConfirm(_, yes), Press::Up | Press::Down | Press::Left | Press::Right) => *yes = !*yes,
+            (Mode::TossConfirm(_, yes), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let Some(d) = press.dir() {
+                    *yes = Along::Row.toggle(*yes, d);
+                }
+            }
             (Mode::TossConfirm(n, true), Press::Confirm) => {
                 let n = *n;
                 let name = item.map_or(String::new(), |(name, _)| name.to_string());
@@ -361,7 +383,7 @@ mod tests {
         // A asks; NO goes back; YES tosses and says so.
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::TossConfirm(2, true));
-        b.press(Press::Down, 1, potion, "RED");
+        b.press(Press::Right, 1, potion, "RED");
         assert_eq!(b.press(Press::Confirm, 1, potion, "RED"), Effect::None);
         assert_eq!(b.mode, Mode::Actions(1));
         b.press(Press::Confirm, 1, potion, "RED");

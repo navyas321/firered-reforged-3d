@@ -243,7 +243,7 @@ pub(super) fn first_pick(own: Option<usize>, proposed: Option<usize>) -> usize {
     own.or(proposed).unwrap_or(1).clamp(1, super::files::MANUAL)
 }
 
-/// One press on SAVE's menu (V3-7): Up / Down (and Left / Right) move with wrap-around; Space chooses; B, Esc and
+/// One press on SAVE's menu (V3-7): Up / Down move with wrap-around (a column); Space chooses; B, Esc and
 /// the Menu button (Enter) go back to the start menu.
 pub(super) fn pick_press(n: usize, p: Press) -> (usize, Option<bool>) {
     let count = super::files::MANUAL;
@@ -267,13 +267,14 @@ pub(super) fn ask(yes: bool, p: Press) -> (bool, Option<bool>) {
     }
 }
 
-/// The keyboard on SAVE's question: left, right, up or down move between YES and NO; Space or Enter answers
+/// The keyboard on SAVE's question: left or right move between YES and NO; Space or Enter answers
 /// what is highlighted; Esc, Backspace or Shift is NO. (The controller's Menu button arrives as Backspace
 /// there, so it never answers YES: gamepad.rs.)
 pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
     match key {
-        KeyCode::ArrowLeft | KeyCode::KeyA | KeyCode::ArrowUp | KeyCode::KeyW => Some(Press::Up),
-        KeyCode::ArrowRight | KeyCode::KeyD | KeyCode::ArrowDown | KeyCode::KeyS => Some(Press::Down),
+        // YES and NO are side by side (BL-3244): left and right answer between them, up and down do nothing.
+        KeyCode::ArrowLeft | KeyCode::KeyA => Some(Press::Up),
+        KeyCode::ArrowRight | KeyCode::KeyD => Some(Press::Down),
         KeyCode::Space | KeyCode::Enter => Some(Press::Choose),
         KeyCode::Escape | KeyCode::Backspace | KeyCode::ShiftLeft => Some(Press::Back),
         _ => None,
@@ -519,10 +520,8 @@ pub(super) fn controls(
         let pressed = [
             (KeyCode::ArrowUp, Press::Up),
             (KeyCode::KeyW, Press::Up),
-            (KeyCode::ArrowLeft, Press::Up),
             (KeyCode::ArrowDown, Press::Down),
             (KeyCode::KeyS, Press::Down),
-            (KeyCode::ArrowRight, Press::Down),
             (KeyCode::Space, Press::Choose),
             (KeyCode::Enter, Press::Back),
             (KeyCode::Escape, Press::Back),

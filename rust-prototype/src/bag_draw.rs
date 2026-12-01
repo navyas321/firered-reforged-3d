@@ -56,7 +56,8 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
         _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Message(_) => vec![p(a, "OK")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
-        Mode::TossConfirm(..) => vec![p(a, "OK"), p(b, "NO")],
+        Mode::TossConfirm(..) => vec![p(firered_native_prototype::list_move::Along::Row.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::Actions(_) => vec![p(firered_native_prototype::list_move::Along::Row.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
         _ => vec![p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
     }
 }
