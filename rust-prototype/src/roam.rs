@@ -12,8 +12,14 @@ const SLOT_ENDS: [u32; 12] = [20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100];
 
 /// Tiles around the player in which roaming Pokémon live (Chebyshev distance).
 pub const ACTIVE_RADIUS: i32 = 12;
-/// At most this many in the active area.
-pub const CAP: usize = 4;
+/// Never more than this many out around the player, whatever the grass (BL-3220).
+pub const MAX_OUT: usize = 10;
+/// One Pokemon per 12 tiles of grass at FireRed's land encounter rate 21 (Routes 1, 2, 3, 4, 22); a rarer
+/// map (Viridian Forest, 14) needs more grass for one. Kept as a ratio: cells for one = BASE_CELLS * BASE_RATE / rate.
+pub const BASE_CELLS: usize = 12;
+pub const BASE_RATE: usize = 21;
+/// A patch of fewer cells than this holds none.
+pub const MIN_PATCH: usize = 6;
 /// Spawn distance from the player, in tiles.
 pub const SPAWN_MIN: i32 = 4;
 pub const SPAWN_MAX: i32 = 10;
@@ -119,13 +125,30 @@ pub fn refill_interval(rate: u8, factor: f32) -> f32 {
     (3.0 * 21.0 / f32::from(rate.max(1))).clamp(2.0, 12.0) * factor
 }
 
-/// How many one patch of eligible ground holds: 1 per 12 tiles; 6-11 tiles hold 1; under 6 hold none.
-pub fn patch_budget(size: usize) -> usize {
-    match size {
-        0..=5 => 0,
-        6..=11 => 1,
-        _ => size / 12,
+/// Whole Pokemon that `cells` tiles of grass hold at the map's land encounter rate: cells / (12 * 21 / rate),
+/// worked as cells * rate / 252 so nothing rounds before the division.
+fn per_grass(cells: usize, rate: u8) -> usize {
+    cells * usize::from(rate.max(1)) / (BASE_CELLS * BASE_RATE)
+}
+
+/// How many one patch of eligible ground holds: 1 per (12 * 21 / rate) tiles; a patch of 6 or more holds at
+/// least 1; under 6 hold none.
+pub fn patch_budget(size: usize, rate: u8) -> usize {
+    if size < MIN_PATCH { 0 } else { per_grass(size, rate).max(1) }
+}
+
+/// How many wild Pokemon are out around the player: `patches` gives each patch's whole size and how many of its
+/// cells lie within the active area. The cells of patches of 6 or more are summed and divided by the cells one
+/// Pokemon needs, rounded down; at least 1 when such a patch has a cell in the area; never above [`MAX_OUT`].
+pub fn area_budget(patches: impl IntoIterator<Item = (usize, usize)>, rate: u8) -> usize {
+    let (mut cells, mut any) = (0, false);
+    for (size, within) in patches {
+        if size >= MIN_PATCH && within > 0 {
+            cells += within;
+            any = true;
+        }
     }
+    per_grass(cells, rate).max(usize::from(any)).min(MAX_OUT)
 }
 
 fn chebyshev(a: Cell, b: Cell) -> i32 {
@@ -371,7 +394,7 @@ impl RoamState {
             self.first_fill(ctx, &mut events);
             self.refill -= dt;
             if self.refill <= 0. {
-                let rate = ctx.table.map_or(21, |t| t.rate);
+                let rate = Self::rate(ctx);
                 self.refill = refill_interval(rate, ctx.rate_factor);
                 self.spawn(ctx, None, &mut events);
             }
@@ -470,6 +493,22 @@ impl RoamState {
         }
     }
 
+    /// The land encounter rate of this map (21 when it has none).
+    fn rate(ctx: &RoamCtx) -> u8 {
+        ctx.table.map_or(BASE_RATE as u8, |t| t.rate)
+    }
+
+    /// Wild Pokemon wanted in the active area now: follows the grass within it and the map's rate.
+    fn budget(&self, ctx: &RoamCtx) -> usize {
+        let mut within = vec![0usize; self.grounds.sizes.len()];
+        for (&c, &p) in &self.grounds.patch_of {
+            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS {
+                within[p] += 1;
+            }
+        }
+        area_budget(self.grounds.sizes.iter().copied().zip(within), Self::rate(ctx))
+    }
+
     fn in_active_area(&self, ctx: &RoamCtx) -> usize {
         self.roamers.iter().filter(|r| chebyshev(r.cell, ctx.player_cell) <= ACTIVE_RADIUS).count()
     }
@@ -478,27 +517,44 @@ impl RoamState {
         self.roamers.iter().filter(|r| self.grounds.patch_of.get(&r.cell) == Some(&patch)).count()
     }
 
-    /// On entering a map or when a patch first comes into the active area: fill it to half its budget.
+    /// On entering a map or when a patch first comes into the active area: half of the new budget at once
+    /// (rounded up), spread over the patches that just came in, so the grass is not empty on arrival.
     fn first_fill(&mut self, ctx: &RoamCtx, events: &mut Vec<RoamEvent>) {
-        let mut near: Vec<usize> = Vec::new();
+        let mut within: HashMap<usize, usize> = HashMap::new();
         for (&c, &p) in &self.grounds.patch_of {
-            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS && !self.filled.contains(&p) && !near.contains(&p) {
-                near.push(p);
+            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS {
+                *within.entry(p).or_default() += 1;
             }
         }
+        let mut near: Vec<usize> = within.keys().copied().filter(|p| !self.filled.contains(p)).collect();
+        if near.is_empty() {
+            return;
+        }
         near.sort_unstable();
-        for p in near {
-            self.filled.insert(p);
-            let half = patch_budget(self.grounds.sizes[p]).div_ceil(2);
-            for _ in 0..half {
-                self.spawn(ctx, Some(p), events);
+        let rate = Self::rate(ctx);
+        let new_cells = near.iter().map(|p| (self.grounds.sizes[*p], within[p]));
+        let mut want = area_budget(new_cells, rate).div_ceil(2);
+        for p in &near {
+            self.filled.insert(*p);
+        }
+        // One spawn per turn over the new patches, so a large patch cannot take everything.
+        while want > 0 {
+            let before = self.roamers.len();
+            for &p in &near {
+                if want > 0 {
+                    self.spawn(ctx, Some(p), events);
+                    want -= 1;
+                }
+            }
+            if self.roamers.len() == before {
+                break;
             }
         }
     }
 
     /// One spawn attempt (optionally inside one patch). Respects every budget and distance rule.
     fn spawn(&mut self, ctx: &RoamCtx, only_patch: Option<usize>, events: &mut Vec<RoamEvent>) {
-        if self.in_active_area(ctx) >= CAP {
+        if self.in_active_area(ctx) >= self.budget(ctx) {
             return;
         }
         let Some(table) = ctx.table else { return };
@@ -520,7 +576,7 @@ impl RoamState {
                 && !held_off
                 && !(ctx.blocked)(c)
                 && c != ctx.player_cell
-                && self.in_patch(p) < patch_budget(self.grounds.sizes[p])
+                && self.in_patch(p) < patch_budget(self.grounds.sizes[p], Self::rate(ctx))
             {
                 candidates.push(c);
             }
@@ -676,7 +732,7 @@ mod tests {
             let ctx = f.ctx(map_id, player, &walk, &nobody);
             let g = grounds(map);
             let mut st = RoamState::new(77);
-            let mut spawned = 0;
+            let (mut spawned, mut peak) = (0, 0);
             for _ in 0..60 * 120 {
                 for e in st.tick(DT, &ctx) {
                     if let RoamEvent::Spawned(id) = e {
@@ -696,10 +752,12 @@ mod tests {
                         st.battle_finished(id);
                     }
                 }
-                assert!(st.in_active_area(&ctx) <= CAP, "{map_id} cap");
+                assert!(st.in_active_area(&ctx) <= st.budget(&ctx), "{map_id} area budget");
+                peak = peak.max(st.in_active_area(&ctx));
                 for (p, &size) in g.sizes.iter().enumerate() {
                     let n = st.roamers.iter().filter(|r| g.patch_of.get(&r.cell) == Some(&p)).count();
-                    assert!(n <= patch_budget(size), "{map_id} patch {p}: {n} > {}", patch_budget(size));
+                    let own = patch_budget(size, 21);
+                    assert!(n <= own, "{map_id} patch {p}: {n} > {own}");
                     // A roaming Pokémon never leaves its patch (patches are separate areas of ground).
                     for r in st.roamers.iter().filter(|r| g.patch_of.get(&r.cell) == Some(&p)) {
                         assert_eq!(g.patch_of.get(&r.from), Some(&p), "{map_id}: left its patch");
@@ -707,6 +765,9 @@ mod tests {
                 }
             }
             assert!(spawned > 0, "{map_id}: nothing spawned");
+            if map_id == "mt_moon_1f" {
+                assert!(peak > 4, "a large cave floor holds more than the old four (peak {peak})");
+            }
         }
     }
 
@@ -1224,9 +1285,25 @@ mod tests {
         assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
     }
 
+    // BL-3220: how many are out follows the grass within the active area and the map's rate.
+    #[test]
+    fn the_number_out_follows_the_grass_and_the_rate() {
+        // The forest's large patch filling the whole 25 x 25 box at rate 14: the plain sum is 34, the limit 10.
+        assert_eq!(area_budget([(383, 625)], 14), MAX_OUT);
+        assert_eq!(area_budget([(60, 60)], 21), 5); // Route 1's large patch, wholly in the area
+        assert_eq!(area_budget([(10, 10)], 21), 1); // a small patch holds one
+        assert_eq!(area_budget([(5, 5)], 21), 0); // under 6 cells holds none
+        assert_eq!(area_budget([], 21), 0);
+        // Only the cells within the area count; a patch of 6 or more with a single cell in it gives at least 1.
+        assert_eq!(area_budget([(383, 36)], 14), 2);
+        assert_eq!(area_budget([(60, 1)], 21), 1);
+        assert_eq!(area_budget([(5, 5), (60, 0)], 21), 0);
+    }
+
     #[test]
     fn patches_and_budgets() {
-        assert_eq!([0, 5, 6, 11, 12, 30, 60].map(patch_budget), [0, 0, 1, 1, 1, 2, 5]);
+        assert_eq!([0, 5, 6, 11, 12, 30, 60].map(|n| patch_budget(n, 21)), [0, 0, 1, 1, 1, 2, 5]);
+        assert_eq!([383, 84, 30].map(|n| patch_budget(n, 14)), [21, 4, 1]);
         let g = grounds(&world().map("route1").clone());
         let mut sizes = g.sizes.clone();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
