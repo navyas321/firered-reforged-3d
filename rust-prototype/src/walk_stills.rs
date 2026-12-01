@@ -300,6 +300,12 @@ pub(super) fn capture(
         // Going on with the model the run started with.
         if let Ok((_, ch, gt)) = chars.get(e) {
             found = place(gt).map(|p| (e, p, ch.field_clip().map_or(0, |(_, m)| m), ch.key.clone()));
+        } else {
+            // The model is gone (a wild Pokemon went back into the grass): this run starts again with another.
+            ws.following = None;
+            ws.taken = 0;
+            ws.pictures.retain(|p| p["kind"] != kind.name());
+            return;
         }
     } else {
         let mut moving_seen = 0;
