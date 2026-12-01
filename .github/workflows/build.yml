@@ -29,9 +29,16 @@ on:
 permissions:
   contents: write
   actions: read
+  # "decide" asks whether its pull request is still open.
+  pull-requests: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # A pull request's runs are grouped by its NUMBER, never by github.ref: once a pull request is merged, a run
+  # started by its last push carries the BASE branch as its ref, and with the group named by the ref it sat in the
+  # working branch's group and, being a pull request's, cancelled that branch's own runs (0.10.2: every push run
+  # of next/0.10.0 after a follow-up commit and its merge was cancelled within seconds, so no build cache was saved
+  # there).
+  group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   # Only a pull request's newer push replaces its older run. Pushes to main, next/** and tags are never
   # cancelled: on the working branch, with commits minutes apart, the run going finishes and only the
   # newest waiting push runs after it.
@@ -59,6 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -69,6 +77,13 @@ jobs:
           case "$EVENT" in
             workflow_dispatch) say true 'run by hand'; exit 0 ;;
           esac
+          # A pull request that is merged or closed by the time its run starts has nothing left to check (its last
+          # push and its merge came seconds apart): the working branch's own run builds the merged tree.
+          if [[ "$EVENT" == pull_request ]]; then
+            state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state 2>/dev/null || echo OPEN)
+            echo "pull request #$PR is $state"
+            if [[ "$state" == MERGED || "$state" == CLOSED ]]; then say false "pull request #$PR is $state: nothing left to check"; exit 0; fi
+          fi
           if [[ "$REF" == refs/tags/* ]]; then
             # A tag whose message carries "sha256: <hex>" publishes the Setup file that was tested on the
             # release pull request (the "publish" job); nothing is built. A tag without it is built and
