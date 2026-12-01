@@ -776,16 +776,24 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Move(1),"2 Move 2"),
                 (Action::Move(2),"3 Move 3"),
                 (Action::Move(3),"4 Move 4"),
-                (Action::BallPrev,"<"),
                 (Action::Catch,"C BALL"),
-                (Action::BallNext,">"),
                 (Action::Run,"5 RUN"),
                 (Action::Team,"6 POKéMON"),
                 (Action::Bag,"7 BAG"),
                 (Action::Reset,"R RESTART"),
                 (Action::Close,"Esc RETURN"),
             ] {
-                battle_button(row, action, label);
+                if action == Action::Catch {
+                    // The ball button and its two arrows are one group: they never break across lines, they move to the next
+                    // line together.
+                    row.spawn(Node { column_gap: px(10), ..default() }).with_children(|group| {
+                        battle_button(group, Action::BallPrev, "<");
+                        battle_button(group, Action::Catch, label);
+                        battle_button(group, Action::BallNext, ">");
+                    });
+                } else {
+                    battle_button(row, action, label);
+                }
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
