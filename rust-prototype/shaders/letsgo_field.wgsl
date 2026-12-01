@@ -82,7 +82,8 @@ const F_LOOK_LIGHT: u32 = 16384u;
 const F_CLASSIC_COLOUR: u32 = 32768u;
 const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
-const F_LIT_PICTURE: u32 = 262144u;
+const F_PAINTED_DARKS: u32 = 262144u;
+const F_LIT_PICTURE: u32 = 524288u;
 const KIND_TREE: u32 = 3u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
@@ -214,6 +215,16 @@ fn eye_rim(flags: u32) -> f32 {
     return select(1.0, 0.0, (flags & F_EYE) != 0u);
 }
 
+// A texel painted dark keeps its dark (BL-3222): on a Pokemon the specular and the rim, which add the same light whatever
+// the colour, fade out as the texel's own luminance (linear light) falls from 0.12 to 0.03. A pupil painted into a body
+// picture (thirteen kinds have no eye material) is about 0.02; a body's mid-tones are 0.1 and up and are untouched.
+fn dark_keep(flags: u32, col: vec3<f32>) -> f32 {
+    if ((flags & F_PAINTED_DARKS) == 0u) {
+        return 1.0;
+    }
+    return smoothstep(0.03, 0.12, dot(col, LUMA));
+}
+
 // Let's Go character shading (BL-2946): see the top of this file.
 fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
@@ -246,7 +257,7 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // Rim: the surface's own colour times the material's rim colour, at the edge facing away from the
     // camera; tune.y keeps it only as strong as the outline against grass needs.
     let ndv = saturate(dot(pbr_input.N, pbr_input.V));
-    let rim = col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags);
+    let rim = col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * dark_keep(lg.flags, col);
     return (albedo + rim) * level * lg.tune.z;
 }
 #endif
@@ -261,6 +272,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         discard;
     }
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    let keep = dark_keep(lg.flags, pbr_input.material.base_color.rgb);
+    pbr_input.material.reflectance = pbr_input.material.reflectance * keep;
 #ifdef PREPASS_PIPELINE
     let out = deferred_output(in, pbr_input);
 #else
@@ -290,7 +303,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if (lg.kind != KIND_SKY && on && !toon) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags);
+        let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         var lit = out.color.rgb;
         var edge = rim;

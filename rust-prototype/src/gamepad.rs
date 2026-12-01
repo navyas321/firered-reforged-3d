@@ -1832,24 +1832,15 @@ mod tests {
         let mut row = 0;
         assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
-        // BL-3217: POISON IN THE FIELD is RULES' last row now (F28), ABILITIES (F26) the one above it, EXP. SHARE the next.
+        // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(at(row).label, "POISON IN THE FIELD");
-        for button in [B::DPadRight, B::DPadLeft, B::South] {
-            let mut r = row;
-            assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [KeyCode::F28], "{button:?}");
-        }
-        keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(at(row).label, "ABILITIES");
-        for button in [B::DPadRight, B::DPadLeft, B::South] {
-            let mut r = row;
-            assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [KeyCode::F26], "{button:?}");
-        }
-        keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(at(row).label, "EXP. SHARE");
-        for button in [B::DPadRight, B::DPadLeft, B::South] {
-            let mut r = row;
-            assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [KeyCode::F25], "{button:?}");
+        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("REMEMBER MOVES", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+            assert_eq!(at(row).label, label);
+            for button in [B::DPadRight, B::DPadLeft, B::South] {
+                let mut r = row;
+                assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [key], "{label} {button:?}");
+            }
+            keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
         }
         // What F25 does (main.rs): flip the row; from Modern that is Custom, flipped again Modern.
         let mut rules = Rules::modern();

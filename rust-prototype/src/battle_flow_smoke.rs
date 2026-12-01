@@ -549,6 +549,8 @@ pub(super) fn drive(
                     let potion = id("ITEM_POTION");
                     let firered_native_prototype::core::State { bag, events, .. } = state;
                     let _ = bag.add(data, events, potion, 1);
+                    // An item with no battle use, for the BAG to answer in FireRed's words before the POTION is used.
+                    let _ = bag.add(data, events, id("ITEM_REPEL"), 1);
                 }
             }
             // CH-12: ten GREAT BALLS for the ball case and for no other; the selected ball is the POKe BALL again.
@@ -880,7 +882,30 @@ pub(super) fn drive(
                         sm.sub = 1;
                         KeyCode::Digit7
                     }
+                    // BAG in a battle (0.10.4): a REPEL has no battle use, and FireRed's menu says "REPEL is selected."
                     (Case::Red, 1) if battle.bag.is_some() => {
+                        let repel = session.data.ids["ITEM_REPEL"];
+                        let row = battle_screen::battle_items(&session, 0).iter().position(|(id, _)| *id == repel);
+                        sm.sub = 4;
+                        match row {
+                            Some(r) if r < ROWS.len() => ROWS[r],
+                            _ => {
+                                sm.failures.push(format!("{tag}: the BAG's first page does not list the REPEL"));
+                                KeyCode::Escape
+                            }
+                        }
+                    }
+                    (Case::Red, 4) if battle.bag.is_some() => {
+                        let said = battle.bag.as_ref().and_then(|b| b.note.clone());
+                        if said.as_deref() != Some("REPEL is selected.") || battle.team.is_some() {
+                            sm.failures.push(format!("{tag}: choosing a REPEL in a battle said {said:?}, FireRed says \"REPEL is selected.\""));
+                        }
+                        // The picture is taken now, a step before the POTION is chosen, so it shows the BAG with FireRed's line.
+                        shot(&mut c, sm, format!("{tag}-bag"));
+                        sm.sub = 5;
+                        return;
+                    }
+                    (Case::Red, 5) if battle.bag.is_some() => {
                         let potion = session.data.ids["ITEM_POTION"];
                         let row = battle_screen::battle_items(&session, 0).iter().position(|(id, _)| *id == potion);
                         sm.sub = 2;

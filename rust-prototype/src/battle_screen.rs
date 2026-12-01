@@ -42,15 +42,21 @@ pub(super) struct Screen {
     baton_turn: Option<Battle>,
 }
 
-/// The open BAG in a battle (CH-1): the pocket (0 ITEMS, 1 KEY ITEMS, 2 POKe BALLS), the highlighted item in each pocket
-/// (FireRed keeps one cursor a pocket), and FireRed's answer to the last refused use.
+/// The open BAG in a battle (CH-1): the pocket (0 ITEMS, 1 KEY ITEMS, 2 POKe BALLS, and 4 the BERRY POUCH's own list, which
+/// the key item BERRY POUCH opens), the highlighted item in each pocket (FireRed keeps one cursor a pocket), and
+/// FireRed's answer to the last refused use.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct BagPick {
     pub pocket: usize,
-    pub cursors: [usize; 3],
+    pub cursors: [usize; 5],
     pub note: Option<String>,
 }
 impl BagPick {
+    /// The BAG as it is left (OPEN_BAG_LAST, item_menu.c 350-353): the three pockets are remembered, a pouch's list is not
+    /// (the BAG opens on the KEY ITEMS, where the pouch is).
+    pub fn remembered(&self) -> BagPick {
+        BagPick { pocket: if super::bag_screen::in_pouch(self.pocket) { 1 } else { self.pocket }, note: None, ..self.clone() }
+    }
     /// The highlighted row of the open pocket.
     pub fn cursor(&self) -> usize {
         self.cursors[self.pocket]
@@ -68,17 +74,12 @@ pub(super) struct ItemMove {
 /// How many items the BAG's buttons show at a time.
 pub(super) const BAG_PAGE: usize = 6;
 
-/// The items a battle's BAG offers in a pocket, as (item, how many), in the bag's order (CH-1): the ones FireRed's own
-/// item table gives a battle use (its `battleUsage`, read from the data). A SAFARI BALL is listed only in a Safari
-/// battle, which this game does not have yet.
+/// The items a battle's BAG lists in a pocket, as (item, how many), in the bag's order (CH-1): every item the pocket holds,
+/// as FireRed's battle BAG does (GoToBagMenu with ITEMMENULOCATION_BATTLE): what each one does is `item_use::battle_bag`'s
+/// rule. A SAFARI BALL is listed only in a Safari battle, which this game does not have yet.
 pub(super) fn battle_items(session: &super::persistence::Session, pocket: usize) -> Vec<(u16, u16)> {
-    let data = &session.data;
-    let safari = data.ids.get("ITEM_SAFARI_BALL").copied();
-    super::bag_screen::items(session, pocket)
-        .into_iter()
-        .filter(|(id, _)| Some(*id) != safari)
-        .filter(|(id, _)| data.items.get(id).and_then(|i| i.fields.get("battleUsage")).and_then(|v| v.as_u64()).unwrap_or(0) != 0)
-        .collect()
+    let safari = session.data.ids.get("ITEM_SAFARI_BALL").copied();
+    super::bag_screen::items(session, pocket).into_iter().filter(|(id, _)| Some(*id) != safari).collect()
 }
 
 /// The POKe BALLS pocket's pocket number.
@@ -327,24 +328,39 @@ impl Screen {
     /// chooser, the stat boosters act on the one in battle at once.
     fn choose_item(&mut self, item: u16, session: &mut super::persistence::Session) {
         use firered_native_prototype::item_use as iu;
-        match iu::battle_use(&session.data, item) {
-            "BattleUseFunc_Medicine" | "BattleUseFunc_Ether" => {
+        let note = match iu::battle_bag(&session.data, item) {
+            iu::BattleBag::ToPokemon => {
                 self.team = Some(TeamPick { forced: false, cursor: self.party_slot, note: None, baton: None, item: Some(item) });
+                return;
             }
-            "BattleUseFunc_StatBooster" => self.use_item_now(item, self.party_slot, 0, session),
+            iu::BattleBag::StatBooster => {
+                self.use_item_now(item, self.party_slot, 0, session);
+                return;
+            }
             // CH-2: a ball chosen in the BAG is the throw (the one code path of the ball button).
-            "BattleUseFunc_PokeBallEtc" => {
-                if let Err(e) = self.throw_ball(item, session) {
-                    if let Some(b) = self.bag.as_mut() {
-                        b.note = Some(e);
-                    }
-                }
-            }
-            _ => {
+            iu::BattleBag::Ball => match self.throw_ball(item, session) {
+                Ok(()) => return,
+                Err(e) => e,
+            },
+            // BattleUseFunc_BerryPouch ("Open"): the pouch's own list, the BAG stays.
+            iu::BattleBag::Pouch(p) => {
                 if let Some(b) = self.bag.as_mut() {
-                    b.note = Some(super::bag_screen::NOT_YET.into());
+                    b.pocket = p;
+                    b.note = None;
                 }
+                return;
             }
+            // A battle use FireRed has and the engine does not carry out yet: FireRed's "not the time" line (item_use.c
+            // PrintNotTheTimeToUseThat); nothing is used.
+            iu::BattleBag::NotBuilt => super::bag_screen::cant_use_line(session.state.player_name()),
+            // In the BERRY POUCH FireRed offers USE on every berry, and one with no battle function runs FieldUseFunc_OakStopsYou
+            // (berry_pouch.c 1003-1008, 1071-1076): Oak's line, nothing used, no turn.
+            iu::BattleBag::NoUse if self.bag.as_ref().is_some_and(|b| super::bag_screen::in_pouch(b.pocket)) => super::bag_screen::cant_use_line(session.state.player_name()),
+            // No battle use: FireRed's menu has only CANCEL, after "{item} is selected." (item_menu.c OpenContextMenu).
+            iu::BattleBag::NoUse => iu::expand(iu::word(&session.data, "gText_Var1IsSelected"), &super::bag_screen::item_name(&session.data, item), ""),
+        };
+        if let Some(b) = self.bag.as_mut() {
+            b.note = Some(note);
         }
     }
     /// BattleUseFunc_PokeBallEtc (item_use.c 737-747) and the throw it starts (CH-2, CH-3), the one path of the ball
@@ -535,7 +551,14 @@ impl Screen {
                     self.bag = Some(BagPick { note: None, ..self.bag_memory.clone() });
                 }
             }
-            Action::BagBack => self.bag = None,
+            // B in the BERRY POUCH's list is back in the KEY ITEMS; in a pocket the BAG closes.
+            Action::BagBack => match self.bag.as_mut() {
+                Some(b) if super::bag_screen::in_pouch(b.pocket) => {
+                    b.pocket = 1;
+                    b.note = None;
+                }
+                _ => self.bag = None,
+            },
             Action::BagItem(i) => {
                 let Some(pick) = self.bag.clone() else { return };
                 let list = battle_items(session, pick.pocket);
@@ -648,7 +671,7 @@ impl Screen {
             }
         }
         if let Some(b) = &self.bag {
-            self.bag_memory = b.clone();
+            self.bag_memory = b.remembered();
         }
     }
 }
@@ -974,6 +997,8 @@ pub(super) fn controls(
                 b.cursors[at] = (b.cursors[at] + len - 1) % len;
             } else if len > 0 && keys.just_pressed(KeyCode::ArrowDown) {
                 b.cursors[at] = (b.cursors[at] + 1) % len;
+            } else if super::bag_screen::in_pouch(b.pocket) {
+                // A pouch is one list: no pockets to change (B goes back).
             } else if keys.just_pressed(KeyCode::ArrowLeft) {
                 b.pocket = (b.pocket + BAG_POCKETS - 1) % BAG_POCKETS;
             } else if keys.just_pressed(KeyCode::ArrowRight) {
@@ -991,8 +1016,8 @@ pub(super) fn controls(
         } else if let Some(i) = chosen {
             screen.act(Action::BagItem(i), &mut session);
         }
-        if let Some(b) = screen.bag.clone() {
-            screen.bag_memory = b;
+        if let Some(b) = screen.bag.as_ref() {
+            screen.bag_memory = b.remembered();
         }
     } else {
         let action = if keys.just_pressed(KeyCode::Digit6) {
@@ -1379,7 +1404,7 @@ pub(super) fn draw(
     let bag_prompt = bagging.as_ref().filter(|_| picking.is_none()).map(|b| {
         let help = if ui { format!("D-pad up/down + {}: Use   D-pad left/right: Pocket   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back".into() };
         let ask = if bag_list.is_empty() { "There is nothing to use.".to_string() } else { "Use which item?".to_string() };
-        format!("{}   {}   {help}", super::bag_screen::POCKETS[b.pocket], b.note.clone().unwrap_or(ask))
+        format!("{}   {}   {help}", super::bag_screen::pocket_title(b.pocket), b.note.clone().unwrap_or(ask))
     });
     let prompt = forget.or(restoring).or_else(|| picking.as_ref().map(|team| {
         if team.item.is_some() {
@@ -2106,15 +2131,14 @@ mod tests {
         assert_eq!((screen.battle.turn, screen.battle.log.len(), screen.error.as_str()), (turn, lines, ""), "FireRed has no line for it");
     }
 
-    /// CH-5 (b), CH-2: a ball thrown from the BAG's POKe BALLS pocket becomes the selected ball; the BAG's pockets list
-    /// what FireRed's table gives a battle use and no SAFARI BALL.
+    /// CH-5 (b), CH-2: a ball thrown from the BAG's POKe BALLS pocket becomes the selected ball; the BAG's POKe BALLS pocket
+    /// lists no SAFARI BALL.
     #[test]
     fn a_ball_thrown_from_the_bag_becomes_the_selected_one() {
         let mut s = session(Some(0));
         carry(&mut s, &[("ITEM_POKE_BALL", 5), ("ITEM_SAFARI_BALL", 4), ("ITEM_GREAT_BALL", 3)]);
         let list = super::battle_items(&s, 2);
         assert_eq!(list.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [s.data.ids["ITEM_POKE_BALL"], s.data.ids["ITEM_GREAT_BALL"]], "no SAFARI BALL outside a Safari battle");
-        assert!(super::battle_items(&s, 0).iter().all(|(id, _)| s.data.items[id].fields["battleUsage"].as_u64() != Some(0)), "the table's battle use, read from the data");
         let mut screen = wild_screen(&s, true);
         screen.act(Action::Bag, &mut s);
         assert_eq!(screen.bag.as_ref().expect("the BAG opens").pocket, 0, "first time: the ITEMS pocket");
@@ -2130,6 +2154,65 @@ mod tests {
         assert_eq!(screen.battle.log.last().unwrap(), &format!("Gotcha! {} was caught!", screen.battle.mons[1].name));
         assert!(screen.battle.log.iter().any(|l| l == "RED used GREAT BALL!"));
         assert!(screen.battle.caught && screen.battle.mons[1].poke_ball == s.data.ids["ITEM_GREAT_BALL"]);
+    }
+
+    /// The BAG in a battle (0.10.4), through the real path: every item is listed in the pockets FireRed's battle BAG opens
+    /// (item_menu.c GoToBagMenu, OpenContextMenu 1344-1365); the BERRY POUCH opens as its own list; an item with no battle use
+    /// is "{item} is selected." (FireRed's menu has CANCEL only); a battle use the engine lacks gets the "not the time" line
+    /// and is not used; a medicine goes to the team's chooser and heals.
+    #[test]
+    fn the_bag_in_a_battle_does_what_firered_s_does_with_each_item() {
+        let mut s = session(Some(0));
+        for (name, n) in [("ITEM_POTION", 2), ("ITEM_REPEL", 1), ("ITEM_POKE_DOLL", 1), ("ITEM_TM01", 1), ("ITEM_ORAN_BERRY", 2), ("ITEM_POMEG_BERRY", 1)] {
+            let Sess { data, state, .. } = &mut s;
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, data.ids[name], n), "{name}");
+        }
+        let mut screen = wild_screen(&s, false);
+        screen.act(Action::Bag, &mut s);
+        let id = |s: &Sess, n: &str| s.data.ids[n];
+        let pick = |screen: &mut super::Screen, s: &mut Sess, pocket: usize, name: &str| {
+            let at = super::battle_items(s, pocket).iter().position(|(i, _)| *i == s.data.ids[name]).unwrap_or_else(|| panic!("{name} is listed in pocket {pocket}"));
+            let b = screen.bag.as_mut().expect("the BAG is open");
+            b.pocket = pocket;
+            b.cursors[pocket] = at;
+            screen.act(Action::BagItem(at % super::BAG_PAGE), s);
+        };
+        let note = |screen: &super::Screen| screen.bag.as_ref().and_then(|b| b.note.clone());
+        let (turn, lines) = (screen.battle.turn, screen.battle.log.len());
+        // No battle use: every item of the table without one is listed, and answers with FireRed's own words.
+        pick(&mut screen, &mut s, 0, "ITEM_REPEL");
+        assert_eq!(note(&screen).as_deref(), Some("REPEL is selected."));
+        // A battle use not built in the engine: FireRed's line, nothing used, no turn.
+        pick(&mut screen, &mut s, 0, "ITEM_POKE_DOLL");
+        assert_eq!(note(&screen).as_deref(), Some("OAK: RED! This isn't the time to use that!"));
+        assert_eq!((held(&s, "ITEM_POKE_DOLL"), held(&s, "ITEM_REPEL"), screen.battle.turn, screen.battle.log.len(), screen.team.is_none()), (1, 1, turn, lines, true));
+        // The KEY ITEMS pocket lists the TM CASE (no battle use) and the BERRY POUCH ("Open").
+        pick(&mut screen, &mut s, 1, "ITEM_TM_CASE");
+        assert_eq!(note(&screen).as_deref(), Some("TM CASE is selected."));
+        pick(&mut screen, &mut s, 1, "ITEM_BERRY_POUCH");
+        assert_eq!(screen.bag.as_ref().map(|b| b.pocket), Some(4), "the pouch's own list");
+        assert_eq!(super::battle_items(&s, 4).len(), 2);
+        pick(&mut screen, &mut s, 4, "ITEM_POMEG_BERRY");
+        assert_eq!(note(&screen).as_deref(), Some("OAK: RED! This isn't the time to use that!"), "inside the pouch a berry with no battle use is Oak's line");
+        assert_eq!((held(&s, "ITEM_POMEG_BERRY"), screen.battle.turn, screen.team.is_none()), (1, turn, true));
+        // B goes back to the KEY ITEMS, not out of the BAG; the pouch is never the pocket the BAG opens on.
+        screen.act(Action::BagBack, &mut s);
+        assert_eq!(screen.bag.as_ref().map(|b| b.pocket), Some(1));
+        assert_eq!(screen.bag_memory.pocket, 1);
+        pick(&mut screen, &mut s, 1, "ITEM_BERRY_POUCH");
+        pick(&mut screen, &mut s, 4, "ITEM_ORAN_BERRY");
+        assert!(screen.team.as_ref().is_some_and(|t| t.item == Some(id(&s, "ITEM_ORAN_BERRY"))), "a berry with a battle use goes to the team's chooser");
+        screen.team = None;
+        // A medicine: the chooser, then it heals the one in battle, and is used up.
+        screen.battle.mons[0].hp = 1;
+        pick(&mut screen, &mut s, 0, "ITEM_POTION");
+        assert!(screen.team.as_ref().is_some_and(|t| t.item == Some(id(&s, "ITEM_POTION"))));
+        let potions = held(&s, "ITEM_POTION");
+        screen.act(Action::Slot(0), &mut s);
+        assert_eq!(held(&s, "ITEM_POTION"), potions - 1);
+        assert!(screen.battle.mons[0].hp > 1 && screen.bag.is_none(), "healed, and the BAG closed");
+        assert!(screen.battle.log.iter().any(|l| l.contains("HP was restored")), "{:?}", screen.battle.log);
     }
 
     /// CH-2, CH-3, CH-11 (c): with the team and every box full, FireRed's line is shown in the BAG, the BAG stays open,

@@ -25,6 +25,7 @@ mod battle_stage;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod heal_screen;
 mod field_hud;
 mod field_screen;
 mod gamepad;
@@ -59,6 +60,7 @@ mod grass_smoke;
 mod roaming;
 mod roam_smoke;
 mod walk_stills;
+mod talk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -408,7 +410,7 @@ fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) 
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
     p.menu
         || s.game.dialogue.is_some()
-        || field.active()
+        || (field.active() && !field.effect_playing())
         || slice_start::needs_starter(p, session)
         || !session.error.is_empty()
         || p.speed_hint.left > 0.
@@ -1197,6 +1199,13 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
+            args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
+        }), base.join("roam-smoke-result.json")))
+        .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
+        .add_systems(Update, talk_stills::capture.after(models::update))
+        .init_resource::<heal_screen::Heal>()
+        .add_systems(Update, heal_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
@@ -1524,7 +1533,7 @@ fn input(
         // The RULES group (BL-2989 G1): the preset row sets every rule; a rule row on its own.
         if pick == Some(KeyCode::F13) {
             let r = session.state.rules();
-            session.state.rules = Some(r.next_preset());
+            session.state.rules = Some(r.step_preset(i32::from(pad.option_dir)));
         }
         if pick == Some(KeyCode::F14) {
             let mut r = session.state.rules();
@@ -1985,7 +1994,7 @@ fn panel_cue(
     let want = if battle.active {
         (battle.integrated && director.waiting_for_button()).then(|| field_hud::confirm_key(pad_ui, &pad))
     } else if shown.0 && !p.menu && !p.title {
-        s.game.dialogue.as_ref().filter(|_| field.choice().is_none()).map(|_| field_hud::confirm_key(pad_ui, &pad))
+        s.game.dialogue.as_ref().filter(|_| field.choice().is_none() && field.waits_for_button()).map(|_| field_hud::confirm_key(pad_ui, &pad))
     } else {
         None
     };

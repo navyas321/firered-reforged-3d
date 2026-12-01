@@ -103,12 +103,15 @@ def test_a_pack_keeps_its_battle_clips_by_their_names_and_a_pack_without_has_non
                           ('ba0002_wait02', 'tr9997_00_ba0002_wait02.gfbanm'),
                           ('ba0030_ball01', 'tr9997_00_ba0030_ball01.gfbanm'),
                           ('ba0060_lose01_start', 'tr9997_00_ba0060_lose01_start.gfbanm'),
+                          ('fi0025_speak01_loop', 'tr9997_00_fi0025_speak01_loop.gfbanm'),
+                          ('ev9999_bow01', 'tr9997_00_ev9999_bow01.gfbanm'),
                           ('fi0001_wait01_loop', 'tr9997_00_fi0001_wait01_loop.gfbanm')]), None),
                  (anim(81), 'tr9997_00_ba0001_wait01_loop.gfbanm'), (anim(149), 'tr9997_00_ba0030_ball01.gfbanm'),
                  (anim(151), 'tr9997_00_ba0002_wait02.gfbanm'),
-                 (anim(57), 'tr9997_00_ba0060_lose01_start.gfbanm'), (anim(81), 'tr9997_00_fi0001_wait01_loop.gfbanm')])
+                 (anim(57), 'tr9997_00_ba0060_lose01_start.gfbanm'), (anim(81), 'tr9997_00_fi0001_wait01_loop.gfbanm'),
+                 (anim(37), 'tr9997_00_fi0025_speak01_loop.gfbanm'), (anim(25), 'tr9997_00_ev9999_bow01.gfbanm')])
     got = people.battle_clips(full)
-    assert {k: v['frames'] for k, v in got.items()} == {'BattleIdle': 81, 'BattlePose': 151, 'Throw': 149, 'LoseStart': 57}
+    assert {k: v['frames'] for k, v in got.items()} == {'BattleIdle': 81, 'BattlePose': 151, 'Throw': 149, 'LoseStart': 57, 'Talk': 37, 'Bow': 25}
     bare = pack([(config([('fi0001_wait01_loop', 'tr9996_00_fi0001_wait01_loop.gfbanm')]), None),
                  (anim(81), 'tr9996_00_fi0001_wait01_loop.gfbanm')])
     assert people.battle_clips(bare) == {}
