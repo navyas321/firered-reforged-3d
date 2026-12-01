@@ -1,0 +1,299 @@
+//! The Pokemon Center's healing as a scene (BL-3194): the pure rules, shared by every Center.
+//!
+//! FireRed's own effect (src/field_effect.c, FldEff_PokecenterHeal and the PokeballGlowEffect_* steps, in sixtieths of
+//! a second): a ball is put on the machine at frame 0 and one more every 25 frames (SE_BALL with each), 32 frames
+//! after the last one the heal jingle starts and the balls and the monitor flash: three waves of four steps of 8
+//! frames (the monitor's own animation is three loops of 32), then a last flash of 24 frames that ends at full
+//! glow, 30 frames held, and the balls go. The effect ends when the jingle has. The timings here are those numbers;
+//! the jingle's own length and the sounds are the sound player's (sound.rs `heal_effect`), whose clock the scene
+//! follows.
+//!
+//! Where the balls stand is a rule, not a list of rooms: the machine is the plan's piece of kind "healing machine"
+//! (rooms.rs, by the metatile FireRed's map has for it) and the balls take six places on its top, two rows of three.
+use crate::rooms::{self, Rect, Side};
+use crate::{Cell, Map};
+
+/// Frames between one ball put down and the next (PokeballGlowEffect_PlaceBalls: sTimer = 25).
+pub const BALL_EVERY: u64 = 25;
+/// Frames from the last ball to the jingle (PokeballGlowEffect_TryPlaySe: sTimer = 32).
+pub const SETTLE: u64 = 32;
+/// The glow steps by one level every 8 frames and a wave is four of them (sTimer = 8, sCounter & 3).
+pub const STEP: u64 = 8;
+pub const WAVE: u64 = 4 * STEP;
+/// Waves of the first flash (FlashFirstThree: until sNumFlashed >= 3), the monitor's loops likewise (sAnim_Flicker, LOOP(3)).
+pub const WAVES: u64 = 3;
+/// The last flash (FlashLast: until sCounter == 3) and the wait that ends the effect (WaitAfterFlash: sTimer = 30).
+pub const LAST_FLASH: u64 = 3 * STEP;
+pub const HELD: u64 = 30;
+/// The machine takes the team's six.
+pub const PLACES: usize = 6;
+/// The glow of a step of a wave: sPokeballGlowReds {16, 12, 8, 0}, a glow of (16 - level) / 16.
+const GLOW: [f32; 4] = [0., 0.25, 0.5, 1.];
+/// The step each ball starts its wave at: FireRed's palette entries lag one another by one step (sCounter + 3, + 2, + 1, + 0).
+const LAG: [u64; PLACES] = [3, 2, 1, 0, 3, 2];
+/// The monitor's picture for each of sAnim_Flicker's frames (frame, length): 1, 2, 3, 2, 1, 0.
+const MONITOR: [(usize, u64); 6] = [(1, 5), (2, 5), (3, 7), (2, 5), (1, 5), (0, 5)];
+/// How bright each picture of the monitor is (0 dark, 3 full).
+const MONITOR_GLOW: [f32; 4] = [0., 0.4, 0.75, 1.];
+
+/// What the effect does at each frame for a team of `mons` (1 to 6; a team of none is a team of one: FireRed's
+/// script plays the effect anyway).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeline {
+    pub mons: usize,
+}
+
+impl Timeline {
+    pub fn new(mons: usize) -> Self {
+        Self { mons: mons.clamp(1, PLACES) }
+    }
+    /// The frame ball `k` (from 0) is put on the machine.
+    pub fn placed_at(&self, k: usize) -> u64 {
+        BALL_EVERY * k as u64
+    }
+    /// How many balls stand on the machine at `frame` (all of them go when the effect lets them go).
+    pub fn balls(&self, frame: u64) -> usize {
+        if frame >= self.balls_go() {
+            return 0;
+        }
+        (0..self.mons).filter(|k| frame >= self.placed_at(*k)).count()
+    }
+    /// The frame the jingle starts and the light with it.
+    pub fn light_from(&self) -> u64 {
+        self.placed_at(self.mons - 1) + SETTLE
+    }
+    /// The frame the balls go (and the glow leaves with them).
+    pub fn balls_go(&self) -> u64 {
+        self.light_from() + WAVES * WAVE + LAST_FLASH + HELD
+    }
+    /// How much ball `k` glows at `frame`, 0 to 1: a wave of four steps repeated three times, each ball a step behind
+    /// the one before it; then the last flash, all together, rising to the half and then the full glow, held.
+    pub fn glow(&self, frame: u64, k: usize) -> f32 {
+        let Some(t) = frame.checked_sub(self.light_from()) else { return 0. };
+        if frame >= self.balls_go() {
+            return 0.;
+        }
+        if t < WAVES * WAVE {
+            let at = t + LAG[k.min(PLACES - 1)] * STEP;
+            let (step, into) = (((at / STEP) % 4) as usize, (at % STEP) as f32 / STEP as f32);
+            // Each level eases to the next; the full glow falls away over the last step to the dark.
+            return if step < 3 { GLOW[step] + (GLOW[step + 1] - GLOW[step]) * into } else { GLOW[3] * (1. - into) };
+        }
+        let t = t - WAVES * WAVE;
+        if t < LAST_FLASH {
+            let (step, into) = ((t / STEP) as usize, (t % STEP) as f32 / STEP as f32);
+            return GLOW[step] + (GLOW[step + 1] - GLOW[step]) * into;
+        }
+        1.
+    }
+    /// How bright the machine's monitor is at `frame`: its flicker, three loops, from the jingle's start.
+    pub fn monitor(&self, frame: u64) -> f32 {
+        let Some(t) = frame.checked_sub(self.light_from()) else { return 0. };
+        if t >= WAVES * WAVE {
+            return 0.;
+        }
+        let mut t = t % WAVE;
+        for (picture, length) in MONITOR {
+            if t < length {
+                return MONITOR_GLOW[picture];
+            }
+            t -= length;
+        }
+        0.
+    }
+}
+
+/// The healing machine of a map: where its top lies on the plan, and the side it faces.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Machine {
+    pub rect: Rect,
+    pub front: Side,
+}
+
+/// The kind FireRed's metatiles of the machine have in the kind table (room-kinds.json, from the map's own blocks).
+const KIND: &str = "healing machine";
+
+/// The healing machine the person at `near` (the nurse) uses, for every Center by one rule:
+/// - in a Center built from Let's Go's things, the plan's piece of that kind nearest to her (its rect and its front);
+/// - in a Center still drawn as FireRed's blocks (the plan has no such piece there: a room with no Let's Go machine has its
+///   counter over those cells), the blocks the map has for the machine: the group of its metatiles nearest to her, the
+///   row of it nearest the player (the counter's side, a Center's south) as the top, facing south.
+/// None for a map with no machine.
+pub fn machine(map: &Map, near: Cell) -> Option<Machine> {
+    let here = [near.0 as f32, near.1 as f32];
+    let far = |r: &Rect| {
+        let c = r.centre();
+        (c[0] - here[0]).powi(2) + (c[1] - here[1]).powi(2)
+    };
+    rooms::plan(map)
+        .pieces
+        .iter()
+        .filter(|p| p.kind == KIND)
+        .min_by(|a, b| far(&a.rect).total_cmp(&far(&b.rect)))
+        .map(|p| Machine { rect: p.rect, front: p.front })
+        .or_else(|| blocks(map).into_iter().map(|rect| Machine { rect, front: Side::South }).min_by(|a, b| far(&a.rect).total_cmp(&far(&b.rect))))
+}
+
+/// The machines FireRed's blocks make: for each group of touching cells whose metatile is the machine's, the row of it
+/// nearest the south as a rectangle.
+fn blocks(map: &Map) -> Vec<Rect> {
+    let kinds = rooms::kinds();
+    let cells: Vec<Cell> = (0..map.height() as i32)
+        .flat_map(|z| (0..map.width() as i32).map(move |x| Cell(x, z)))
+        .filter(|c| kinds.by_metatile.get(&rooms::metatile(map, *c)).is_some_and(|k| k == KIND))
+        .collect();
+    let mut left = cells.clone();
+    let mut out = Vec::new();
+    while let Some(first) = left.pop() {
+        let mut group = vec![first];
+        let mut i = 0;
+        while i < group.len() {
+            let c = group[i];
+            i += 1;
+            let (near, rest): (Vec<Cell>, Vec<Cell>) = left.iter().copied().partition(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() == 1);
+            left = rest;
+            group.extend(near);
+        }
+        let row = group.iter().map(|c| c.1).max().unwrap_or(0);
+        let low = |c: &&Cell| c.1 == row;
+        let (x0, x1) = (group.iter().filter(low).map(|c| c.0).min().unwrap_or(0), group.iter().filter(low).map(|c| c.0).max().unwrap_or(0));
+        out.push(Rect { lo: [x0 as f32 - 0.5, row as f32 - 0.5], hi: [x1 as f32 + 0.5, row as f32 + 0.5] });
+    }
+    out
+}
+
+/// The `n` places (map x, z) the balls stand on: two rows of three across the machine's top, the row farthest from its front
+/// first (FireRed's pairs start at the top of the machine) and each row from the player's left to the right (looking at the machine from its front).
+pub fn places(m: &Machine, n: usize) -> Vec<[f32; 2]> {
+    let [cx, cz] = m.rect.centre();
+    let [w, d] = m.rect.size();
+    let front = m.front.step();
+    let front = [front.0 as f32, front.1 as f32];
+    // The player looks the other way from the front: his right hand.
+    let right = [front[1], -front[0]];
+    let across = right[0].abs() * w + right[1].abs() * d;
+    let deep = front[0].abs() * w + front[1].abs() * d;
+    (0..n.min(PLACES))
+        .map(|k| {
+            let (row, col) = ((k / 3) as f32, (k % 3) as f32);
+            let (a, b) = ((col - 1.) * across * 0.27, (row - 0.5) * deep * 0.4);
+            [cx + right[0] * a + front[0] * b, cz + right[1] * a + front[1] * b]
+        })
+        .collect()
+}
+
+/// The way a person at `from` faces to look at `to`: the longer way of the two, as FireRed's four facings go.
+pub fn facing_toward(from: [f32; 2], to: [f32; 2]) -> Cell {
+    let (dx, dz) = (to[0] - from[0], to[1] - from[1]);
+    if dx.abs() >= dz.abs() { Cell(if dx < 0. { -1 } else { 1 }, 0) } else { Cell(0, if dz < 0. { -1 } else { 1 }) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Service, World};
+
+    fn world() -> World {
+        World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+
+    /// field_effect.c: the first ball at frame 0 and one more every 25, the jingle 32 after the last, three waves of 32,
+    /// the last flash 24, 30 held; a team of one has no wait for a second ball and of six the last stands at 125.
+    #[test]
+    fn the_step_table_follows_the_frame_counts_of_firered() {
+        let one = Timeline::new(1);
+        assert_eq!((one.balls(0), one.light_from(), one.balls_go()), (1, 32, 32 + 96 + 24 + 30));
+        let six = Timeline::new(6);
+        assert_eq!((six.placed_at(5), six.light_from(), six.balls_go()), (125, 157, 157 + 150));
+        assert_eq!((six.balls(24), six.balls(25), six.balls(125), six.balls(306), six.balls(307)), (1, 2, 6, 6, 0));
+        // A team of none or of nine is the effect for one or for six.
+        assert_eq!((Timeline::new(0).mons, Timeline::new(9).mons), (1, 6));
+        // No light before the jingle; the monitor flickers three loops of 32 from it and then is dark.
+        let three = Timeline::new(3);
+        let start = three.light_from();
+        assert_eq!(start, 82);
+        assert_eq!((three.glow(start - 1, 0), three.monitor(start - 1)), (0., 0.));
+        assert!(three.monitor(start + 12) > 0.7 && three.monitor(start + 12 + 32) == three.monitor(start + 12));
+        assert_eq!(three.monitor(start + 96), 0.);
+        // The glow of the last flash ends at full and is held until the balls go.
+        assert_eq!((three.glow(start + 96 + 24, 1), three.glow(three.balls_go() - 1, 2)), (1., 1.));
+        assert_eq!(three.glow(three.balls_go(), 0), 0.);
+    }
+
+    /// Each ball's wave is a rising glow that falls at its end, a step behind the ball before.
+    #[test]
+    fn the_glow_rises_in_waves_and_every_ball_lags_the_one_before() {
+        // The fourth ball (lag 0) starts dark and is at the full glow in the wave's last step; the first (lag 3) is there first.
+        let t = Timeline::new(4);
+        let s = t.light_from();
+        assert_eq!(t.glow(s, 3), 0.);
+        assert_eq!(t.glow(s + 3 * STEP, 3), 1.);
+        assert_eq!(t.glow(s, 0), 1.);
+        assert!(t.glow(s, 0) > t.glow(s, 1) && t.glow(s, 1) > t.glow(s, 2) && t.glow(s, 2) > t.glow(s, 3));
+        assert!((0..96).all(|f| (0..4).all(|k| (0.0..=1.0).contains(&t.glow(s + f, k)))));
+    }
+
+    #[test]
+    fn six_places_stand_in_two_rows_of_three_inside_the_machine() {
+        let m = Machine { rect: Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: Side::South };
+        let p = places(&m, 6);
+        assert_eq!(p.len(), 6);
+        // Facing north from the south front the player's right is east: left to right is west to east, back row (north) first.
+        assert!(p[0][0] < p[1][0] && p[1][0] < p[2][0] && (p[0][1] - p[2][1]).abs() < 1e-6);
+        assert!(p[0][1] < p[3][1] && (p[0][0] - p[3][0]).abs() < 1e-6);
+        assert!(p.iter().all(|a| a[0] > m.rect.lo[0] + 0.15 && a[0] < m.rect.hi[0] - 0.15 && a[1] > m.rect.lo[1] + 0.1 && a[1] < m.rect.hi[1] - 0.1));
+        // A team of three fills the first row; the machine turned to face east lays the same places across its depth.
+        assert_eq!(places(&m, 3), p[..3].to_vec());
+        let east = Machine { rect: Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }, front: Side::East };
+        let q = places(&east, 6);
+        // Facing east the player's right hand is north, so left to right runs from south to north.
+        assert!(q[0][1] > q[1][1] && q[1][1] > q[2][1] && q[0][0] < q[3][0]);
+    }
+
+    #[test]
+    fn a_nurse_turns_to_the_machine_the_long_way() {
+        assert_eq!(facing_toward([5., 2.], [3., 2.]), Cell(-1, 0));
+        assert_eq!(facing_toward([5., 2.], [5.5, 4.]), Cell(0, 1));
+    }
+
+    /// The rule holds for every nurse the game has, in a Center drawn from Let's Go's things or from FireRed's blocks:
+    /// the machine is found beside her, on the plan, with room for six places.
+    #[test]
+    fn every_nurse_in_the_game_has_a_machine_on_the_plan() {
+        let w = world();
+        let mut nurses = 0;
+        for m in &w.maps {
+            for n in m.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) {
+                nurses += 1;
+                let found = machine(m, n.at).unwrap_or_else(|| panic!("{}: no healing machine for the nurse at {:?}", m.source, n.at));
+                let c = found.rect.centre();
+                assert!((c[0] - n.at.0 as f32).abs() <= 6. && (c[1] - n.at.1 as f32).abs() <= 6., "{}: machine at {c:?}, nurse {:?}", m.source, n.at);
+                let [w, d] = found.rect.size();
+                assert!(w.max(d) >= 0.9, "{}: a machine {w} by {d}", m.source);
+            }
+        }
+        assert!(nurses > 0, "no nurse in the game");
+    }
+
+    /// A Center still drawn as FireRed's blocks (its counter runs over the machine's cells on the plan) has the machine
+    /// where FireRed's metatiles put it: the two blocks of the row behind the counter, beside the nurse.
+    #[test]
+    fn a_center_drawn_as_firered_s_blocks_has_the_machine_on_its_blocks() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PewterCity_PokemonCenter_1F").unwrap();
+        assert!(rooms::plan(m).pieces.iter().all(|p| p.kind != "healing machine"), "the plan has a machine here");
+        let found = machine(m, Cell(7, 2)).unwrap();
+        assert_eq!((found.rect.lo, found.rect.hi, found.front), ([4.5, 1.5], [6.5, 2.5], Side::South));
+    }
+
+    #[test]
+    fn viridians_nurse_looks_toward_the_machine_beside_her() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "ViridianCity_PokemonCenter_1F").unwrap();
+        let nurse = m.npcs.iter().find(|n| m.service(n) == Some(Service::Heal)).unwrap();
+        let found = machine(m, nurse.at).unwrap();
+        let c = found.rect.centre();
+        // FireRed turns her left (Common_Movement_WalkInPlaceFasterLeft) there.
+        assert_eq!(facing_toward([nurse.at.0 as f32, nurse.at.1 as f32], c), Cell(-1, 0), "machine at {c:?}, nurse {:?}", nurse.at);
+    }
+}
