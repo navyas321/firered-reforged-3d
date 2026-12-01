@@ -1,4 +1,4 @@
-//! `--own-smoke --field-scripts` (0.12.0, own scenes OS-1 to OS-4), hidden and silent, a Story game with FireRed's scripts on:
+//! `--own-smoke --field-scripts --actor-scenes` (0.12.0, own scenes OS-1 to OS-4), hidden and silent, a Story game with FireRed's scripts on:
 //! a player who chose SQUIRTLE at OAK's and holds the CASCADEBADGE stands in Cerulean City below the girl who is there
 //! because of it (own-scenes.json: the person is not in FireRed's map), talks to her as any person is talked to, says YES to
 //! her BULBASAUR, NO to the nickname, and has a level 12 BULBASAUR in the team, the POKeDEX marked, her flag set, FireRed's
@@ -128,7 +128,7 @@ pub(super) fn drive(
                 st.state.party.push(mon);
             }
             s.place("cerulean", BELOW, Some(UP));
-            sm.check("scripts are on", p.field_scripts, format!("{}", p.field_scripts));
+            sm.check("scripts and map scenes are on (a Story game)", p.field_scripts && p.actor_scenes, format!("{} {}", p.field_scripts, p.actor_scenes));
             sm.next(Stage::Gift);
         }
         Stage::Gift | Stage::Again => {
