@@ -278,7 +278,11 @@ class Rules(unittest.TestCase):
         # status in rooms.json (not built), and every piece the importer called unbound has such a room.
         rooms = last_import()
         # RC-24: a room released as built keeps its status whatever the bound says; its squeeze is listed as a fault.
-        status = {r["map"]: r.get("status") or r.get("released") for r in load("rooms.json")["rooms"]}
+        listed = load("rooms.json")["rooms"]
+        self.assertEqual(sorted(r["map"] for r in listed if r.get("released")),
+                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"],
+                         "RC-24: the released set is the four of 0.10.2 and no other room")
+        status = {r["map"]: r.get("status") or r.get("released") for r in listed}
         bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
                if not status.get(n) and (i.get("worst", 1.0) < 0.5 or "unbound" in i)]
         self.assertEqual(bad, [])

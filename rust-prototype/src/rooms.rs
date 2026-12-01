@@ -723,8 +723,12 @@ mod tests {
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
         // RC-24: the four rooms of 0.10.2 are built whatever a later rule says.
-        for m in ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"] {
-            assert!(rooms().rooms.iter().any(|r| r.map == m && r.released && r.status.is_empty()), "{m} was released as built");
+        // The flag is on exactly these four and on no other room, so it cannot be put on one to dodge the bound.
+        let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        flagged.sort_unstable();
+        assert_eq!(flagged, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
+        for m in &flagged {
+            assert!(rooms().rooms.iter().any(|r| r.map == *m && r.status.is_empty()), "{m} was released as built");
         }
         assert_eq!(
             built,
