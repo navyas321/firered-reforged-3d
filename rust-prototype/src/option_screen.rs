@@ -72,7 +72,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
         row(KeyCode::Digit6, "FIRERED TILE TEXTURES", "Ground drawn with FireRed's own tiles."),
-        row(KeyCode::KeyV, "LET'S GO MODEL FOR RED", "RED drawn as a 3D model."), // not-a-name: Let's Go's model of the character Red
+        row(KeyCode::KeyV, "LET'S GO PLAYER MODEL", "Your character drawn as a 3D model."),
         row(KeyCode::KeyT, "TRAINER MODELS", "People drawn as 3D models."),
         row(KeyCode::KeyP, "POKéMON MODELS", "POKéMON drawn as 3D models."),
         row(KeyCode::KeyA, "CHARACTER ANIMATIONS", "People and POKéMON move as they walk."),
