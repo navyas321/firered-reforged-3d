@@ -772,7 +772,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         });
         panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
         panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
-            b.spawn((Log,Text::new(""),TextFont{font_size:21.,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
+            b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::DIALOGUE.size,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
         // message box above it gives way, so every line of buttons is on the screen.

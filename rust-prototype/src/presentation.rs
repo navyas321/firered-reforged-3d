@@ -489,9 +489,11 @@ pub(super) fn setup(
         Node {
             position_type: PositionType::Absolute,
             bottom: px(super::ui_tokens::TEXT_BOX_BOTTOM),
-            left: percent(4),
-            width: percent(92),
-            // The same box as FireRed's other dialogue boxes (Y-16, Y-17): two lines of its type fill it.
+            // The same box as FireRed's other dialogue boxes (Y-16, Y-17): cut to its type (two lines high, the
+            // widest line wide) and centred at the bottom (BL-3214).
+            left: percent(50),
+            margin: UiRect::left(px(-super::ui_tokens::TEXT_BOX_W / 2.)),
+            width: px(super::ui_tokens::TEXT_BOX_W),
             min_height: px(super::ui_tokens::TEXT_BOX_H),
             padding: UiRect::all(px(super::ui_tokens::PANEL_PAD)),
             ..default()

@@ -210,8 +210,8 @@ pub(super) fn draw(
         .with_children(|root| {
             parts::dim(root);
             parts::big_disc(root, &kit, Some(picture));
-            root.spawn(Node { position_type: PositionType::Absolute, left: percent(4.), right: percent(4.), bottom: px(t::TEXT_BOX_BOTTOM), ..default() })
-                .with_children(|b| parts::text_box(b, &kit, None, &shown.line, t::EVOLUTION_BOX_W));
+            root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
+                .with_children(|b| parts::text_box(b, &kit, None, &shown.line, t::TEXT_BOX_W));
             if !shown.prompts.is_empty() {
                 let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
                 parts::prompt_bar(root, &kit, &pr);
