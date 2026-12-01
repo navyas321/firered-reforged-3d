@@ -44,6 +44,9 @@ pub(super) struct Music {
     pub silent: bool,
     /// The theme the game wants now (kept even when silent, so tests can check it).
     pub wanted: Option<&'static str>,
+    /// The songs the opening (and the controls guide) asked for, in order, whether or not the files are there: the hidden
+    /// run checks them against FireRed's (oak_speech.c).
+    pub asked: Vec<&'static str>,
     pub base: PathBuf,
     current: Option<String>,
     /// A song being read from disk off the game's thread: its theme and where the result arrives.
@@ -54,6 +57,7 @@ impl Music {
         Self {
             silent,
             wanted: None,
+            asked: Vec::new(),
             base,
             current: None,
             reading: None,
@@ -136,6 +140,7 @@ pub(super) fn update(
     battle: Res<super::battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
     evolution: Res<super::evolution_screen::Evolution>,
+    welcome: Res<super::welcome_screen::WelcomeScreen>,
 ) {
     let song = s.world.map(&s.game.map).music;
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
@@ -153,6 +158,15 @@ pub(super) fn update(
     // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
         theme = own;
+    }
+    // The opening's own songs (FireRed's, by step: Welcome::theme), never the map's under it; a file Setup has not made is
+    // silence, not Pallet Town's song.
+    if let Some(w) = welcome.welcome.as_ref() {
+        let own = w.theme();
+        if music.asked.last() != Some(&own) {
+            music.asked.push(own);
+        }
+        theme = if music.base.join("music").join(format!("{own}.wav")).exists() { own } else { NO_SONG };
     }
     music.wanted = Some(theme);
     if theme == NO_SONG {

@@ -14,6 +14,7 @@
 //!   what was it now?");
 //! then RememberRivalsName and LetsGo, and the welcome is done (the shrink into the bedroom is the screen's).
 use super::name_entry::{self, Entry, Outcome};
+use firered_native_prototype::controls_guide;
 use firered_native_prototype::intro::{Intro, NAME_LENGTH, Who};
 use std::collections::VecDeque;
 
@@ -51,8 +52,11 @@ pub enum Ask {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
-    Controls,
+    /// The controls guide's page (controls_guide.rs): FireRed's three, then this game's two.
+    Guide(usize),
     Adventure(usize),
+    /// The exit jingle between the adventure pages and OAK (oak_speech.c PIKACHU_INTRO_EXIT, MUS_NEW_GAME_EXIT).
+    Exit,
     Oak,
     Gender,
     YourName,
@@ -65,6 +69,10 @@ enum Stage {
     Closing,
     Done,
 }
+
+/// How long the exit jingle plays before OAK: the fade of Task_PikachuIntro (24 steps) and the wait before OAK's scene (80),
+/// in sixtieths of a second.
+pub const EXIT_FRAMES: u32 = 100;
 
 const ADVENTURE: [&str; 3] = ["gPikachuIntro_Text_Page1", "gPikachuIntro_Text_Page2", "gPikachuIntro_Text_Page3"];
 const OAK: [&str; 5] = [
@@ -94,13 +102,16 @@ pub struct Welcome {
     two_models: bool,
     /// FireRed's Random() for an empty player name (GetDefaultName), drawn by the caller.
     draw: u16,
+    /// Only the controls guide, opened again from OPTION: it ends after its last page, and names nobody.
+    pub guide_only: bool,
+    exit_left: u32,
 }
 
 impl Welcome {
     pub fn new(intro: Intro, two_models: bool, draw: u16) -> Self {
         Self {
             intro,
-            stage: Stage::Controls,
+            stage: Stage::Guide(0),
             line: String::new(),
             queue: VecDeque::new(),
             said: "",
@@ -111,11 +122,59 @@ impl Welcome {
             rival: String::new(),
             two_models,
             draw,
+            guide_only: false,
+            exit_left: 0,
         }
+    }
+    /// The controls guide alone (OPTION's HELP): its pages, A on the last or B on the first closes it.
+    pub fn guide(intro: Intro) -> Self {
+        Self { guide_only: true, ..Self::new(intro, false, 0) }
+    }
+    /// The guide's page up now (0 to 4), while the controls guide is.
+    pub fn guide_page(&self) -> Option<usize> {
+        match self.stage {
+            Stage::Guide(n) => Some(n),
+            _ => None,
+        }
+    }
+    /// The adventure page up now (0 to 2), while the adventure pages are.
+    pub fn adventure_page(&self) -> Option<usize> {
+        match self.stage {
+            Stage::Adventure(n) => Some(n),
+            _ => None,
+        }
+    }
+    /// The exit jingle is playing.
+    pub fn exiting(&self) -> bool {
+        self.stage == Stage::Exit
+    }
+    /// The adventure pages' PIKACHU is up (oak_speech.c: the PIKACHU pages show it in place of a person).
+    pub fn pikachu_shown(&self) -> bool {
+        matches!(self.stage, Stage::Adventure(_))
+    }
+    /// The song of this step, by its file's name (FireRed's: the controls guide MUS_NEW_GAME_INSTRUCT, the adventure pages
+    /// MUS_NEW_GAME_INTRO, the exit MUS_NEW_GAME_EXIT, then OAK's MUS_ROUTE24).
+    pub fn theme(&self) -> &'static str {
+        match self.stage {
+            Stage::Guide(_) => "new_game_instruct",
+            Stage::Adventure(_) => "new_game_intro",
+            Stage::Exit => "new_game_exit",
+            _ => "song-292",
+        }
+    }
+    /// Time passes (sixtieths of a second): the exit jingle plays its length and OAK comes.
+    pub fn tick(&mut self, frames: u32) -> Result<(), String> {
+        if self.stage == Stage::Exit {
+            self.exit_left = self.exit_left.saturating_sub(frames);
+            if self.exit_left == 0 {
+                return self.next();
+            }
+        }
+        Ok(())
     }
     /// The controls page is up (Y-4): the screen draws it for the device in use.
     pub fn on_controls(&self) -> bool {
-        self.stage == Stage::Controls
+        matches!(self.stage, Stage::Guide(_))
     }
     pub fn done(&self) -> bool {
         self.stage == Stage::Done
@@ -146,7 +205,7 @@ impl Welcome {
     /// his name" through RememberRivalsName; the player again for LetsGo. Nobody on the controls and adventure pages.
     pub fn figure(&self) -> Option<Figure> {
         match self.stage {
-            Stage::Controls | Stage::Adventure(_) | Stage::Done => None,
+            Stage::Guide(_) | Stage::Adventure(_) | Stage::Exit | Stage::Done => None,
             Stage::Oak | Stage::Gender => Some(Figure::Oak),
             Stage::YourName | Stage::TypingPlayer | Stage::ConfirmPlayer => Some(Figure::Player),
             Stage::WhatWasHisName | Stage::RivalMenu | Stage::TypingRival | Stage::ConfirmRival => Some(Figure::Rival),
@@ -204,17 +263,20 @@ impl Welcome {
             Stage::WhatWasHisName => self.say(&["gOakSpeech_Text_WhatWasHisName"])?,
             Stage::ConfirmRival => self.say(&["gOakSpeech_Text_ConfirmRivalName"])?,
             Stage::Closing => self.say(&["gOakSpeech_Text_RememberRivalsName", "gOakSpeech_Text_LetsGo"])?,
-            Stage::Controls | Stage::RivalMenu | Stage::Done => {}
+            Stage::Exit => self.exit_left = EXIT_FRAMES,
+            Stage::Guide(_) | Stage::RivalMenu | Stage::Done => {}
         }
         Ok(())
     }
     /// The step after one whose lines are all read.
     fn next(&mut self) -> Result<(), String> {
         let next = match self.stage {
-            Stage::Controls => Stage::Adventure(0),
+            Stage::Guide(n) if n + 1 < controls_guide::PAGES.len() => Stage::Guide(n + 1),
+            Stage::Guide(_) if self.guide_only => Stage::Done,
+            Stage::Guide(_) => Stage::Adventure(0),
             Stage::Adventure(n) if n + 1 < ADVENTURE.len() => Stage::Adventure(n + 1),
-            Stage::Adventure(_) if self.two_models => Stage::Oak,
-            Stage::Adventure(_) => Stage::Oak,
+            Stage::Adventure(_) => Stage::Exit,
+            Stage::Exit => Stage::Oak,
             Stage::Oak if self.two_models => Stage::Gender,
             Stage::Oak => Stage::YourName,
             Stage::YourName => Stage::TypingPlayer,
@@ -255,16 +317,19 @@ impl Welcome {
             }
             return Ok(());
         }
+        if self.stage == Stage::Exit {
+            return Ok(());
+        }
         match key {
             Key::A if self.queue.is_empty() => self.next()?,
             Key::A => self.turn_page(),
-            Key::B => {
-                if let Stage::Adventure(n) = self.stage {
-                    if n > 0 {
-                        self.go(Stage::Adventure(n - 1))?;
-                    }
-                }
-            }
+            Key::B => match self.stage {
+                Stage::Adventure(n) if n > 0 => self.go(Stage::Adventure(n - 1))?,
+                Stage::Guide(n) if n > 0 => self.go(Stage::Guide(n - 1))?,
+                // FireRed's first page has no BACK; the guide read again from OPTION closes on it.
+                Stage::Guide(_) if self.guide_only => self.go(Stage::Done)?,
+                _ => {}
+            },
             _ => {}
         }
         Ok(())
@@ -308,6 +373,7 @@ mod tests {
             if w.asking().is_some() || w.entry.is_some() || w.done() {
                 return;
             }
+            w.tick(EXIT_FRAMES).unwrap();
             w.press(Key::A).unwrap();
         }
         panic!("never stopped at a question: {}", w.line);
@@ -325,14 +391,33 @@ mod tests {
     fn the_welcome_runs_as_firered_s() {
         let mut w = welcome(false);
         assert!(w.on_controls());
+        // The controls guide's five pages (A next, B back), then the adventure pages with PIKACHU.
+        assert_eq!(w.theme(), "new_game_instruct");
         w.press(Key::A).unwrap();
+        w.press(Key::B).unwrap();
+        assert_eq!(w.guide_page(), Some(0), "B goes back a page of the guide");
+        while w.on_controls() {
+            w.press(Key::A).unwrap();
+        }
         assert!(w.line.starts_with("In the world which you are about to"), "{}", w.line);
+        assert!(w.pikachu_shown() && w.figure().is_none() && w.theme() == "new_game_intro");
         // The adventure pages scroll two lines at a time (Y-16): on to the second page, B back to the first.
         while !w.line.starts_with("New paths") {
             w.press(Key::A).unwrap();
         }
         w.press(Key::B).unwrap();
         assert!(w.line.starts_with("In the world"), "B goes back a page");
+        // The third page's A: the exit jingle plays for its length, then OAK's song and OAK.
+        while w.pikachu_shown() {
+            w.press(Key::A).unwrap();
+        }
+        assert_eq!((w.theme(), w.figure()), ("new_game_exit", None));
+        w.press(Key::A).unwrap();
+        assert_eq!(w.theme(), "new_game_exit", "A does not hurry the jingle");
+        w.tick(EXIT_FRAMES - 1).unwrap();
+        assert_eq!(w.theme(), "new_game_exit");
+        w.tick(1).unwrap();
+        assert_eq!((w.theme(), w.figure()), ("song-292", Some(Figure::Oak)));
         let mut seen = Vec::new();
         while w.entry.is_none() {
             seen.push((w.figure() == Some(Figure::Oak), w.nidoran_shown()));
@@ -367,6 +452,21 @@ mod tests {
         }
         assert_eq!(w.figure(), Some(Figure::Player), "LetsGo with the player");
         read_on(&mut w);
+        assert!(w.done());
+    }
+
+    /// The guide read again from OPTION: its five pages, A on the last or B on the first closes it, and it names nobody.
+    #[test]
+    fn the_guide_alone_closes_on_its_last_page_or_b_on_its_first() {
+        let intro = Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut w = Welcome::guide(intro.clone());
+        for page in 0..controls_guide::PAGES.len() {
+            assert_eq!(w.guide_page(), Some(page));
+            w.press(Key::A).unwrap();
+        }
+        assert!(w.done() && w.player.is_empty());
+        let mut w = Welcome::guide(intro);
+        w.press(Key::B).unwrap();
         assert!(w.done());
     }
 

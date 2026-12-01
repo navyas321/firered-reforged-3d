@@ -23,6 +23,8 @@ use firered_native_prototype::intro::Intro;
 
 /// NIDORAN F, the Pokémon Oak shows (CreateNidoranFSprite), by its model key.
 const NIDORAN_F: &str = "nidoran_f";
+/// PIKACHU, the Pokémon the adventure pages show in place of FireRed's sprite (oak_speech.c PikachuIntro), by its model key.
+const PIKACHU: &str = "pikachu";
 /// The longest the controls page holds A while the figures' pictures are drawn (s): a model that never draws does not
 /// keep the welcome shut.
 const FIGURES_WAIT_MAX: f32 = 3.0;
@@ -35,39 +37,6 @@ fn figures_drawn<'a>(keys: impl IntoIterator<Item = &'a str>, installed: impl Fn
     keys.into_iter().filter(|k| installed(k)).all(drawn)
 }
 
-/// The rows of the controls page: FireRed's button and its text (the SELECT and L / R pages are left out: neither
-/// has its FireRed job in this game).
-const CONTROLS: [(Button, &str); 4] = [
-    (Button::Move, "gControlsGuide_Text_DPad"),
-    (Button::A, "gControlsGuide_Text_AButton"),
-    (Button::B, "gControlsGuide_Text_BButton"),
-    (Button::Start, "gControlsGuide_Text_StartButton"),
-];
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Button {
-    Move,
-    A,
-    B,
-    Start,
-}
-
-impl Button {
-    /// The button's name on the device in use (Y-4).
-    fn name(self, pad: &Pad) -> String {
-        use bevy::input::gamepad::GamepadButton as Gb;
-        match (self, pad.shows_pad()) {
-            (Button::Move, true) => format!("{} / Left stick", pad.name(Gb::DPadUp)),
-            (Button::A, true) => pad.name(Gb::South).into(),
-            (Button::B, true) => pad.name(Gb::East).into(),
-            (Button::Start, true) => pad.name(Gb::Start).into(),
-            (Button::Move, false) => "Arrows / WASD".into(),
-            (Button::A, false) => super::prompt_keys::OK.into(),
-            (Button::B, false) => super::prompt_keys::BACK.into(),
-            (Button::Start, false) => "Enter".into(),
-        }
-    }
-}
 
 #[derive(Resource)]
 pub(super) struct WelcomeScreen {
@@ -91,6 +60,11 @@ pub(super) struct WelcomeScreen {
 #[derive(Component, Clone, Copy)]
 pub(super) struct Answer(usize);
 
+/// A figure drawn on the stage (a person's or a Pokémon's picture, or its stand-in): the hidden run counts these on screen,
+/// not a table, to know that a page that shows a figure shows it.
+#[derive(Component)]
+pub(super) struct StageFigure;
+
 impl WelcomeScreen {
     pub fn new(intro: Intro) -> Self {
         Self { intro, welcome: None, just_changed: false, root: None, drawn: None, ready: false, waited: 0., stage_ready: false }
@@ -101,6 +75,12 @@ impl WelcomeScreen {
         self.just_changed = true;
         self.ready = false;
         self.waited = 0.;
+    }
+    /// Opens the controls guide alone (OPTION's HELP): its pages again, naming nobody.
+    pub fn open_guide(&mut self) {
+        self.welcome = Some(Welcome::guide(self.intro.clone()));
+        self.just_changed = true;
+        self.ready = true;
     }
     /// The page's figures are all on the stage (for the hidden pictures: never before the figures are drawn).
     pub fn stage_ready(&self) -> bool {
@@ -123,7 +103,7 @@ impl WelcomeScreen {
             return vec![];
         }
         let key = |graphics: &str| firered_native_prototype::people_models::model_key_in(graphics, |k| catalog.is_some_and(|c| c.has(k)));
-        [key("OBJ_EVENT_GFX_PROF_OAK"), key("OBJ_EVENT_GFX_BLUE")].into_iter().flatten().map(str::to_string).chain([NIDORAN_F.to_string()]).collect()
+        [key("OBJ_EVENT_GFX_PROF_OAK"), key("OBJ_EVENT_GFX_BLUE")].into_iter().flatten().map(str::to_string).chain([NIDORAN_F.to_string(), PIKACHU.to_string()]).collect()
     }
     /// The model key of who stands on the stage (Welcome::figure).
     fn figure_key(figure: Figure, catalog: Option<&Catalog>) -> Option<&'static str> {
@@ -169,6 +149,8 @@ pub(super) fn controls(
     mut typed: MessageReader<KeyboardInput>,
     answers: Query<(&Interaction, &Answer), Changed<Interaction>>,
     mut session: ResMut<Session>,
+    time: Res<Time>,
+    mut frames: Local<f32>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     let screen = &mut *screen;
@@ -176,6 +158,13 @@ pub(super) fn controls(
         return;
     }
     let Some(welcome) = screen.welcome.as_mut() else { return };
+    // The exit jingle plays its length (sixtieths of a second) before OAK.
+    *frames += time.delta_secs() * 60.;
+    let whole = frames.floor();
+    *frames -= whole;
+    if let Err(e) = welcome.tick(whole as u32) {
+        error!("welcome: {e}");
+    }
     // The controls page holds A until every figure's picture is drawn: a page with a figure never shows without it.
     if welcome.on_controls() && !screen.ready {
         return;
@@ -199,8 +188,10 @@ pub(super) fn controls(
         }
     }
     if welcome.done() {
-        session.state.player_name = Some(welcome.player.clone());
-        session.state.rival_name = Some(welcome.rival.clone());
+        if !welcome.guide_only {
+            session.state.player_name = Some(welcome.player.clone());
+            session.state.rival_name = Some(welcome.rival.clone());
+        }
         screen.welcome = None;
         screen.just_changed = true;
     }
@@ -232,7 +223,7 @@ pub(super) fn draw(
     // the controls page waits.
     // A model counts when it is installed and its picture can be made (Y-13c): one that cannot is a missing model.
     let installed = |k: &str| catalog.as_deref().is_some_and(|c| c.has(k)) && !pictures.unmakeable(k);
-    let keys: Vec<&str> = FIGURES.iter().filter_map(|g| firered_native_prototype::people_models::model_key_in(g, installed)).chain([NIDORAN_F]).collect();
+    let keys: Vec<&str> = FIGURES.iter().filter_map(|g| firered_native_prototype::people_models::model_key_in(g, installed)).chain([NIDORAN_F, PIKACHU]).collect();
     if !s.ready {
         s.waited += time.delta_secs();
         s.ready = figures_drawn(keys.iter().copied(), installed, |k| pictures.stage_pic(k).is_some()) || s.waited >= FIGURES_WAIT_MAX;
@@ -244,19 +235,22 @@ pub(super) fn draw(
     // when no model of it is installed, so a model on its way never shows as a letter.
     let person = w.figure().and_then(|f| WelcomeScreen::figure_key(f, catalog.as_deref()));
     let person_model = person.map(|k| model_of(installed(k), pictures.stage_pic(k)));
-    let mon_model = w.nidoran_shown().then(|| model_of(installed(NIDORAN_F), pictures.stage_pic(NIDORAN_F)));
+    // The Pokémon on the stage: NIDORAN F with OAK, PIKACHU on the adventure pages.
+    let mon_key = if w.pikachu_shown() { PIKACHU } else { NIDORAN_F };
+    let mon_model = (w.nidoran_shown() || w.pikachu_shown()).then(|| model_of(installed(mon_key), pictures.stage_pic(mon_key)));
     // The picture each figure shows: its model's once drawn; NIDORAN F's other picture (the ROM's, else its letter) only
     // when its model is missing, so a model on its way never shows as a letter.
     let oak = person.zip(person_model).and_then(|(k, m)| matches!(m, Model::Drawn(_)).then(|| pictures.extra(k)).flatten());
     let nidoran = match mon_model {
-        Some(Model::Drawn(_)) => pictures.extra(NIDORAN_F),
-        Some(Model::Missing) => Some(portraits::fallback(&server, NIDORAN_F)),
+        Some(Model::Drawn(_)) => pictures.extra(mon_key),
+        Some(Model::Missing) => Some(portraits::fallback(&server, mon_key)),
         _ => None,
     };
     // The page's figures are all there: none is still on its way.
     s.stage_ready = s.ready && person_model != Some(Model::Coming) && mon_model != Some(Model::Coming);
     let view = (window.width() / ui_scale.0, window.height() / ui_scale.0);
-    let state = format!("{} {:?} {:?} {} {:?} {pad_ui} {:?} {} {} {:?}", w.on_controls(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some(), (view.0 as i32, view.1 as i32));
+    let device = super::controls_screen::device(&pad);
+    let state = format!("{:?} {device:?} {:?} {:?} {} {:?} {pad_ui} {:?} {} {} {:?}", w.guide_page(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some(), (view.0 as i32, view.1 as i32));
     if s.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -275,12 +269,13 @@ pub(super) fn draw(
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
-            BackgroundColor(t::INK),
+            // FireRed's blue behind the controls guide and the adventure pages (its background tiles).
+            BackgroundColor(if w.on_controls() || w.pikachu_shown() { super::controls_screen::BLUE } else { t::INK }),
             GlobalZIndex(t::MENU_Z),
         ))
         .with_children(|root| {
-            if w.on_controls() {
-                controls_page(root, &kit, w.intro(), &pad);
+            if let Some(page) = w.guide_page() {
+                super::controls_screen::page(root, &kit, w.intro(), &pad, page);
             } else if let Some(entry) = &w.entry {
                 name_entry(root, &kit, w.entry_title().unwrap_or_default(), entry);
             } else {
@@ -356,7 +351,7 @@ fn stage(root: &mut ChildSpawnerCommands, kit: &Kit, view: (f32, f32), person: (
     if person.0.is_none() {
         // No person on the stage: the Pokémon alone fills its frame, as the choosing scene shows it (Y-15).
         if let Some(picture) = mon.1 {
-            root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), top: px(t::COLUMN_TOP), justify_content: JustifyContent::Center, ..default() })
+            root.spawn((Node { position_type: PositionType::Absolute, width: percent(100.), top: px(t::COLUMN_TOP), justify_content: JustifyContent::Center, ..default() }, StageFigure))
                 .with_children(|row| parts::big_disc(row, kit, Some(picture)));
         }
         return;
@@ -392,37 +387,21 @@ fn figure(root: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, st: &s
     let height = st.height_px;
     match (picture, st.square) {
         (Portrait::Model(img), Some(at)) => {
-            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(at.left), top: px(at.top), width: px(at.side), height: px(at.side), ..default() }));
+            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(at.left), top: px(at.top), width: px(at.side), height: px(at.side), ..default() }, StageFigure));
         }
         (Portrait::Letter(ch), _) => {
             root.spawn((
                 Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                 BackgroundColor(t::LETTER_DISC),
                 BorderRadius::all(px(height / 2.)),
+                StageFigure,
             ))
             .with_child(kit.text(t::Type { bold: true, size: height * 0.6 }, ch.to_string(), t::LETTER_INK));
         }
         (Portrait::Battle(img) | Portrait::Item(img) | Portrait::Model(img), _) => {
-            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), ..default() }));
+            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), ..default() }, StageFigure));
         }
     }
-}
-
-/// Y-4's one controls page: FireRed's words for each button, the button named for the device in use.
-fn controls_page(root: &mut ChildSpawnerCommands, kit: &Kit, intro: &Intro, pad: &Pad) {
-    let words = |label: &str| intro.pages(label, "", "").map(|p| p.join(" ").replace('\n', " ")).unwrap_or_default();
-    root.spawn(Node { width: percent(100.), height: percent(100.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() })
-        .with_children(|centre| {
-            parts::panel(centre, Node { width: px(t::CONTROLS_PAGE_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |p| {
-                p.spawn(kit.text(t::BODY, words("gControlsGuide_Text_Intro"), t::INK));
-                for (button, label) in CONTROLS {
-                    p.spawn(Node { column_gap: px(t::PANEL_PAD), align_items: AlignItems::Center, ..default() }).with_children(|row| {
-                        row.spawn((Node { width: px(t::BOX_ACTIONS_W), flex_shrink: 0., ..default() },)).with_child(kit.text(t::TAB, button.name(pad), t::INK));
-                        row.spawn(kit.text(t::BODY, words(label), t::INK));
-                    });
-                }
-            });
-        });
 }
 
 /// The name entry under FireRed's title (YOUR NAME?, RIVAL's NAME?).

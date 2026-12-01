@@ -64,7 +64,9 @@ pub(super) struct LauncherSmoke {
     /// Frames to hold before the next press on Oak's welcome (a picture waits for the stage to be drawn).
     hold: u32,
     /// The welcome's pictures already waited for.
-    waited: Vec<&'static str>,
+    waited: Vec<String>,
+    /// The songs the opening asked for, in order (Music::asked), checked when OAK's first line is up.
+    songs_checked: bool,
     /// The welcome's own page with the longest line (Y-16's picture), found when the welcome opens.
     longest: String,
 }
@@ -112,7 +114,7 @@ fn longest_page(w: &super::welcome::Welcome) -> String {
 /// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes a picture of the
 /// controls page, of every page that shows a figure (OAK alone, OAK with NIDORAN F, the player, the rival: 0.10.1,
 /// Y-13) and of the name entry, each once its stage is drawn (`ready`: every figure the page shows is on the stage).
-fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path) {
+fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path, drawn: usize, asked: &[&'static str]) {
     use super::welcome::Figure;
     if sm.hold > 0 {
         sm.hold -= 1;
@@ -121,22 +123,32 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
     if sm.longest.is_empty() {
         sm.longest = longest_page(w);
     }
-    let moment = if w.on_controls() {
-        Some("welcome-controls")
+    // BL-3250: the songs FireRed asks for through the opening, in its order, by OAK's first line.
+    if w.figure() == Some(Figure::Oak) && !sm.songs_checked {
+        sm.songs_checked = true;
+        let want = ["new_game_instruct", "new_game_intro", "new_game_exit", "song-292"];
+        sm.check("the opening asks for FireRed's songs in its order: the controls guide's, the adventure pages', the exit, OAK's (never a map's)", asked == want, format!("{asked:?}"));
+    }
+    let moment: Option<String> = if let Some(n) = w.guide_page() {
+        Some(format!("welcome-guide-{n}"))
+    } else if let Some(n) = w.adventure_page() {
+        Some(format!("welcome-adventure-{n}"))
+    } else if w.exiting() {
+        Some("welcome-exit".into())
     } else if w.line == sm.longest {
-        Some("welcome-longest")
+        Some("welcome-longest".into())
     } else if w.nidoran_shown() {
-        Some("welcome-oak")
+        Some("welcome-oak".into())
     } else if w.entry.is_some() {
-        Some("welcome-name")
+        Some("welcome-name".into())
     } else if w.asking().is_some() && w.figure() != Some(Figure::Rival) {
         None
     } else if w.figure() == Some(Figure::Oak) {
-        Some("welcome-oak-alone")
+        Some("welcome-oak-alone".into())
     } else if w.figure() == Some(Figure::Player) {
-        Some("welcome-player")
+        Some("welcome-player".into())
     } else if w.figure() == Some(Figure::Rival) {
-        Some("welcome-rival")
+        Some("welcome-rival".into())
     } else {
         None
     };
@@ -150,6 +162,12 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
             sm.waited.push(name);
             sm.hold = 8;
             return;
+        }
+        // BL-3250: a page that should show a figure shows one on screen: counted from the drawn entities (the stage's
+        // figures), whichever the page: OAK, the player, the rival, NIDORAN F, PIKACHU.
+        let should = usize::from(w.figure().is_some()) + usize::from(w.nidoran_shown() || w.pikachu_shown());
+        if should > 0 {
+            sm.check(&format!("{name}: the page's {should} figure(s) are on screen"), drawn >= should, format!("{drawn} drawn"));
         }
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
         sm.shots.push(format!("{name}.png"));
@@ -180,6 +198,7 @@ pub(super) fn drive(
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
+    (figures, music): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>),
     (scenery, server): (Res<super::models::Scenery>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -243,7 +262,8 @@ pub(super) fn drive(
         // team yet; FireRed saves without one). SAVE proposes the first empty save, SAVE 1.
         1 | 6 => {
             if let Some(w) = &welcome.welcome {
-                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path);
+                let drawn = figures.iter().filter(|n| n.size().x > 1. && n.size().y > 1.).count();
+                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path, drawn, &music.asked);
                 return;
             }
             if sm.step == 1 && sm.t > 0 && !sm.checks.iter().any(|c| c["check"] == WELCOME_NAMES) {
