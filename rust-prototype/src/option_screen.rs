@@ -588,7 +588,7 @@ mod tests {
         assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(pfirst.rows[1].1, "OFF");
         let plast = shown(11, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
-        assert_eq!(find(&plast, "ABILITIES"), ("ABILITIES".to_string(), "FIRERED".to_string(), false));
+        assert_eq!(find(&plast, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), false));
         assert_eq!(find(&plast, "AUTOSAVE"), ("AUTOSAVE".to_string(), "OFF".to_string(), true));
         // PRESET stays on top while the rules scroll under it.
         assert_eq!(plast.rows[0].0, "PRESET");
