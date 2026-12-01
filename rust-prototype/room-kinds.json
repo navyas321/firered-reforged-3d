@@ -251,8 +251,7 @@
   "shelf": {
    "class": "piece",
    "letsgo": [
-    "shelf",
-    "showcase"
+    "shelf"
    ]
   },
   "statue": {
@@ -272,8 +271,7 @@
   "display case": {
    "class": "piece",
    "letsgo": [
-    "showcase",
-    "shelf"
+    "showcase"
    ]
   },
   "gym statue": {

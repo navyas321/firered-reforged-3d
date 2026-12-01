@@ -305,6 +305,12 @@ class Rules(unittest.TestCase):
         t = load("room-kinds.json")["kinds"]
         self.assertEqual(t["table"]["plain"], ["house"])
 
+    def test_rc20_no_kind_borrows_another_kinds_words(self):
+        # A shelf is not a glass case and a glass case is not a shelf: the Marts' shelves were long glass cases.
+        t = load("room-kinds.json")["kinds"]
+        self.assertNotIn("showcase", t["shelf"]["letsgo"])
+        self.assertNotIn("shelf", t["display case"]["letsgo"])
+
 
 if __name__ == "__main__":
     unittest.main()

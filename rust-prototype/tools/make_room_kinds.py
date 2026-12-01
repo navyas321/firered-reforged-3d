@@ -33,8 +33,8 @@ WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "pictu
 PIECE = {
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
-    "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf", "showcase"],
-    "statue": ["statue"], "wireless monitor": ["machine", "pc"], "display case": ["showcase", "shelf"],
+    "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf"],
+    "statue": ["statue"], "wireless monitor": ["machine", "pc"], "display case": ["showcase"],
     "gym statue": ["statue"], "computer": ["pc", "machine"], "desk": ["desk", "table"],
     "first-aid box": ["box"], "healing machine": ["machine"], "records machine": ["machine", "pc"],
     "drinks fridge": ["vendingmachine", "icebox"], "bed": ["bed", "pokebed"], "chair": ["chair", "sofa"],
