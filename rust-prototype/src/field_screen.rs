@@ -308,10 +308,18 @@ impl Field {
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
             // where the player came in and ends on FireRed's cell.
             self.entering = true;
-            simulation.game.script_locked = true;
         }
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
+            // A line that is up when the map loads (the whiteout's, after a lost battle) is answered first: the entry
+            // scripts wait behind it, and the hold does not lock the player while it is up, or A could never close it.
+            if self.entering && self.vm.is_none() && simulation.game.dialogue.is_some() {
+                simulation.game.script_locked = false;
+            }
             return Ok(());
+        }
+        // The hold: no step before the entry scripts and the ON_FRAME table have been looked at (released below).
+        if self.entering {
+            simulation.game.script_locked = true;
         }
         // S-5: a trainer that has seen the player: its "!", its walk up, then its own script (its line, the battle).
         if let Some(sighting) = self.sighting.as_mut() {
@@ -3320,8 +3328,18 @@ mod map_load_tests {
             session.actors.insert("route1".into(), Vec::new());
             let at = simulation.world.map("route1").spawn;
             simulation.place("route1", at, None);
+            // (This test runs no script: the entry script Pallet Town's load asked for is dropped, so it holds nothing here.)
+            simulation.game.pending_script = None;
+            // A line is up as the map loads (the whiteout's, after a lost battle).
+            simulation.game.dialogue = Some(("Whiteout".into(), vec!["a line".into()], 0));
             field.scene(&mut simulation, &mut session, scripts).unwrap();
             assert!(!session.actors.contains_key("route1"), "scripts {scripts}: the entered map's templates are fresh from its header");
+            // The hold waits behind that line without locking the player, or A could never close it; once it is closed the
+            // entry scripts are looked at and the hold ends (Route 1 has none).
+            assert!(!simulation.game.script_locked, "scripts {scripts}: a line up at a map load can be answered");
+            simulation.game.dialogue = None;
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(!field.entering() && !simulation.game.script_locked, "scripts {scripts}: the hold ends after the line");
             assert!(!session.state.events.flag_get(2) && session.state.events.var_get(0x4002).unwrap() == 0, "scripts {scripts}: cleared by the load");
             // Standing on the map is not a map load: a value a script sets now lives on.
             session.state.events.flag_set(2);

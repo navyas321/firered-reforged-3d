@@ -1357,7 +1357,8 @@ fn input(
     }
     // A script is running, or a map is being entered (its entry scripts and scenes not yet looked at): the player's keys
     // move nobody, in either way of moving (FireRed gives no step before a map's entry scripts have run).
-    if field.active() || field.entering() {
+    // (A line that is up while a map is entered, the whiteout's, still takes its A: the hold waits behind it.)
+    if field.active() || (field.entering() && s.game.dialogue.is_none()) {
         if p.menu && keys.just_pressed(KeyCode::Escape) {
             p.menu = false;
         }
