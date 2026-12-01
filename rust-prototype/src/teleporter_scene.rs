@@ -185,6 +185,7 @@ pub struct Seen {
     pub lamps: [u8; 2],
     pub glows: [u8; 2],
     pub ball_cells: u8,
+    /// Bit sets over the machines (bit 0 the right one, bit 1 the left one): the doors that have finished opening / closing.
     pub doors_opened: u32,
     pub doors_closed: u32,
     pub camera_moved: bool,
@@ -235,6 +236,7 @@ impl Scene {
         if mid(map, cell) != metatile::DOOR {
             return None;
         }
+        self.machines = Machines::find(map);
         self.doors.retain(|d| d.cell != cell);
         self.doors.push(DoorTask { cell, opening: open, frame: 0 });
         Some(DOOR_FRAMES)
@@ -299,12 +301,13 @@ impl Scene {
         if let Some(b) = self.ball() {
             self.seen.ball_cells |= 1 << b;
         }
-        for d in &self.doors {
-            if d.opening && d.frame >= DOOR_FRAMES {
-                self.seen.doors_opened |= 1 << (u32::from(d.cell.0 > 6));
-            }
-            if !d.opening && d.frame >= DOOR_FRAMES {
-                self.seen.doors_closed |= 1 << (u32::from(d.cell.0 > 6));
+        // Which machine a door is the door of comes from the machines' own cells (0 the right one).
+        for d in self.doors.iter().filter(|d| d.frame >= DOOR_FRAMES) {
+            let Some(i) = self.machines.as_ref().and_then(|m| [m.right.door, m.left.door].iter().position(|c| *c == d.cell)) else { continue };
+            if d.opening {
+                self.seen.doors_opened |= 1 << i;
+            } else {
+                self.seen.doors_closed |= 1 << i;
             }
         }
     }
@@ -398,9 +401,16 @@ mod tests {
         sounds: Vec<(u16, bool)>,
         camera: Vec<[f32; 2]>,
         frames: u32,
+        /// The cells BILL the Pokemon stood on, in order.
+        walk: Vec<Cell>,
+        steps: usize,
     }
 
     struct Rig {
+        actor_data: ActorData,
+        /// The answer a YES / NO is given (1 YES, 0 NO) and VAR_FACING (1 south, 2 north).
+        answer: u16,
+        facing: u16,
         field: Field,
         core: CoreData,
         world: World,
@@ -415,8 +425,17 @@ mod tests {
         /// script, then its people made from what that script set.
         fn enter(&mut self) {
             self.run("EventScript_ResetAllMapFlags", false);
-            let data = ActorData::source();
-            self.actors.load(&data, MAP, &self.state, &[]).unwrap();
+            self.reenter();
+        }
+        /// The cottage entered again with the state as it is (a map load: nothing of the scene's tasks is left).
+        fn reenter(&mut self) {
+            // FireRed clears the temporary flags (FLAG_TEMP_1 to 0x1f) on every map load.
+            for f in 1..0x20 {
+                self.state.events.flag_clear(f);
+            }
+            self.actors = Actors::default();
+            self.scene.clear();
+            self.actors.load(&self.actor_data, MAP, &self.state, &[]).unwrap();
             self.run("Route25_SeaCottage_OnTransition", false);
             self.actors.make_from_templates(&self.state);
             self.actors.sync(&mut self.world, &self.state);
@@ -426,6 +445,11 @@ mod tests {
             self.actors.tick(&self.field, &mut self.game, &around).unwrap();
             self.scene.tick();
             played.frames += 1;
+            if let Some(a) = self.actors.actors.iter().find(|a| a.object.local_id == 2).filter(|a| a.present) {
+                if played.walk.last() != Some(&a.at) {
+                    played.walk.push(a.at);
+                }
+            }
             if let Some(at) = self.actors.camera_at() {
                 if played.camera.last() != Some(&at) {
                     played.camera.push(at);
@@ -436,12 +460,16 @@ mod tests {
             self.actors.actors.iter().find(|a| a.object.local_id == id).unwrap()
         }
         fn run(&mut self, label: &str, talk: bool) -> Played {
+            self.run_to(label, talk, usize::MAX)
+        }
+        /// The script up to its `limit`th command that needs the host (a cut there: nothing after it happens).
+        fn run_to(&mut self, label: &str, talk: bool, limit: usize) -> Played {
             let mut played = Played::default();
             if talk {
                 self.game.facing = crate::NORTH;
             }
             // The field's own VAR_FACING (2 = north) and VAR_LAST_TALKED.
-            self.state.events.var_set(0x800c, 2).unwrap();
+            self.state.events.var_set(0x800c, self.facing).unwrap();
             let mut vm = Vm::start(&self.field, label).unwrap();
             for _ in 0..4096 {
                 let host = match vm.run(&self.field, &self.core, &mut self.state, 64).unwrap() {
@@ -449,6 +477,10 @@ mod tests {
                     Step::Budget => continue,
                     Step::Host(h) => h,
                 };
+                if played.steps >= limit {
+                    return played;
+                }
+                played.steps += 1;
                 match host {
                     Host::ApplyMovement { id, address, .. } => self.actors.apply(id, address, &self.game),
                     Host::WaitMovement { id, .. } => {
@@ -477,7 +509,7 @@ mod tests {
                     Host::Sound(n, fanfare) => played.sounds.push((n, fanfare)),
                     Host::Message(a) => played.said.push(a),
                     Host::PlayerGender => drop(self.state.events.var_set(0x800d, 0).unwrap()),
-                    Host::Choice(_) => drop(self.state.events.var_set(0x800d, 1).unwrap()),
+                    Host::Choice(_) => drop(self.state.events.var_set(0x800d, self.answer).unwrap()),
                     _ => {}
                 }
             }
@@ -486,13 +518,13 @@ mod tests {
         }
     }
 
-    fn rig() -> Rig {
+    fn cottage() -> Rig {
         let (field, core, world) = (Field::source(), CoreData::source(), world());
         let state = State::new(&core, 42, 1234);
         let mut game = Game::new(&world, MAP);
         game.position = AT_COMPUTER;
         game.facing = crate::NORTH;
-        let mut rig = Rig { field, core, world, actors: Actors::default(), game, state, scene: Scene::default() };
+        let mut rig = Rig { actor_data: ActorData::source(), answer: 1, facing: 2, field, core, world, actors: Actors::default(), game, state, scene: Scene::default() };
         rig.enter();
         rig
     }
@@ -505,7 +537,7 @@ mod tests {
     /// to the S.S. ANNE, and on the next visit to his PC.
     #[test]
     fn the_scene_runs_from_the_first_talk_to_the_ticket() {
-        let mut rig = rig();
+        let mut rig = cottage();
         let (clefairy, bill) = (2, 1);
         let text = |rig: &Rig, label: &str| rig.field.labels[&format!("Route25_SeaCottage_Text_{label}")];
         let flag = |rig: &Rig, number: u16| rig.state.events.flag_get(number);
@@ -522,7 +554,7 @@ mod tests {
         assert!(!rig.actor(clefairy).present && flag(&rig, hide_clefairy), "he walked into the machine and is gone");
         assert!(flag(&rig, in_teleporter), "FLAG_TEMP_2 (BILL_IN_TELEPORTER): the computer will run the cell separator");
         assert_eq!(talk.sounds, [(91, false)], "SE_CONTEST_CURTAIN_FALL as the door closes");
-        assert_eq!((rig.scene.seen.doors_opened, rig.scene.seen.doors_closed), (0b10, 0b10));
+        assert_eq!((rig.scene.seen.doors_opened, rig.scene.seen.doors_closed), (0b01, 0b01), "the right machine's door only");
         // 2. The computer: the cell separator.
         let run = rig.run("Route25_SeaCottage_EventScript_Computer", false);
         assert_eq!(run.said[0], text(&rig, "InitiatedTeleportersCellSeparator"));
@@ -564,5 +596,76 @@ mod tests {
         rig.run("Route25_SeaCottage_OnTransition", false);
         let later = rig.run("Route25_SeaCottage_EventScript_Bill", true);
         assert_eq!(later.said, [text(&rig, "CheckOutRareMonsOnPC")]);
+    }
+    /// FireRed's NO: "No, please, chief" is said and the script goes on as if the player had said yes (DeclineHelpBill just
+    /// returns); and the other walk, with the player facing SOUTH: right, up, up, left, then up into the machine (north:
+    /// up, up).
+    #[test]
+    fn a_no_is_answered_and_the_player_facing_south_has_the_other_walk() {
+        let text = |rig: &Rig, label: &str| rig.field.labels[&format!("Route25_SeaCottage_Text_{label}")];
+        let mut rig = cottage();
+        rig.answer = 0;
+        let no = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        assert_eq!(no.said[..3], [text(&rig, "ImBillHelpMeOutPal"), text(&rig, "NoPleaseChief"), text(&rig, "RunCellSeparationOnPC")]);
+        assert!(!rig.actor(2).present, "he goes to the machine all the same");
+        assert_eq!(no.walk.last(), Some(&Cell(10, 3)));
+        assert_eq!(no.walk, [Cell(10, 6), Cell(10, 5), Cell(10, 4), Cell(10, 3)], "facing north: up, up, up");
+        let mut rig = cottage();
+        rig.facing = 1;
+        let south = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        assert_eq!(south.walk, [Cell(10, 6), Cell(11, 6), Cell(11, 5), Cell(11, 4), Cell(10, 4), Cell(10, 3)], "facing south: right, up, up, left, up");
+    }
+
+    /// A script cut short (the player's "I'm stuck", which ends a running script: Field::abandon) leaves the game as it was
+    /// before the script began: the snapshot taken when it started is put back, so no story object stays hidden by half of a
+    /// script's flags. Every script of the scene is cut at every command it asks the host for; after the cut and that
+    /// rule the cottage is entered again (a map load clears the temporary flags) and the scene is played on, by talking to
+    /// whoever stands there, to the ticket. And the hazard is real: left as cut, the computer's script has points after which
+    /// the cottage, entered again, has neither BILL the man nor the Pokemon.
+    #[test]
+    fn a_script_cut_at_any_command_still_leaves_the_ticket_to_be_had() {
+        let mut rig = cottage();
+        let ticket = rig.core.ids["ITEM_SS_TICKET"];
+        let (bill, computer) = ("Route25_SeaCottage_EventScript_Bill", "Route25_SeaCottage_EventScript_Computer");
+        let present = |rig: &Rig, id: u16| rig.actors.actors.iter().any(|a| a.object.local_id == id && a.present);
+        let mut stranded_without_the_rule = 0;
+        let mut cuts = 0;
+        // The three scripts of the scene, each from the room as the one before left it.
+        for (stage, label) in [bill, computer, bill].into_iter().enumerate() {
+            let (at_start, people) = (rig.state.clone(), rig.actors.clone());
+            let n = rig.run(label, stage != 1).steps;
+            assert!(n > 3, "{label} asks the host for something");
+            for k in 0..n {
+                (rig.state, rig.actors) = (at_start.clone(), people.clone());
+                rig.scene.clear();
+                rig.run_to(label, stage != 1, k);
+                cuts += 1;
+                // As cut, and the cottage entered again.
+                let cut = rig.state.clone();
+                rig.reenter();
+                if !present(&rig, 1) && !present(&rig, 2) {
+                    stranded_without_the_rule += 1;
+                }
+                rig.state = cut;
+                // The rule: the state the script began with comes back; the player comes back to the cottage.
+                rig.state = at_start.clone();
+                rig.reenter();
+                for _ in 0..4 {
+                    if rig.state.bag.has(&rig.core, ticket, 1) {
+                        break;
+                    }
+                    // Whoever stands there is talked to (BILL the man, or the Pokemon); with neither, the computer.
+                    let script = if present(&rig, 1) || present(&rig, 2) { bill } else { computer };
+                    rig.run(script, script == bill);
+                }
+                assert!(rig.state.bag.has(&rig.core, ticket, 1), "after a cut of stage {stage} ({label}) at command {k}");
+            }
+            // On through the script itself, to the next stage's start.
+            (rig.state, rig.actors) = (at_start, people);
+            rig.scene.clear();
+            rig.run(label, stage != 1);
+        }
+        assert!(cuts > 30, "{cuts} cuts");
+        assert!(stranded_without_the_rule > 0, "the hazard is real: a cut without the rule strands the scene");
     }
 }

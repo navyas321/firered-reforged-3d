@@ -301,8 +301,21 @@ impl Field {
         self.actors.remove_camera();
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
-    /// script waits can act again after the move. What the script already did stays done.
-    pub fn abandon(&mut self, simulation: &mut Simulation) {
+    /// script waits can act again after the move.
+    ///
+    /// A script cut short never half happened (BILL's scene: the computer's script sets "helped" long before it brings BILL
+    /// back, and a cut between left the ticket out of reach for good): the game goes back to what it was when the script
+    /// began (its flags, vars, items and people), one of the states the script's own start could be played from again.
+    /// An early end by an error stays as Y-11 has it (what was done stays done).
+    pub fn abandon(&mut self, simulation: &mut Simulation, state: &mut State) {
+        if self.vm.is_some() {
+            if let Some(before) = self.before.take() {
+                *state = before;
+            }
+            if let Some(actors) = self.before_actors.take() {
+                self.actors = actors;
+            }
+        }
         self.stop();
         self.entering = false;
         self.remaining = 0.;

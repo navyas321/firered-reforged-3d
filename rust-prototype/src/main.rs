@@ -1655,7 +1655,7 @@ fn input(
             title_screen.ask_return();
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
-            field.abandon(&mut s);
+            field.abandon(&mut s, &mut session.state);
             let (map, cell) = s.world.respawn(session.state.respawn);
             let home = map == "home";
             s.place(&map, cell, (!home).then_some(Cell(0, -1)));

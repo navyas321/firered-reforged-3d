@@ -156,7 +156,7 @@ pub(super) fn drive(
                 press(sm, &mut keys);
             }
             if sm.begun && idle && person(BILL_POKEMON).is_some_and(|a| !a.present) && sm.t > 200 {
-                sm.check("he asked for help and walked into the machine, the door slid open and shut", sm.lines.iter().any(|l| l.contains("help me out")) && scene.seen.doors_opened == 0b10 && scene.seen.doors_closed == 0b10, format!("{:?} {:?}", scene.seen, sm.lines));
+                sm.check("he asked for help and walked into the machine, the door slid open and shut", sm.lines.iter().any(|l| l.contains("help me out")) && scene.seen.doors_opened == 0b01 && scene.seen.doors_closed == 0b01, format!("{:?} {:?}", scene.seen, sm.lines));
                 s.place(MAP, AT_COMPUTER, Some(NORTH));
                 sm.next(Stage::Computer);
             }
