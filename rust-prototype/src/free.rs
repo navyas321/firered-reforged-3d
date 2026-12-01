@@ -29,14 +29,18 @@ fn path_distance(from: [f32; 2], to: [f32; 2], c: [f32; 2]) -> f32 {
     distance(c, [from[0] + d[0] * t, from[1] + d[1] * t])
 }
 
+/// Whether a body at `at` overlaps a solid body centred at `c`: the one distance (CLAIM) every rule here uses.
+fn overlaps(at: [f32; 2], c: [f32; 2]) -> bool {
+    distance(at, c) < CLAIM
+}
+
 /// The one rule of a move against solid bodies (free movement; grid movement asks `Npc::claims` of the same cells): a body
-/// moving along `from` to `to` never comes within CLAIM of a solid body's centre, at any point of its path; except that one
-/// already within CLAIM of it may move so long as it never gets closer than it is (nobody is ever boxed in).
+/// moving along `from` to `to` never comes within CLAIM of a solid body's centre, at any point of its path. A solid body
+/// the mover already overlaps at the start of the step does not block it at all, however the overlap arose (a scripted walk
+/// never checks the player, as in FireRed; a load; a warp): he walks out, and the moment he is clear that body is solid again
+/// from every direction. Nobody is ever boxed in, and nothing is pushed.
 pub fn may_move(from: [f32; 2], to: [f32; 2], solids: &[[f32; 2]]) -> bool {
-    solids.iter().all(|&c| {
-        let (start, along) = (distance(from, c), path_distance(from, to, c));
-        if start >= CLAIM { along >= CLAIM } else { along >= start - 1e-5 }
-    })
+    solids.iter().all(|&c| overlaps(from, c) || path_distance(from, to, c) >= CLAIM)
 }
 
 /// Whether a person may step into `c` with the player's body at `body`: not into a cell the body is within CLAIM of.
@@ -216,9 +220,6 @@ mod tests {
                         for _ in 0..3 {
                             c.tick(&mut g, &w, *e, run, false);
                         }
-                        for s in &solids {
-                            assert!(distance(c.position, *s) >= distance(start, *s).min(CLAIM) - 0.001, "closer: {d:?} then {e:?}");
-                        }
                         if distance(c.position, start) > 0.01 {
                             moved += 1;
                         }
@@ -260,6 +261,38 @@ mod tests {
             x += 0.25;
         }
         assert!(steps > 100, "the people walked: {steps}");
+    }
+    /// The corner (read of #206): walls behind and to the left, a person on the cell's centre, the player overlapping it at
+    /// (-0.28, -0.28) (a scripted walk can leave him there). Right or forward moves him; once clear the same person blocks him
+    /// from the side he left by, from every direction.
+    #[test]
+    fn a_player_overlapping_a_person_in_a_corner_walks_out_and_is_then_blocked() {
+        let mut w = open();
+        for y in 0..20 {
+            let i = w.maps[0].index(Cell(11, y));
+            w.maps[0].cells[i] |= 0x400;
+        }
+        for x in 0..20 {
+            let i = w.maps[0].index(Cell(x, 10));
+            w.maps[0].cells[i] |= 0x400;
+        }
+        let mut n = world().map("pallet").npcs[0].clone();
+        n.at = Cell(12, 11);
+        n.elevation = 3;
+        w.maps[0].npcs.push(n);
+        let person = [12., 11.];
+        for (out, back) in [([1., 0.], [-1., 0.]), ([0., 1.], [0., -1.]), ([1., 1.], [-1., -1.])] {
+            let start = [11.72, 10.72];
+            let mut g = Game::new(&w, "pallet");
+            g.position = cell(start);
+            let mut c = Controller::new(&g);
+            c.position = start;
+            advance(&mut c, &mut g, &w, out, 80);
+            assert!(distance(c.position, start) > 0.5 && distance(c.position, person) >= CLAIM - 0.001, "out {out:?}: {:?}", c.position);
+            let clear_at = c.position;
+            advance(&mut c, &mut g, &w, back, 80);
+            assert!(distance(c.position, person) >= CLAIM - 0.001, "back {back:?} went in: {:?} from {clear_at:?}", c.position);
+        }
     }
     #[test]
     fn npc_body_and_fractional_interaction_lock_movement() {
