@@ -145,13 +145,13 @@ fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
 /// (battle_script_commands.c 1596-1613), and holds it at 1 HP below its param (MOVE_RESULT_FOE_HUNG_ON, ENDURE first).
 fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
     // AB-1, STURDY's today's form (data/abilities.ts 4674-4690, onDamage at priority -30): a hit that would faint a holder
-    // at its full HP leaves it 1 HP. It runs after ENDURE (-10) and before FOCUS BAND (-40, items.ts 2271), whose draw
-    // is then never made. It changes only the hit taken at full HP: the line is said (`sturdy_line`) and a multi-hit
+    // at its full HP leaves it 1 HP. It runs after ENDURE (-10) and before FOCUS BAND (-40, items.ts 2271): the band's
+    // draw is still made (it is drawn before its damage test) and the STURDY line is the one said. It changes only the hit taken at full HP: the line is said (`sturdy_line`) and a multi-hit
     // move goes on, its next hit taken at 1 HP (FireRed's FOE_ENDURED stops the whole loop, battle_scripts_1.s 639).
     // FireRed's STURDY only stops a one-hit KO move (Cmd_tryKO).
     let false_swiped = false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE";
     let sturdy = b.modern_abilities && b.mons[r.foe].ability == 5 && b.mons[r.foe].hp == b.mons[r.foe].stats[0] && !b.endured[r.foe] && !false_swiped;
-    let band = built_held(b, data, r.foe).filter(|h| !sturdy && crate::engine_items::holds_focus_band(Some(h)));
+    let band = built_held(b, data, r.foe).filter(|h| crate::engine_items::holds_focus_band(Some(h)));
     let banded = band.is_some_and(|h| crate::engine_items::focus_band(&h, b.rng.next() % 100));
     let t = &b.mons[r.foe];
     if (t.status2 & (1 << 24) == 0 || r.bypass_sub)
@@ -161,11 +161,11 @@ fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
         r.damage = i64::from(t.hp) - 1;
         if b.endured[r.foe] {
             r.out.result |= FOE_ENDURED;
-        } else if banded {
-            r.out.result |= FOE_HUNG_ON;
         } else if sturdy {
             r.sturdy_line = true;
             record_ability(b, r.foe, 5);
+        } else if banded {
+            r.out.result |= FOE_HUNG_ON;
         }
     }
 }
@@ -1075,6 +1075,9 @@ struct Run {
     /// AB-1: today's STURDY held the hit that would have fainted its holder: "endured the hit!" is said at the next
     /// resultmessage, and the move goes on (a multi-hit move's next hit).
     sturdy_line: bool,
+    /// AB-6 (a): an ability added a flinch to THIS hit (rolled, whether or not it came); cleared for each hit. A held
+    /// KING'S ROCK sees it and adds none. The move's own flinch (`flinches`) is the move's for every hit.
+    added_flinch: bool,
 }
 
 /// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
@@ -1681,15 +1684,16 @@ fn ability_added_effects(b: &Battle, r: &Run) -> Vec<(u8, u16)> {
 }
 
 /// Whether the move already carries `effect` as a secondary: its script set it (`setmoveeffect`), its row has it
-/// (`extra_secondaries`), or something added it before (`add_effects`). Today only the flinch is told apart.
+/// (`extra_secondaries`). Today only the flinch is told apart. What an ability adds is the ability's, rolled on each hit
+/// of the move (`Run::added_flinch`, Showdown's secondary left on the move and rolled per hit).
 fn carries(r: &Run, effect: u8) -> bool {
     effect == 8 && r.flinches
 }
 
 /// AB-6 (a): what an ability adds to its holder's move is added only to a move that does not carry that effect already
 /// (Showdown: `secondary.volatileStatus === 'flinch'` ends STENCH's onModifyMove, abilities.ts 4613, and KING'S ROCK's,
-/// items.ts 3232), and is marked on the move whether its chance comes or not, so everything that adds the same effect
-/// later (the held KING'S ROCK, a later ability) sees it. Each is the simulator's secondary roll (random(100) below the
+/// items.ts 3232), and is marked (`added_flinch`) whether its chance comes or not, so everything that adds the same effect
+/// later in this hit (the held KING'S ROCK) sees it; it is rolled again on the next hit of a multi-hit move. Each is the simulator's secondary roll (random(100) below the
 /// chance); the effect is set as a secondary (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that
 /// already moved leave it). Called where the move's damage was done, at MOVEEND_KINGSROCK_SHELLBELL.
 fn add_effects(b: &mut Battle, r: &mut Run) -> Result<(), String> {
@@ -1697,7 +1701,7 @@ fn add_effects(b: &mut Battle, r: &mut Run) -> Result<(), String> {
         if carries(r, effect) {
             continue;
         }
-        r.flinches |= effect == 8;
+        r.added_flinch |= effect == 8;
         if b.rng.told("secondary", told_percent) % 100 < chance {
             let (eff, scr, chooser, own) = (r.eff, r.scr, r.chooser, r.effect);
             r.effect = effect;
@@ -2531,6 +2535,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         modern_burn: false,
         flinches: false,
         sturdy_line: false,
+        added_flinch: false,
     }
 }
 
@@ -2955,12 +2960,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         // as the held KING'S ROCK's below: a hit that did damage to another battler; the chance is the
                         // simulator's secondary roll (random(100) below the chance), the effect set as a secondary
                         // (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that already moved leave it).
+                        r.added_flinch = false;
                         if had_effect && move_damage != 0 && r.out.damage != 0 && r.damaged[r.foe] && r.foe != actor {
                             add_effects(b, &mut r)?;
                         }
                         // Today's rules: a move that carries a flinch already (its own, or one an ability added above) is given none by the
                         // KING'S ROCK (items.ts 3232).
-                        let kings_rock_sees_it = b.modern_abilities && carries(&r, 8);
+                        let kings_rock_sees_it = b.modern_abilities && (carries(&r, 8) || r.added_flinch);
                         if !kings_rock_sees_it && crate::engine_items::kings_rock_draws(held.as_ref(), move_damage, had_effect, r.out.damage != 0) {
                             let roll = b.rng.next() % 100;
                             let affected = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_KINGS_ROCK_AFFECTED"));
