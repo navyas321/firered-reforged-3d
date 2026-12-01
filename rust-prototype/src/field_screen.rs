@@ -812,6 +812,16 @@ pub(super) fn begin_trainer_battle_for_smoke(
     Ok(())
 }
 
+/// The old man's lesson smoke (BL-3248): a script started as an object's script is, the player where he stands.
+pub(super) fn begin_script_for_smoke(label: &str, field: &mut Field, simulation: &mut Simulation) -> Result<(), String> {
+    field.vm = Some(Vm::start(&field.data, label)?);
+    field.selected = 0;
+    field.waiting = None;
+    field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
+    simulation.game.script_locked = true;
+    Ok(())
+}
+
 /// A trainer's Pokémon fainted and the trainer has another (BL-2951): once its experience and moves are
 /// done, "X fainted!" and "BUG CATCHER RICK sent out CATERPIE!", and the battle goes on against it.
 /// With BATTLE STYLE SHIFT and another healthy Pokémon on the team, FireRed's question comes first
@@ -2082,6 +2092,13 @@ pub(super) fn update(
                     }
                 }
                 Host::WildBattle => {}
+                // The old man's lesson (special StartOldManTutorialBattle, then waitstate): the script goes on when it is over.
+                Host::OldManLesson => {
+                    if battle.active {
+                        return Ok(());
+                    }
+                    battle.demo = None;
+                }
                 // `waitfanfare`: the table's length of the fanfare, on the sound player's clock (Z-3).
                 Host::WaitSound(_) => {
                     if sound.sounds.fanfare_waiting() {
@@ -2410,6 +2427,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WildBattle => return Ok(()),
+                    Host::OldManLesson => return Ok(()),
                     Host::Special { name, destination } => match name.as_str() {
                         "HealPlayerParty" => {
                             let Session { data, state, .. } = &mut *session;
@@ -2547,6 +2565,12 @@ pub(super) fn update(
                                 vm.strings = strings;
                             }
                         }
+                        // StartOldManTutorialBattle (battle_setup.c 301): the old man's lesson, a battle the script waits for.
+                        "StartOldManTutorialBattle" => {
+                            super::old_man_lesson::start(&mut battle, &session)?;
+                            field.waiting = Some(Host::OldManLesson);
+                            return Ok(());
+                        }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
@@ -2617,7 +2641,6 @@ pub(super) fn update(
                         | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
                         | "SetUsedPkmnCenterQuestLogEvent"
-                        | "StartOldManTutorialBattle"
                         | "DrawWholeMapView"
                         | "SetUnlockedPokedexFlags" => {}
                         _ => return Err(format!("Unported original special: {name}")),

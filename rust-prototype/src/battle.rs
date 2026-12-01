@@ -3047,6 +3047,28 @@ impl Battle {
         let id = data.string_tables.get("gBallEscapeStringIds")?.get(usize::from(shakes.min(3)))?.clone();
         Some((crate::engine::text_of(data, &id, &[])?, id))
     }
+    /// The old man's lesson (BATTLE_TYPE_OLD_MAN_TUTORIAL): BattleScript_OldManThrowBall (battle_scripts_2.s 59-62) says
+    /// "The old man used POKe BALL!" (STRINGID_OLDMANUSEDITEM) and Cmd_handleballthrow's branch for the lesson
+    /// (battle_script_commands.c 9485-9489) throws the ball with BALL_3_SHAKES_SUCCESS: three shakes, the click, and
+    /// BattleScript_OldMan_Pokedude_CaughtMessage's "Gotcha!" (STRINGID_GOTCHAPKMNCAUGHT2, ending in a pause of 127 frames, no
+    /// button), the outcome B_OUTCOME_CAUGHT. It always succeeds, rolls nothing and touches no bag: nothing of the player's is
+    /// in the battle.
+    pub fn old_man_throw(&mut self, ball: u16, item_name: &str) -> Result<(), String> {
+        let used = crate::engine::text_of(engine_data()?, "STRINGID_OLDMANUSEDITEM", &[("{B_LAST_ITEM}", item_name)])
+            .ok_or("The line STRINGID_OLDMANUSEDITEM is missing from the battle data.")?;
+        self.say(used, Some("STRINGID_OLDMANUSEDITEM"));
+        self.show(ShowEvent::BallThrow { ball });
+        for _ in 0..3 {
+            self.show(ShowEvent::BallRock);
+        }
+        self.show(ShowEvent::BallClick);
+        self.mons[1].poke_ball = ball;
+        self.caught = true;
+        self.winner = Some(0);
+        self.say(format!("Gotcha! {} was caught!", self.mons[1].name), Some("STRINGID_GOTCHAPKMNCAUGHT2"));
+        self.show(ShowEvent::Pause { frames: 127 });
+        Ok(())
+    }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.

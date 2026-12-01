@@ -27,6 +27,8 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with: the one the field draws, or
     /// the trainer class's when no person on the map is (people-models.json draws both). None in a wild battle.
     pub trainer_graphics: Option<String>,
+    /// The old man's lesson is playing (old_man_lesson.rs): a battle the player takes no part in.
+    pub demo: Option<super::old_man_lesson::Lesson>,
     /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
@@ -248,6 +250,7 @@ impl Screen {
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            demo: None,
             modern: false,
             other: None,
             bag: None,
@@ -895,7 +898,7 @@ pub(super) fn controls(
         (Changed<Interaction>, With<Button>),
     >,
 ) {
-    if !screen.active || p.menu {
+    if !screen.active || p.menu || screen.demo.is_some() {
         return;
     }
     // A world battle takes a choice only while its buttons are up (W2: nothing before the opening
@@ -1341,6 +1344,7 @@ pub(super) fn draw(
     // The box shows what the director has played so far (the bar and the number run down at FireRed's pace, the status
     // icon changes at its script's update, a switch shows its newcomer as it comes out); a battle it does not direct
     // shows the battle's own.
+    let lesson = screen.demo.is_some();
     let shown = |side: usize| {
         let m = &screen.battle.mons[side];
         match director.player.box_of(side).filter(|_| director.directing()) {
@@ -1350,7 +1354,9 @@ pub(super) fn draw(
     };
     for (label, mut text) in &mut labels {
         let (name, level, hp, max, _) = shown(label.0);
-        text.0 = if label.1 { format!("HP  {hp} / {max}") } else { format!("{name}  Lv. {level}") };
+        text.0 = if lesson && label.0 == 0 {
+            String::new()
+        } else if label.1 { format!("HP  {hp} / {max}") } else { format!("{name}  Lv. {level}") };
     }
     // The status shows as a badge in its slot (the one part the menus' cards use), drawn again only when it changes.
     for (slot_entity, slot) in &badge_slots {
@@ -1380,7 +1386,8 @@ pub(super) fn draw(
             continue;
         }
         let (_, _, hp, max, _) = shown(bar.0);
-        node.width = percent(100. * hp as f32 / max.max(1) as f32);
+        // The lesson has no Pokemon of the player's: its bar is empty.
+        node.width = percent(if lesson && bar.0 == 0 { 0. } else { 100. * hp as f32 / max.max(1) as f32 });
         // Green, yellow, red as on the menu cards (ui_parts::hp_colours).
         let want = super::ui_parts::hp_colours(hp, max).1;
         if colour.0 != want {
