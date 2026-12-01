@@ -70,6 +70,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F22, "SOUND VOLUME", "How loud FireRed's sound effects, fanfares and cries are, 0 to 10. They are made at Setup from your own FireRed file."),
     ]),
     ("HELP", &[
+        // BL-3250 (IN-4): the controls guide of a new game, read again.
+        row(KeyCode::F29, "CONTROLS GUIDE", "Every button of the game, on the pages a new game opens with. Back with B."),
         row(KeyCode::KeyU, "I'M STUCK", "Go back to the last place you healed. Nothing is lost."),
         row(KeyCode::F18, "RETURN TO TITLE", "Back to the first screen. You are asked whether to save first."),
         row(KeyCode::F19, "REPORT A PROBLEM", "Saves a picture and the details of this moment. Nothing is sent by itself."),
@@ -96,7 +98,7 @@ pub(super) fn help_for(row: &Row, changed_since_start: bool) -> String {
 }
 
 /// Rows that do something once instead of switching: no ON / OFF is shown.
-pub(super) const ACTIONS: [KeyCode; 2] = [KeyCode::KeyU, KeyCode::F18];
+pub(super) const ACTIONS: [KeyCode; 3] = [KeyCode::KeyU, KeyCode::F18, KeyCode::F29];
 /// Rows on screen at once (the ADVANCED group scrolls).
 pub(super) const ROWS_SHOWN: usize = 7;
 

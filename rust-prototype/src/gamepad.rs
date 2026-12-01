@@ -230,6 +230,10 @@ impl Pad {
     pub fn shows_pad(&self) -> bool {
         (self.active && self.connected) || prompts_forced().is_some()
     }
+    /// The controller's style whose names are shown (the forced one in a hidden run).
+    pub fn style_in_use(&self) -> Style {
+        prompts_forced().unwrap_or(self.style)
+    }
     /// On-screen name of a controller button for the controller in use.
     pub fn name(&self, b: GamepadButton) -> &'static str {
         button_name(prompts_forced().unwrap_or(self.style), b)
