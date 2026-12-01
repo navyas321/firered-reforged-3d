@@ -76,6 +76,11 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
             m.ability = i as u8;
         }
     }
+    // A held item for the engine alone (the case's "held": "ITEM_KINGS_ROCK", AB-8): the simulator's own "item" is its set's.
+    if let Some(item) = p["held"].as_str() {
+        m.held_item = Some(item.to_string());
+        m.held_item_name = item.trim_start_matches("ITEM_").replace('_', " ");
+    }
     // The simulator's happiness, 255 unless the case says (Showdown's set default): RETURN and FRUSTRATION read it.
     m.friendship = Some(p["happiness"].as_u64().unwrap_or(255).min(255) as u8);
     let mut moves = Vec::new();
@@ -231,7 +236,7 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     }
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
-            "boosts": boosts, "volatiles": vol, "side": side, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
+            "boosts": boosts, "volatiles": vol, "side": side, "item": m.held_item.as_deref().map_or(Value::Null, |i| json!(norm(i.trim_start_matches("ITEM_")))), "used_item": Value::Null, "fainted": m.hp == 0 })
 }
 
 /// The field states the simulator reports by turns left (MB-8: the newest games' MUD SPORT and WATER SPORT).

@@ -144,14 +144,16 @@ fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
 /// substitute. A target's built FOCUS BAND draws Random() % 100 first, only for a holder and even behind a substitute
 /// (battle_script_commands.c 1596-1613), and holds it at 1 HP below its param (MOVE_RESULT_FOE_HUNG_ON, ENDURE first).
 fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
-    let band = built_held(b, data, r.foe).filter(|h| crate::engine_items::holds_focus_band(Some(h)));
+    // AB-1, STURDY's today's form (data/abilities.ts 4674-4690, onDamage at priority -30): a hit that would faint a holder
+    // at its full HP leaves it 1 HP. It runs after ENDURE (-10) and before FOCUS BAND (-40, items.ts 2271), whose draw
+    // is then never made. It changes only the hit taken at full HP: the line is said (`sturdy_line`) and a multi-hit
+    // move goes on, its next hit taken at 1 HP (FireRed's FOE_ENDURED stops the whole loop, battle_scripts_1.s 639).
+    // FireRed's STURDY only stops a one-hit KO move (Cmd_tryKO).
+    let false_swiped = false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE";
+    let sturdy = b.modern_abilities && b.mons[r.foe].ability == 5 && b.mons[r.foe].hp == b.mons[r.foe].stats[0] && !b.endured[r.foe] && !false_swiped;
+    let band = built_held(b, data, r.foe).filter(|h| !sturdy && crate::engine_items::holds_focus_band(Some(h)));
     let banded = band.is_some_and(|h| crate::engine_items::focus_band(&h, b.rng.next() % 100));
     let t = &b.mons[r.foe];
-    // AB-1, STURDY's today's form (data/abilities.ts 4674-4690, onDamage at priority -30: after ENDURE's -10, so only
-    // when nothing else held it): a move's damage that would faint a holder at its full HP leaves it 1 HP. FireRed's
-    // STURDY only stops a one-hit KO move (Cmd_tryKO).
-    let false_swiped = false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE";
-    let sturdy = b.modern_abilities && t.ability == 5 && t.hp == t.stats[0];
     if (t.status2 & (1 << 24) == 0 || r.bypass_sub)
         && (false_swiped || b.endured[r.foe] || banded || sturdy)
         && i64::from(t.hp) <= r.damage
@@ -161,8 +163,8 @@ fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
             r.out.result |= FOE_ENDURED;
         } else if banded {
             r.out.result |= FOE_HUNG_ON;
-        } else if sturdy && !false_swiped {
-            r.out.result |= FOE_ENDURED;
+        } else if sturdy {
+            r.sturdy_line = true;
             record_ability(b, r.foe, 5);
         }
     }
@@ -1070,6 +1072,9 @@ struct Run {
     /// AB-6 (a): the move's own script set MOVE_EFFECT_FLINCH (BITE, SNORE, FAKE OUT, TWISTER, SKY ATTACK's second turn):
     /// an ability that adds a flinch (STENCH, today's) adds none to it.
     flinches: bool,
+    /// AB-1: today's STURDY held the hit that would have fainted its holder: "endured the hit!" is said at the next
+    /// resultmessage, and the move goes on (a multi-hit move's next hit).
+    sturdy_line: bool,
 }
 
 /// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
@@ -1656,10 +1661,10 @@ fn told_percent(v: &serde_json::Value) -> u16 {
     v.as_u64().map_or(if v.as_bool().unwrap_or(false) { 0 } else { 99 }, |n| n as u16)
 }
 
-/// AB-1 and AB-6 (a): an effect an ability adds to its holder's move, as (the effect's byte, its chance in a hundred),
-/// today's form only (`modern_abilities`). STENCH (data/abilities.ts 4603-4619, onModifyMove): a flinch at 10% for
-/// every move that is not a status move and has no flinch of its own. FireRed's STENCH adds nothing (no battle read:
-/// wild_encounter.c 340). Serene Grace and the abilities to come add theirs here.
+/// AB-1 and AB-6 (a): the effects an ability adds to its holder's move, as (the effect's byte, its chance in a hundred),
+/// today's form only (`modern_abilities`); the holder's ability gives the rows, `add_effects` applies them. STENCH
+/// (data/abilities.ts 4603-4619, onModifyMove): a flinch at 10% for every move that is not a status move. FireRed's STENCH
+/// adds nothing (no battle read: wild_encounter.c 340). Serene Grace and the abilities to come add their rows here.
 fn ability_added_effects(b: &Battle, r: &Run) -> Vec<(u8, u16)> {
     let mut out = Vec::new();
     if !b.modern_abilities {
@@ -1669,10 +1674,38 @@ fn ability_added_effects(b: &Battle, r: &Run) -> Vec<(u8, u16)> {
         Some(c) => c == battle::Category::Status,
         None => r.mv.power == 0,
     };
-    if b.mons[r.actor].ability == 1 && !status_move && !r.flinches {
+    if b.mons[r.actor].ability == 1 && !status_move {
         out.push((8, 10)); // MOVE_EFFECT_FLINCH
     }
     out
+}
+
+/// Whether the move already carries `effect` as a secondary: its script set it (`setmoveeffect`), its row has it
+/// (`extra_secondaries`), or something added it before (`add_effects`). Today only the flinch is told apart.
+fn carries(r: &Run, effect: u8) -> bool {
+    effect == 8 && r.flinches
+}
+
+/// AB-6 (a): what an ability adds to its holder's move is added only to a move that does not carry that effect already
+/// (Showdown: `secondary.volatileStatus === 'flinch'` ends STENCH's onModifyMove, abilities.ts 4613, and KING'S ROCK's,
+/// items.ts 3232), and is marked on the move whether its chance comes or not, so everything that adds the same effect
+/// later (the held KING'S ROCK, a later ability) sees it. Each is the simulator's secondary roll (random(100) below the
+/// chance); the effect is set as a secondary (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that
+/// already moved leave it). Called where the move's damage was done, at MOVEEND_KINGSROCK_SHELLBELL.
+fn add_effects(b: &mut Battle, r: &mut Run) -> Result<(), String> {
+    for (effect, chance) in ability_added_effects(b, r) {
+        if carries(r, effect) {
+            continue;
+        }
+        r.flinches |= effect == 8;
+        if b.rng.told("secondary", told_percent) % 100 < chance {
+            let (eff, scr, chooser, own) = (r.eff, r.scr, r.chooser, r.effect);
+            r.effect = effect;
+            set_move_effect(b, r, false, false)?;
+            (r.eff, r.scr, r.chooser, r.effect) = (eff, scr, chooser, own);
+        }
+    }
+    Ok(())
 }
 
 /// ABILITYEFFECT_ON_DAMAGE (battle_util.c 1964-2085) for the target's contact abilities that give a status:
@@ -2132,6 +2165,8 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let mv = move_of(data, &move_id)?;
     let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
     r.bypass_sub = data.moves.get(&r.move_id).is_some_and(|m| m.bypass_substitute);
+    // An added move's row can carry a flinch of its own (FIRE FANG, ICE FANG, THUNDER FANG), rolled after the script.
+    r.flinches = data.moves.get(&r.move_id).is_some_and(|m| m.extra_secondaries.iter().any(|x| x.effect == "flinch"));
     r.trap_chooser = data.string_tables.get("gTrappingMoves").and_then(|t| t.iter().position(|m| *m == r.move_id));
     if let Some(row) = data.moves.get(&r.move_id) {
         (r.drain_share, r.recoil_share) = (row.drain, row.recoil);
@@ -2495,6 +2530,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         modern_screen: false,
         modern_burn: false,
         flinches: false,
+        sturdy_line: false,
     }
 }
 
@@ -2920,16 +2956,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         // simulator's secondary roll (random(100) below the chance), the effect set as a secondary
                         // (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that already moved leave it).
                         if had_effect && move_damage != 0 && r.out.damage != 0 && r.damaged[r.foe] && r.foe != actor {
-                            for (effect, chance) in ability_added_effects(b, &r) {
-                                if b.rng.told("secondary", told_percent) % 100 < chance {
-                                    let (eff, scr, chooser, own) = (r.eff, r.scr, r.chooser, r.effect);
-                                    r.effect = effect;
-                                    set_move_effect(b, &mut r, false, false)?;
-                                    (r.eff, r.scr, r.chooser, r.effect) = (eff, scr, chooser, own);
-                                }
-                            }
+                            add_effects(b, &mut r)?;
                         }
-                        if crate::engine_items::kings_rock_draws(held.as_ref(), move_damage, had_effect, r.out.damage != 0) {
+                        // Today's rules: a move that carries a flinch already (its own, or one an ability added above) is given none by the
+                        // KING'S ROCK (items.ts 3232).
+                        let kings_rock_sees_it = b.modern_abilities && carries(&r, 8);
+                        if !kings_rock_sees_it && crate::engine_items::kings_rock_draws(held.as_ref(), move_damage, had_effect, r.out.damage != 0) {
                             let roll = b.rng.next() % 100;
                             let affected = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_KINGS_ROCK_AFFECTED"));
                             if held.as_ref().is_some_and(|h| crate::engine_items::kings_rock(h, roll, affected, b.mons[r.foe].hp)) {
@@ -5015,6 +5047,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // miss its own line); otherwise the one result flag, or with several: "doesn't affect", ENDURE's line
             // (for a super effective hit too), "But it failed!". SE and NVE together say nothing.
             "resultmessage" => {
+                if std::mem::take(&mut r.sturdy_line) {
+                    say(b, data, "STRINGID_PKMNENDUREDHIT", &r)?;
+                }
                 let res = r.out.result;
                 let mut again = false;
                 let id = if res & MISSED != 0 && (res & DOESNT_AFFECT_FOE == 0 || r.miss_type > 2) {

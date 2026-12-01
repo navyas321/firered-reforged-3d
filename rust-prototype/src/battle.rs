@@ -327,7 +327,13 @@ impl Rng {
         TELLING.with(|t| t.set(true));
         TELLER.with(|t| {
             let mut t = t.borrow_mut();
-            match t.rolls.get(name).cloned() {
+            // A roll that is a list gives one value to each draw, in order; when the list is spent a draw has nothing fixed
+            // for it (a case that names how many draws the simulator makes finds the engine's extra one).
+            let fixed = match t.rolls.get_mut(name) {
+                Some(serde_json::Value::Array(list)) => (!list.is_empty()).then(|| list.remove(0)),
+                other => other.map(|v| v.clone()),
+            };
+            match fixed {
                 Some(v) => {
                     t.used.push(name.to_owned());
                     answer(&v)
