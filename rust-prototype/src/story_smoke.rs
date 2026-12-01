@@ -236,6 +236,8 @@ pub(super) struct StorySmoke {
     /// The answer to a YES / NO (Act::Answer), and the level the training stop in hand trains to, once its rule is read.
     no: bool,
     goal_level: Option<u8>,
+    /// Where the player stood on the frame before (a map left is said with the cell it was left from and the act in hand).
+    prev: Option<(String, Cell)>,
     frames: u32,
     /// The beat being played, the act in it, and frames spent on each.
     beat: usize,
@@ -373,6 +375,10 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
             .map(|(_, spot, face)| (spot, face));
     }
     let Some((spot, face)) = sm.talk_spot else { return false };
+    if sm.act_t % 600 == 1 {
+        let way = route(&s.world, at, map, Some(spot));
+        sm.note(format!("walking to talk to {script} on {map}: from {:?} to {spot:?}, first steps {:?}", at.cell, way.as_ref().map(|w| w.iter().take(6).collect::<Vec<_>>())));
+    }
     match route(&s.world, at, map, Some(spot)) {
         Some(way) if !way.is_empty() => {
             keys.press(arrow(way[0], p));
@@ -554,6 +560,13 @@ pub(super) fn drive(
         sm.note(format!("script error: {e}"));
     }
     sm.beat_t += 1;
+    if let Some((m, c)) = sm.prev.clone() {
+        if m != s.game.map {
+            let act = sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)).map(|a| format!("{a:?}")).unwrap_or_default();
+            sm.note(format!("left {m} {c:?} for {} {:?} (act {act})", s.game.map, s.game.position));
+        }
+    }
+    sm.prev = Some((s.game.map.clone(), s.game.position));
     let beat = sm.beats[sm.beat];
     let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
