@@ -163,6 +163,26 @@ impl Field {
     pub(super) fn selected_person(&self) -> u16 {
         self.selected
     }
+    /// Every trainer a map's objects make that can see a player (its script starts with the trainer's battle, as
+    /// `first_seeing` reads it), by the game's own data and not by who stands there now: its hide flag clear, where it
+    /// stands, the lines it looks along (one for a trainer that faces one way, all four for one that turns or walks)
+    /// and how far, and its trainer number. The story smoke's training rule reads it (0.12.0 G-2).
+    pub(super) fn stands_on(&self, map: &str, state: &State) -> Vec<Stand> {
+        use firered_native_prototype::{actors, EAST, NORTH, SOUTH, WEST};
+        let Some(m) = self.actor_data.maps.get(map) else { return Vec::new() };
+        m.objects
+            .iter()
+            .filter(|o| o.flag == 0 || !state.events.flag_get(o.flag))
+            .filter_map(|o| {
+                let trainer = Vm::start(&self.data, &o.script).ok()?.peek_trainer(&self.data)?;
+                let looks = match actors::kind(o.movement) {
+                    actors::Kind::Stand => vec![actors::facing(o.movement)],
+                    _ => vec![NORTH, SOUTH, WEST, EAST],
+                };
+                Some(Stand { script: o.script.clone(), trainer, at: o.at, looks, sight: o.trainer_sight })
+            })
+            .collect()
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -1374,6 +1394,15 @@ pub(super) fn begin_wild_battle(
     battle.switch_to = None;
     field.waiting = Some(Host::WildBattle);
     Ok(())
+}
+
+/// A trainer as a map's own data places it (`Field::stands_on`).
+pub(super) struct Stand {
+    pub script: String,
+    pub trainer: u16,
+    pub at: firered_native_prototype::Cell,
+    pub looks: Vec<firered_native_prototype::Cell>,
+    pub sight: u8,
 }
 
 /// A trainer that has seen the player (TRAINERS-who-see-you.md T-b, trainer_see.c): the "!" over it for a second,
