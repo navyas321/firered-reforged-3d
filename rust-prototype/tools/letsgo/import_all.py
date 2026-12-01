@@ -112,7 +112,7 @@ def main(romfs, only=None):
     effects = os.path.join(ASSETS, 'letsgo_effects')
     for script, takes_out in stages:
         run(script, romfs, *([effects] if takes_out == 'effects' else [out] if takes_out else []))
-    print('done: copy', out, 'and', MODELS, 'into the assets folder next to the game exe')
+    print('done: copy', out, ',', MODELS, 'and', effects, 'into the assets folder next to the game exe')
 
 
 if __name__ == '__main__':

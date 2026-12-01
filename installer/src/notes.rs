@@ -514,6 +514,11 @@ mod tests {
         }
         let rooms: Vec<Recipe> = table.iter().filter(|r| r.group == "letsgo_rooms").cloned().collect();
         assert_eq!(stages_of(&rooms, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_rooms.py"]);
+        // The move effects (ML-14) read only the RomFS: their group is made alone, and nothing else is made for it.
+        let effects: Vec<Recipe> = table.iter().filter(|r| r.group == "letsgo_effects").cloned().collect();
+        assert_eq!(stages_of(&effects, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_effects.py"]);
+        assert_eq!(effects[0].folder, "assets/letsgo_effects");
+        assert!(effects[0].needs.is_empty());
     }
 
     fn of_after(dir: &Path, g: &str) -> State {

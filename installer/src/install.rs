@@ -1126,6 +1126,7 @@ mod tests {
         assert_eq!(letsgo_stage(later, all), Some((4, "battle arenas")));
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((6, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
+        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((7, "move effects")));
         // The last stage's own "took" line is still that stage.
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((6, "Pokémon")));
         // D-424: when only some groups are made, a stage is counted among the scripts that run.
