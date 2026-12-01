@@ -46,7 +46,7 @@ MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
-WALL_THICKNESS = 0.3  # how far a way up may reach into the wall's thickness (cells)
+STAIRS_BOUND = 0.45  # a staircase kept at its full height is squeezed along its run no further than this (RC-19 ii)
 FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
 ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
 NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
@@ -753,7 +753,6 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
-CUT_WALL = [True]   # a staircase is cut of its home room's wall parts (RC-16b); a way up that rises to the next floor is not
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
@@ -808,9 +807,9 @@ def made(mdl, bones, stairs, tris_wanted=True):
     The side it then faces in the room is the plan's (room-plans.json), never decided here. Selection, the count and
     the cut all call this, so the part is fitted in the frame it is made in. The shape is worked out once for a part
     set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
-    key = (tuple(bones), bool(stairs), TIDY[0], CUT_WALL[0])
+    key = (tuple(bones), bool(stairs), TIDY[0])
     if key not in mdl.made_cache:
-        drop = tuple(wall_parts(mdl, bones[0])) if stairs and CUT_WALL[0] else ()
+        drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
         tris = mdl.triangles(bones, drop)
         if TIDY[0]:
             tris = tidy(tris)
@@ -1203,7 +1202,6 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
     manifest = {"recipe": RECIPE, "rooms": {}}
     scaled = []
-    whole_stairs = {}   # (room, kind) -> the one factor a staircase is scaled by when none fits the cells (RC-19 ii)
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
     whole = {}
     walls = []
@@ -1288,7 +1286,6 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         left_why = None
         for kind, want in sorted(kinds.items()):
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
-            CUT_WALL[0] = not kind.startswith("escalator")  # RC-25: an escalator is never cut as "the home room's wall"
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
@@ -1452,19 +1449,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
                         found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept, the room is not built (RC-19)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
-                        if stairs:
-                            # RC-19 (ii): stairs and escalators are scaled WHOLE (one factor on every axis, proportions kept),
-                            # never squeezed: the room is built.
-                            # RC-25: a way up is a piece of its own kind (Let's Go's escalator, the department store's), scaled whole by
-                            # the larger of its two factors, reaching into the wall's space rather than shrinking to a slab.
-                            if kind.startswith("escalator"):
-                                # its footprint stays inside the room: it may reach into the wall's thickness (0.3), not through it
-                                ew, ed = (e_[0][1] - e_[0][0]) / UNIT, (e_[2][1] - e_[2][0]) / UNIT
-                                if (q_ or 0) % 2:
-                                    ew, ed = ed, ew
-                                whole_s = min(1.0, (want[0] + WALL_THICKNESS) / max(ew, 0.01), (want[1] + WALL_THICKNESS) / max(ed, 0.01))
-                            found = found[:-1] + (place + f", none fits: scaled as a whole to {whole_s:.2f}, proportions kept (RC-19 ii)",)
-                            whole_stairs[(name, kind)] = whole_s
+                        if stairs and whole_s >= STAIRS_BOUND:
+                            # RC-19 (ii): a way up must reach the height it leads to: a staircase scaled whole would not (Red's
+                            # 1F stairs would stand 1.25 high where the wall is 2.8), so it keeps its full height and is fitted
+                            # along its run; the squeeze (not below 0.45) is the listed fault and the room stays buildable.
+                            found = item[1:] + (place + f", none fits: fitted along its run, full height kept, squeezed to {whole_s:.2f} (a listed fault, bound {STAIRS_BOUND})",)
                         else:
                             unbound[(name, kind)] = whole_s
                     else:
@@ -1482,11 +1471,6 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
             lowest = e_c[1][0] if e_c else e[1][0]   # of the piece as cut (tidied), not of the part with its floating bits
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
-            if kind.startswith("escalator") and e_c and e_c[1][0] < 0 and e_c[1][1] > 5.0:
-                # RC-25: a way up or down whose foot is below its own floor but whose body rises above it (the department store's
-                # escalator, foot at -1.28) stands on this room's floor, or the floor hides all but its top. A way that is MEANT
-                # to sink (a stairwell: its whole body at or below the floor, top <= 5 units) is told by its geometry and stays.
-                lowered = e_c[1][0]
             chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
         # RC-13: the kinds drawn as one piece with another.
@@ -1517,7 +1501,6 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
             TIDY[0] = info["class"] == "piece" and not stairs
-            CUT_WALL[0] = not kind.startswith("escalator")
             tris, e, q, drop = made(mdl, bones, stairs)
             if drop:
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
@@ -1548,9 +1531,6 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
             item["side"] = sides.get(kind, "south")
-            if (name, kind) in whole_stairs:
-                item["whole_scale"] = round(whole_stairs[(name, kind)], 3)
-                item["worst"] = 1.0
             if (name, kind) in unbound:
                 item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the room holding it is not built
             if info["class"] == "piece" and not stairs:
@@ -1567,7 +1547,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
                 if info.get("repeat") and (name, kind) not in whole:
                     item["repeat"] = True
-                item["worst"] = 1.0 if (name, kind) in whole_stairs else round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
+                item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True

@@ -22,7 +22,7 @@ def squeeze_mismatches(rooms):
     bad, checked = [], 0
     for name, room in rooms.items():
         for kind, item in room["pieces"].items():
-            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or "whole_scale" in item or "repeat" in item or not item.get("want") or not any(item["want"]):
+            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or "repeat" in item or not item.get("want") or not any(item["want"]):
                 continue
             w, d = item["size"][0], item["size"][2]
             need = [min(1.0, item["want"][0] / max(w, 0.01)), min(1.0, item["want"][1] / max(d, 0.01))]
@@ -285,7 +285,7 @@ class Rules(unittest.TestCase):
                          "RC-24: the released set is the ten rooms 0.10.3 shipped as built (the newest release's; it grows with each release)")
         status = {r["map"]: r.get("status") or r.get("released") for r in listed}
         bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
-               if not status.get(n) and (i.get("worst", 1.0) < 0.5 or "unbound" in i)]
+               if not status.get(n) and (i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) or "unbound" in i)]
         self.assertEqual(bad, [])
 
     def test_rc22_a_part_that_floats_over_the_rest_of_its_piece_and_a_loose_chip_are_left_off(self):
@@ -326,34 +326,16 @@ class Rules(unittest.TestCase):
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
         self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
 
-    def test_rc25_a_way_up_is_not_cut_as_a_wall_and_stays_inside_the_room(self):
-        # The department store's escalator reaches the next floor, as tall as a wall: RC-16b's wall_parts cut it. It is not cut
-        # now, and over the last import its footprint (scaled whole) reaches no further than the wall's thickness past its cells.
+    def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
+        # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full
+        # height, squeezed to no less than 0.45 (the listed fault); below that its room is not built.
         import import_letsgo_rooms as R
-        romfs = os.environ.get("LETSGO_ROMFS", os.path.join(PROTO, "..", "..", "lg-work", "romfs"))
-        if not os.path.isdir(romfs):
-            self.skipTest("no Let's Go files here")
-        mdl = R.Model(romfs, "t011r01/t011r0102_00")
-        bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == "stairs_t011r0102")
-        R.TIDY[0] = False
-        try:
-            R.CUT_WALL[0] = True
-            cut = R.made(mdl, [bone], True, False)[1]
-            R.CUT_WALL[0] = False
-            whole = R.made(mdl, [bone], True, False)[1]
-        finally:
-            R.CUT_WALL[0] = True
-        self.assertGreaterEqual(whole[1][1] - whole[1][0], cut[1][1] - cut[1][0])
-        self.assertAlmostEqual(whole[1][1] - whole[1][0], mdl.extent([bone])[1][1] - mdl.extent([bone])[1][0], places=3)
-        plans = load("room-plans.json")["rooms"]
+        self.assertEqual(R.STAIRS_BOUND, 0.45)
+        status = {r["map"]: r.get("status") or r.get("released") for r in load("rooms.json")["rooms"]}
         for name, room in last_import().items():
             for kind, item in room["pieces"].items():
-                if kind.startswith("escalator") and "whole_scale" in item:
-                    s, (w, _, d) = item["whole_scale"], item["size"]
-                    want = plans[name][[q["kind"] for q in plans[name]].index(kind)]["size"]
-                    # each side against its own limit: its cells plus the wall's thickness
-                    self.assertLessEqual(w * s, want[0] + R.WALL_THICKNESS + 0.02, (name, kind, "width"))
-                    self.assertLessEqual(d * s, want[1] + R.WALL_THICKNESS + 0.02, (name, kind, "depth"))
+                if kind.startswith(("stairs", "escalator")) and not status.get(name):
+                    self.assertGreaterEqual(item.get("worst", 1.0), R.STAIRS_BOUND, (name, kind))
 
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]

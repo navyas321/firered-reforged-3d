@@ -688,8 +688,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
         let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
             .iter()
             .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
-            .map(|p| (p.stairs.map_or(false, |(up, _)| up) && !p.kind.starts_with("escalator"), ()));
-        // RC-25: an escalator is a piece of its own kind on the cell: no riser is drawn beside it, only no mat.
+            .map(|p| (p.stairs.map_or(false, |(up, _)| up), ()));
         if let Some((up, _)) = beside {
             if !out.iter().any(|(c, _)| *c == w.at) {
                 out.push((w.at, up));

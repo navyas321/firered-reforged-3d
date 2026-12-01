@@ -1937,9 +1937,6 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
         let scale = if let Some((nw, nd)) = repeat {
             squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
-        } else if p.stairs.is_some() && art.whole_scale > 0. {
-            // RC-19 (ii): one factor on every axis, proportions kept.
-            Vec3::splat(art.whole_scale.min(if p.stairs.is_some_and(|(up, _)| up) { WALL_HIGH / art.size.y } else { f32::MAX }))
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
