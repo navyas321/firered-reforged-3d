@@ -412,6 +412,10 @@ pub(super) fn drive(
                             if let Some(m) = state.party.get_mut(2) {
                                 m.hp = 0;
                             }
+                            // The chooser shows the badges: the second one poisoned, the third fainted (BL-3224).
+                            if let Some(m) = state.party.get_mut(1) {
+                                m.status = 1 << 3;
+                            }
                         }
                     }
                     if case == Case::LoseAfterSwitch {
@@ -677,6 +681,10 @@ pub(super) fn drive(
                 }
             }
             shot(&mut c, sm, format!("{tag}-buttons"));
+            // The status case after POISON POWDER landed: the foe's box now carries the badge (BL-3224).
+            if case == Case::Status && sm.sub >= 1 {
+                shot(&mut c, sm, format!("{tag}-badge"));
+            }
             // "Forget which move?" (BL-2967), one key every ten frames.
             if !battle.learn.is_empty() {
                 if log.iter().any(|l| l.0.lines().last().is_some_and(|line| line.starts_with("Forget which move for "))) {
