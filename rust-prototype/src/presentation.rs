@@ -1905,7 +1905,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
         // piece keeps its height and may be squeezed along its depth or width alone.
-        let scale = if matches!(p.class, Class::Cover | Class::Cushion) {
+        let scale = if p.stairs.is_some() && art.whole_scale > 0. {
+            // RC-19 (ii): one factor on every axis, proportions kept.
+            Vec3::splat(art.whole_scale)
+        } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)

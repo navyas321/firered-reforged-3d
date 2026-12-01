@@ -609,6 +609,12 @@ class Model:
                     filled = (bx1 - bx0) * (bz1 - bz0) >= need
             b = [bx0, bx1, bz0, bz1]
             if (b[1] - b[0]) * (b[3] - b[2]) >= need:
+                # RC-22: what lies within the group's outline at any height (a statue's upper part over its base) is part of
+                # it: the piece is not cut in half.
+                for j, ob in enumerate(boxes):
+                    if j not in joined and ob[0] >= b[0] - 5 and ob[1] <= b[1] + 5 and ob[2] >= b[2] - 5 and ob[3] <= b[3] + 5:
+                        members.append(j)
+                        joined.add(j)
                 found.append((frozenset(members), b))
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
         tops = self.lump_tops(bone)
@@ -1068,6 +1074,44 @@ def room_box(model):
     return model.box
 
 
+def ground_texture(model, texdir):
+    """BL-3235: what a player stands on. Where the room model has a ground of its own (a surface under the ground shader,
+    near the floor: the Pewter Gym's arena field the rocks stand on), its picture is the floor, not the picture of the
+    room shell's floor part (which there is a reflecting, glowing floor that reads as pool water when drawn flat).
+    Returns (texture, cells per repeat) or (None, None)."""
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    area, span = {}, {}
+    for mi, f, cols, nr in model.triangles(roots):
+        mat = model.m["materials"][mi]
+        if not (mat["shader"] or "").startswith("FieldGroundShader"):
+            continue
+        pa, pb, pc = (cols[0][v] for v in f)
+        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        size = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if size < 1e-6 or abs(ny) / size < 0.95 or (pa[1] + pb[1] + pc[1]) / 3 > 50:
+            continue
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        t = gf2glb.tex_name(model.m, mat, sh) if sh else None
+        if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
+            continue
+        area[t] = area.get(t, 0.0) + size / 2
+        uv = cols.get(3)
+        if uv:
+            for x, y in ((f[0], f[1]), (f[1], f[2])):
+                d = math.dist(cols[0][x][:3], cols[0][y][:3])
+                du = math.dist(uv[x][:2], uv[y][:2])
+                if d > 1 and du > 1e-4:
+                    span.setdefault(t, []).append(du / d)
+    if not area:
+        return None, None
+    t = max(area, key=area.get)
+    rates = sorted(span.get(t, [0.01]))
+    per_unit = rates[len(rates) // 2]
+    return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0)
+
+
 def floor_texture(model, texdir):
     """The floor picture when the room has no floor part by name: the material with the most area among its level
     faces at the floor's height, and how many cells one repeat covers."""
@@ -1117,6 +1161,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
     manifest = {"recipe": RECIPE, "rooms": {}}
     scaled = []
+    whole_stairs = {}   # (room, kind) -> the one factor a staircase is scaled by when none fits the cells (RC-19 ii)
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
     whole = {}
     walls = []
@@ -1158,7 +1203,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         entry = {"letsgo": room["letsgo"], "pieces": {}}
         # RC-2: the room's own floor (its floor part's picture) and wall (by shape, wall_texture).
         bone = own.surface("floor")
-        t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
+        t, cells = ground_texture(own, texdir)
+        if not t:
+            t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
         if t:
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
@@ -1341,7 +1388,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
                         found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept, the room is not built (RC-19)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
-                        unbound[(name, kind)] = whole_s
+                        if stairs:
+                            # RC-19 (ii): stairs and escalators are scaled WHOLE (one factor on every axis, proportions kept),
+                            # never squeezed: the room is built.
+                            found = found[:-1] + (place + f", none fits: scaled as a whole to {whole_s:.2f}, proportions kept (RC-19 ii)",)
+                            whole_stairs[(name, kind)] = whole_s
+                        else:
+                            unbound[(name, kind)] = whole_s
                     else:
                         found = item[1:] + (place + ", none fits: covers under half its cells",)
             if not found:
@@ -1417,6 +1470,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
             item["side"] = sides.get(kind, "south")
+            if (name, kind) in whole_stairs:
+                item["whole_scale"] = round(whole_stairs[(name, kind)], 3)
+                item["worst"] = 1.0
             if (name, kind) in unbound:
                 item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the room holding it is not built
             if info["class"] == "piece" and not stairs:
@@ -1431,7 +1487,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                item["worst"] = round(min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
+                item["worst"] = 1.0 if (name, kind) in whole_stairs else round(min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True

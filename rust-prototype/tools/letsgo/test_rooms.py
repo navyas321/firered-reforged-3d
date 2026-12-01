@@ -22,7 +22,7 @@ def squeeze_mismatches(rooms):
     bad, checked = [], 0
     for name, room in rooms.items():
         for kind, item in room["pieces"].items():
-            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or not item.get("want") or not any(item["want"]):
+            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or "whole_scale" in item or not item.get("want") or not any(item["want"]):
                 continue
             w, d = item["size"][0], item["size"][2]
             need = [min(1.0, item["want"][0] / max(w, 0.01)), min(1.0, item["want"][1] / max(d, 0.01))]
