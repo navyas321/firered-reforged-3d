@@ -1989,6 +1989,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             let (stat, change) = stat_effect(e).unwrap_or_default();
             let user = if affects_user { AFFECTS_USER } else { 0 };
             let (worked, _) = change_stat_buffs(b, r, change, stat, user, "");
+            // SetMoveEffect gives the arrows their argument itself here: the effect's own byte without its two flags
+            // (battle_script_commands.c 2531, 2552, 2573, 2594), which is the stat and the way (battle_anim.h 41-44).
+            r.anim_arg1 = e;
             return Ok(if !worked {
                 Then::Next
             } else if change > 0 {
