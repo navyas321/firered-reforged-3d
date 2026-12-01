@@ -1,0 +1,303 @@
+//! `--roam-smoke stills <dir>` (BL-3183), hidden and silent: moving pictures of a model walking in the field.
+//!
+//! Four short runs of consecutive frames of Route 1, each `STILLS` pictures `STILL_EVERY_S` seconds apart:
+//! a wild Pokemon walking in the grass, a person walking three tiles (the game's own walk, as a trainer's walk up),
+//! RED walking and RED running. Each starts when the model in question has been moving for a moment, so the
+//! pictures show the walk itself. It checks nothing about the game: it passes when the four runs were taken.
+//! Writes `<dir>/walk-stills.json` (each picture's file, time, the clip the model was playing and where the model was
+//! on the screen, for the cropping) and the pictures `<dir>/<kind>-NN.png`.
+use super::*;
+use firered_native_prototype::{Cell, roam};
+use super::models::{Character, FieldKind};
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use std::path::PathBuf;
+
+pub(super) const STILLS: u32 = 20;
+pub(super) const STILL_EVERY_S: f32 = 0.075;
+/// The model has moved this long (seconds) before its run of pictures starts.
+const MOVING_FOR_S: f32 = 0.15;
+/// Longest wait (seconds) for each run before it is given up.
+const GIVE_UP_S: f32 = 45.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Wild,
+    Person,
+    RedWalk,
+    RedRun,
+}
+const ORDER: [Kind; 4] = [Kind::Person, Kind::RedWalk, Kind::RedRun, Kind::Wild];
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Wild => "wild",
+            Self::Person => "person",
+            Self::RedWalk => "red-walk",
+            Self::RedRun => "red-run",
+        }
+    }
+    fn field(self) -> FieldKind {
+        match self {
+            Self::Wild => FieldKind::Wild,
+            Self::Person => FieldKind::Npc,
+            Self::RedWalk | Self::RedRun => FieldKind::Player,
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub(super) struct WalkStills {
+    dir: Option<PathBuf>,
+    /// The run's result file (next to the exe, where tools/run-smoke.ps1 reads it).
+    result: PathBuf,
+    frame: u32,
+    /// Index into ORDER of the run being waited for or taken.
+    at: usize,
+    /// Seconds the run has been waited for, and the model has been moving.
+    waited: f32,
+    moving_for: f32,
+    taken: u32,
+    last_shot: f32,
+    set_up: bool,
+    pictures: Vec<serde_json::Value>,
+    got: Vec<&'static str>,
+    line: Option<(Cell, Cell)>,
+    done: bool,
+}
+
+impl WalkStills {
+    pub fn new(dir: Option<PathBuf>, result: PathBuf) -> Self {
+        Self { dir, result, ..default() }
+    }
+    pub fn enabled(&self) -> bool {
+        self.dir.is_some()
+    }
+}
+
+/// The longest straight run of free cells on the map (a column or a row), from its first cell to its last.
+fn longest_line(map: &firered_native_prototype::Map, grass_free: bool) -> Option<(Cell, Cell)> {
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    let mut best: Option<(i32, Cell, Cell)> = None;
+    let mut consider = |a: Cell, b: Cell, len: i32| {
+        if best.as_ref().is_none_or(|(l, _, _)| len > *l) {
+            best = Some((len, a, b));
+        }
+    };
+    let free = |c: Cell| map.walkable(c) && (!grass_free || !firered_native_prototype::roam::eligible(map, c));
+    for x in 0..w {
+        let mut start = None;
+        for y in 0..=h {
+            if y < h && free(Cell(x, y)) {
+                start.get_or_insert(y);
+            } else if let Some(s) = start.take() {
+                consider(Cell(x, s), Cell(x, y - 1), y - s);
+            }
+        }
+    }
+    best.map(|(_, a, b)| (a, b))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut ws: ResMut<WalkStills>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut s: ResMut<Simulation>,
+    session: Res<persistence::Session>,
+    battle: Res<battle_screen::Screen>,
+    mut field: ResMut<field_screen::Field>,
+    time: Res<Time>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if !ws.enabled() || ws.done {
+        return;
+    }
+    ws.frame += 1;
+    for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+        keys.release(k);
+    }
+    if battle.active {
+        if battle.battle.fled || battle.battle.winner.is_some() {
+            if ws.frame % 6 == 0 {
+                keys.press(KeyCode::Escape);
+            }
+        } else if ws.frame % 10 == 0 {
+            keys.press(KeyCode::Digit5);
+        }
+        return;
+    }
+    if session.state.party.is_empty() {
+        if ws.frame > 10 {
+            keys.press(KeyCode::Digit1);
+        }
+        return;
+    }
+    if ws.at >= ORDER.len() || ws.frame > 60_000 {
+        finish(&mut ws, &mut exit);
+        return;
+    }
+    let kind = ORDER[ws.at];
+    ws.waited += time.delta_secs();
+    if ws.waited > GIVE_UP_S {
+        // This run could not be taken: say so and go on to the next.
+        ws.pictures.push(serde_json::json!({"kind": kind.name(), "gave_up": true}));
+        next(&mut ws);
+        return;
+    }
+    let map_id = "route1";
+    if !ws.set_up {
+        ws.set_up = true;
+        let line = longest_line(s.world.map(map_id), true).or_else(|| longest_line(s.world.map(map_id), false));
+        ws.line = line;
+        match kind {
+            Kind::Person => {
+                // The boy of Route 1 walks three tiles the way the game walks a trainer up (Actors::approach); the
+                // player stands three tiles from him.
+                let mut placed = false;
+                let world = &s.world;
+                let map = world.map(map_id);
+                let mut plan = None;
+                for a in &field.actors.actors {
+                    if a.object.local_id != 2 {
+                        continue;
+                    }
+                    for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+                        let cells: Vec<Cell> = (1..=3).map(|n| Cell(a.at.0 + d.0 * n, a.at.1 + d.1 * n)).collect();
+                        let beside = Cell(a.at.0 - d.1 * 2, a.at.1 + d.0 * 2);
+                        if cells.iter().all(|c| map.walkable(*c)) && map.walkable(beside) {
+                            plan = Some((a.object.local_id, d, beside));
+                            break;
+                        }
+                    }
+                }
+                if let Some((id, d, beside)) = plan {
+                    s.place(map_id, beside, Some(Cell(-d.1, d.0)));
+                    if let Some(a) = field.actors.object(id) {
+                        a.facing = d;
+                    }
+                    field.actors.approach(id, 3);
+                    placed = true;
+                }
+                if !placed {
+                    ws.pictures.push(serde_json::json!({"kind": kind.name(), "gave_up": true, "why": "no free line for the boy"}));
+                    next(&mut ws);
+                }
+            }
+            Kind::Wild => {
+                // Stand in a patch of grass and wait for something to walk in it.
+                let m = s.world.map(map_id);
+                let mut found = None;
+                for y in 2..m.height() as i32 - 3 {
+                    for x in 2..m.width() as i32 - 2 {
+                        if found.is_none() && roam::eligible(m, Cell(x, y)) && roam::eligible(m, Cell(x, y + 1)) {
+                            found = Some(Cell(x, y));
+                        }
+                    }
+                }
+                if let Some(c) = found {
+                    s.place(map_id, c, None);
+                }
+            }
+            Kind::RedWalk | Kind::RedRun => {
+                if let Some((a, _)) = line {
+                    s.place(map_id, a, Some(Cell(0, 1)));
+                }
+            }
+        }
+        return;
+    }
+    // RED walks (or runs, with the run key held) down the line, and back at its end.
+    if matches!(kind, Kind::RedWalk | Kind::RedRun) && !s.game.busy() {
+        if let Some((a, b)) = ws.line {
+            let here = s.game.position;
+            let down = if here == b { false } else if here == a { true } else { s.game.facing == Cell(0, 1) };
+            keys.press(if down { KeyCode::ArrowDown } else { KeyCode::ArrowUp });
+            if kind == Kind::RedRun {
+                keys.press(KeyCode::ShiftLeft);
+            }
+        }
+    }
+}
+
+fn next(ws: &mut WalkStills) {
+    ws.at += 1;
+    ws.waited = 0.;
+    ws.moving_for = 0.;
+    ws.taken = 0;
+    ws.set_up = false;
+}
+
+fn finish(ws: &mut WalkStills, exit: &mut MessageWriter<AppExit>) {
+    ws.done = true;
+    let ok = ws.got.len() == ORDER.len();
+    if let Some(dir) = &ws.dir {
+        let json = serde_json::json!({"passed": ok, "got": ws.got, "pictures": ws.pictures});
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(dir.join("walk-stills.json"), serde_json::to_string_pretty(&json).unwrap_or_default());
+        let _ = crate::smoke_report::write(&ws.result, serde_json::to_string_pretty(&json).unwrap_or_default());
+    }
+    exit.write(if ok { AppExit::Success } else { AppExit::error() });
+}
+
+/// Takes the run of pictures once the model asked for has moved for a moment.
+pub(super) fn capture(
+    mut ws: ResMut<WalkStills>,
+    mut c: Commands,
+    chars: Query<(&Character, &GlobalTransform)>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    s: Res<Simulation>,
+    time: Res<Time>,
+) {
+    if !ws.enabled() || ws.done || !ws.set_up || ws.at >= ORDER.len() {
+        return;
+    }
+    let kind = ORDER[ws.at];
+    let run = s.controls.run;
+    let Some((cam, cam_at)) = cameras.iter().find(|(cam, _)| cam.is_active && cam.order == 0) else { return };
+    let mut found = None;
+    for (ch, gt) in &chars {
+        let Some((fk, motion)) = ch.field_clip() else { continue };
+        if fk != kind.field() || motion == 0 {
+            continue;
+        }
+        if matches!(kind, Kind::RedWalk) && run || matches!(kind, Kind::RedRun) && !run {
+            continue;
+        }
+        let head = gt.translation() + Vec3::Y * 0.6;
+        if let Ok(p) = cam.world_to_viewport(cam_at, head) {
+            let size = cam.logical_viewport_size().unwrap_or(Vec2::ONE);
+            if p.x > 0. && p.y > 0. && p.x < size.x && p.y < size.y {
+                found = Some((p, size, motion, ch.key.clone()));
+                break;
+            }
+        }
+    }
+    let now = time.elapsed_secs();
+    let Some((p, size, motion, key)) = found else {
+        if ws.taken == 0 {
+            ws.moving_for = 0.;
+        }
+        return;
+    };
+    ws.moving_for += time.delta_secs();
+    if ws.taken == 0 && ws.moving_for < MOVING_FOR_S {
+        return;
+    }
+    if ws.taken > 0 && now - ws.last_shot < STILL_EVERY_S {
+        return;
+    }
+    let Some(dir) = ws.dir.clone() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let file = format!("{}-{:02}.png", kind.name(), ws.taken);
+    c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
+    let n = ws.taken;
+    ws.pictures.push(serde_json::json!({
+        "kind": kind.name(), "file": file, "n": n, "t": now, "model": key, "clip": motion,
+        "x": p.x, "y": p.y, "window": [size.x, size.y],
+    }));
+    ws.taken += 1;
+    ws.last_shot = now;
+    if ws.taken >= STILLS {
+        ws.got.push(kind.name());
+        next(&mut ws);
+    }
+}
