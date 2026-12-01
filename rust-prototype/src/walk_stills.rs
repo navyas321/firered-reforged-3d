@@ -59,6 +59,10 @@ pub(super) struct WalkStills {
     taken: u32,
     last_shot: f32,
     set_up: bool,
+    /// Person: the boy is there and has been told to walk.
+    prepared: bool,
+    /// When RED was last seen taking a running step (seconds).
+    last_run: f32,
     pictures: Vec<serde_json::Value>,
     got: Vec<&'static str>,
     line: Option<(Cell, Cell)>,
@@ -146,40 +150,14 @@ pub(super) fn drive(
     let map_id = "route1";
     if !ws.set_up {
         ws.set_up = true;
+        ws.prepared = false;
         let line = longest_line(s.world.map(map_id), true).or_else(|| longest_line(s.world.map(map_id), false));
         ws.line = line;
         match kind {
+            // Standing on the road first: the map's people are made when the player arrives (below).
             Kind::Person => {
-                // The boy of Route 1 walks three tiles the way the game walks a trainer up (Actors::approach); the
-                // player stands three tiles from him.
-                let mut placed = false;
-                let world = &s.world;
-                let map = world.map(map_id);
-                let mut plan = None;
-                for a in &field.actors.actors {
-                    if a.object.local_id != 2 {
-                        continue;
-                    }
-                    for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
-                        let cells: Vec<Cell> = (1..=3).map(|n| Cell(a.at.0 + d.0 * n, a.at.1 + d.1 * n)).collect();
-                        let beside = Cell(a.at.0 - d.1 * 2, a.at.1 + d.0 * 2);
-                        if cells.iter().all(|c| map.walkable(*c)) && map.walkable(beside) {
-                            plan = Some((a.object.local_id, d, beside));
-                            break;
-                        }
-                    }
-                }
-                if let Some((id, d, beside)) = plan {
-                    s.place(map_id, beside, Some(Cell(-d.1, d.0)));
-                    if let Some(a) = field.actors.object(id) {
-                        a.facing = d;
-                    }
-                    field.actors.approach(id, 3);
-                    placed = true;
-                }
-                if !placed {
-                    ws.pictures.push(serde_json::json!({"kind": kind.name(), "gave_up": true, "why": "no free line for the boy"}));
-                    next(&mut ws);
+                if let Some((a, _)) = line {
+                    s.place(map_id, a, None);
                 }
             }
             Kind::Wild => {
@@ -202,6 +180,43 @@ pub(super) fn drive(
                     s.place(map_id, a, Some(Cell(0, 1)));
                 }
             }
+        }
+        return;
+    }
+    if kind == Kind::Person && !ws.prepared {
+        // The boy of Route 1 walks three tiles the way the game walks a trainer up (Actors::approach); the player stands
+        // beside his line.
+        if field.actors.map != map_id || s.game.map != map_id {
+            return;
+        }
+        let map = s.world.map(map_id);
+        let mut plan = None;
+        for a in &field.actors.actors {
+            if a.object.local_id != 2 {
+                continue;
+            }
+            for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+                let cells: Vec<Cell> = (1..=3).map(|n| Cell(a.at.0 + d.0 * n, a.at.1 + d.1 * n)).collect();
+                let beside = Cell(a.at.0 - d.1 * 2, a.at.1 + d.0 * 2);
+                if plan.is_none() && cells.iter().all(|c| map.walkable(*c)) && map.walkable(beside) {
+                    plan = Some((a.object.local_id, d, beside));
+                }
+            }
+        }
+        match plan {
+            Some((id, d, beside)) => {
+                s.place(map_id, beside, Some(Cell(-d.1, d.0)));
+                if let Some(a) = field.actors.object(id) {
+                    a.facing = d;
+                }
+                field.actors.approach(id, 3);
+                ws.prepared = true;
+            }
+            None if !field.actors.actors.is_empty() => {
+                ws.pictures.push(serde_json::json!({"kind": kind.name(), "gave_up": true, "why": "no free line for the boy"}));
+                next(&mut ws);
+            }
+            None => {}
         }
         return;
     }
@@ -251,8 +266,12 @@ pub(super) fn capture(
         return;
     }
     let kind = ORDER[ws.at];
-    let run = s.controls.run;
     let now = time.elapsed_secs();
+    if s.game.motion.as_ref().is_some_and(|m| m.duration <= 11) {
+        ws.last_run = now;
+    }
+    // A run is taken for one for a moment after its last running step (the run key is only held between two steps).
+    let run = now - ws.last_run < 0.35;
     let Some((cam, cam_at)) = cameras.iter().filter(|(cam, _)| cam.is_active).min_by_key(|(cam, _)| cam.order) else {
         if ws.frame % 120 == 0 {
             eprintln!("[walk-stills] {}: no active camera", kind.name());
