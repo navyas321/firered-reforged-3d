@@ -296,7 +296,7 @@ pub(super) fn run(
                     let find = |end: &str| joints.iter().find(|(e, n, _)| n.as_str().to_ascii_lowercase().ends_with(end) && mine(*e)).map(|(_, _, g)| g.translation());
                     let (at, how) = if let Some(c) = find("effheadcenter01") {
                         (c, "head-centre marker")
-                    } else if let Some(j) = joints.iter().find(|(e, n, _)| { let n = n.as_str().to_ascii_lowercase(); n.ends_with("head") && !n.contains("eff") && mine(*e) }).map(|(_, _, g)| g.translation()) {
+                    } else if let Some(j) = joints.iter().find(|(e, n, _)| { super::models::is_head_joint(n.as_str()) && mine(*e) }).map(|(_, _, g)| g.translation()) {
                         (j + Vec3::Y * h * 0.18, "head joint")
                     } else {
                         (ORIGIN + Vec3::Y * (catalog.float_height(&key) + h * 0.6), "no head")
