@@ -40,6 +40,8 @@ pub(super) struct Walk {
     wait: f32,
     first: bool,
     last_y: Option<f32>,
+    last_map: String,
+    pop_at: Vec<String>,
     worst: f32,
     pops: u32,
     steps: u32,
@@ -116,6 +118,8 @@ pub(super) fn drive(
         w.placed = true;
         w.since = 0.;
         (w.last_y, w.worst, w.pops, w.steps, w.frames) = (None, 0., 0, 0, 0);
+        w.pop_at.clear();
+        w.last_map = leg.map.clone();
         return;
     }
     if w.since < w.wait {
@@ -126,14 +130,21 @@ pub(super) fn drive(
     if let Some(last) = w.last_y {
         let jump = s.game.motion.as_ref().is_some_and(|m| m.jump);
         let d = (y - last).abs();
-        if !jump {
+        // Through a door or a cave mouth (a warp: the map changed to one the last is not joined to) the height is another
+        // map's own: not a step of the ground. Across an edge that joins two maps it is measured like any other step.
+        let warped = s.game.map != w.last_map && !s.world.map(&w.last_map).connections.iter().any(|c| c.map == s.game.map);
+        if !jump && !warped {
             w.worst = w.worst.max(d);
             if d > POP {
                 w.pops += 1;
+                if w.pop_at.len() < 4 {
+                    w.pop_at.push(format!("{} {:?} {:.2} -> {:.2}", s.game.map, s.game.position, last, y));
+                }
             }
         }
     }
     w.last_y = Some(y);
+    w.last_map = s.game.map.clone();
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     let way = route(&s.world, &at, &leg.goal_map, leg.goal);
     let arrived = way.as_ref().is_some_and(|v| v.is_empty());
@@ -141,7 +152,7 @@ pub(super) fn drive(
     if arrived || failed {
         w.lines.push(serde_json::json!({
             "name": leg.name, "passed": arrived && w.pops == 0, "arrived": arrived, "ended_on": at.map, "ended_at": [at.cell.0, at.cell.1],
-            "steps": w.steps, "frames": w.frames, "biggest_change_between_frames": w.worst, "pops_over_0.3": w.pops,
+            "steps": w.steps, "frames": w.frames, "biggest_change_between_frames": w.worst, "pops_over_0.3": w.pops, "pops": w.pop_at,
         }));
         w.index += 1;
         w.placed = false;

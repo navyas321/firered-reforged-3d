@@ -839,6 +839,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
     elif os.path.exists(fills_path):
         os.remove(fills_path)
+    # S-3, S-5: a fill that was dropped (it would stand on a way) leaves the cell bare: the game's own filler (a plank
+    # block) must not stand in its place, so the cell counts as covered.
+    for f in heights['fill']:
+        if f.get('dropped'):
+            heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
