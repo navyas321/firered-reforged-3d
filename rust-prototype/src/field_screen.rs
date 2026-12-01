@@ -471,6 +471,7 @@ pub(super) fn practice_rival(
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
+    battle.set_modern_abilities(state.rules().abilities());
     battle.set_badges(badge_bits(state));
     battle.flags = 0;
     battle.first_battle = true;
@@ -504,6 +505,7 @@ fn start_trainer_battle(
         session.state.rng.state,
     );
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_modern_abilities(session.state.rules().abilities());
     battle.battle.set_badges(badge_bits(&session.state));
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
@@ -1193,6 +1195,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_catch_context(catch_context);
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_modern_abilities(state.rules().abilities());
     battle.battle.set_badges(badge_bits(state));
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);

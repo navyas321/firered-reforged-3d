@@ -1506,6 +1506,12 @@ fn input(
             r.exp_share = Some(!r.exp_share());
             session.state.rules = Some(r);
         }
+        // ABILITIES (BL-3151, AB-1): today's forms or FireRed's, one row.
+        if pick == Some(KeyCode::F26) {
+            let mut r = session.state.rules();
+            r.abilities = Some(!r.abilities());
+            session.state.rules = Some(r);
+        }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
         session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {

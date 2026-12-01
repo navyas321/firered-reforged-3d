@@ -135,6 +135,10 @@ pub(super) fn rules_words(r: firered_native_prototype::core::Rules) -> String {
                     rows.push(format!("{name} {}", on(mine)));
                 }
             }
+            // ABILITIES reads MODERN or FIRERED (AB-1), not ON or OFF.
+            if r.abilities() != m.abilities() {
+                rows.push(format!("ABILITIES {}", if r.abilities() { "MODERN" } else { "FIRERED" }));
+            }
             format!("CUSTOM (from MODERN: {})", rows.join(", "))
         }
     }
@@ -784,6 +788,9 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let w = rules_words(r);
         assert!(w.starts_with("CUSTOM (from MODERN: REMEMBER MOVES "), "{w}");
         assert!(!w.contains('{') && !w.contains("Rules"), "{w}");
+        let mut a = Rules::modern();
+        a.abilities = Some(false);
+        assert_eq!(rules_words(a), "CUSTOM (from MODERN: ABILITIES FIRERED)");
         assert!(windows_version().starts_with("Windows"));
     }
 

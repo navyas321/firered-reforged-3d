@@ -147,6 +147,10 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if m.status3 & (1 << 2) != 0 {
         vol.insert("leechseed".into(), Value::Null);
     }
+    // In love (STATUS2_INFATUATION, bits 16-19), the simulator's attract volatile (CUTE CHARM's cases, AB-8).
+    if m.status2 & 0xf_0000 != 0 {
+        vol.insert("attract".into(), Value::Null);
+    }
     // FLASH FIRE's flag, the simulator's flashfire volatile (D-376 batch 2).
     if m.flash_fire && !fainted {
         vol.insert("flashfire".into(), Value::Null);
@@ -273,6 +277,8 @@ fn events(lines: &[String]) -> Vec<String> {
             // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
             // SOUNDPROOF's "blocks" (STRINGID_PKMNSXBLOCKSY), the simulator's "-immune ... [from] ability".
             || l.contains("makes GROUND moves miss") || l.contains(" blocks ")
+            // STURDY against a one-hit KO move ("was protected by STURDY!", BattleScript_SturdyPreventsOHKO): the same.
+            || l.contains("was protected by STURDY")
             // Batch 2: WATER/VOLT ABSORB at full HP ("made ... useless!") and FLASH FIRE already on ("made ...
             // ineffective!"): the simulator's "-immune".
             || l.contains(" useless!") || l.contains(" ineffective!")
@@ -382,6 +388,9 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
     b.modern_status = rules_modern(case);
     b.modern_types = rules_modern(case);
     b.modern_details = rules_modern(case);
+    // AB-1: each ability in today's form under Modern's rules, FireRed's own otherwise (the ABILITIES row, which the
+    // cases follow with the others).
+    b.modern_abilities = rules_modern(case);
     // S-8: the player's badges (bit n: FLAG_BADGE0{n+1}_GET) when the case gives them ("badges" on p1); the simulator has
     // no badge rule.
     if let Some(bits) = case["p1"]["badges"].as_u64() {

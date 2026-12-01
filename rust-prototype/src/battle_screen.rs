@@ -1666,7 +1666,7 @@ mod tests {
         assert_eq!(screen.error, "", "Modern's numbers are made from the shipped data: no fallback, nothing to say");
         assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 90);
         let b = &screen.battle;
-        assert!(b.split && b.modern_formula && b.modern_crit && b.modern_fractions && b.modern_status && b.modern_types && b.modern_details);
+        assert!(b.split && b.modern_formula && b.modern_crit && b.modern_fractions && b.modern_status && b.modern_types && b.modern_details && b.modern_abilities);
         s.state.rules = Some(Rules::firered());
         s.follow_rules();
         assert_eq!(s.state.party[1].stats, firered_stats);
