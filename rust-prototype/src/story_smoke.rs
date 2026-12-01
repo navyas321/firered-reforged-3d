@@ -5,7 +5,7 @@
 //!
 //! It only presses keys, as a player would (Space or Enter for A, the arrows, the digits a battle and a choice read):
 //! Oak's welcome is walked as the launcher smoke walks it; a line or a script is read on with A; a YES / NO is answered
-//! YES, except a nickname's, answered NO; a battle is fought with the first move. Between those, each beat's acts walk
+//! YES (the starter's nickname too: its name entry is pictured and left with Esc); a battle is fought with the first move. Between those, each beat's acts walk
 //! the shortest way by the game's own movement rules (`route`, asked again at every step, so people who walk are met
 //! where they stand) and talk to a person found by their script. Nothing is placed or set by hand.
 //!
@@ -83,8 +83,8 @@ const BEAT_FRAMES: u32 = 240 * 240;
 /// The story's moments the smoke pictures (the README's set, 0.10.0), and the frames each must have stood on screen
 /// first (the run is at 240 a second): a welcome page shows 12 frames between presses; the choosing panel slides in
 /// over a quarter of a second (mon_pic::SLIDE_SECONDS); a trainer's "!" shows while it turns.
-const MOMENTS: [&str; 4] = ["story-welcome-nidoran", "story-naming", "story-choosing", "story-trainer-sees"];
-const MOMENT_FRAMES: [u32; 4] = [10, 6, 100, 30];
+const MOMENTS: [&str; 6] = ["story-welcome-nidoran", "story-naming", "story-choosing", "story-trainer-sees", "story-oak-at-table", "story-nickname-entry"];
+const MOMENT_FRAMES: [u32; 6] = [10, 6, 100, 30, 90, 20];
 
 fn pokedex(session: &persistence::Session) -> bool {
     session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)
@@ -124,8 +124,8 @@ pub(super) struct StorySmoke {
     /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
     finish_at: Option<u32>,
     /// The moments' pictures (MOMENTS): frames each has stood on screen, and whether it is taken.
-    moment_wait: [u32; 4],
-    moment_taken: [bool; 4],
+    moment_wait: [u32; 6],
+    moment_taken: [bool; 6],
 }
 
 impl StorySmoke {
@@ -256,7 +256,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome, roamers, fade): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>),
+    (field, battle, welcome, roamers, fade, team): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
 ) {
@@ -278,6 +278,10 @@ pub(super) fn drive(
         w.is_some_and(|w| w.entry.is_some()),
         field.mon_pic.is_some(),
         field.sighting(),
+        // OAK back at his table after the lab's scene (VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB 2: the choosing is next).
+        s.game.map == "lab" && session.state.events.var_get(0x4055) == Ok(2) && s.game.dialogue.is_none() && !field.active() && fade.alpha() == 0. && !welcome.open_now(),
+        // The name entry the script opens for the starter (the answer YES to the nickname question).
+        team.naming(),
     ];
     for (i, now) in ready.into_iter().enumerate() {
         if sm.moment_taken[i] {
@@ -297,8 +301,15 @@ pub(super) fn drive(
     if field.mon_pic.is_some() && !sm.moment_taken[2] {
         return;
     }
+    // The starter's name entry: pictured, then left with Esc (the name stays the kind's).
+    if team.naming() {
+        if sm.moment_taken[5] && sm.frames % 20 == 0 {
+            keys.press(KeyCode::Escape);
+        }
+        return;
+    }
     if sm.finish_at.is_none() && sm.moment_taken.iter().all(|t| *t) && std::env::var_os("FR3D_STORY_MOMENTS").is_some() {
-        sm.note("all four moments taken: the capture run ends here".to_string());
+        sm.note("all six moments taken: the capture run ends here".to_string());
         sm.finish_at = Some(sm.frames + 30);
     }
     if let Some(at) = sm.finish_at {
@@ -411,9 +422,10 @@ pub(super) fn drive(
     }
     if field.active() && field.wants_choice() {
         if sm.frames % 20 == 0 {
-            // YES, except to a nickname (the name stays the kind's); a list of more rows is chosen where its cursor is.
+            // YES to every question, the starter's nickname too (its name entry opens, and is left with Esc); a list of more
+            // rows is chosen where its cursor is.
             let two_rows = field.choice().is_some_and(|l| l.direct_keys());
-            keys.press(if !two_rows { KeyCode::Space } else if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
+            keys.press(if !two_rows { KeyCode::Space } else { KeyCode::Digit1 });
         }
         return;
     }

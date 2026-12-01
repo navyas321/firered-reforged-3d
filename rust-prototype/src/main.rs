@@ -1355,7 +1355,10 @@ fn input(
     if keys.just_pressed(KeyCode::F1) && !text_box_needed(&p, &s, &session, &field) {
         p.hud_hidden = !p.hud_hidden;
     }
-    if field.active() {
+    // A script is running, or a map is being entered (its entry scripts and scenes not yet looked at): the player's keys
+    // move nobody, in either way of moving (FireRed gives no step before a map's entry scripts have run).
+    // (A line that is up while a map is entered, the whiteout's, still takes its A: the hold waits behind it.)
+    if field.active() || (field.entering() && s.game.dialogue.is_none()) {
         if p.menu && keys.just_pressed(KeyCode::Escape) {
             p.menu = false;
         }
@@ -1688,6 +1691,11 @@ fn advance(
                 let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
                 s.place(&map, cell, Some(facing));
                 s.went_through = true;
+                // A way through ends this frame's steps: the keys held at the door move nobody on the new map before its
+                // entry scripts have been looked at (the fade is only a picture over the game), so a scene's walk starts
+                // on the cell the player came in on (BL-3197).
+                s.accumulator = 0.;
+                break;
             }
         }
         // The move invariant (BL-2935), checked in every test run's build: free movement never leaves the
