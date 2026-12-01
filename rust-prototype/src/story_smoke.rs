@@ -237,6 +237,10 @@ pub(super) struct StorySmoke {
     goal_level: Option<u8>,
     /// Where the player stood on the frame before (a map left is said with the cell it was left from and the act in hand).
     prev: Option<(String, Cell)>,
+    /// The Pokémon Center the smoke last went to (a Heal or Train act names it): where a player who is weak goes, from wherever
+    /// the way has taken him.
+    center: Option<&'static str>,
+    weak: bool,
     frames: u32,
     /// The beat being played, the act in it, and frames spent on each.
     beat: usize,
@@ -313,7 +317,7 @@ fn needs_heal(session: &persistence::Session) -> bool {
             .map(|(_, pp)| u32::from(pp))
             .sum()
     };
-    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 5) || session.state.party.iter().any(|m| m.hp == 0)
+    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0)
 }
 
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
@@ -676,6 +680,24 @@ pub(super) fn drive(
         sm.talk_spot = None;
         sm.goal_level = None;
     };
+    match act {
+        Act::Heal(c) | Act::Train(_, _, c) => sm.center = Some(c),
+        _ => {}
+    }
+    // A player who is weak (below half, a Pokémon down, the damaging moves nearly out of PP) goes to the Center before the next
+    // fight, whatever he was doing: a battle is only won with moves that have PP left.
+    let weak = needs_heal(&session) && sm.center.is_some() && !matches!(act, Act::Heal(_) | Act::Train(..) | Act::Answer(_));
+    if weak != sm.weak {
+        sm.weak = weak;
+        sm.talk_spot = None;
+    }
+    if let (true, Some(center)) = (weak, sm.center) {
+        if sm.act_t % 600 == 1 {
+            sm.note(format!("weak: going to the Center at {center} ({}: {:?})", s.game.map, s.game.position));
+        }
+        talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
+        return;
+    }
     match act {
         Act::Go(map, cell) => match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
             Some(path) if path.is_empty() => next(sm),
