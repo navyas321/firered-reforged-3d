@@ -656,8 +656,7 @@ fn start_trainer_battle(
         .actors
         .iter()
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
-        .map(|a| a.object.graphics.clone())
-        .or_else(|| Some(t.pic.clone()).filter(|p| !p.is_empty()));
+        .map(|a| a.object.graphics.clone());
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
     battle.learn.clear();
     Ok(())
@@ -3813,10 +3812,10 @@ mod trainer_battle_tests {
         // The script has ended: nobody is selected, and a battle with no person is the trainer's own picture.
         field.stop();
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
-        assert_eq!(screen.trainer_graphics.as_deref(), Some("TRAINER_PIC_BUG_CATCHER"));
+        assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_BUG_CATCHER")));
         // The rival of OAK's lab starts from a coordinate trigger (no one selected): his own picture too.
         start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
-        assert_eq!(screen.trainer_graphics.as_deref(), Some("TRAINER_PIC_RIVAL_EARLY"));
+        assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_RIVAL_EARLY")));
     }
 
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and

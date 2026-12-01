@@ -967,7 +967,7 @@ impl Player {
         };
         self.fx = None;
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) | Beat::LineOut(..) => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
@@ -991,10 +991,7 @@ impl Player {
                         self.view = Some(self.send_out_view(1, self.t));
                     }
                 }
-                // A send-out's line (the opening's included) is hurried by its throw running four times as fast, as a
-                // switch's is; a plain line passes after HELD_LINE_SECS held.
-                let is_throw = matches!(&beat, Beat::LineOut(..));
-                confirm || (held && !is_throw && self.t >= HELD_LINE_SECS) || self.t >= stay
+                confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
@@ -1952,27 +1949,6 @@ mod tests {
         assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
         assert!(held * 3 < plain, "held {held} against {plain}");
         assert_eq!(pressed, plain, "a press does not skip it");
-    }
-
-    /// Every send-out's throw is hurried by a held button the same way: a trainer's line the Pokemon comes out with (the
-    /// opening's included) as a switch's send-out.
-    #[test]
-    fn holding_hurries_the_opening_s_send_out_lines_as_it_hurries_a_switch() {
-        let steps = |held: bool| {
-            let mut p = Player::default();
-            p.begin(vec![Beat::LineOut("Go! PIDGEY!".into(), 0)]);
-            p.release = [1.27, 1.27];
-            p.inside = [1., 1.];
-            let mut n = 0;
-            while !p.idle() && n < 10_000 {
-                p.step(1. / 60., false, held);
-                n += 1;
-            }
-            n
-        };
-        let (plain, held) = (steps(false), steps(true));
-        assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
-        assert!(held * 3 < plain, "held {held} against {plain}");
     }
 
     /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then

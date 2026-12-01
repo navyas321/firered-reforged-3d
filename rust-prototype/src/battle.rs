@@ -3752,7 +3752,8 @@ impl Battle {
                 continue;
             }
             let Some((level, hp, max_hp)) = levels.next() else {
-                self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: None });
+                let now = (self.mons[0].hp, self.mons[0].stats[0]);
+                self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: Some(now) });
                 break;
             };
             self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: Some((hp, max_hp)) });
