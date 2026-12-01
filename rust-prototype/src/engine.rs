@@ -3754,12 +3754,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let charging = plays
                     && r.anim_turn == 0
                     && matches!(r.mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE");
+                // The turn number the animation plays for (gAnimMoveTurn: the controller is handed gBattleScripting.animTurn before
+                // it counts up): the move's own sounds pick their turn by it (ML-6).
+                let turn = r.anim_turn;
                 if plays {
                     r.anim_turn = r.anim_turn.saturating_add(1);
                 }
                 let class = attack_class(b, &r);
                 let at_self = r.foe == actor;
-                b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays, charging });
+                b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays, charging, turn });
             }
             "waitanimation" => b.show(ShowEvent::WaitAnimation),
             "waitstate" => b.show(ShowEvent::WaitState),

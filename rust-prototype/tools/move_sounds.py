@@ -571,18 +571,29 @@ class Walk:
 QUERY_NAMES = tuple(QUERIES) + ('AnimTask_GetRolloutCounter',)
 
 
-def walk_move(script, env, songs, label, unread=(), users=None):
+def walk_move(script, env, songs, label, unread=(), users=None, info=None):
     """All turns of one move: [{turn, cues, hit, length, ...}]; plus its variants on the runtime queries."""
     users = set() if users is None else users
     probe = Walk(script, env, songs, label, unread=unread).run()
+    # `jumpifmoveturn v` jumps away when the turn is v, so a walk of one turn sees only the values up to the first match: the values
+    # of all the move's checks are the union over the turns 0 to 5 (a move's turn counts up with its animations).
+    values = set(probe.turn_values)
+    if not probe.two_turn:
+        for t in range(1, 6):
+            try:
+                values |= Walk(script, env, songs, label, turn=t, unread=unread).run().turn_values
+            except ScriptError:
+                break
+    if info is not None:
+        # How the engine's turn number picks the entry: `bit` (choosetwoturnanim: the turn's lowest bit) or `value` (jumpifmoveturn).
+        info['turn_by'] = 'bit' if probe.two_turn else ('value' if values else None)
     if probe.two_turn:
         turns = [0, 1]
-    elif probe.turn_values:
+    elif values:
         default = 0
-        while default in probe.turn_values:
+        while default in values:
             default += 1
-        turns = sorted(probe.turn_values) + [default]
-        turns = sorted(turns)
+        turns = sorted(values | {default})
     else:
         turns = [None]
     out = []
@@ -785,11 +796,14 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
         mid = 'MOVE_' + label[5:]
         try:
             users = set()
-            turns = walk_move(script, env, songs, label, unread, users)
+            info = {}
+            turns = walk_move(script, env, songs, label, unread, users, info)
         except ScriptError as e:
             failures[mid] = str(e)
             continue
         entry = {'source': 'script', 'script': label, 'sprite_sounds_unread': bool(users), 'turns': turns}
+        if info.get('turn_by'):
+            entry['turn_by'] = info['turn_by']
         if users:
             entry['unread_by'] = sorted(users)
         classes = {c['via'].split(' ')[0] for t in turns for c in t['cues']}
@@ -821,7 +835,7 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
             t = dict(t, cues=cues)
             t['first_target_sound'] = first_target_sound(cues)
             turns.append(t)
-        moves[mid] = {'source': 'override', 'script': base['script'], 'reason': ov['reason'], 'turns': turns,
+        moves[mid] = {'source': 'override', 'script': base['script'], 'reason': ov['reason'], 'turns': turns, **({'turn_by': base['turn_by']} if 'turn_by' in base else {}),
                       'sprite_sounds_unread': bool(base.get('unread_by')) and not ov.get('sprite_sounds_read')}
     feats = move_features(battle_all, modern, parse_showdown(showdown_ts))
     firered_ids = [m for m in moves if moves[m]['source'] != 'none']
@@ -829,7 +843,8 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
     for mid, p in pairs.items():
         like = moves[p['like']]
         moves[mid] = {'source': 'pairing', 'like': p['like'], 'reason': p['reason'],
-                      'sprite_sounds_unread': like['sprite_sounds_unread'], 'turns': like['turns']}
+                      'sprite_sounds_unread': like['sprite_sounds_unread'], 'turns': like['turns'],
+                      **({'turn_by': like['turn_by']} if 'turn_by' in like else {})}
     build.pairs = pairs
     return moves, made, songs, feats
 
