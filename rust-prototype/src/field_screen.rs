@@ -148,7 +148,7 @@ impl Field {
             participants: 0,
             exp_credited: false,
             end_said: false,
-            names: ["RED".into(), "BLUE".into()],
+            names: [firered_native_prototype::core::DEFAULT_PLAYER_NAME.into(), firered_native_prototype::core::DEFAULT_RIVAL_NAME.into()],
             learned: false,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
@@ -696,7 +696,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     let b = &mut battle.battle;
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         b.log.push(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
-        b.log.push("Will RED change POKéMON?".into());
+        b.log.push(format!("Will {} change POKéMON?", session.state.player_name()));
         b.winner = None;
         field.shift_pending = true;
         battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
@@ -1371,6 +1371,9 @@ pub(super) fn update(
     // Y-6: the scripts' texts say the save's names.
     if field.names[0] != session.state.player_name() || field.names[1] != session.state.rival_name() {
         field.names = [session.state.player_name().into(), session.state.rival_name().into()];
+    }
+    if simulation.game.player_name != session.state.player_name() {
+        simulation.game.player_name = session.state.player_name().into();
     }
     if prefs.menu || team.open {
         return;
