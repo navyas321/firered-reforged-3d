@@ -412,6 +412,10 @@ pub(super) fn drive(
                             if let Some(m) = state.party.get_mut(2) {
                                 m.hp = 0;
                             }
+                            // The chooser shows the badges: the second one poisoned, the third fainted (BL-3224).
+                            if let Some(m) = state.party.get_mut(1) {
+                                m.status = 1 << 3;
+                            }
                         }
                     }
                     if case == Case::LoseAfterSwitch {
