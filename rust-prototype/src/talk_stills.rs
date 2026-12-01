@@ -232,7 +232,8 @@ pub(super) fn drive(
             if ts.want.is_none() && (6..=7).contains(&ts.taken) && since >= due[ts.taken - 6] {
                 ts.want = Some(LABELS[ts.taken]);
             }
-            if ts.taken >= 8 {
+            // The last picture is written by the render thread: the run ends a moment after it was asked for.
+            if ts.taken >= 8 && since > 1.6 {
                 finish(&mut ts, &mut exit);
             }
         }
