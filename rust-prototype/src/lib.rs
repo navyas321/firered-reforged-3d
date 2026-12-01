@@ -20,6 +20,7 @@ pub mod game_flags;
 pub mod intro;
 pub mod item_use;
 pub mod learn;
+pub mod own_scenes;
 pub mod own_words;
 pub mod people_models;
 pub mod ma0;
@@ -1046,7 +1047,8 @@ mod tests {
             let free: Vec<u64> = all.iter().filter(|n| n["flag"] == "0").map(id).collect();
             assert_eq!(m.npcs.iter().map(|n| u64::from(n.local_id)).collect::<Vec<_>>(), free, "{}", m.id);
             flagged += all.len() - free.len();
-            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().map(|o| u64::from(o.local_id)).collect();
+            // (FireRed's objects: the game's own people, which have conditions of their own, are not in the world's file.)
+            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().filter(|o| o.when.is_empty()).map(|o| u64::from(o.local_id)).collect();
             assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
         }
         assert!(flagged > 100, "{flagged}");

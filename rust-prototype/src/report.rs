@@ -127,7 +127,7 @@ pub(super) fn rules_words(r: firered_native_prototype::core::Rules) -> String {
             let mut rows = Vec::new();
             for (name, mine, theirs) in [
                 ("BOXES FROM THE MENU", r.boxes_from_menu, m.boxes_from_menu),
-                ("REMEMBER MOVES", r.remember_moves, m.remember_moves),
+                ("MOVE MEMORY", r.remember_moves, m.remember_moves),
                 ("MODERN BATTLES", r.split, m.split),
                 ("AUTOSAVE", r.autosave.unwrap_or(true), m.autosave.unwrap_or(true)),
                 ("CATCH FORMULA MODERN", r.catch_formula(), m.catch_formula()),
@@ -788,7 +788,7 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let mut r = Rules::modern();
         r.remember_moves = !r.remember_moves;
         let w = rules_words(r);
-        assert!(w.starts_with("CUSTOM (from MODERN: REMEMBER MOVES "), "{w}");
+        assert!(w.starts_with("CUSTOM (from MODERN: MOVE MEMORY "), "{w}");
         assert!(!w.contains('{') && !w.contains("Rules"), "{w}");
         let mut a = Rules::modern();
         a.abilities = Some(false);

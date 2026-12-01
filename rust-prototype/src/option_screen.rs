@@ -43,7 +43,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // TEAM
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
-        row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
+        row(KeyCode::F15, "MOVE MEMORY", "ON: on a POKéMON's MOVES page, A can make it remember any move it has known or could know by its level, or forget one. OFF: neither."),
         // THE FIELD. BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
         row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
         // SAVING
@@ -111,7 +111,7 @@ pub(super) const RULES_SHOWN: usize = 5;
 pub(super) const SECTIONS: [(&str, &[&str]); 5] = [
     ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES"]),
     ("CATCHING", &["CATCH FORMULA"]),
-    ("TEAM", &["BOXES FROM THE MENU", "REMEMBER MOVES"]),
+    ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY"]),
     ("THE FIELD", &["POISON IN THE FIELD"]),
     ("SAVING", &["AUTOSAVE"]),
 ];
@@ -123,7 +123,7 @@ fn section_of(label: &str) -> Option<&'static str> {
 fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<bool> {
     Some(match label {
         "BOXES FROM THE MENU" => r.boxes_from_menu,
-        "REMEMBER MOVES" => r.remember_moves,
+        "MOVE MEMORY" => r.remember_moves,
         "MODERN BATTLES" => r.split,
         "AUTOSAVE" => r.autosave(),
         "CATCH FORMULA" => r.catch_formula(),
@@ -339,7 +339,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         }
         .into()),
         "BOXES FROM THE MENU" => Some(on_off(rules.boxes_from_menu)),
-        "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
+        "MOVE MEMORY" => Some(on_off(rules.remember_moves)),
         "MODERN BATTLES" => Some(on_off(rules.split)),
         "AUTOSAVE" => Some(on_off(rules.autosave())),
         "CATCH FORMULA" => Some(if rules.catch_formula() { "MODERN" } else { "FIRERED" }.into()),
@@ -546,7 +546,7 @@ mod tests {
         // One rule moved off Modern: only it is marked; the preset row shows CUSTOM through the real page's values.
         let one = Rules { remember_moves: false, ..Rules::modern() };
         let marked: Vec<&str> = all().filter(|r| differs(r.label, one)).map(|r| r.label).collect();
-        assert_eq!(marked, ["REMEMBER MOVES"]);
+        assert_eq!(marked, ["MOVE MEMORY"]);
         assert_eq!(special_value("PRESET", false, 1, true, one).as_deref(), Some("CUSTOM"));
         // Most rules FireRed's: measured against FIRERED ORIGINAL.
         let near = Rules { autosave: Some(true), ..Rules::firered() };

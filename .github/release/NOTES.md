@@ -245,7 +245,7 @@ This is a new 0.7.3. The first one was withdrawn because it only worked around a
 - **The BAG**, with USE and TOSS as in FireRed.
 - **The Trainer Card**, and SAVE asks before writing over your save.
 - **The POKéDEX**: the Kanto list with what you have seen and caught, FireRed's entries, and FOUND HERE, the wild Pokémon you have met where you stand.
-- **REMEMBER MOVES** (a Modern rule): from a Pokémon's SUMMARY, learn again a move it has known or could know by its level.
+- **MOVE MEMORY** (a Modern rule, once called REMEMBER MOVES): on a Pokémon's SUMMARY, A on its MOVES page opens REMEMBER A MOVE, to learn again a move it has known or could know by its level, and FORGET A MOVE, which makes it forget one for good (the Move Deleter's way; the move can be remembered again).
 - **Trainer battles** bring the trainer's whole team, and yours: FireRed's trainers, their teams and their prize money. BATTLE STYLE (OPTION, GAME) is FireRed's: SHIFT offers a change when a trainer's Pokémon faints, SET does not.
 - **Four more moves** work in battles: STUN SPORE, THUNDER WAVE, POISON POWDER and SUPERSONIC.
 - **OPTION in the new look**, in groups, with a line saying what each row does.
