@@ -1859,6 +1859,7 @@ mod tests {
     /// battle is over, and not in the practice battle, which does not use the team.
     #[test]
     fn the_pokemon_button_switches_in_a_trainers_battle_too() {
+        use super::can_switch;
         assert!(can_switch(true, true, true));
         assert!(!can_switch(false, true, true) && !can_switch(true, false, true) && !can_switch(true, true, false));
         for wild in [true, false] {
