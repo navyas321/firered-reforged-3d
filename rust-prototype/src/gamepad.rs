@@ -949,6 +949,21 @@ type Writers<'w> = (
     MessageWriter<'w, AppExit>,
 );
 
+/// BL-3139: the first button that one frame's events change twice (released and pressed, or pressed twice). The game
+/// reads only the frame's last value, so the second change is no new press: a smoke must split them over frames.
+fn same_button_twice(out: &[RawGamepadEvent]) -> Option<GamepadButton> {
+    let mut seen = Vec::new();
+    for ev in out {
+        if let RawGamepadEvent::Button(x) = ev {
+            if seen.contains(&x.button) {
+                return Some(x.button);
+            }
+            seen.push(x.button);
+        }
+    }
+    None
+}
+
 pub(super) fn pad_smoke(
     mut t: ResMut<PadSmoke>,
     pad: Res<Pad>,
@@ -1620,6 +1635,10 @@ pub(super) fn pad_smoke(
             }
         }
     }
+    // BL-3139: a frame that changes one button twice fails the run (a check recorded only then, so the count is off too).
+    if let Some(button) = same_button_twice(&out) {
+        t.check("no frame changes one button twice", false, format!("step {step}: {button:?} twice in one frame"));
+    }
     for ev in out {
         match &ev {
             RawGamepadEvent::Connection(c) => {
@@ -1644,6 +1663,17 @@ pub(super) fn pad_smoke(
 
 #[cfg(test)]
 mod tests {
+    /// BL-3139: step 22 released and pressed right in one frame, so the EXP. SHARE row never flipped back. A frame that
+    /// changes one button twice is refused; one change per button per frame passes.
+    #[test]
+    fn one_frame_never_changes_one_button_twice() {
+        use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
+        let b = |button: GamepadButton, v: f32| RawGamepadEvent::from(RawGamepadButtonChangedEvent::new(Entity::PLACEHOLDER, button, v));
+        assert_eq!(super::same_button_twice(&[b(GamepadButton::DPadRight, 0.0), b(GamepadButton::DPadRight, 1.0)]), Some(GamepadButton::DPadRight));
+        assert_eq!(super::same_button_twice(&[b(GamepadButton::DPadUp, 0.0), b(GamepadButton::DPadRight, 1.0)]), None);
+        assert_eq!(super::same_button_twice(&[b(GamepadButton::RightTrigger, 0.0), b(GamepadButton::DPadUp, 1.0)]), None);
+    }
+
     /// RP-1: both sticks held in for a second report a problem, once per hold.
     #[test]
     fn both_sticks_for_a_second_report_a_problem_once() {
