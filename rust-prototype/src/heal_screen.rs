@@ -74,6 +74,8 @@ pub(super) struct Seen {
     pub balls: usize,
     pub keys: Vec<Option<&'static str>>,
     pub top: f32,
+    /// The middle of the machine's top (map x, z).
+    pub centre: [f32; 2],
     /// The strongest glow of a ball and of the machine's pad.
     pub glow: f32,
     pub pad: f32,
@@ -146,7 +148,7 @@ pub(super) fn update(
             if let Some(machine) = heal_scene::machine(map, nurse.at) {
                 let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
                 let top = built.and_then(|(look, _)| look.pieces.get("healing machine").map(|a| a.size.y)).unwrap_or(FLAT_TOP);
-                heal.seen = Seen { started: true, keys: keys.clone(), top, ..default() };
+                heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let timeline = Timeline::new(team.len());
                 let spots = heal_scene::places(&machine, timeline.mons);
                 let [cx, cz] = machine.rect.centre();

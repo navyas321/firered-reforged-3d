@@ -114,6 +114,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     field_hud: Res<super::field_hud::FieldHud>,
     heal: Res<super::heal_screen::Heal>,
+    mut view: ResMut<super::world_shots::ViewOverride>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
     (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
@@ -195,6 +196,8 @@ pub(super) fn drive(
                 sm.healed_at = Some(sm.t);
             }
             // The scene: the strip of pictures at these frames of the effect, and the team healed while it played.
+            // The pictures of the strip look at the machine close; the camera is the room's again when the scene is over.
+            view.frame = sound.sounds.heal_frame().map(|_| (Vec3::new(heal.seen.centre[0] - 0.3, heal.seen.top, heal.seen.centre[1] - 0.2), 3.4));
             if let Some(f) = sound.sounds.heal_frame() {
                 sm.scene_frames = sm.scene_frames.max(f);
                 sm.healed_in_scene |= healed(&session);
