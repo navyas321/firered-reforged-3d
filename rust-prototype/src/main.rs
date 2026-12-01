@@ -22,6 +22,8 @@ mod hand_back;
 mod item_flow;
 mod gpu_watch;
 mod battle_stage;
+mod move_look;
+mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
@@ -582,6 +584,8 @@ fn main() {
     let roam_smoke = args.iter().any(|a| a == "--roam-smoke");
     // Every battle ending through the director, see battle_flow_smoke (W4).
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
+    // 0.11.0 L1: every move's look, played in a hidden battle, see looks_smoke.
+    let battle_looks = args.iter().any(|a| a == "--battle-looks-smoke");
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
@@ -740,7 +744,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !own_smoke && !choice_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !own_smoke && !choice_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -816,7 +820,7 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if battle_flow {
+    if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
@@ -1089,6 +1093,7 @@ fn main() {
                                 && style_sheet.is_none()
                                 && !roam_smoke
                                 && !battle_flow
+                                && !battle_looks
                                 && !team_smoke
                                 && !service_smoke
                                 && !shop_smoke
@@ -1207,6 +1212,7 @@ fn main() {
         .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
+        .add_systems(Update, move_look::update.after(battle_director::run).before(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
@@ -1227,6 +1233,8 @@ fn main() {
             args.iter().position(|a| a == "--battle-flow-cases").and_then(|i| args.get(i + 1)).map(String::as_str),
         ))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
+        .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
+        .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))

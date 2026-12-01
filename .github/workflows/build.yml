@@ -430,6 +430,10 @@ jobs:
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
           if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
+          # ML-3: every shipped move has exactly one look row, the recipes' sorting on known moves, and the checked-in
+          # move-looks.json is what the generator makes from this run's data (this test FAILS, never skips, when CI is set).
+          python -I tools/test_gen_move_looks.py
+          if ($LASTEXITCODE) { throw 'test_gen_move_looks.py failed, or move-looks.json differs from what tools/gen_move_looks.py makes' }
           # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
           # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
           # A red check names its cause: the files that differ, then their differing lines (capped).

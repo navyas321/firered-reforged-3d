@@ -1,0 +1,345 @@
+//! 0.11.0 "a look for every move" (design 0.11.0-a-look-for-every-move.md, step L1): the rows that say how every move looks.
+//! `move-looks.json` (made by tools/gen_move_looks.py from each move's own data, checked in, never edited) holds ONE row per
+//! shipped move (ML-3: recipe, type, size, start and end joints, hit frame, length), the recipes' parts (an effect is data:
+//! the game draws any recipe from its parts) and the chain of joints a model is searched along (ML-8). The game reads it
+//! compiled in, so a build always has every row. Nothing here draws; move_look.rs (the game's) does.
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+const FILE: &str = include_str!("../move-looks.json");
+/// A look never runs longer than this (the hidden run "every move plays" fails a longer one).
+pub const MAX_LOOK_SECS: f32 = 6.0;
+/// What a move with no row (a bug, never a shipped move) takes: a short plain beat, so no battle waits on it.
+pub const FALLBACK_SECS: f32 = 0.4;
+/// Rows are in frames at 60 a second, FireRed's own.
+const FRAMES_PER_SEC: f32 = 60.;
+
+/// One part of a recipe: a shape that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the
+/// row's "start" and "end" places), and changes in size and opacity over that life.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Part {
+    pub shape: Shape,
+    #[serde(rename = "from")]
+    pub from: Place,
+    pub to: Place,
+    pub t0: f32,
+    pub t1: f32,
+    /// Its radius as a fraction of the height of the Pokemon `ref` names.
+    pub r: f32,
+    #[serde(rename = "ref")]
+    pub on: Side,
+    pub grow: [f32; 2],
+    pub alpha: [f32; 2],
+    /// Opacity rises and falls over the life instead of running from the first value to the second.
+    #[serde(default)]
+    pub pulse: bool,
+    /// How far it rises over its life (a fraction of the height, times the row's direction).
+    #[serde(default)]
+    pub lift: f32,
+    #[serde(default)]
+    pub plane: Plane,
+    /// Copies of it, each `lag` (a fraction of the look) after the one before, on a circle of radius `spread` (a fraction
+    /// of the height) round the place.
+    #[serde(default = "one")]
+    pub count: u32,
+    #[serde(default)]
+    pub lag: f32,
+    #[serde(default)]
+    pub spread: f32,
+    /// How much of the type's colour is washed to white (0 to 1).
+    #[serde(default)]
+    pub white: f32,
+    /// A streak's length behind its head, as a part of its path (1 is all of it).
+    #[serde(default)]
+    pub tail: f32,
+}
+fn one() -> u32 {
+    1
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    Sphere,
+    Cone,
+    Ring,
+    Streak,
+    /// A soft round picture that faces the camera.
+    Glow,
+}
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Start,
+    End,
+}
+/// Whose height a size is measured on.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    User,
+    Target,
+}
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Plane {
+    /// Flat on the ground.
+    Ground,
+    /// Facing the camera.
+    #[default]
+    Screen,
+    /// Facing along the way from the start to the end.
+    Path,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Recipe {
+    pub parts: Vec<Part>,
+}
+
+/// A move's row. `start` and `end` are "user.mouth", "target.center": whose model, which joint word of `Looks::joints`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Row {
+    pub recipe: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub size: String,
+    pub start: String,
+    pub end: String,
+    /// ML-15 (a): how the user's own body moves: "lunge" (crosses to the target and back), "step" (a step from its spot),
+    /// "spot" (done from where it stands). Other words are step L4's (leaving the field, recoil, self-destruct).
+    pub body: String,
+    /// ML-16: the rule key of the user's own attack motion (`Looks::motions` gives the names to ask the model for).
+    pub motion: String,
+    /// A priority move (QUICK ATTACK and its kind): its body moves fast.
+    pub fast: bool,
+    /// Frames (60 a second): the one the look reaches the target, and the look's whole length.
+    pub hit: u32,
+    pub length: u32,
+    /// 1 for arrows that rise, -1 for those that fall.
+    pub dir: i8,
+    pub multi: bool,
+    pub two_turn: bool,
+    /// Cues of sounds (step L2 fills them; empty in L1).
+    #[serde(default)]
+    pub sound: Vec<serde_json::Value>,
+    pub why: String,
+}
+
+/// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ChargeTurn {
+    pub recipe: String,
+    pub body: String,
+    pub start: String,
+    pub end: String,
+    pub hit: u32,
+    pub length: u32,
+    pub fast: bool,
+}
+
+impl Row {
+    pub fn length_secs(&self) -> f32 {
+        self.length as f32 / FRAMES_PER_SEC
+    }
+    pub fn hit_secs(&self) -> f32 {
+        self.hit as f32 / FRAMES_PER_SEC
+    }
+}
+
+/// A joint of one of the two Pokemon: whose model, and the word the chain is looked up by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    pub user: bool,
+    pub joint: String,
+}
+/// "user.mouth" -> (the user's, "mouth"); None for anything else.
+pub fn anchor(text: &str) -> Option<Anchor> {
+    let (who, joint) = text.split_once('.')?;
+    let user = match who {
+        "user" => true,
+        "target" => false,
+        _ => return None,
+    };
+    (!joint.is_empty()).then(|| Anchor { user, joint: joint.to_string() })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Looks {
+    pub sizes: HashMap<String, f32>,
+    /// A joint word -> the node names of a model to try in order (ML-8's one chain, ending at the model's centre).
+    pub joints: HashMap<String, Vec<String>>,
+    /// A motion key -> the clip names to ask a model for in order; the last is today's clip of the move's class.
+    pub motions: HashMap<String, Vec<String>>,
+    /// What the first turn of a two-turn move shows (step L1, until L4 builds leaving the field): laid over the move's row.
+    pub charge_turn: ChargeTurn,
+    pub recipes: HashMap<String, Recipe>,
+    pub moves: HashMap<String, Row>,
+}
+
+impl Looks {
+    pub fn parse(text: &str) -> Result<Looks, String> {
+        let looks: Looks = serde_json::from_str(text).map_err(|e| format!("move-looks.json: {e}"))?;
+        looks.check()?;
+        Ok(looks)
+    }
+    /// Every row names a recipe, a size and joints the file holds, and has a hit within its length, which is within the limit.
+    pub fn check(&self) -> Result<(), String> {
+        for (id, r) in &self.moves {
+            if !self.recipes.contains_key(&r.recipe) {
+                return Err(format!("{id}: no recipe {}", r.recipe));
+            }
+            if !self.sizes.contains_key(&r.size) {
+                return Err(format!("{id}: no size {}", r.size));
+            }
+            if !self.recipes.contains_key(&self.charge_turn.recipe) || anchor(&self.charge_turn.start).is_none() || self.charge_turn.hit == 0 || self.charge_turn.hit > self.charge_turn.length {
+                return Err("move-looks.json: the charge turn is not a recipe, a joint and a length".into());
+            }
+            if !self.motions.contains_key(&r.motion) {
+                return Err(format!("{id}: no motion {}", r.motion));
+            }
+            for a in [&r.start, &r.end] {
+                let ok = anchor(a).is_some_and(|a| self.joints.contains_key(&a.joint));
+                if !ok {
+                    return Err(format!("{id}: no joint {a}"));
+                }
+            }
+            if r.hit == 0 || r.hit > r.length || r.length_secs() > MAX_LOOK_SECS {
+                return Err(format!("{id}: hit {} length {}", r.hit, r.length));
+            }
+        }
+        Ok(())
+    }
+    pub fn row(&self, move_id: &str) -> Option<&Row> {
+        self.moves.get(move_id)
+    }
+    /// The row a look plays: the move's own, or on the FIRST turn of a two-turn move (`charging`, which the engine's event
+    /// says: its effect takes two turns and the user is not yet charged) a charge on the user.
+    pub fn row_for(&self, move_id: &str, charging: bool) -> Option<Row> {
+        let mut row = self.moves.get(move_id)?.clone();
+        if charging {
+            let c = &self.charge_turn;
+            (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast);
+        }
+        Some(row)
+    }
+}
+
+/// The checked-in rows, read once.
+pub fn looks() -> &'static Looks {
+    static LOOKS: OnceLock<Looks> = OnceLock::new();
+    LOOKS.get_or_init(|| Looks::parse(FILE).expect("move-looks.json (made by tools/gen_move_looks.py)"))
+}
+
+/// The names every model has had since the first made models: the move's class clips. A motion's chain ends in one of them.
+pub const GENERIC_CLIPS: [&str; 2] = ["Attack", "Special"];
+
+/// ML-16: the clip a model plays for a move's OWN motion: the first named motion of the key's chain (not the generic class
+/// clips) that the model `has`; None when it has none, and the game then plays its class's clip, exactly as before the motions.
+pub fn motion_clip<'a>(row: &'a Row, has: &dyn Fn(&str) -> bool) -> Option<&'a str> {
+    looks().motions.get(&row.motion)?.iter().map(String::as_str).filter(|n| !GENERIC_CLIPS.contains(n)).find(|n| has(n))
+}
+
+/// A move's look length in seconds at 1x: its row's; a move with no row takes a short plain beat.
+pub fn length_secs(move_id: &str, charging: bool) -> f32 {
+    looks().row_for(move_id, charging).map_or(FALLBACK_SECS, |r| r.length_secs())
+}
+
+/// ML-10: the ONE table of the eighteen types' colours (sRGB 0 to 1), each the type's own well-known hue. A type with no
+/// entry (`???`) is plain white.
+pub fn type_colour(kind: &str) -> [f32; 3] {
+    let rgb: [u8; 3] = match kind.to_ascii_uppercase().as_str() {
+        "NORMAL" => [200, 196, 176],
+        "FIGHTING" => [214, 72, 52],
+        "FLYING" => [150, 170, 240],
+        "POISON" => [176, 78, 200],
+        "GROUND" => [226, 190, 96],
+        "ROCK" => [190, 168, 100],
+        "BUG" => [170, 206, 48],
+        "GHOST" => [130, 100, 190],
+        "STEEL" => [184, 190, 214],
+        "FIRE" => [255, 126, 40],
+        "WATER" => [64, 140, 255],
+        "GRASS" => [96, 214, 84],
+        "ELECTRIC" => [255, 220, 40],
+        "PSYCHIC" => [255, 100, 170],
+        "ICE" => [140, 230, 245],
+        "DRAGON" => [110, 80, 240],
+        "DARK" => [112, 92, 84],
+        "FAIRY" => [250, 160, 220],
+        _ => [255, 255, 255],
+    };
+    [f32::from(rgb[0]) / 255., f32::from(rgb[1]) / 255., f32::from(rgb[2]) / 255.]
+}
+/// The eighteen types the colour table holds.
+pub const TYPES: [&str; 18] = [
+    "NORMAL", "FIGHTING", "FLYING", "POISON", "GROUND", "ROCK", "BUG", "GHOST", "STEEL", "FIRE", "WATER", "GRASS", "ELECTRIC",
+    "PSYCHIC", "ICE", "DRAGON", "DARK", "FAIRY",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The file the game ships loads, and holds a row for every move the game ships (FireRed's 354 and the 182 added), each
+    /// of a type with a colour; the numbers are the game's own table's, not the file's.
+    #[test]
+    fn every_shipped_move_has_a_row_that_loads() {
+        let looks = looks();
+        let table = crate::battle::modern_table();
+        let mut shipped: Vec<String> = table["moves"].as_object().unwrap().keys().cloned().collect();
+        shipped.extend(table["added_moves"].as_object().unwrap().keys().cloned());
+        assert_eq!(shipped.len(), 536);
+        let missing: Vec<&String> = shipped.iter().filter(|m| looks.row(m).is_none()).collect();
+        assert!(missing.is_empty(), "no row: {missing:?}");
+        assert_eq!(looks.moves.len(), shipped.len(), "a row for a move the game does not ship");
+        for id in &shipped {
+            let r = looks.row(id).unwrap();
+            assert!(TYPES.contains(&r.kind.as_str()), "{id}: type {}", r.kind);
+            let want = table["moves"].get(id).or_else(|| table["added_moves"].get(id)).unwrap()["type_name"].as_str().unwrap();
+            assert_eq!(r.kind, want, "{id}: the row's type is the move's");
+        }
+    }
+
+    /// A model with only today's clips plays them for every move; one with a named motion plays that one.
+    #[test]
+    fn a_named_motion_is_found_and_today_s_clip_is_the_last_resort() {
+        let bite = looks().row("MOVE_BITE").unwrap();
+        assert_eq!(bite.motion, "bite");
+        assert_eq!(motion_clip(bite, &|n| n == "Attack"), None);
+        assert_eq!(motion_clip(bite, &|n| n == "Attack" || n == "Attack_bite"), Some("Attack_bite"));
+        assert_eq!(motion_clip(bite, &|_| false), None);
+        // With today's models (they have the two class clips and no other) EVERY move resolves to no named motion: it plays the
+        // class clip it plays today.
+        for (id, row) in &looks().moves {
+            assert_eq!(motion_clip(row, &|n| GENERIC_CLIPS.contains(&n)), None, "{id}");
+        }
+    }
+
+    /// The first turn of a two-turn move is a charge on the user; the second turn, and every other move, plays its own row.
+    #[test]
+    fn the_charge_turn_replaces_the_row_only_when_charging() {
+        let fly = looks().row("MOVE_FLY").unwrap();
+        assert!(fly.two_turn);
+        let (first, second) = (looks().row_for("MOVE_FLY", true).unwrap(), looks().row_for("MOVE_FLY", false).unwrap());
+        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("aura", "spot", "user.center"));
+        assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
+        assert_eq!(second.length, fly.length);
+        assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());
+    }
+
+    /// A row that points at nothing the file holds is refused with its move named, never played.
+    #[test]
+    fn a_bad_row_is_refused_by_name() {
+        let mut v: serde_json::Value = serde_json::from_str(FILE).unwrap();
+        v["moves"]["MOVE_TACKLE"]["start"] = "user.nowhere".into();
+        let e = Looks::parse(&v.to_string()).unwrap_err();
+        assert!(e.contains("MOVE_TACKLE") && e.contains("user.nowhere"), "{e}");
+        let mut v: serde_json::Value = serde_json::from_str(FILE).unwrap();
+        v["moves"]["MOVE_TACKLE"]["length"] = 400_000.into();
+        assert!(Looks::parse(&v.to_string()).is_err());
+        assert_eq!(anchor("target.center"), Some(Anchor { user: false, joint: "center".into() }));
+        assert_eq!(anchor("them.center"), None);
+    }
+}

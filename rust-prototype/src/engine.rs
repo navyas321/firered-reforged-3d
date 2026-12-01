@@ -3749,12 +3749,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // "The wall shattered!" reads it. The pictures are the director's (M4).
             "attackanimation" => {
                 let plays = r.out.result & NO_EFFECT == 0;
+                // The first turn of a two-turn move: FireRed's own marker, sB_ANIM_TURN, is 0 (the second turn's script sets it to 1
+                // before its animation, and choosetwoturnanim picks the animation's half by it).
+                let charging = plays
+                    && r.anim_turn == 0
+                    && matches!(r.mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE");
                 if plays {
                     r.anim_turn = r.anim_turn.saturating_add(1);
                 }
                 let class = attack_class(b, &r);
                 let at_self = r.foe == actor;
-                b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays });
+                b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays, charging });
             }
             "waitanimation" => b.show(ShowEvent::WaitAnimation),
             "waitstate" => b.show(ShowEvent::WaitState),
@@ -7647,9 +7652,13 @@ mod tests {
         assert!(b.log.iter().any(|l| l == "BULBASAUR whipped up a whirlwind!"), "{:?}", b.log);
         assert_eq!((b.mons[0].pp[0], b.mons[1].hp), (pp - 1, hp), "{:?}", b.log);
         assert_ne!(b.mons[0].status2 & (1 << 12), 0);
+        // The look's rule (0.11.0 L1): the first turn's animation event says it is the charge.
+        let razor = |charging: bool| b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, charging: c, plays: true, side: 0, .. } if move_id == "MOVE_RAZOR_WIND" && *c == charging));
+        assert!(razor(true) && !razor(false), "{:?}", b.show_events());
         // Next turn the player picks GROWL; RAZOR WIND comes instead, with no PP spent.
         b.play(&d2, 1).unwrap();
         assert!(b.log.iter().any(|l| l == "BULBASAUR used RAZOR WIND!"), "{:?}", b.log);
+        assert!(b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, charging: false, plays: true, side: 0, .. } if move_id == "MOVE_RAZOR_WIND")), "{:?}", b.show_events());
         assert!(!b.log.iter().any(|l| l.contains("BULBASAUR used GROWL")), "{:?}", b.log);
         assert_eq!((b.mons[0].pp[0], b.mons[0].pp[1]), (pp - 1, all.moves["MOVE_GROWL"].pp as u8));
         assert_eq!(b.mons[0].status2 & (1 << 12), 0);
