@@ -654,6 +654,10 @@ pub(super) fn drive(
             if matches!(director.player.ball, Some(battle_director::Ball::Resting(_))) {
                 shot(&mut c, sm, format!("{tag}-ball"));
             }
+            // BL-3231: the foe's trainer in its throw, just before the hand lets the ball go.
+            if director.player.throw_t[1].is_some_and(|t| t >= director.player.release[1] - 0.1) {
+                shot(&mut c, sm, format!("{tag}-throw"));
+            }
             if !battle.active {
                 sm.lines = director.player.shown.clone();
                 sm.last_log = battle.battle.log.clone();
