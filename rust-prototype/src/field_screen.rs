@@ -245,6 +245,13 @@ impl Field {
             return Ok(());
         }
         if !enabled {
+            let map = simulation.game.map.clone();
+            // FireRed clears the temporary flags and variables first, then makes the map's people (overworld.c 762 and 797:
+            // ClearTempFieldEventData in LoadMapFromWarp and LoadMapFromCameraTransition): at the one place this game loads a
+            // map, before its people are made and before its entry scripts are queued (BL-3199).
+            if self.actors.map != map || !self.actors.fixture {
+                session.state.map_loaded();
+            }
             if let Some(fixture) = self.fixture.take() {
                 simulation.world = fixture;
                 simulation.dirty = true;
@@ -273,6 +280,10 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture {
+            // FireRed clears the temporary flags and variables first, then makes the map's people and runs its entry scripts
+            // (overworld.c 762 and 797): so the people are made from clean temporaries and what the map's own entry script
+            // sets stays set (BL-3199).
+            session.state.map_loaded();
             // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
             self.actors.send_home(&mut simulation.world);
             self.actors.load(
@@ -3233,6 +3244,51 @@ mod text_tests {
             let (address, raw) = field.texts.iter().find(|(_, raw)| raw.contains(mark) && super::decode_pages(raw, &[], &["RED".to_string(), "BLUE".to_string()]).is_ok()).expect(mark);
             let pages = super::decode_pages(raw, &[], &["RED".to_string(), "BLUE".to_string()]).unwrap();
             assert!(pages.iter().any(|p| p.contains(mark)), "text {address}: {mark} lost in {pages:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod map_load_tests {
+    use super::*;
+
+    /// BL-3199: the field's map load clears the temporary flags and variables FIRST, before the map's people are made and its entry
+    /// scripts queued: a temporary value left behind on the map before is gone after the scene's load, in both modes.
+    #[test]
+    fn the_field_clears_the_temporaries_as_the_first_thing_of_a_map_load() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for scripts in [true, false] {
+            let mut game = firered_native_prototype::Game::new(&world, "pallet");
+            let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let mut field = Field::new(0);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            // A temporary flag and variable left on the map behind; the player walks into the next.
+            session.state.events.flag_set(2);
+            session.state.events.var_set(0x4002, 7).unwrap();
+            let at = simulation.world.map("route1").spawn;
+            simulation.place("route1", at, None);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(!session.state.events.flag_get(2) && session.state.events.var_get(0x4002).unwrap() == 0, "scripts {scripts}: cleared by the load");
+            // Standing on the map is not a map load: a value a script sets now lives on.
+            session.state.events.flag_set(2);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(session.state.events.flag_get(2), "scripts {scripts}: only a load clears");
         }
     }
 }
