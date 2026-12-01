@@ -71,7 +71,12 @@ def kinds(root):
 
 def clips_for(pack):
     """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124)."""
-    named = anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack))
+    return clips_from_named(anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack)))
+
+
+def clips_from_named(named):
+    """{clip key: motion} from {Let's Go clip name: motion}: today's eight keys first, in this order (the game relies on
+    their places), then every attack motion under its own name."""
     p = lambda *k: anim_names.pick(named, *k)
     clips = {
         'Idle': p('ba10_waitA', 'ba10_wait', 'fi01_wait'),

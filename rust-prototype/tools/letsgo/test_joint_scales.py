@@ -23,6 +23,34 @@ def test_a_childs_size_is_its_own_and_its_offset_follows_the_parents_scale():
     assert np.allclose(w[2][:3, :3], np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]), atol=1e-6)
 
 
+def test_a_scaled_and_turned_middle_joint_by_hand():
+    # a at the origin; b 2 up, turned a quarter about z and scaled 0.5 on its own x; c 1 along b's x; d 1 along c's y.
+    bones = [dict(name='a', parent=-1), dict(name='b', parent=0), dict(name='c', parent=1), dict(name='d', parent=2)]
+    locs = [((0, 0, 0), Q0, (1, 1, 1)), ((0, 2, 0), QZ90, (0.5, 1, 1)), ((1, 0, 0), Q0, (1, 1, 1)), ((0, 1, 0), Q0, (1, 1, 1))]
+    w = char2glb.world_matrices(bones, locs)
+    # c: b's own x axis runs up (the quarter turn) and b's x scale is 0.5, so c is 0.5 above b: (0, 2.5, 0). Its own size is
+    # untouched and it only turns with b: x up, y to the left.
+    assert np.allclose(w[2][:3, 3], (0, 2.5, 0), atol=1e-6)
+    assert np.allclose(w[2][:3, :3], np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]), atol=1e-6)
+    # d: 1 along c's y, which points left (-x): (-1, 2.5, 0), not (-0.5, ...) or any size of b's.
+    assert np.allclose(w[3][:3, 3], (-1, 2.5, 0), atol=1e-6)
+
+
+def test_the_helper_is_never_a_joint_and_todays_eight_clips_stay_first():
+    import stride_speed, import_letsgo_pokemon as ip
+    rig = stride_speed.Rig.__new__(stride_speed.Rig)
+    rig.nodes = [dict(name='Hip', children=[1]), dict(name='LFoot', children=[2]), dict(name='LFoot' + char2glb.HELPER_SUFFIX),
+                 dict(name='RFoot')]
+    rig.names = [n['name'] for n in rig.nodes]
+    rig.parent = {1: 0, 2: 1, 3: 0}
+    assert rig.names[rig.feet()[0]] == 'LFoot' and [rig.names[i] for i in rig.feet()] == ['LFoot', 'RFoot']
+    named = {n: n for n in ('ba10_waitA01', 'fi20_walk01', 'fi21_run01', 'ba20_buturi01', 'ba20_buturi02', 'ba21_tokusyu01',
+                            'ba30_damageS01', 'ba41_down01', 'fi01_wait01', 'kw01_wait01')}
+    keys = list(ip.clips_from_named(named))
+    assert keys[:8] == ['Idle', 'Walk', 'Run', 'Attack', 'Special', 'Hurt', 'Faint', 'FieldIdle'], keys
+    assert keys[8:] == ['ba20_buturi01', 'ba20_buturi02', 'ba21_tokusyu01'], keys
+
+
 def test_with_no_scale_it_is_the_plain_product():
     rng = np.random.default_rng(3)
     bones = [dict(name='n%d' % i, parent=i - 1) for i in range(5)]
@@ -118,6 +146,8 @@ def test_pikachus_file_draws_the_body_the_importer_measures():
 
 if __name__ == '__main__':
     test_a_childs_size_is_its_own_and_its_offset_follows_the_parents_scale()
+    test_a_scaled_and_turned_middle_joint_by_hand()
+    test_the_helper_is_never_a_joint_and_todays_eight_clips_stay_first()
     test_with_no_scale_it_is_the_plain_product()
     test_pikachus_file_draws_the_body_the_importer_measures()
     print('ok')

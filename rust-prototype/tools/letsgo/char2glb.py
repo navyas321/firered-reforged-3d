@@ -104,6 +104,10 @@ def posed(pos, cols, bones, bind, ibm, skin_list, anim, frame=None):
         out += weights[:, k, None] * np.einsum('nij,nj->ni', skin[joints[:, k]], homog)
     return out[:, :3]
 
+# The name suffix of the helper node under a scaled joint (BL-3241): never a joint, whatever picks joints by name.
+HELPER_SUFFIX = '__scale'
+
+
 def scaled_joints(bones, clips):
     """The joints with children and a scale other than one in their bind pose or in any clip the model keeps (BL-3241). A
     joint without children hands its scale to nothing: it keeps its scale on its own node, as before."""
@@ -943,7 +947,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     scaled = scaled_joints(bones, clips)
     helper = {}
     for i in sorted(scaled):
-        g.j['nodes'].append(dict(name=bones[i]['name'] + '__scale', scale=list(bones[i]['scale'])))
+        g.j['nodes'].append(dict(name=bones[i]['name'] + HELPER_SUFFIX, scale=list(bones[i]['scale'])))
         helper[i] = len(g.j['nodes']) - 1
         g.j['nodes'][i]['scale'] = [1.0, 1.0, 1.0]
         g.j['nodes'][i].setdefault('children', []).append(helper[i])
@@ -1182,6 +1186,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     g.j['scenes'][0]['nodes'] = [len(g.j['nodes']) - 1]
     index = {b['name']: i for i, b in enumerate(bones)}
     g.j['animations'] = []
+    written = {}
     for name, (a, _) in clips.items():
         chans, samps = [], []
         fps = float(a['fps'])
@@ -1224,6 +1229,13 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     oa = g.acc(vals, 'VEC3', target=None)
                 samps.append(dict(input=ia, output=oa, interpolation='LINEAR'))
                 chans.append(dict(sampler=len(samps) - 1, target=dict(node=target, path=path)))
+        # One motion under two names (Attack is also ba20_buturi01) is stored once: the second name's channels use the
+        # first one's accessors (BL-3241).
+        twin = written.get(id(a))
+        if twin is not None:
+            chans, samps = [dict(c, target=dict(c['target'])) for c in twin[0]], [dict(s) for s in twin[1]]
+        else:
+            written[id(a)] = (chans, samps)
         g.j['animations'].append(dict(name=name, channels=chans, samplers=samps))
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]

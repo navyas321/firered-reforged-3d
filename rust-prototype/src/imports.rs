@@ -81,7 +81,7 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Pokémon that walk with their feet on the ground and Pokémon that keep their true shape as they move, and every attack motion each Pokémon has from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
         // Older music: recipe 4 gains the repeat without a gap (BL-3051), recipe 5 FireRed's sounds and cries (W-3),
@@ -103,7 +103,7 @@ mod tests {
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
-        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon that keep their true shape as they move, and every attack motion each Pokémon has"), "{:?}", still_missing(&dir));
+        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions"), "{:?}", still_missing(&dir));
         // Pokemon from recipe 4 (0.7.4): recipe 5 gains GASTLY's and MEOWTH's eyes (EY-10) and the clips found by name (BL-3124).
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":4}]"#).unwrap();
         let line = still_missing(&dir).unwrap();
@@ -113,7 +113,7 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon that keep their true shape as they move, and every attack motion each Pokémon has from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
         // Route 1 (BL-3101 to BL-3104); from recipe 3, nothing.
