@@ -78,7 +78,7 @@ try {
     foreach ($f in 'FireRed Reforged 3D.exe', 'Setup.exe', 'config.ini', 'FireRed Reforged 3D.ico', 'data\world.json', 'data\battle_all.json', 'assets\shaders\letsgo_field.wgsl') {
         Test-Check "installed $f" (Test-Path (Join-Path $dir $f))
     }
-    foreach ($private in 'battle', 'music', 'letsgo', 'models') {
+    foreach ($private in 'battle', 'music', 'letsgo', 'letsgo_effects', 'models') {
         Test-Check "no game-file folder assets\$private shipped" (-not (Test-Path (Join-Path $dir "assets\$private")))
     }
     $assetSet = (@(Get-ChildItem (Join-Path $dir 'assets') -Directory | ForEach-Object { $_.Name }) | Sort-Object) -join ','
