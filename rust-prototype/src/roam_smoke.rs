@@ -156,6 +156,7 @@ pub(super) fn drive(
     mut s: ResMut<Simulation>,
     session: Res<persistence::Session>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
 ) {
@@ -164,11 +165,19 @@ pub(super) fn drive(
     }
     sm.frame += 1;
     sm.stage_frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown] {
+    for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Escape, KeyCode::Space, KeyCode::ArrowUp, KeyCode::ArrowDown] {
         keys.release(k);
     }
     // In any battle: run away, then leave the battle screen.
     if battle.active {
+        // The opening's and the ending's lines wait for the button as a player gives it (A, Space): pressed
+        // the way the battle-flow smoke does, whenever the buttons are not up.
+        if director.directing() && !director.choosing() {
+            if sm.stage_frames % 8 == 0 {
+                keys.press(KeyCode::Space);
+            }
+            return;
+        }
         if battle.battle.fled || battle.battle.winner.is_some() {
             if sm.stage_frames % 6 == 0 {
                 keys.press(KeyCode::Escape);
