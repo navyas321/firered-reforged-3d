@@ -581,6 +581,15 @@ impl Mon {
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
     /// recalculates the stats and raises HP by the gain. Returns the levels reached. No new moves or
     /// evolution yet (BL-2861 T2, plain levelling for 0.4.0, decision D-44).
+    /// The experience bar as it stands (WS-7): the experience within the level and the level's span; (0, 1) at 100.
+    pub fn exp_bar(&self, data: &Data, index: usize) -> (u32, u32) {
+        let table = data.growth_tables.get(data.species[index].growth).unwrap_or(&data.experience);
+        let (lo, hi) = (table.get(usize::from(self.level)).copied().unwrap_or(0), table.get(usize::from(self.level) + 1).copied());
+        match hi {
+            Some(hi) if self.level < 100 => (self.experience.saturating_sub(lo).min(hi - lo), (hi - lo).max(1)),
+            _ => (0, 1),
+        }
+    }
     pub fn gain_levels(&mut self, data: &Data, index: usize) -> Vec<u16> {
         let table = data
             .growth_tables
@@ -3638,6 +3647,8 @@ impl Battle {
         if self.mons[0].hp == 0 {
             return;
         }
+        let exp_before = self.mons[0].experience;
+        let level_before = self.mons[0].level;
         self.mons[0].experience += gain;
         let yields = data.species[rival_idx].ev_yield;
         if engine.is_some() {
@@ -3649,7 +3660,15 @@ impl Battle {
         }
         let p_name = self.mons[0].name.to_uppercase();
         self.say(gained_exp_line(&p_name, gain), Some("STRINGID_PKMNGAINEDEXP"));
-        for level in self.mons[0].gain_levels(data, player_idx) {
+        // WS-7: the bar fills, a level at a time (Task_GiveExpWithExpBar), each level gained ending a fill.
+        let table = data.growth_tables.get(data.species[player_idx].growth).unwrap_or(&data.experience).clone();
+        let mut levels = self.mons[0].gain_levels(data, player_idx).into_iter();
+        for (from, to, max, level_up) in crate::show::exp_fills(&table, level_before, exp_before, self.mons[0].experience) {
+            self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up });
+            if !level_up {
+                continue;
+            }
+            let Some(level) = levels.next() else { break };
             // BattleScript_LevelUp: the level-up fanfare, then the line.
             self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
             self.say(grew_line(&p_name, level), Some("STRINGID_PKMNGREWTOLV"));
@@ -3864,6 +3883,28 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WS-7: a foe beaten gives the gained line, then the bar's fill; a level gained ends that fill full, then its
+    /// fanfare and "grew to LV.", then the next fill from empty.
+    #[test]
+    fn experience_fills_then_a_level_s_fanfare_and_line() {
+        let d = Data::source();
+        let mut b = Battle::new(&d, 7);
+        let index = d.species.iter().position(|s| s.name == b.mons[0].species).unwrap();
+        let table = d.growth_tables.get(d.species[index].growth).unwrap_or(&d.experience).clone();
+        b.mons[0].experience = table[usize::from(b.mons[0].level) + 1] - 1;
+        b.mons[1].hp = 0;
+        b.clear_show();
+        b.resolve_faint(&d, 0);
+        let events = b.show_events();
+        let at = |f: &dyn Fn(&ShowEvent) -> bool| events.iter().position(|e| f(e)).unwrap_or_else(|| panic!("{events:#?}"));
+        let gained = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_PKMNGAINEDEXP"));
+        let full = at(&|e| matches!(e, ShowEvent::ExpBar { level_up: true, .. }));
+        let fanfare = at(&|e| matches!(e, ShowEvent::Fanfare { .. }));
+        let grew = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_PKMNGREWTOLV"));
+        assert!(gained < full && full < fanfare && fanfare < grew, "{events:#?}");
+        assert!(matches!(events[full], ShowEvent::ExpBar { side: 0, from, to, max, .. } if to == max && from + 1 == to), "{:?}", events[full]);
+    }
 
     /// WS-10: every battle line FireRed has is said by its STRINGID. A line put in the log by hand (log.push or
     /// log.extend, not followed by note_line with an id) or said with None is listed here, in game code (test items
