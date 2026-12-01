@@ -3532,12 +3532,19 @@ impl Battle {
         self.winner = Some(1);
     }
 
-    /// WS-10: says a line of the battle, with FireRed's string id (gBattleStringsTable, or the code-built ids such as
-    /// STRINGID_SWITCHINMON), so it carries its own sounds and marks; None only for a line FireRed does not have
-    /// (MODERN BATTLES' own). A test lists the lines said without an id.
+    /// WS-10: says a line of the battle by FireRed's own name for it: its STRINGID (gBattleStringsTable, or the
+    /// code-built ids such as STRINGID_SWITCHINMON), or for a battle line outside that table its string's own label
+    /// (gText_InflictingDamageIsKey in battle_controller_oak_old_man.c), so it carries its own sounds and marks; None
+    /// only for a line FireRed has no string for. A test lists the lines said without one.
     pub fn say(&mut self, text: impl Into<String>, id: Option<&str>) {
         self.log.push(text.into()); // battle-line-source
         self.note_line(id);
+    }
+    /// Says lines in order, each with its own id (`say`).
+    pub fn say_all(&mut self, lines: impl IntoIterator<Item = (String, Option<&'static str>)>) {
+        for (text, id) in lines {
+            self.say(text, id);
+        }
     }
     /// Adds a line of the log to the events, in its place: the lines said since the last event first (no string id),
     /// then the last one with FireRed's string id when it has one.
@@ -3597,6 +3604,9 @@ impl Battle {
         self.winner = Some(winner);
         self.show_faint(fainted);
         let line = self.fainted_line(fainted);
+        // FireRed says ATTACKERFAINTED when its script faints the attacker (BattleScript_FaintAttacker: recoil, a move
+        // that faints its user) and TARGETFAINTED otherwise. This path does not know which; where the line comes from
+        // the engine's script, the engine says it with the script's own id, never a guess.
         self.say(line, Some("STRINGID_TARGETFAINTED"));
         if winner != 0 {
             return;
@@ -3863,7 +3873,7 @@ mod tests {
     /// skipped); the list only shrinks, and at the end holds only lines FireRed does not have (MODERN BATTLES' own).
     #[test]
     fn every_battle_line_firered_has_is_said_by_its_id() {
-        const WITHOUT_ID: usize = 11;
+        const WITHOUT_ID: usize = 5;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
         let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")).collect();
@@ -3888,7 +3898,7 @@ mod tests {
                 let held = ["b.log.push(", "b.log.extend(", "battle.log.push(", "battle.log.extend("].iter().any(|c| line.contains(c));
                 let raw = (own || held) && !line.contains("battle-line-source");
                 let followed = lines.get(n + 1).is_some_and(|l| l.contains("note_line(Some("));
-                let unnamed = line.contains(".say(") && line.trim_end().ends_with("None);");
+                let unnamed = (line.contains(".say(") && line.trim_end().ends_with("None);")) || line.contains("battle-line-without-id");
                 if (raw && !followed) || unnamed {
                     found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
                 }

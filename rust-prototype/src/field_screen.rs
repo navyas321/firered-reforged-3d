@@ -1013,7 +1013,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
                     Ok(steps) => {
                         let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);
-                        screen.battle.log.extend(lines);
+                        screen.battle.say_all(lines);
                         taught = true;
                     }
                     Err(e) => screen.error = e,
@@ -1053,7 +1053,7 @@ fn learn_in_battle(
     match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
         Ok(steps) => {
             let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);
-            screen.battle.log.extend(lines);
+            screen.battle.say_all(lines);
             // Its battle copy keeps the same moves (the field copies PP back when the battle ends).
             if let Ok(fresh) = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, m) {
                 screen.battle.mons[0].moves = fresh.moves;
@@ -1070,7 +1070,7 @@ fn learn_in_battle(
 fn ask_first(screen: &mut super::battle_screen::Screen, data: &firered_native_prototype::core::Data) {
     let Some(ask) = screen.learn.front() else { return };
     let intro = super::battle_screen::learn_intro(&ask.name, &firered_native_prototype::learn::move_label(data, ask.move_id));
-    screen.battle.log.extend(intro);
+    screen.battle.say_all(intro);
 }
 
 /// The one healthy Pokémon left goes in by itself after a faint (D-42 3b), with "Go! Y!".

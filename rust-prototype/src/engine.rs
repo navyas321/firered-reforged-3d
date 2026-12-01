@@ -1184,7 +1184,7 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
         // The first battle: a stat fallen teaches OAK's second lesson (battle_controller_oak_old_man.c 1767-1773).
         if id == "STRINGID_DEFENDERSSTATFELL" && b.first_battle && b.flags & 2 == 0 {
             b.flags |= 2;
-            b.log.push(OAK_LOWERING_STATS.into());
+            b.say(OAK_LOWERING_STATS, Some("gText_LoweringStats"));
         }
     }
     Ok(())
@@ -3430,7 +3430,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.show(ShowEvent::HealthBarUpdate { side: side as u8, from, to: if plays { to } else { from }, max, plays });
                 if who(&r, arg(0)) == 1 && b.first_battle && b.flags & 1 == 0 {
                     b.flags |= 1;
-                    b.log.push(OAK_INFLICTING_DAMAGE.into());
+                    b.say(OAK_INFLICTING_DAMAGE, Some("gText_InflictingDamageIsKey"));
                 }
             }
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
