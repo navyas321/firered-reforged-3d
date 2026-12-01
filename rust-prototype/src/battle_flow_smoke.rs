@@ -206,9 +206,8 @@ pub(super) struct BattleFlowSmoke {
     /// Keys pressed while "Forget which move?" was open, this case.
     forget_keys: u32,
     max_hp_before: u16,
-    /// LevelUp: the lead's current HP before the battle, and the battle box's (level, HP, maximum HP) as each "grew to" line
+    /// LevelUp: the battle box's (level, HP, maximum HP) and the battle's own (HP, maximum HP) as each "grew to" line
     /// first shows (BL-3232: the box takes the level with its HP numbers as the full bar empties).
-    hp_before: u16,
     box_at_grew: Vec<(u16, u16, u16, u16, u16)>,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
@@ -505,7 +504,6 @@ pub(super) fn drive(
                             }
                             sm.level_before = m.level;
                             sm.max_hp_before = m.stats[0];
-                            sm.hp_before = m.hp;
                         }
                     }
                 }
@@ -1218,11 +1216,11 @@ pub(super) fn drive(
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
                             // BL-3232: at each "grew to" line the box already shows that level's maximum HP and the current
-                            // HP raised by the same amount; the last one is the battle's own numbers.
+                            // HP raised by the same amount (the HP lost stays the same); the last one is the battle's own numbers.
                             && {
                                 let at = |n: u16| sm.box_at_grew.iter().find(|(l, ..)| *l == n).copied();
                                 let (first, last) = (at(u16::from(sm.level_before) + 1), at(u16::from(sm.level_before) + 2));
-                                first.is_some_and(|(_, hp, max, ..)| max > sm.max_hp_before && hp - sm.hp_before == max - sm.max_hp_before)
+                                first.is_some_and(|(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max - hp == now_max - now_hp)
                                     && last.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp && first.is_some_and(|(_, _, m1, ..)| max > m1))
                             }
                             && has("EXP. Points!")
