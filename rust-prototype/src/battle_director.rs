@@ -1760,9 +1760,10 @@ mod tests {
         p.release = [red, foe];
         p.inside = [1., 1.];
         let (mut now, mut began, mut opened, mut next) = (0_f32, None, None, None);
+        // The opening's "would like to battle!" waits for the button (BL-3226): pressed as it shows.
         for _ in 0..2000 {
             let before_serial = p.throw_serial;
-            p.step(dt, false, false);
+            p.step(dt, p.waiting_for_button(), false);
             now += dt;
             if before_serial[1] == 0 && p.throw_serial[1] == 1 {
                 began = Some(now - dt);
@@ -1802,7 +1803,7 @@ mod tests {
         w.inside = [1., 0.];
         let (mut foe_ball, mut own_held) = (false, false);
         for _ in 0..2000 {
-            w.step(dt, false, false);
+            w.step(dt, w.waiting_for_button(), false);
             foe_ball |= w.ball.is_some() && w.ball_side == 1;
             own_held |= w.ball == Some(Ball::Held) && w.ball_hand == Some(0);
             if w.choosing() {
