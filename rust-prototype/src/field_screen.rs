@@ -2067,6 +2067,8 @@ pub(super) fn update(
                     if sound.sounds.heal_effect_waiting() {
                         return Ok(());
                     }
+                    // The effect is over: the line that stayed up through it goes with it (the next line is the script's).
+                    simulation.game.dialogue = None;
                 }
                 // `waitmoncry`: until the cry has sounded.
                 Host::WaitCry => {
@@ -2222,7 +2224,13 @@ pub(super) fn update(
                     }
                     // The Pokemon Center's heal (FLDEFF_POKECENTER_HEAL): a ball sound for each Pokemon, then the heal
                     // fanfare; the nurse's script waits for it. Every other effect is read and left.
-                    Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => sound.sounds.heal_effect(session.state.party.len().max(1)),
+                    Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => {
+                        sound.sounds.heal_effect(session.state.party.len().max(1));
+                        // FireRed's script closes no message before the effect: the line said last stays in the box through it.
+                        if !field.last_page.is_empty() {
+                            simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                        }
+                    }
                     Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL) => {
                         if sound.sounds.heal_effect_waiting() {
                             field.waiting = Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));

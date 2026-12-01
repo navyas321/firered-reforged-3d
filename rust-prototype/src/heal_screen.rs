@@ -93,7 +93,9 @@ pub(super) struct Heal {
     bows_seen: u32,
     bow: Option<(u16, f32)>,
     /// The ball models of the team, asked for ahead in a map with a nurse so they are in when the first one is put down.
-    warm: (String, Vec<Handle<Scene>>),
+    warm: (String, Vec<u16>, Vec<Handle<Scene>>),
+    /// The scene of the effect under way has been made (or found not to be: no machine): once for each effect.
+    begun: bool,
 }
 
 fn glow_material(materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
@@ -121,17 +123,19 @@ pub(super) fn update(
     let heal = &mut *heal;
     let map = s.world.map(&s.game.map);
     let team: Vec<u16> = session.state.party.iter().map(|m| m.poke_ball).collect();
-    let keys = ball_models(&team, &|k| catalog.has(k));
-    // The ball models are asked for as the player comes into a room with a nurse in it.
-    if heal.warm.0 != s.game.map || heal.warm.1.len() != team.len() {
+    // The ball models are asked for as the player comes into a room with a nurse in it (once for a room and a team).
+    if heal.warm.0 != s.game.map || heal.warm.1 != team {
         let warm = if map.npcs.iter().any(|n| map.service(n) == Some(Service::Heal)) {
-            keys.iter().flatten().map(|k| catalog.scene(k)).collect()
+            ball_models(&team, &|k| catalog.has(k)).iter().flatten().map(|k| catalog.scene(k)).collect()
         } else {
             Vec::new()
         };
-        heal.warm = (s.game.map.clone(), warm);
+        heal.warm = (s.game.map.clone(), team.clone(), warm);
     }
     let frame = sound.sounds.heal_frame();
+    if frame.is_none() {
+        heal.begun = false;
+    }
     // The scene ends with the effect, or when the player is no longer in its room.
     if heal.scene.as_ref().is_some_and(|sc| frame.is_none() || sc.map != s.game.map) {
         if let Some(sc) = heal.scene.take() {
@@ -144,11 +148,13 @@ pub(super) fn update(
         }
     }
     // It begins with the effect (the script's dofieldeffect), once, where the nurse's machine is.
-    if heal.scene.is_none() && frame.is_some_and(|f| f < 4) && map.indoor {
-        if let Some(nurse) = nurse_of(map, field.selected_person()) {
+    if heal.scene.is_none() && !heal.begun && frame.is_some() {
+        heal.begun = true;
+        if let Some(nurse) = nurse_of(map, field.selected_person()).filter(|_| map.indoor) {
             if let Some(machine) = heal_scene::machine(map, nurse.at) {
                 let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
                 let top = built.and_then(|(look, _)| look.pieces.get("healing machine").map(|a| a.size.y)).unwrap_or(FLAT_TOP);
+                let keys = ball_models(&team, &|k| catalog.has(k));
                 heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let timeline = Timeline::new(team.len());
                 let spots = heal_scene::places(&machine, timeline.mons);
@@ -186,6 +192,7 @@ pub(super) fn update(
     // The balls, the glow and the machine's pulse at this frame of the effect.
     if let (Some(sc), Some(f)) = (&heal.scene, frame) {
         let on = f < sc.timeline.balls_go();
+        let (mut drawn, mut drawn_glow) = (0, 0f32);
         for (k, ball) in sc.balls.iter().enumerate() {
             let since = f.saturating_sub(sc.timeline.placed_at(k)) as f32;
             let shown = on && f >= sc.timeline.placed_at(k);
@@ -194,25 +201,31 @@ pub(super) fn update(
             let size = if grow < 1. { grow * (1. + 0.25 * (1. - grow)) } else { 1. };
             if let Ok((mut t, mut v)) = placed.get_mut(ball.root) {
                 *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+                drawn += usize::from(shown);
                 // A plain ball is a sphere of its own size; a model is made small and drawn at the stage's scale.
                 t.scale = Vec3::splat(if ball.plain { size } else { BALL_SCALE * size });
             }
             let glow = if on { sc.timeline.glow(f, k) } else { 0. };
             if let Ok((_, mut v)) = placed.get_mut(ball.halo) {
                 *v = if shown && glow > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
+                if shown {
+                    drawn_glow = drawn_glow.max(glow);
+                }
             }
             if let Some(m) = materials.get_mut(&ball.halo_material) {
                 m.base_color = Color::srgba(WARM[0], WARM[1], WARM[2], glow * 0.55);
             }
         }
-        heal.seen.balls = heal.seen.balls.max(if on { sc.timeline.balls(f) } else { 0 });
+        heal.seen.balls = heal.seen.balls.max(drawn);
+        heal.seen.glow = heal.seen.glow.max(drawn_glow);
         let lit: f32 = if on { (0..sc.balls.len()).map(|k| sc.timeline.glow(f, k)).sum::<f32>() / sc.balls.len().max(1) as f32 } else { 0. };
         let pulse = sc.timeline.monitor(f);
         let pad = (pulse * 0.55 + lit * 0.2).min(0.8);
-        heal.seen.pad = heal.seen.pad.max(pad);
-        heal.seen.glow = heal.seen.glow.max((0..sc.balls.len()).map(|k| if on { sc.timeline.glow(f, k) } else { 0. }).fold(0., f32::max));
         if let Ok((_, mut v)) = placed.get_mut(sc.pad) {
             *v = if pad > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
+            if pad > 0.01 {
+                heal.seen.pad = heal.seen.pad.max(pad);
+            }
         }
         if let Some(m) = materials.get_mut(&sc.pad_material) {
             m.base_color = Color::srgba(WARM[0], WARM[1], WARM[2], pad);

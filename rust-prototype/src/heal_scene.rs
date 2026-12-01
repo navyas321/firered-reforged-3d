@@ -162,8 +162,8 @@ fn blocks(map: &Map) -> Vec<Rect> {
     out
 }
 
-/// The `n` places (map x, z) the balls stand on: two rows of three across the machine's top, the row nearest its front
-/// first and each row from the player's left to the right (looking at the machine from its front).
+/// The `n` places (map x, z) the balls stand on: two rows of three across the machine's top, the row farthest from its front
+/// first (FireRed's pairs start at the top of the machine) and each row from the player's left to the right (looking at the machine from its front).
 pub fn places(m: &Machine, n: usize) -> Vec<[f32; 2]> {
     let [cx, cz] = m.rect.centre();
     let [w, d] = m.rect.size();
@@ -176,7 +176,7 @@ pub fn places(m: &Machine, n: usize) -> Vec<[f32; 2]> {
     (0..n.min(PLACES))
         .map(|k| {
             let (row, col) = ((k / 3) as f32, (k % 3) as f32);
-            let (a, b) = ((col - 1.) * across * 0.27, (0.5 - row) * deep * 0.4);
+            let (a, b) = ((col - 1.) * across * 0.27, (row - 0.5) * deep * 0.4);
             [cx + right[0] * a + front[0] * b, cz + right[1] * a + front[1] * b]
         })
         .collect()
@@ -238,16 +238,16 @@ mod tests {
         let m = Machine { rect: Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: Side::South };
         let p = places(&m, 6);
         assert_eq!(p.len(), 6);
-        // Facing north from the south front the player's right is east: left to right is west to east, front row (south) first.
+        // Facing north from the south front the player's right is east: left to right is west to east, back row (north) first.
         assert!(p[0][0] < p[1][0] && p[1][0] < p[2][0] && (p[0][1] - p[2][1]).abs() < 1e-6);
-        assert!(p[0][1] > p[3][1] && (p[0][0] - p[3][0]).abs() < 1e-6);
+        assert!(p[0][1] < p[3][1] && (p[0][0] - p[3][0]).abs() < 1e-6);
         assert!(p.iter().all(|a| a[0] > m.rect.lo[0] + 0.15 && a[0] < m.rect.hi[0] - 0.15 && a[1] > m.rect.lo[1] + 0.1 && a[1] < m.rect.hi[1] - 0.1));
         // A team of three fills the first row; the machine turned to face east lays the same places across its depth.
         assert_eq!(places(&m, 3), p[..3].to_vec());
         let east = Machine { rect: Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }, front: Side::East };
         let q = places(&east, 6);
         // Facing east the player's right hand is north, so left to right runs from south to north.
-        assert!(q[0][1] > q[1][1] && q[1][1] > q[2][1] && q[0][0] > q[3][0]);
+        assert!(q[0][1] > q[1][1] && q[1][1] > q[2][1] && q[0][0] < q[3][0]);
     }
 
     #[test]

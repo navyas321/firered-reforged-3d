@@ -47,6 +47,9 @@ pub(super) struct ServiceSmoke {
     /// The healing scene (BL-3194): the strip's pictures taken, the team healed while it still played, and the scene's frames seen.
     heal_shots: usize,
     healed_in_scene: bool,
+    /// FireRed's line stayed in the box through the effect, and its picture (taken with the panels shown) was taken.
+    line_up: bool,
+    line_shot: bool,
     scene_frames: u64,
     /// The nurse's question with its answers in the prompt bar, as shown (D-103 follow-up).
     choice_bar: Option<String>,
@@ -199,7 +202,17 @@ pub(super) fn drive(
             }
             // The scene: the strip of pictures at these frames of the effect, and the team healed while it played.
             // The pictures of the strip look at the machine close; the camera is the room's again when the scene is over.
-            p.hud_hidden = sound.sounds.heal_frame().is_some();
+            // (The panels are shown for the one picture of the line that stays up.)
+            p.hud_hidden = sound.sounds.heal_frame().is_some_and(|f| !(118..=130).contains(&f));
+            if let Some(f) = sound.sounds.heal_frame() {
+                let said = s.game.dialogue.as_ref().is_some_and(|d| d.1.iter().any(|l| l.contains("I'll take your")));
+                sm.line_up |= said && f >= 100;
+                if said && (122..=130).contains(&f) && !sm.line_shot {
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("heal-line.png")));
+                    sm.shots.push("heal-line.png".into());
+                    sm.line_shot = true;
+                }
+            }
             view.frame = sound.sounds.heal_frame().map(|_| (Vec3::new(heal.seen.centre[0] - 0.3, heal.seen.top, heal.seen.centre[1] - 0.2), 3.4));
             if let Some(f) = sound.sounds.heal_frame() {
                 sm.scene_frames = sm.scene_frames.max(f);
@@ -273,8 +286,8 @@ pub(super) fn drive(
                 );
                 sm.check("the machine pulses and the balls glow", seen.glow > 0.9 && seen.pad > 0.4, format!("glow {} pad {}", seen.glow, seen.pad));
                 sm.check(
-                    "the nurse bows once, and where her model is in the game she turns to the machine",
-                    seen.bows == 1 && (!seen.person || seen.turned),
+                    "the nurse bows once and turns to the machine (her model is in the game)",
+                    seen.bows == 1 && seen.person && seen.turned,
                     format!("model {} turned {} bows {}", seen.person, seen.turned, seen.bows),
                 );
                 sm.check(
@@ -282,6 +295,7 @@ pub(super) fn drive(
                     sm.scene_frames >= 82 + 159 && !sm.healed_in_scene && healed(&session),
                     format!("{} frames, healed during it: {}", sm.scene_frames, sm.healed_in_scene),
                 );
+                sm.check("the nurse's line stays up through the effect, as FireRed's script leaves it", sm.line_up && sm.line_shot, format!("up {} shot {}", sm.line_up, sm.line_shot));
                 sm.check("the strip of pictures was taken", sm.heal_shots == HEAL_SHOTS.len(), format!("{} of {}", sm.heal_shots, HEAL_SHOTS.len()));
             }
             // The other stages are of a team of one (the PC will not take the last one).
