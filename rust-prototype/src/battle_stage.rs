@@ -51,8 +51,8 @@ const HEAD_TOP: f32 = 0.14;
 const FALLBACK_HEIGHT: f32 = 1.6;
 
 /// The trainer's height for its shots: its own head bone, else a grown person's.
-fn trainer_height(heads: &Heads, side: usize) -> f32 {
-    heads.0[side].map_or(FALLBACK_HEIGHT, |y| (y + HEAD_TOP).clamp(0.5, 4.))
+fn trainer_height(head: Option<f32>) -> f32 {
+    head.map_or(FALLBACK_HEIGHT, |y| (y + HEAD_TOP).clamp(0.5, 4.))
 }
 
 #[derive(Resource, Default)]
@@ -665,6 +665,7 @@ pub(super) fn camera(
     director: Res<super::battle_director::Director>,
     catalog: Res<models::Catalog>,
     heads: Res<Heads>,
+    mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 2])>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
 ) {
@@ -680,7 +681,17 @@ pub(super) fn camera(
     }
     // A trainer's opening cuts to its shots (BL-3233): placed from the trainers' spots and heights, no easing, no drift.
     if let Some(view) = director.player.view.filter(|v| v.is_cut()) {
-        let shot = trainer_shot(view, trainer_height(&heads, 0), trainer_height(&heads, 1));
+        // The heads are read once when a view begins (as soon as the model shows its head) and kept for that view: the camera
+        // does not drift with the pose's own motion.
+        if latched.0 != Some(view) {
+            *latched = (Some(view), [None; 2]);
+        }
+        for side in 0..2 {
+            if latched.1[side].is_none() {
+                latched.1[side] = heads.0[side];
+            }
+        }
+        let shot = trainer_shot(view, trainer_height(latched.1[0]), trainer_height(latched.1[1]));
         *camera.0 = Transform::from_translation(shot.eye).looking_at(shot.look, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
         return;
@@ -741,7 +752,16 @@ pub(super) fn hud_style(
     mut last: Local<Option<bool>>,
     director: Res<super::battle_director::Director>,
     mut cards_hidden: Local<bool>,
+    mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
 ) {
+    // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
+    let empty = screen.active && director.opening() && !director.player.showing_line();
+    for mut v in &mut log_vis {
+        let want = if empty { Visibility::Hidden } else { Visibility::Inherited };
+        if *v != want {
+            *v = want;
+        }
+    }
     // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
     let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
     if cut != *cards_hidden {

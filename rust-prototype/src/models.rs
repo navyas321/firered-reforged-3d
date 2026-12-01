@@ -1375,6 +1375,12 @@ pub(super) fn update(
 }
 /// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
 /// where a pack has none), every frame (the stage's ball leaves from it).
+/// A model's head joint by its name, whatever its case or prefix: ends with "head", not an effect locator (loc_eff_head). The
+/// look report and the battle's shots both find the head by this one function.
+pub(super) fn is_head_joint(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with("head") && !n.contains("eff")
+}
 pub(super) fn hands(
     mut hands: ResMut<battle_stage::Hands>,
     mut heads: ResMut<battle_stage::Heads>,
@@ -1400,7 +1406,9 @@ pub(super) fn hands(
                 }
                 "RHand" if !located => hand = Some(at.translation()),
                 // The head's height above the trainer's feet (the stage stands at height 0), for the shots.
-                "Head" => tall[side] = Some(at.translation().y - battle_stage::STAGE.y),
+                n if is_head_joint(n) => {
+                    tall[side].get_or_insert(at.translation().y - battle_stage::STAGE.y);
+                }
                 _ => {}
             }
         }

@@ -710,7 +710,7 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     // Each line with the id of FireRed's string it is, where it has one: the director waits for a button after the lines
     // whose string says so (a page break in its text), and starts the win music at the trainer's defeat line.
     let script_text = |field: &Field, address: u32| -> Vec<(String, Option<&'static str>)> {
-        if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default().into_iter().map(|l| (l, None)).collect() }
+        if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default().into_iter().map(|l| (l, Some(firered_native_prototype::engine::SPEECH_ID))).collect() }
     };
     let oak = |id: &'static str| firered_native_prototype::engine::string_pages(id, player).into_iter().map(move |l| (l, Some(id)));
     let mut lines: Vec<(String, Option<&'static str>)> = Vec::new();
@@ -801,8 +801,9 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     field.next_foe_pick = Some(pick);
     let b = &mut battle.battle;
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
-        // One string of two pages (sText_EnemyAboutToSwitchPkmn).
-        b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
+        // One string of two pages (sText_EnemyAboutToSwitchPkmn): the first is followed by "\p" and waits for the button
+        // (its id carries the page mark), the question, the string's last page, does not: the chooser opens at once.
+        b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN#"));
         b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
         field.shift_pending = true;

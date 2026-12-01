@@ -409,12 +409,13 @@ pub(super) fn catch_shakes(line: &str) -> Option<u8> {
 /// How long a line and each half of the return take (seconds at 1x).
 /// A line stays long enough to be read (owner, 2026-11-29: "Battles are still a bit too fast maybe add a
 /// delay between each action"): a base time plus a little per letter, up to a limit. Confirm still moves
-/// on at once. It was 0.85 s for every line.
+/// on at once. It was 0.85 s for every line. A tenth quicker since 2026-12-01 (BL-3226: the lines that pass by themselves
+/// were 1.0 s + 0.03 s a letter, at most 2.4 s) now that the lines FireRed holds for a button hold for it.
 /// The opening's two lines keep the old time, so the start stays about 2.5 s (design A5).
 const OPENING_LINE_SECS: f32 = 0.85;
-const LINE_BASE_SECS: f32 = 1.0;
-const LINE_SECS_PER_LETTER: f32 = 0.03;
-const LINE_MAX_SECS: f32 = 2.4;
+const LINE_BASE_SECS: f32 = 0.9;
+const LINE_SECS_PER_LETTER: f32 = 0.027;
+const LINE_MAX_SECS: f32 = 2.16;
 pub(super) fn line_secs(line: &str) -> f32 {
     (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
 }
@@ -439,6 +440,17 @@ pub(super) fn opening_lines(trainer: Option<&str>, foe: &str) -> Vec<String> {
         Some(t) => vec![format!("{t}\nwould like to battle!"), format!("{t} sent\nout {foe}!")],
         None => vec![format!("Wild {foe} appeared!")],
     }
+}
+
+/// Whether opening line `i` waits for a button: FireRed's own string for it holds a page break (sText_WildPkmnAppeared,
+/// sText_Trainer1WantsToBattle end in "\\p"; the trainer's "sent out" line has a pause instead), asked of the text.
+fn opening_waits(trainer: bool, i: usize) -> bool {
+    let id = match (trainer, i) {
+        (false, 0) => "sText_WildPkmnAppeared",
+        (true, 0) => "sText_Trainer1WantsToBattle",
+        _ => return false,
+    };
+    firered_native_prototype::engine::waits_for_button(id)
 }
 
 /// The opening (design A2): two flashes and a fade to black, the stage fades in, the opening lines (`opening`, FireRed's:
@@ -466,7 +478,13 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
         beats.push(Beat::Cry(1, CryMode::Normal));
     }
     for (i, l) in opening.iter().enumerate() {
-        beats.push(if trainer && i + 1 == opening.len() { Beat::LineOut(l.clone(), 1) } else { Beat::Line(l.clone()) });
+        beats.push(if trainer && i + 1 == opening.len() {
+            Beat::LineOut(l.clone(), 1)
+        } else if opening_waits(trainer, i) {
+            Beat::Page(l.clone())
+        } else {
+            Beat::Line(l.clone())
+        });
     }
     beats.push(Beat::View(View::Main));
     beats.push(Beat::LineOut(format!("Go! {}!", own.to_uppercase()), 0));
@@ -707,6 +725,10 @@ impl Player {
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
         matches!(self.current, Some(Beat::Choose))
+    }
+    /// The battle's start is playing: no choice has been made yet (the buttons are not up for the first time).
+    pub fn in_opening(&self) -> bool {
+        !self.turns_begun && !self.choosing()
     }
     /// The step being played and how many wait behind it: a hidden run that ran out of time names where it stood.
     pub fn standing_at(&self) -> String {
@@ -1226,6 +1248,10 @@ impl Director {
     pub fn directing(&self) -> bool {
         self.directing
     }
+    /// A world battle's start is playing (from its first beat to its buttons).
+    pub fn opening(&self) -> bool {
+        self.directing && self.player.in_opening()
+    }
     /// A page of FireRed's text is up that waits for the player's button.
     pub fn waiting_for_button(&self) -> bool {
         self.directing && self.player.waiting_for_button()
@@ -1285,7 +1311,7 @@ pub(super) fn run(
         };
         let trainer = opening.len() > 1;
         let on = trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref());
-        d.player.begin(start_beats_staged(&opening, &own, &after, on[1]));
+        d.player.begin(start_beats_staged(&opening, &own, &after, on[0] && on[1]));
         d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), on);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
@@ -1430,7 +1456,7 @@ mod tests {
         p.boxes = boxes;
         let mut asked = Vec::new();
         for _ in 0..2400 {
-            p.step(1. / 60., false, false);
+            p.step(1. / 60., p.waiting_for_button(), false);
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing());
@@ -1760,14 +1786,21 @@ mod tests {
     }
 
     /// The first battle's OAK, through the real path (the strings of FireRed's table, the opening's beats, the director's
-    /// steps): his first talk does not pass by itself, only the button passes a page (one a press); and the plain lines of a
-    /// turn ("CHARMANDER used SCRATCH!", the foe's reply) still pass by themselves.
+    /// steps): his first talk does not pass by itself, only the button passes a page (one a press); so does every narrated
+    /// line whose FireRed string holds a page wait (BL-3226); and the plain lines of a turn ("CHARMANDER used SCRATCH!", the
+    /// foe's reply) still pass by themselves, in the quicker time.
     #[test]
     fn oak_waits_for_the_button_and_a_plain_line_does_not() {
         let after = oak_first_battle_start("RED");
         assert!(after.len() >= 7, "FireRed's three strings have seven pages: {after:?}");
         let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &after));
+        // "Wild PIDGEY appeared!" waits too (its FireRed string holds a page wait): one press passes it.
+        for _ in 0..3600 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button() && p.shown == vec!["Wild PIDGEY appeared!".to_string()], "the opening line waits for a press");
+        p.step(1. / 60., true, false);
         for _ in 0..3600 {
             p.step(1. / 60., false, false);
         }
@@ -1782,18 +1815,38 @@ mod tests {
             p.step(1. / 60., false, true);
         }
         assert_eq!((p.shown.len(), p.waiting_for_button()), (4, true), "holding the button passes nothing");
-        // What the battle narrates passes by itself also where FireRed's string has a page break: the wild battle's pace stays.
+        // A narrated line waits as OAK's words do wherever FireRed's own string holds a page break (BL-3226): "fainted!", the
+        // experience line, "Got away safely!", the learned move. Nothing passes it by itself, a held button does not, a new
+        // press does; the plain line behind it then passes by itself in its time, and the buttons come.
         let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
-        for id in ["STRINGID_ATTACKERFAINTED", "STRINGID_PKMNGAINEDEXP", "STRINGID_GOTAWAYSAFELY"] {
-            assert!(!firered_native_prototype::engine::waits_for_button(id), "{id} is narration");
+        for id in ["STRINGID_ATTACKERFAINTED", "STRINGID_PKMNGAINEDEXP", "STRINGID_GOTAWAYSAFELY", "STRINGID_PKMNLEARNEDMOVE", "STRINGID_ANDELLIPSIS"] {
+            assert!(firered_native_prototype::engine::waits_for_button(id), "{id}: FireRed's string holds a page wait");
             let mut w = Player::default();
-            w.begin(turn_beats(&[said(id, "a narrated line")], false, "PIDGEY", true));
-            for _ in 0..1200 {
+            w.begin(turn_beats(&[said(id, "a held line"), said("STRINGID_ATTACKMISSED", "a plain line")], false, "PIDGEY", true));
+            for _ in 0..3600 {
                 w.step(1. / 60., false, false);
             }
-            assert!(!w.waiting_for_button() && w.shown == vec!["a narrated line".to_string()], "{id} passed by itself");
+            assert!(w.waiting_for_button() && w.shown == vec!["a held line".to_string()], "{id} did not pass by itself");
+            for _ in 0..3600 {
+                w.step(1. / 60., false, true);
+            }
+            assert!(w.waiting_for_button() && w.shown.len() == 1, "{id}: holding the button passes nothing");
+            w.step(1. / 60., true, false);
+            w.step(1. / 60., false, false);
+            assert_eq!(w.shown.last().map(String::as_str), Some("a plain line"), "{id}: one press passes it");
+            // The plain line (no wait in its string) goes by itself in the quicker time: its 12 letters take 0.9 s + 0.027 s each.
+            assert!(!firered_native_prototype::engine::waits_for_button("STRINGID_ATTACKMISSED"));
+            for _ in 0..80 {
+                w.step(1. / 60., false, false);
+            }
+            assert!(w.choosing() && !w.waiting_for_button(), "{id}: the plain line passed by itself");
         }
         assert!(firered_native_prototype::engine::waits_for_button("gText_ForPetesSake"), "OAK's own words wait");
+        // The opening's own lines wait where FireRed's do (sText_WildPkmnAppeared, sText_Trainer1WantsToBattle), the trainer's
+        // "sent out" line does not.
+        let waiting = |beats: &[Beat]| beats.iter().filter(|b| matches!(b, Beat::Page(_))).count();
+        assert_eq!(waiting(&start_beats("Pidgey", "Charmander")), 1, "Wild PIDGEY appeared!");
+        assert_eq!(waiting(&start_beats_from(&opening_lines(Some("RIVAL BLUE"), "Squirtle"), "Charmander", &[])), 1, "would like to battle!");
         // A turn's lines with no string that waits pass on their own to the buttons.
         let line = |t: &str| ShowEvent::Line { text: t.into(), id: None };
         let mut q = Player::default();
@@ -1818,9 +1871,10 @@ mod tests {
         p.release = [red, foe];
         p.inside = [1., 1.];
         let (mut now, mut began, mut opened, mut next) = (0_f32, None, None, None);
+        // The opening's "would like to battle!" waits for the button (BL-3226): pressed as it shows.
         for _ in 0..2000 {
             let before_serial = p.throw_serial;
-            p.step(dt, false, false);
+            p.step(dt, p.waiting_for_button(), false);
             now += dt;
             if before_serial[1] == 0 && p.throw_serial[1] == 1 {
                 began = Some(now - dt);
@@ -1860,7 +1914,7 @@ mod tests {
         w.inside = [1., 0.];
         let (mut foe_ball, mut own_held) = (false, false);
         for _ in 0..2000 {
-            w.step(dt, false, false);
+            w.step(dt, w.waiting_for_button(), false);
             foe_ball |= w.ball.is_some() && w.ball_side == 1;
             own_held |= w.ball == Some(Ball::Held) && w.ball_hand == Some(0);
             if w.choosing() {
@@ -1919,7 +1973,8 @@ mod tests {
         let mut saw_white = false;
         let mut secs = 0.;
         while !p.choosing() {
-            p.step(1. / 60., false, false);
+            // "Wild PIDGEY appeared!" waits for the button (its FireRed string holds a page wait): pressed as soon as it shows.
+            p.step(1. / 60., p.waiting_for_button(), false);
             saw_white |= p.white > 0.99;
             secs += 1. / 60.;
             assert!(secs < 6., "the start never reached the buttons");
@@ -1928,6 +1983,40 @@ mod tests {
         assert_eq!(p.shown, vec!["Wild PIDGEY appeared!".to_string(), "Go! CHARMANDER!".to_string()]);
         assert!(secs < 4.2, "start took {secs:.2} s");
         assert_eq!((p.black, p.white, p.fx), (0., 0., None));
+    }
+
+    /// BL-3233 with #240: the versus shot holds exactly until the press that passes "X would like to battle!", then the close
+    /// shot begins with "X sent out Y!"; a send-out later in the battle (a replacement or a switch) stays in the main view.
+    #[test]
+    fn the_versus_shot_holds_until_the_press_and_a_later_send_out_stays_in_the_main_view() {
+        let dt = 1. / 60.;
+        let rick = opening_lines(Some("BUG CATCHER RICK"), "Weedle");
+        let mut p = Player::default();
+        p.begin(start_beats_from(&rick, "Charmander", &[]));
+        p.release = [1.27, 1.0];
+        p.inside = [1., 1.];
+        while p.view != Some(View::Versus) {
+            p.step(dt, false, false);
+        }
+        // Up and waiting: ten seconds without a press change nothing (a held button passes nothing either).
+        for i in 0..600 {
+            p.step(dt, false, i % 2 == 0);
+            assert!(p.view == Some(View::Versus) && p.waiting_for_button() && p.line() == Some(rick[0].as_str()), "at {i}");
+        }
+        p.step(dt, true, false);
+        p.step(dt, false, false);
+        assert_eq!((p.view, p.line()), (Some(View::Close), Some(rick[1].as_str())), "the press passes the line and the close shot begins");
+        while !p.choosing() {
+            p.step(dt, p.waiting_for_button(), false);
+        }
+        assert_eq!(p.view, Some(View::Main));
+        // The foe's next Pokemon (a send-out in a later turn) is no opening: no close or mid shot.
+        let mon = BoxMon { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0 };
+        p.chosen(vec![Beat::SendOut(mon, 4), Beat::Choose]);
+        while !p.choosing() {
+            p.step(dt, p.waiting_for_button(), false);
+            assert_eq!(p.view, Some(View::Main));
+        }
     }
 
     /// BL-3233, through the director's real path: a trainer's battle plays the rings, the smear and the white over the field
@@ -1946,7 +2035,8 @@ mod tests {
             let (mut fx, mut views, mut secs, mut first_line) = (Vec::<Fx>::new(), Vec::<(View, Option<String>, f32)>::new(), 0., None);
             let (mut field_until_white, mut stage_camera_early, mut posed_with_wipe) = (true, false, false);
             while !p.choosing() && secs < 20. {
-                p.step(dt, false, held);
+                // The first line waits for the button (#240): pressed as soon as it shows, as the hidden cases do.
+                p.step(dt, p.waiting_for_button(), held);
                 secs += dt;
                 if let Some((f, _)) = p.fx {
                     if fx.last() != Some(&f) {
@@ -1997,7 +2087,7 @@ mod tests {
         assert_eq!(views.iter().map(|(v, ..)| *v).collect::<Vec<_>>(), [View::Main], "nobody to face: no versus shot");
         assert!((2.1..2.2).contains(&first), "a wild opening's effects took {first:.2} s");
 
-        // A page that waits for its button is not passed by a held one, in the opening's own beats.
+        // A page that waits for its button is not passed by a held one, in the opening's own beats (any page of it).
         let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &["a page".to_string()]));
         for _ in 0..600 {
@@ -2040,7 +2130,7 @@ mod tests {
         let mut p = Player::default();
         p.begin(start_beats("Pidgey", "Charmander"));
         for _ in 0..10 {
-            p.step(1. / 60., false, false);
+            p.step(1. / 60., p.waiting_for_button(), false);
             assert!(!p.choosing());
         }
         play_until_choose(&mut p);
@@ -2068,8 +2158,8 @@ mod tests {
     /// moves on at once (owner, 2026-11-29).
     #[test]
     fn a_line_stays_by_its_length_and_confirm_moves_on() {
-        assert!((line_secs("Go! SKY!") - 1.24).abs() < 0.001);
-        assert!(line_secs("Bulbasaur used TACKLE!") > 1.6 && line_secs("Bulbasaur used TACKLE!") < 1.7);
+        assert!((line_secs("Go! SKY!") - 1.116).abs() < 0.001);
+        assert!(line_secs("Bulbasaur used TACKLE!") > 1.49 && line_secs("Bulbasaur used TACKLE!") < 1.55);
         assert_eq!(line_secs(&"x".repeat(200)), LINE_MAX_SECS);
         let turn = || {
             let mut p = Player::default();
@@ -2372,7 +2462,7 @@ mod tests {
             p.begin(start_beats("Pidgey", "Charmander"));
             let mut secs = 0.;
             while !p.choosing() {
-                p.step(speed / 60., false, false);
+                p.step(speed / 60., p.waiting_for_button(), false);
                 secs += 1. / 60.;
             }
             secs
@@ -2380,5 +2470,43 @@ mod tests {
         let one = time_to_choose(1.);
         let four = time_to_choose(4.);
         assert!(four < one / 3., "1x {one:.2} s, 4x {four:.2} s");
+    }
+
+    /// BL-3226, pages: a string is shown page by page and a page waits exactly when FireRed's text has a page break after it,
+    /// so the eleven strings with a break only in the middle keep their last page free: "Will RED change POKéMON?" opens the
+    /// chooser at once. Read from the strings by name; the shift question's two lines go through the director.
+    #[test]
+    fn a_page_waits_only_where_a_page_break_follows_it() {
+        use firered_native_prototype::engine::{page_waits, waits_for_button};
+        let all = firered_native_prototype::engine::active().expect("the engine's data");
+        let middle = [
+            "STRINGID_ENEMYABOUTTOSWITCHPKMN", "STRINGID_PKMNOBTAINEDXYOBTAINEDZ", "STRINGID_POKEFLUTECATCHY", "STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER",
+            "STRINGID_PLAYERWHITEOUT2", "STRINGID_PLAYERPAIDPRIZEMONEY", "STRINGID_PKMNTRANSFERREDSOMEONESPC", "STRINGID_PKMNTRANSFERREDBILLSPC",
+            "STRINGID_PKMNBOXSOMEONESPCFULL", "STRINGID_PKMNBOXBILLSPCFULL",
+        ];
+        for id in middle {
+            let pages = page_waits(&all.strings[id]);
+            assert!(pages.len() >= 2, "{id} has several pages");
+            assert!(pages[..pages.len() - 1].iter().all(|(_, waits)| *waits), "{id}: each page before the last waits");
+            assert!(!waits_for_button(id), "{id}: its last page has no page break after it");
+        }
+        // sText_GhostWasMarowak is "The GHOST was MAROWAK!\\p\\n": its one page is followed by the break, so it waits.
+        assert!(waits_for_button("STRINGID_GHOSTWASMAROWAK"));
+        // The shift question as the field says it: the first page waits (its id carries the page mark), the question does not.
+        let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
+        let events = [said("STRINGID_ENEMYABOUTTOSWITCHPKMN#", "BUG CATCHER RICK is about to use CATERPIE."), said("STRINGID_ENEMYABOUTTOSWITCHPKMN", "Will RED change POKéMON?")];
+        let mut p = Player::default();
+        p.begin(turn_beats(&events, false, "PIDGEY", true));
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button() && p.shown.len() == 1, "the first page holds for the button");
+        p.step(1. / 60., true, false);
+        for _ in 0..200 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.choosing() && p.shown.len() == 2, "the question passed by itself to the buttons");
+        // A person's words from the field's script wait, every page.
+        assert!(waits_for_button(firered_native_prototype::engine::SPEECH_ID));
     }
 }

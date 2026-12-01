@@ -689,7 +689,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                         parts::dialog(d, kit, "Would you like to save the game?", true, None, Accent::Teal);
                         parts::dialog(d, kit, "Toss how many POTIONS?", false, Some(2), Accent::Sky);
                     });
-                    parts::text_box(r, kit, Some("MOM"), "...Right. All boys leave home someday. It said so on TV.", t::SHEET_TEXT_BOX_W);
+                    parts::text_box(r, kit, Some("MOM"), "...Right. All boys leave home someday. It said so on TV.", t::SHEET_TEXT_BOX_W, None);
                     parts::text_entry(r, kit, &super::name_entry::Entry::new("PIKA", super::name_entry::POKEMON_NAME_MAX), Accent::Flame, None);
                 });
                 section(col, kit, "Help line and prompt bar (controller glyphs; keyboard keys)", |r| {

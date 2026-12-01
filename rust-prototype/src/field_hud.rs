@@ -82,11 +82,16 @@ pub(super) fn list_items(choice: Option<&ChoiceList>, pad_ui: bool, pad: &Pad) -
     Some(items)
 }
 
+/// The button a line waiting for its press names, for the device in use: the controller's A (its own name for it), or Space.
+/// The prompt bar's Continue and the box's corner cue (ui_parts::wait_cue) both show it.
+pub(super) fn confirm_key(pad_ui: bool, pad: &Pad) -> String {
+    if pad_ui { pad.name(Gb::South).to_string() } else { "Space".to_string() }
+}
+
 /// A line the text box shows while someone speaks, and the prompt bar's items for it: Continue, or, while a list is open
 /// under the text, the list's own (`list_items`), named for the device in use (D-103).
 pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad, choice: Option<&ChoiceList>) -> (String, Vec<(String, String)>) {
-    let items = list_items(choice, pad_ui, pad)
-        .unwrap_or_else(|| vec![if pad_ui { (pad.name(Gb::South).to_string(), "CONTINUE".to_string()) } else { ("Space".to_string(), "CONTINUE".to_string()) }]);
+    let items = list_items(choice, pad_ui, pad).unwrap_or_else(|| vec![(confirm_key(pad_ui, pad), "CONTINUE".to_string())]);
     (line.trim_end().to_string(), items)
 }
 

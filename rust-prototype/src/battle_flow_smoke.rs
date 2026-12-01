@@ -164,6 +164,11 @@ pub(super) struct BattleFlowSmoke {
     lines_seen: usize,
     /// Frames OAK's first waiting page has been up (the picture of it with its prompt is taken at 30).
     oak_wait: u32,
+    /// The same for the first other waiting line of a run (a picture of the box with the button's cue, BL-3226).
+    line_wait: u32,
+    /// Presses made at a waiting line, in all and when the case began (BL-3226: the `win` case counts them).
+    wait_presses: u32,
+    case_presses: u32,
     /// The rules' log of the last turn, when the battle ended.
     last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
@@ -315,6 +320,7 @@ pub(super) fn drive(
     if sm.timed_case != Some(sm.case) {
         sm.timed_case = Some(sm.case);
         sm.case_began = sm.frames;
+        sm.case_presses = sm.wait_presses;
     }
     if sm.frames - sm.case_began > 60_000 {
         let state = format!(
@@ -338,8 +344,18 @@ pub(super) fn drive(
                 shot(&mut c, sm, format!("oak-wait-{tag}"));
             }
         }
-        if !(oak && !pictured && sm.oak_wait <= 45) && sm.frames % 8 == 0 {
+        // A plain waiting line is held up once for a picture of the box with the button's cue in its corner.
+        let line_pictured = sm.shots.iter().any(|n| n.starts_with("line-wait"));
+        if !oak && !line_pictured {
+            sm.line_wait += 1;
+            if sm.line_wait == 30 {
+                shot(&mut c, sm, format!("line-wait-{tag}"));
+            }
+        }
+        let held_up = (oak && !pictured && sm.oak_wait <= 45) || (!oak && !line_pictured && sm.line_wait <= 45);
+        if !held_up && sm.frames % 8 == 0 {
             keys.press(KeyCode::Space);
+            sm.wait_presses += 1;
         }
     }
     match sm.stage {
@@ -645,8 +661,7 @@ pub(super) fn drive(
             // BL-3233: the opening's stills (a picture changes nothing a case checks): in the trainer's battle the rings, the
             // smear, the white, the wipe, the versus shot, the close shot, the mid shot at the throw and the main view; in
             // the first wild battle the rings and the arrival.
-            // (A wild case's rings are taken in two cases: the first UI shader to draw in a run is still being built for its
-            // first frames, so the first battle of a run may show no rings in its picture.)
+            // (The opening's material is prepared at startup, battle_start::warm: the run's first battle shows its rings.)
             if matches!(case, Case::Trainer | Case::Win | Case::Catch) {
                 use battle_director::{Fx, View};
                 let at = |f: Fx, k: f32| director.player.fx.is_some_and(|(g, p)| g == f && p >= k);
@@ -1185,6 +1200,21 @@ pub(super) fn drive(
                     Case::RedEnd => has(" fainted!") && super::sound_proof::beep_asked(&sm.timeline),
                     Case::Status => has("was poisoned!") && has("hurt by poison") && has("ATTACK fell!") && has(" fainted!"),
                 };
+                // BL-3226: the waits are counted. The `win` case says "Wild PIDGEY appeared!", "PIDGEY fainted!", the experience
+                // line (and "grew to" when a level comes): FireRed's strings for them end in a page wait, so the smoke must
+                // have pressed once at each (a wait that went missing would pass every other check).
+                let waits_ok = case != Case::Win || {
+                    let wait_of = |phrase: &str, id: &str| u32::from(has(phrase) && firered_native_prototype::engine::waits_for_button(id));
+                    let owed = wait_of("Wild PIDGEY appeared!", "sText_WildPkmnAppeared")
+                        + wait_of(" fainted!", "STRINGID_TARGETFAINTED")
+                        + wait_of("EXP. Points!", "STRINGID_PKMNGAINEDEXP")
+                        + wait_of(" grew to LV.", "STRINGID_PKMNGREWTOLV");
+                    let pressed = sm.wait_presses - sm.case_presses;
+                    if pressed != owed {
+                        sm.failures.push(format!("{tag}: pressed {pressed} times at a waiting line, FireRed's strings give {owed}: {:?}", sm.lines));
+                    }
+                    pressed == owed
+                };
                 let opening = case == Case::Trainer || case == Case::Oak || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
                 // WS-11b: the case's sounds against its own lines, by rule.
                 let ids = &session.data.ids;
@@ -1194,7 +1224,7 @@ pub(super) fn drive(
                 // then the catch's own song (the wild victory theme where the import has no caught.wav yet).
                 let after_catch = if music.base.join("music").join("caught.wav").exists() { "caught" } else { "victory_wild" };
                 let music_ok = !matches!(case, Case::Catch | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
-                let ok = moved && lines_ok && opening && sounds_ok && music_ok;
+                let ok = moved && lines_ok && opening && sounds_ok && music_ok && waits_ok;
                 if !ok {
                     sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));
                 }

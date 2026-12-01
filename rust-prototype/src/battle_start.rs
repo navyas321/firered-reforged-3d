@@ -4,7 +4,8 @@
 //! into it; this is one full-window node over the whole screen, drawn by a small shader that reads the scene's picture the way
 //! the field poison's mosaic does (mosaic.rs), spawned only while a piece plays. It is the game's own drawing, no picture
 //! file, and its colours are FireRed's fire colours from ui_tokens.rs, the same ones as the versus shot's speed lines.
-use super::battle_director::{Director, FxParams};
+use super::battle_director::{Director, Fx, FxParams};
+use super::mosaic::MosaicMaterial;
 use super::display::SceneTarget;
 use super::ui_tokens;
 use bevy::asset::uuid_handle;
@@ -147,6 +148,38 @@ impl StartMaterial {
     }
 }
 
+/// Real seconds the warm-up nodes stay (the pipeline of a UI material is built the first time one is drawn, which can take
+/// longer than a few frames).
+const WARM_SECS: f32 = 5.;
+
+/// Prepares the opening's material and the field poison's mosaic before they are needed (BL-3233): each is drawn once, in a
+/// one-pixel node that shows nothing (the shaders return nothing for it), so Bevy has built their pipelines when the first
+/// battle's rings should be showing.
+pub(super) fn warm(
+    mut c: Commands,
+    mut nodes: Local<Vec<Entity>>,
+    mut began: Local<Option<f32>>,
+    scene: Option<Res<SceneTarget>>,
+    time: Res<Time<Real>>,
+    mut start: ResMut<Assets<StartMaterial>>,
+    mut mosaic: ResMut<Assets<MosaicMaterial>>,
+) {
+    let Some(scene) = scene else { return };
+    let now = time.elapsed_secs();
+    let began = *began.get_or_insert(now);
+    if now - began > WARM_SECS {
+        for e in nodes.drain(..) {
+            c.entity(e).despawn();
+        }
+        return;
+    }
+    if nodes.is_empty() && now - began < WARM_SECS {
+        let one = Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: px(1), ..default() };
+        nodes.push(c.spawn((MaterialNode(start.add(StartMaterial::new(scene.0.clone()))), one.clone(), GlobalZIndex(-99))).id());
+        nodes.push(c.spawn((MaterialNode(mosaic.add(MosaicMaterial::dormant(scene.0.clone()))), one, GlobalZIndex(-99))).id());
+    }
+}
+
 /// The node showing the opening, while a piece plays.
 #[derive(Resource, Default)]
 pub(super) struct StartFx {
@@ -167,8 +200,20 @@ pub(super) fn update(
     time: Res<Time<Real>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut materials: ResMut<Assets<StartMaterial>>,
+    prefs: Res<super::Preferences>,
+    mut layers: Query<&mut GlobalZIndex>,
 ) {
-    let want = if director.directing() { director.player.fx_params() } else { None };
+    // Never frozen over the settings panel (it cannot open during an opening, main.rs; this is the second guard).
+    let want = if director.directing() && !prefs.menu { director.player.fx_params() } else { None };
+    // The rings and the smear are the FIELD's picture: under the HUD like the mosaic; the white, the wipe and the fade cover all.
+    let z = if matches!(director.player.fx, Some((Fx::Rings | Fx::Smear, _))) { -99 } else { 249 };
+    if let Some((node, _)) = &fx.running {
+        if let Ok(mut layer) = layers.get_mut(*node) {
+            if layer.0 != z {
+                layer.0 = z;
+            }
+        }
+    }
     let Some(params) = want else {
         if let Some((node, _)) = fx.running.take() {
             c.entity(node).despawn();
@@ -191,8 +236,7 @@ pub(super) fn update(
         .spawn((
             MaterialNode(material.clone()),
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
-            // Over the battle's text and boxes (the panel is at 200), under the black of a battle's end (250).
-            GlobalZIndex(249),
+            GlobalZIndex(z),
             bevy::ui::FocusPolicy::Pass,
         ))
         .id();
