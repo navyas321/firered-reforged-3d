@@ -13,7 +13,7 @@
   {"map": "PewterCity_Museum_1F", "letsgo": "t003r01/t003r0101_00", "building": "house", "status": "the pictures show faults: the reception counter with its plant is drawn at 0.16 of its width, the display cases at 0.23, the computers stand scattered on their desks and the bookshelf is one small book (0.43 wide): not built (2026-12-01)"},
   {"map": "PewterCity_PokemonCenter_1F", "letsgo": "t003pc01/t003pc01_00", "building": "center", "status": "RC-19: its escalator up would be squeezed to 0.35, below the bound; follows in 0.10.4"},
   {"map": "PewterCity_Mart", "letsgo": "t003fs01/t003fs01_00", "building": "mart", "status": "looked at again: its shelves became long glass cases lying in the room, not shelves (the squeeze bound moved the choice); follows in 0.10.4"},
-  {"map": "PewterCity_Gym", "letsgo": "t003gym/t003gym01_00", "building": "gym"},
+  {"map": "PewterCity_Gym", "letsgo": "t003gym/t003gym01_00", "building": "gym", "status": "its floor is drawn as water and its statues stand on thin posts; follows in 0.10.4"},
   {"map": "PewterCity_House1", "letsgo": "t003r02/t003r0201_00", "building": "house"},
   {"map": "PewterCity_House2", "letsgo": "t003r03/t003r0301_00", "building": "house"},
   {"map": "Route2_House", "letsgo": "r002r01/r002r0101_00", "building": "house"},
