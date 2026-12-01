@@ -693,6 +693,9 @@ impl Motion {
 }
 #[derive(Clone, Debug)]
 pub struct Game {
+    /// The player's name for the lines the Game says itself (the scripts-off Route 1 POTION); the field keeps it the
+    /// save's (core::State::player_name).
+    pub player_name: String,
     pub map: String,
     pub position: Cell,
     pub facing: Cell,
@@ -758,6 +761,7 @@ impl Game {
             turn_ticks: 0,
             continuous: false,
             pending_potion: false,
+            player_name: crate::core::DEFAULT_PLAYER_NAME.into(),
         }
     }
     pub fn busy(&self) -> bool {
@@ -939,8 +943,8 @@ impl Game {
                         "Please come see us if you need\nPOKé BALLS for catching POKéMON.".into(),
                     ];
                 } else {
-                    lines.push("RED obtained the POTION!".into());
-                    lines.push("RED put the POTION away in\nthe BAG's ITEMS POCKET.".into());
+                    lines.push(format!("{} obtained the POTION!", self.player_name));
+                    lines.push(format!("{} put the POTION away in\nthe BAG's ITEMS POCKET.", self.player_name));
                     self.pending_potion = true;
                 }
             }

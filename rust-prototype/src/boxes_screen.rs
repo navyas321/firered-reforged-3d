@@ -119,12 +119,12 @@ impl BoxesScreen {
     }
 }
 
-/// A Pokémon Center's PC (BL-3011): FireRed's "RED booted up the PC.", then straight into the boxes. The
+/// A Pokémon Center's PC (BL-3011): FireRed's "{PLAYER} booted up the PC.", then straight into the boxes. The
 /// boxes keep a Pokémon's condition here too while the boxes keep it from the menu (N-4; the Rules row
 /// that turns this off, and FireRed's healing with it, comes with the Rules group).
 pub(super) fn pc(mut sim: ResMut<super::Simulation>, mut screen: ResMut<BoxesScreen>, session: Res<Session>, mut waiting: Local<bool>) {
     if std::mem::take(&mut sim.game.pending_pc) {
-        sim.game.dialogue = Some((String::new(), vec!["RED booted up the PC.".into()], 0));
+        sim.game.dialogue = Some((String::new(), vec![format!("{} booted up the PC.", session.state.player_name())], 0));
         *waiting = true;
     }
     if *waiting && sim.game.dialogue.is_none() {
