@@ -162,6 +162,22 @@ mod tests {
         advance(&mut c, &mut g, &w, [0., 0.], 120);
         assert_eq!(g.map, "bedroom");
     }
+    /// BL-3223: while the game is locked (a script; a trainer who has seen the player) the stick moves nobody in free
+    /// movement, as the keys move nobody on the grid; unlocked, the same push walks.
+    #[test]
+    fn the_games_lock_holds_the_player_in_free_movement() {
+        let w = open();
+        let mut g = Game::new(&w, "pallet");
+        let mut c = Controller::new(&g);
+        let (from, cell) = (c.position, g.position);
+        g.script_locked = true;
+        advance(&mut c, &mut g, &w, [1., 0.], 30);
+        assert_eq!((c.position, g.position), (from, cell), "held");
+        assert!(!c.moving);
+        g.script_locked = false;
+        advance(&mut c, &mut g, &w, [1., 0.], 30);
+        assert!(c.position[0] > from[0], "free again: {:?}", c.position);
+    }
     /// BL-3196, one rule for every body: a person (and every object the player talks to or pushes) is solid from all eight
     /// directions, walking or running, in free movement and in grid movement, whether it stands or is mid-step (it claims the
     /// cell it leaves too); the player is never inside one and, once overlapping, can always step away (never boxed in); and
@@ -535,6 +551,11 @@ impl Controller {
         game.ticks += 1;
         if interact {
             self.interact(game, world);
+            return;
+        }
+        // The game's lock holds the player in free movement as it does on the grid (Game::tick): a script, or a
+        // trainer who has seen him (BL-3223: he walked about through the trainer's "!" and walk up).
+        if game.script_locked {
             return;
         }
         if game.dialogue.is_some() {

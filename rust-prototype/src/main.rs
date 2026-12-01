@@ -222,6 +222,13 @@ pub(crate) fn next_volume(value: u8, direction: i8, wraps: bool) -> u8 {
     let v = i16::from(value.min(10)) + i16::from(direction.signum());
     if v > 10 { if wraps { 0 } else { 10 } } else { v.max(0) as u8 }
 }
+/// Whether the field holds the player, so that his keys and stick move nobody, in grid and free movement alike: a
+/// script is running; a trainer has seen him (FireRed locks the field from the "!" to the battle, trainer_see.c); or a
+/// map is being entered and no line is up (a line that is up, the whiteout's, still takes its A).
+fn player_is_held(script_running: bool, trainer_has_seen: bool, entering: bool, line_up: bool) -> bool {
+    script_running || trainer_has_seen || (entering && !line_up)
+}
+
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
     match speed {
         1 => 2,
@@ -1362,7 +1369,9 @@ fn input(
     // A script is running, or a map is being entered (its entry scripts and scenes not yet looked at): the player's keys
     // move nobody, in either way of moving (FireRed gives no step before a map's entry scripts have run).
     // (A line that is up while a map is entered, the whiteout's, still takes its A: the hold waits behind it.)
-    if field.active() || (field.entering() && s.game.dialogue.is_none()) {
+    // (A trainer who has seen the player holds him too, BL-3223: the "!", the walk up and the talk are one scene, and
+    // the player moved through it in free movement, which the script's own lock does not stop.)
+    if player_is_held(field.active(), field.sighting(), field.entering(), s.game.dialogue.is_some()) {
         if p.menu && keys.just_pressed(KeyCode::Escape) {
             p.menu = false;
         }

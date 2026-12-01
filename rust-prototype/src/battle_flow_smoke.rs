@@ -150,6 +150,9 @@ pub(super) struct BattleFlowSmoke {
     stage: Stage,
     case: usize,
     frames: u32,
+    /// The case being timed and the frame it began on: the time limit is each case's own.
+    timed_case: Option<usize>,
+    case_began: u32,
     stage_frames: u32,
     /// The failed catch or run has shown its line; now leave by running.
     then_run: bool,
@@ -169,6 +172,8 @@ pub(super) struct BattleFlowSmoke {
     music_seen: Vec<&'static str>,
     /// D-42 cases: the step within the case, what the chooser showed, and the team's experience before.
     sub: u32,
+    /// The stage's frame at which the step began (a wait that must not last for ever).
+    sub_since: u32,
     chooser_seen: bool,
     forced_seen: bool,
     forced_cursor: Option<usize>,
@@ -304,11 +309,19 @@ pub(super) fn drive(
         return;
     };
     let tag = case_name(case);
-    if sm.frames > 60_000 {
+    // Each case has its own time. (The limit was 60,000 frames for the whole run: a run of eight cases or more
+    // spent it before its last case was through, and that case was reported as stuck where it stood, twice on
+    // 2026-12-01, in the trainer's battle and in "Forget which move?".)
+    if sm.timed_case != Some(sm.case) {
+        sm.timed_case = Some(sm.case);
+        sm.case_began = sm.frames;
+    }
+    if sm.frames - sm.case_began > 60_000 {
         let state = format!(
-            "{tag}: ran out of time in {:?}; battle active {} winner {:?} hp {}/{} choosing {} lines {:?}",
+            "{tag}: ran out of time in {:?}; battle active {} winner {:?} hp {}/{} choosing {} at {} chooser {} error {:?} lines {:?} said last {:?}",
             sm.stage, battle.active, battle.battle.winner, battle.battle.mons[0].hp, battle.battle.mons[1].hp,
-            director.choosing(), director.player.shown
+            director.choosing(), director.player.standing_at(), battle.team.is_some(), battle.error, director.player.shown,
+            battle.battle.log.iter().rev().take(4).collect::<Vec<_>>()
         );
         sm.failures.push(state);
         sm.case = sm.cases.len();
@@ -521,6 +534,13 @@ pub(super) fn drive(
                     let persistence::Session { data, state, .. } = &mut *session;
                     let _ = state.heal_party(data);
                     state.party.truncate(1);
+                    // BL-3221: the trainer case switches once by the POKéMON button. A twin of the lead comes in, so
+                    // the battle is won as before.
+                    if case == Case::Trainer {
+                        let mut twin = state.party[0].clone();
+                        twin.nickname = Some("TWIN".into());
+                        state.party.push(twin);
+                    }
                 }
                 sm.money_before = session.state.money;
                 if let Err(e) = field_screen::begin_trainer_battle_for_smoke(if case == Case::Oak { 326 } else { 102 }, true, &mut field, &mut s, &mut session, &mut battle) {
@@ -659,7 +679,7 @@ pub(super) fn drive(
             shot(&mut c, sm, format!("{tag}-buttons"));
             // "Forget which move?" (BL-2967), one key every ten frames.
             if !battle.learn.is_empty() {
-                if log.iter().any(|l| l.0.lines().last().is_some_and(|line| line.starts_with("Forget which move?"))) {
+                if log.iter().any(|l| l.0.lines().last().is_some_and(|line| line.starts_with("Forget which move for "))) {
                     sm.forget_asked = true;
                 }
                 shot(&mut c, sm, format!("{tag}-forget"));
@@ -902,6 +922,26 @@ pub(super) fn drive(
                 sm.then_run = true;
                 battle.battle.mons[0].stats[3] = 999;
             }
+            // BL-3221: in the trainer's battle the POKéMON button opens the chooser and the second Pokémon comes in.
+            // A chooser that does not open within three seconds is a failure, said once, and the case goes on.
+            if case == Case::Trainer && sm.sub < 2 && director.choosing() {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                let open = battle.team.is_some();
+                if sm.sub == 0 {
+                    sm.sub = 1;
+                    sm.sub_since = sm.stage_frames;
+                    keys.press(KeyCode::Digit6);
+                } else if open {
+                    sm.sub = 2;
+                    keys.press(KeyCode::Digit2);
+                } else if sm.stage_frames > sm.sub_since + 180 {
+                    sm.sub = 2;
+                    sm.failures.push(format!("{tag}: the POKéMON button did not open the chooser in a trainer's battle"));
+                }
+                return;
+            }
             // Sent in: the newcomer wins at once (the foe on 1 HP, its attack back to normal).
             if case == Case::SendIn && !sm.then_run && director.player.shown.iter().skip(2).any(|l| l.starts_with("Go! ")) {
                 sm.then_run = true;
@@ -929,9 +969,17 @@ pub(super) fn drive(
             // A level-up past the kind's evolution level evolves it after the battle (BL-3010; the owed case's
             // Bulbasaur reaches 25): B stops it in the hold, A closes FireRed's "stopped evolving" line.
             if let Some(run) = &evo.run {
-                if sm.stage_frames % 10 == 0 {
-                    let stopped = run.phase == super::evolution_screen::Phase::Stopped;
-                    keys.press(if stopped { KeyCode::Space } else { KeyCode::ShiftLeft });
+                // STOP is a tap made in the scene (BL-3229): the button goes down and up until it has stopped.
+                match run.phase {
+                    super::evolution_screen::Phase::Stopped | super::evolution_screen::Phase::Done => {
+                        keys.release(KeyCode::ShiftLeft);
+                        if sm.stage_frames % 10 == 0 {
+                            keys.press(KeyCode::Space);
+                        }
+                    }
+                    _ if sm.stage_frames % 20 == 0 => keys.press(KeyCode::ShiftLeft),
+                    _ if sm.stage_frames % 20 == 10 => keys.release(KeyCode::ShiftLeft),
+                    _ => {}
                 }
                 return;
             }
@@ -1091,8 +1139,9 @@ pub(super) fn drive(
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
                     // OAK's first talk was said and the rival's first Pokemon fainted.
                     Case::Oak => has("OAK: Oh, for Pete's sake") && has(" fainted!"),
+                    // BL-3221: with a switch by choice in it (the lead called back, its twin sent in).
                     Case::Trainer => {
-                        has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
+                        has(", come back!") && has("Go! TWIN!") && has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
                     }
                     // WS-11c: the beep asked while red and stopped when the POTION lifted the bar, before the win.
                     Case::Red => has(" fainted!") && super::sound_proof::beep_stopped_before(&sm.timeline, " fainted!"),

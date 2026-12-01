@@ -1,8 +1,9 @@
 //! Evolution, plain (BL-3010; design 0.6.0-growing-team section 3). After a battle in which a team member
 //! levelled up, each one at or past its kind's evolution level evolves, in team order: the field dimmed,
 //! the big disc with its picture, FireRed's lines in the text box. "What? CATERPIE is evolving!" holds for
-//! 1.5 s, in which B (Shift, Backspace or Esc) stops it ("Huh? CATERPIE stopped evolving!"; it is offered
-//! again at its next level-up). Otherwise the picture changes over 0.6 s to the new kind and "Congratulations!
+//! 1.5 s, in which a tap of B (Shift, Backspace or Esc) stops it ("Huh? CATERPIE stopped evolving!"; it is
+//! offered again at its next level-up). The tap must be a NEW press made while the scene is on screen (stop_tap,
+//! BL-3229: the owner's WEEDLE was stopped from evolving by a B not meant for it). Otherwise the picture changes over 0.6 s to the new kind and "Congratulations!
 //! Your CATERPIE evolved into METAPOD!"; A (Space or Enter) goes on. Only the level method acts in 0.6.0, and
 //! only into a kind the battles can run (N-11: otherwise it waits for a later level-up).
 use super::persistence::Session;
@@ -16,6 +17,22 @@ use std::collections::VecDeque;
 /// The hold in which B stops it, and the change of picture.
 pub(super) const HOLD_SECS: f32 = 1.5;
 pub(super) const CHANGE_SECS: f32 = 0.6;
+/// The line stands this long before the stop button counts.
+pub(super) const STOP_ARM_SECS: f32 = 0.5;
+
+/// STOP is a tap of B, as in FireRed, and only a tap MEANT for this scene: the button counts once the line has
+/// stood for STOP_ARM_SECS and every stop key has been seen up since (`armed`); from then a new press stops it.
+/// B is also the button to RUN and the button for BACK: a B pressed to run on as the battle ends, in the moment
+/// the scene opens, is no tap meant for it and stops nothing (the owner's WEEDLE was stopped that way at level 7
+/// and evolved at level 8: the only input that stops an evolution on a controller is a new press of B in the
+/// field's button map; a held button gives no new press, and A, the keyboard and the mouse were ruled out).
+pub(super) fn stop_tap(armed: &mut bool, scene_secs: f32, new_press: bool, down: bool) -> bool {
+    if !*armed {
+        *armed = scene_secs >= STOP_ARM_SECS && !down;
+        return false;
+    }
+    new_press
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Phase {
@@ -54,6 +71,8 @@ pub(super) struct Evolution {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
+    /// The stop button may stop the scene on screen (stop_tap).
+    stop_armed: bool,
 }
 
 impl Evolution {
@@ -120,11 +139,17 @@ pub(super) fn update(
             kinds.iter().any(|s| s.name.eq_ignore_ascii_case(&key))
         };
         evo.run = next_run(&mut evo.queue, &session, runnable);
+        evo.stop_armed = false;
         return;
     }
     let ok = [KeyCode::Space, KeyCode::Enter].iter().any(|k| keys.just_pressed(*k));
-    let stop = [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape].iter().any(|k| keys.just_pressed(*k));
     let dt = time.delta_secs();
+    const STOP_KEYS: [KeyCode; 3] = [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape];
+    let scene_secs = match evo.run.as_ref().map(|r| r.phase) {
+        Some(Phase::Hold(s)) => s,
+        _ => 0.,
+    };
+    let stop = stop_tap(&mut evo.stop_armed, scene_secs, STOP_KEYS.iter().any(|k| keys.just_pressed(*k)), STOP_KEYS.iter().any(|k| keys.pressed(*k)));
     let Some(run) = evo.run.as_mut() else { return };
     match run.phase {
         Phase::Hold(_) if stop => run.phase = Phase::Stopped,
@@ -234,5 +259,28 @@ mod tests {
         assert_eq!(line(&run, "METAPOD"), "Congratulations! Your CATERPIE\nevolved into METAPOD!");
         run.phase = Phase::Stopped;
         assert_eq!(line(&run, "METAPOD"), "Huh? CATERPIE\nstopped evolving!");
+    }
+
+    /// BL-3229: a key down as the scene opens never stops an evolution, however it is reported; a tap made once
+    /// the line has stood does.
+    #[test]
+    fn an_evolution_is_stopped_by_a_tap_meant_for_it() {
+        let dt = 1. / 60.;
+        // Down since before the scene, and reported as a new press every frame: never.
+        let mut armed = false;
+        for frame in 0..90 {
+            assert!(!stop_tap(&mut armed, frame as f32 * dt, true, true));
+        }
+        // Down as the scene opens, let go at once, pressed again before the line has stood: not yet; then a tap: stopped.
+        let mut armed = false;
+        let mut stopped_at = None;
+        for frame in 0..90 {
+            let down = frame < 3 || (8..11).contains(&frame) || (40..43).contains(&frame);
+            let new_press = frame == 8 || frame == 40;
+            if stop_tap(&mut armed, frame as f32 * dt, new_press, down) && stopped_at.is_none() {
+                stopped_at = Some(frame);
+            }
+        }
+        assert_eq!(stopped_at, Some(40));
     }
 }
