@@ -171,6 +171,20 @@ pub(super) struct Shown {
     pub prompts: Vec<(String, String)>,
     /// The group has rows below the ones shown (BL-3025: the "More below" mark).
     pub more_below: bool,
+    /// The group has rows above the ones shown (BL-3202): the same one line says so, so no row moves when it appears.
+    pub more_above: bool,
+}
+
+impl Shown {
+    /// The one line under the rows that says which way rows are hidden, or nothing when the group fits.
+    pub fn hidden_mark(&self) -> Option<&'static str> {
+        match (self.more_above, self.more_below) {
+            (true, true) => Some("More above and below"),
+            (true, false) => Some("More above"),
+            (false, true) => Some("More below"),
+            (false, false) => None,
+        }
+    }
 }
 
 #[derive(Resource, Default)]
@@ -221,7 +235,7 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
         vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Esc / Tab", "BACK")]
     };
     let more_below = top + ROWS_SHOWN < rows.len();
-    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below }
+    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below, more_above: top > 0 }
 }
 
 /// The keyboard on OPTION: up and down move the cursor the controller's D-pad moves, Q / E change the
@@ -337,8 +351,8 @@ pub(super) fn draw(
                 for (name, value, selected) in &shown.rows {
                     parts::list_row(col, &kit, Icon::Options, name, value, *selected, accent, t::OPTION_ROW_W);
                 }
-                if shown.more_below {
-                    col.spawn(kit.text(t::BODY_SMALL, "More below", t::INK_SOFT));
+                if let Some(mark) = shown.hidden_mark() {
+                    col.spawn(kit.text(t::BODY_SMALL, mark, t::INK_SOFT));
                 }
             });
             parts::help_line(root, &kit, &shown.help);
@@ -467,5 +481,18 @@ mod tests {
         let advanced = GROUPS[GROUPS.len() - 1].1.len();
         assert_eq!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below, advanced > ROWS_SHOWN);
         assert!(!shown(0, |_| true, |_| None, false, &Pad::default()).more_below);
+        // Rows hidden above are marked too (BL-3202), by the same one line: on a group's last row when it scrolls, in
+        // the middle both ways, never in a group that fits or on a scrolling group's first rows.
+        assert_eq!(s.more_above, advanced > ROWS_SHOWN);
+        assert_eq!(s.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More above"));
+        let first = shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default());
+        assert!(!first.more_above);
+        assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
+        assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
+        // RULES has 8 rows where 7 are shown: its last row (ABILITIES) hides the first.
+        assert!(f.more_above && !f.more_below && f.hidden_mark() == Some("More above"));
+        assert!(!r.more_above && r.more_below);
+        let both = Shown { more_above: true, more_below: true, ..Default::default() };
+        assert_eq!(both.hidden_mark(), Some("More above and below"));
     }
 }
