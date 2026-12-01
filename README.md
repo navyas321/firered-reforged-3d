@@ -29,6 +29,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon with the ball you choose, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
+- **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; people you talk to stand still, face you and gesture as they speak. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
@@ -48,7 +49,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | | | |
 |---|---|---|
 | ![Your bedroom](docs/screenshots/reforged-bedroom.jpg) | ![Home](docs/screenshots/reforged-home.jpg) | ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) |
-| *Your bedroom, where a new game starts.* | *The ground floor of your house, with Mom.* | *Viridian City's Pokémon Center, with the nurse behind the counter.* |
+| *Your bedroom, where a new game starts.* | *The ground floor of your house, with Mom.* | *Viridian City's Pokémon Center: your team's balls on the machine while the nurse heals them.* |
 | ![Your rival's house](docs/screenshots/reforged-rivals-house.jpg) | ![Viridian City's school](docs/screenshots/reforged-school.jpg) | ![Route 22's gate](docs/screenshots/reforged-gate.jpg) |
 | *Your rival's house, next door.* | *Viridian City's school, with its blackboard.* | *The gate on Route 22.* |
 
@@ -67,7 +68,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | ![Choosing a ball](docs/screenshots/reforged-choose-ball.jpg) | ![The experience bar](docs/screenshots/reforged-exp-bar.jpg) |
 | *Choose which ball to throw right in the battle: left and right change it, and the count is shown.* | *After a win the experience bar fills at FireRed's pace, with its sound.* |
 | ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
-| *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's Rules: Modern, FireRed original, or each rule your own way.* |
+| *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's RULES: pick MODERN or FIRERED ORIGINAL, or change any rule and the preset reads CUSTOM.* |
 | ![In a tree's shade](docs/screenshots/reforged-shade.jpg) | ![A Pokémon evolving](docs/screenshots/reforged-evolve.jpg) |
 | *Step under a tree and your character is in its shade too: darker, with its colours kept.* | *An evolution: lights gather, the Pokémon turns white, and the new one comes out of the light.* |
 
