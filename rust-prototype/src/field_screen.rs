@@ -91,6 +91,9 @@ pub(super) struct Field {
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
     selected: u16,
+    /// How many times the nurse's bow (FireRed's Movement_Bow) has been asked for: heal_screen.rs draws it (with MAP SCENES
+    /// off her movement is left out, the bow is still seen).
+    pub(super) bows: u32,
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
@@ -139,6 +142,10 @@ pub(super) struct Field {
     shift_pending: bool,
 }
 impl Field {
+    /// The local id of the person talked to (the nurse, for the healing scene).
+    pub(super) fn selected_person(&self) -> u16 {
+        self.selected
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -167,6 +174,7 @@ impl Field {
             blocked: Default::default(),
             coord_cell: None,
             selected: 0,
+            bows: 0,
             before_game: None,
             before_actors: None,
             actor_time: 0.,
@@ -2122,6 +2130,9 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
+                        if field.data.label("Movement_Bow").is_ok_and(|bow| bow == address) {
+                            field.bows += 1;
+                        }
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns

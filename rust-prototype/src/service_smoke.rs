@@ -7,6 +7,10 @@
 //! - a loss (the whiteout itself) waking the player at the last Center used, where the nurse plays FireRed's
 //!   after-whiteout scene (BL-2959).
 //!
+//! The nurse's healing is a scene (BL-3194, heal_screen.rs): the hurt team is three, each caught in another kind of
+//! ball; the run checks the lines in FireRed's order, the balls, their models, the glow and the nurse's turn and bow,
+//! that the team is healed only when the scene is over, and takes the strip heal-0.png to heal-8.png.
+//!
 //! Pictures service-nurse.png, service-mom.png, service-clerk.png, service-wake.png next to the exe;
 //! the result to service-smoke-result.json; exit 1 on failure.
 use super::{Hud, Preferences, Simulation, field_screen, persistence};
@@ -40,6 +44,10 @@ pub(super) struct ServiceSmoke {
     talk_at: u32,
     healed_at: Option<u32>,
     shot_taken: bool,
+    /// The healing scene (BL-3194): the strip's pictures taken, the team healed while it still played, and the scene's frames seen.
+    heal_shots: usize,
+    healed_in_scene: bool,
+    scene_frames: u64,
     /// The nurse's question with its answers in the prompt bar, as shown (D-103 follow-up).
     choice_bar: Option<String>,
     /// The frame the Route 1 sign's text was put up (Y-16's picture of a sign in the field's text box).
@@ -68,6 +76,10 @@ impl ServiceSmoke {
         self.lines.clear();
     }
 }
+
+/// The frames of the heal effect (sixtieths from its start) the strip is taken at: each ball put down, the light's start,
+/// the pulses, the last flash and the end, for a team of three (the jingle starts at 82, the balls go at 232).
+const HEAL_SHOTS: [u64; 9] = [3, 28, 53, 90, 106, 138, 205, 225, 240];
 
 fn balls(session: &persistence::Session) -> u16 {
     let ball = session.data.ids["ITEM_POKE_BALL"];
@@ -101,6 +113,7 @@ pub(super) fn drive(
     hud: Query<&Text, With<Hud>>,
     mut exit: MessageWriter<AppExit>,
     field_hud: Res<super::field_hud::FieldHud>,
+    heal: Res<super::heal_screen::Heal>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
     (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
@@ -155,6 +168,15 @@ pub(super) fn drive(
             }
             session.state.respawn = 1;
             s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
+            // A team of three, each caught in another ball: POKe BALL, GREAT BALL, ULTRA BALL (item numbers 4, 3, 2).
+            let first = session.state.party[0].clone();
+            session.state.party.truncate(1);
+            for ball in [3, 2] {
+                let mut mon = first.clone();
+                mon.poke_ball = ball;
+                session.state.party.push(mon);
+            }
+            session.state.party[0].poke_ball = 4;
             hurt(&mut session);
             sm.next(Stage::Nurse);
         }
@@ -171,6 +193,16 @@ pub(super) fn drive(
             }
             if healed(&session) && sm.healed_at.is_none() {
                 sm.healed_at = Some(sm.t);
+            }
+            // The scene: the strip of pictures at these frames of the effect, and the team healed while it played.
+            if let Some(f) = sound.sounds.heal_frame() {
+                sm.scene_frames = sm.scene_frames.max(f);
+                sm.healed_in_scene |= healed(&session);
+                if sm.heal_shots < HEAL_SHOTS.len() && f >= HEAL_SHOTS[sm.heal_shots] {
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("heal-{}.png", sm.heal_shots))));
+                    sm.shots.push(format!("heal-{}.png", sm.heal_shots));
+                    sm.heal_shots += 1;
+                }
             }
             // The text after the heal stays up until its picture is taken.
             let hold = sm.healed_at.is_some_and(|h| sm.t < h + 90) && !sm.shot_taken;
@@ -212,6 +244,33 @@ pub(super) fn drive(
                     format!("{balls} balls for {} Pokemon, {fanfares} fanfares, waits {waited:?}", session.state.party.len()),
                 );
             }
+            // BL-3194: FireRed's words in FireRed's order; the scene seen, the team healed when it was over.
+            {
+                let all = sm.lines.join(" | ");
+                let at = |needle: &str| all.find(needle);
+                let order = ["Welcome to our", "I'll take your", "Thank you for waiting", "We hope to see you again"].map(at);
+                sm.check(
+                    "the nurse's lines come in FireRed's order: welcome, take your POKeMON, thank you for waiting, we hope to see you again",
+                    order.iter().all(Option::is_some) && order.windows(2).all(|w| w[0] < w[1]),
+                    all,
+                );
+                let seen = heal.seen.clone();
+                sm.check(
+                    "the balls of the three are put on the machine, each the model of its kind (POKe, GREAT, ULTRA)",
+                    seen.started && seen.balls == 3 && seen.keys == [Some("ball_poke"), Some("ball_great"), Some("ball_ultra")],
+                    format!("{seen:?}"),
+                );
+                sm.check("the machine pulses and the balls glow", seen.glow > 0.9 && seen.pad > 0.4, format!("glow {} pad {}", seen.glow, seen.pad));
+                sm.check("the nurse turns to the machine and bows once", seen.turned && seen.bows == 1, format!("turned {} bows {}", seen.turned, seen.bows));
+                sm.check(
+                    "the scene lasts FireRed's 82 + 160 sixtieths and the team is healed only after it",
+                    sm.scene_frames >= 82 + 159 && !sm.healed_in_scene && healed(&session),
+                    format!("{} frames, healed during it: {}", sm.scene_frames, sm.healed_in_scene),
+                );
+                sm.check("the strip of pictures was taken", sm.heal_shots == HEAL_SHOTS.len(), format!("{} of {}", sm.heal_shots, HEAL_SHOTS.len()));
+            }
+            // The other stages are of a team of one (the PC will not take the last one).
+            session.state.party.truncate(1);
             let (map, _) = s.world.respawn(session.state.respawn);
             sm.check("healing at the nurse makes the Center the wake-up place", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));
             // The Center's PC is above the tile left of the counter's end (BL-3011).
