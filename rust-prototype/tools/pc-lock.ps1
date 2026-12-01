@@ -1,7 +1,10 @@
 # The machine lock (LG-19, B2): one PC is shared by several sessions, and this file replaces "START" and "END"
 # messages between them. Two slots:
 #   heavy  ONE at a time: a smoke set, an import, a Setup or update test, a picture run.
-#   build  ONE at a time: a compile (cargo). It MAY run beside a heavy job.
+#   build  TWO at a time by default (FR3D_BUILD_SLOTS = a whole number from 1 to 8 changes it; anything else is 2):
+#          a compile (cargo). It MAY run beside a heavy job. Two holders of the build slot must work in two different
+#          build folders: the folder is the job's CARGO_TARGET_DIR (else TGT) when it is set, kept in the entry, and a
+#          second starter for the SAME folder waits even though a slot is free. A job that sets neither is not checked.
 # A job takes its slot and WAITS while another live process holds the same slot; a holder whose process has
 # died (or whose process id now belongs to a different process) frees it at once. Never more than two games
 # running is run-smoke.ps1's own two named slots; this lock does not count games.
@@ -81,6 +84,24 @@ function ConvertTo-PcText($Value) {
     return "$Value"
 }
 
+# How many holders a slot admits: heavy always 1; build 2, or FR3D_BUILD_SLOTS when that is a whole number from 1 to 8.
+function Get-PcSlotCount([string]$Slot, [string]$Text = $env:FR3D_BUILD_SLOTS) {
+    if ($Slot -ne 'build') { return 1 }
+    $t = if ($null -eq $Text) { '' } else { $Text.Trim() }
+    if ($t -match '^[0-9]{1,3}$') {
+        $n = [int]$t
+        if ($n -ge 1 -and $n -le 8) { return $n }
+    }
+    return 2
+}
+
+# The build folder a job works in, as one comparable text ('' when it names none).
+function Get-PcFolder {
+    $f = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { $env:TGT }
+    if (!$f) { return '' }
+    return ($f.Replace('\', '/').TrimEnd('/')).ToLowerInvariant()
+}
+
 function Read-PcEntries([IO.FileStream]$Stream) {
     $Stream.Position = 0
     $reader = New-Object IO.StreamReader($Stream, (New-Object Text.UTF8Encoding($false)), $false, 4096, $true)
@@ -90,11 +111,15 @@ function Read-PcEntries([IO.FileStream]$Stream) {
     try { $doc = ConvertFrom-Json $text.Substring(0, $last + 1) } catch { return @() }
     if ($null -eq $doc -or $null -eq $doc.entries) { return @() }
     return @($doc.entries | Where-Object { $_ -and $_.slot -and $null -ne $_.pid } |
-        ForEach-Object { [pscustomobject]@{ slot = "$($_.slot)"; pid = [int]$_.pid; job = "$($_.job)"; started = (ConvertTo-PcText $_.started); taken = (ConvertTo-PcText $_.taken) } })
+        ForEach-Object { [pscustomobject]@{ slot = "$($_.slot)"; pid = [int]$_.pid; job = "$($_.job)"; started = (ConvertTo-PcText $_.started); taken = (ConvertTo-PcText $_.taken); folder = "$($_.folder)" } })
 }
 
 function Write-PcEntries([IO.FileStream]$Stream, $Entries) {
-    $list = @($Entries | ForEach-Object { [ordered]@{ slot = "$($_.slot)"; pid = [int]$_.pid; job = "$($_.job)"; started = "$($_.started)"; taken = "$($_.taken)" } })
+    $list = @($Entries | ForEach-Object {
+        $e = [ordered]@{ slot = "$($_.slot)"; pid = [int]$_.pid; job = "$($_.job)"; started = "$($_.started)"; taken = "$($_.taken)" }
+        if ($_.folder) { $e['folder'] = "$($_.folder)" }
+        $e
+    })
     $json = ConvertTo-Json -InputObject ([ordered]@{ entries = $list }) -Depth 4
     $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($json)
     $Stream.Position = 0
@@ -121,6 +146,8 @@ function Enter-PcLock {
     $owners = @($me)
     if ("$env:FR3D_PC_LOCK_HELD" -match '^\d+$') { $owners += [int]$env:FR3D_PC_LOCK_HELD }
     $myStart = Get-PcProcStart $me
+    $limit = Get-PcSlotCount $Slot
+    $folder = if ($Slot -eq 'build') { Get-PcFolder } else { '' }
     if (!$Job) { $Job = "pid $me" }
     $began = Get-Date
     $deadline = $began.AddMinutes($TimeoutMinutes)
@@ -135,11 +162,13 @@ function Enter-PcLock {
             $same = @($alive | Where-Object { $_.slot -eq $Slot })
             if ($same | Where-Object { $owners -contains [int]$_.pid }) {
                 $shared = $true
-            } elseif (!$same) {
-                $alive += [pscustomobject]@{ slot = $Slot; pid = $me; job = $Job; started = $myStart; taken = (Get-PcIso (Get-Date)) }
+            } elseif (@($same).Count -lt $limit -and !($folder -and ($same | Where-Object { $_.folder -eq $folder }))) {
+                $alive += [pscustomobject]@{ slot = $Slot; pid = $me; job = $Job; started = $myStart; taken = (Get-PcIso (Get-Date)); folder = $folder }
                 Write-PcEntries $fs $alive
             } else {
-                $holder = $same | Select-Object -First 1
+                $holder = $null
+                if ($folder) { $holder = $same | Where-Object { $_.folder -eq $folder } | Select-Object -First 1 }
+                if (!$holder) { $holder = $same | Select-Object -First 1 }
                 if ($alive.Count -ne $entries.Count) { Write-PcEntries $fs $alive }
             }
         } finally { $fs.Dispose() }
