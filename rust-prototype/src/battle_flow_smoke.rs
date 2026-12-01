@@ -123,6 +123,9 @@ const CASES: [Case; 24] = [
 ];
 
 /// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
+fn case_name_of(sm: &BattleFlowSmoke) -> String {
+    sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default()
+}
 fn case_name(case: Case) -> String {
     format!("{case:?}").to_lowercase()
 }
@@ -139,6 +142,27 @@ fn select_cases(list: Option<&str>) -> (Vec<Case>, Vec<String>) {
     let cases: Vec<Case> = CASES.iter().chain(NAMED_ONLY.iter()).copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
     let failures = if cases.is_empty() { [failures, vec!["--battle-flow-cases names no case".into()]].concat() } else { failures };
     (cases, failures)
+}
+
+/// The beat log as a table: one line per run of frames in the same beat of the same case: its frames, the real seconds, the
+/// virtual clock's relative speed (lowest to highest), the director's input seconds, and the speed factor taken (lowest to highest).
+fn beat_table(log: &[(String, String, f32, f32, f32, f32)]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < log.len() {
+        let key = (&log[i].0, &log[i].1);
+        let end = (i..log.len()).find(|&j| (&log[j].0, &log[j].1) != key).unwrap_or(log.len());
+        let run = &log[i..end];
+        let (real, input): (f32, f32) = run.iter().fold((0., 0.), |a, r| (a.0 + r.2, a.1 + r.4));
+        let range = |f: &dyn Fn(&(String, String, f32, f32, f32, f32)) -> f32| {
+            let lo = run.iter().map(f).fold(f32::MAX, f32::min);
+            let hi = run.iter().map(f).fold(f32::MIN, f32::max);
+            format!("{lo:.2}-{hi:.2}")
+        };
+        lines.push(format!("{} {} frames {} real {real:.2} s virtual speed {} director input {input:.2} s factor {}", key.0, key.1, run.len(), range(&|r| r.3), range(&|r| r.5)));
+        i = end;
+    }
+    lines
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -210,6 +234,12 @@ pub(super) struct BattleFlowSmoke {
     /// Game seconds since the step was asked for.
     step_secs: f32,
     failures: Vec<String>,
+    /// Per frame while a battle is on: the case, the beat's name, the real frame time, the virtual clock's relative speed, the
+    /// director's input time and the speed factor its beat took.
+    beat_log: Vec<(String, String, f32, f32, f32, f32)>,
+    /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
+    ball_key: String,
+    ball_shots: u32,
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
@@ -254,11 +284,21 @@ pub(super) fn drive(
     log: Query<&Text, With<battle_screen::Log>>,
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
+    clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
+    }
+    // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
+    // field enters a battle (the beat log below shows what it does to the battle's pace).
+    let hold_shift = std::env::args().any(|a| a == "--battle-flow-hold-shift");
+    // `--battle-flow-hold-a`: the confirm button (the pad's South and East in a battle page, Space) held from the start to the end.
+    let hold_a = std::env::args().any(|a| a == "--battle-flow-hold-a");
+    if battle.active {
+        let case_name = sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default();
+        sm.beat_log.push((case_name, director.player.beat_name(), clocks.0.delta_secs(), clocks.1.relative_speed(), director.player.last_step.0, director.player.last_step.1));
     }
     sm.frames += 1;
     sm.stage_frames += 1;
@@ -286,7 +326,17 @@ pub(super) fn drive(
         KeyCode::ShiftLeft,
         KeyCode::Escape,
     ] {
+        // A held key stays down: it is pressed once and never released (a press every frame would be a new press every frame).
+        if (hold_shift && k == KeyCode::ShiftLeft) || (hold_a && k == KeyCode::Space) {
+            continue;
+        }
         keys.release(k);
+    }
+    if hold_shift {
+        keys.press(KeyCode::ShiftLeft);
+    }
+    if hold_a {
+        keys.press(KeyCode::Space);
     }
     // The keys a controller's direct buttons stand for (the Jump case).
     for k in super::gamepad::FORGET_JUMP {
@@ -303,6 +353,30 @@ pub(super) fn drive(
             sm.shots.push(name);
         }
     };
+    // `--battle-flow-ball-shots`: a picture each time the ball enters a new phase (in the hand, in flight, opening, at rest), by
+    // quarters of the flight and of the opening, at normal pace with nothing held.
+    if std::env::args().any(|a| a == "--battle-flow-ball-shots") && battle.active {
+        use battle_director::Ball;
+        let phase = match director.player.ball {
+            None => None,
+            Some(Ball::Held) => Some("hand".to_string()),
+            Some(Ball::Flying(k)) => Some(format!("flight{}", (k * 4.) as u32)),
+            Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 4.) as u32)),
+            Some(Ball::Resting(_)) => Some("rest".to_string()),
+            Some(Ball::Returning(k)) => Some(format!("return{}", (k * 2.) as u32)),
+        };
+        if let Some(phase) = phase {
+            let at = format!("{}-{}", director.player.ball_hand.map_or("x".into(), |h| h.to_string()), phase);
+            if sm.ball_key != at && sm.ball_shots < 40 {
+                sm.ball_key = at.clone();
+                sm.ball_shots += 1;
+                let name = format!("ball-{}-{:02}-{at}", case_name_of(sm), sm.ball_shots);
+                let file = path.with_file_name(format!("battle-flow-{name}.png"));
+                c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+                sm.shots.push(name);
+            }
+        }
+    }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
@@ -316,6 +390,10 @@ pub(super) fn drive(
             "sounds_not_checked": super::sound_proof::NOT_CHECKED,
             "pictures": sm.shots,
             "frames": sm.frames,
+            "hold_shift": std::env::args().any(|a| a == "--battle-flow-hold-shift"),
+            "hold_a": std::env::args().any(|a| a == "--battle-flow-hold-a"),
+            "game_speed": director.player.speed,
+            "beat_log": beat_table(&sm.beat_log),
             "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
         let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
