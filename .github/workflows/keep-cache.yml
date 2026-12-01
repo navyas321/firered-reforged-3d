@@ -16,7 +16,8 @@ permissions:
 
 jobs:
   read:
-    runs-on: windows-latest
+    # The same machine as build.yml's windows job: an entry is found only with the same way of packing it.
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       # The same folders, in the same order, as build.yml's cache steps: an entry is found only by its own list.

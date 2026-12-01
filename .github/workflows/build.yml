@@ -101,7 +101,9 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then
             names=$(git diff --name-only --no-renames "$from" "$HEAD")
             beside=$(grep -E '^rust-prototype/' <<< "$names" | grep -Ev '^rust-prototype/(src|tests)/' || true)
-            if grep -Eq '^(installer/|VERSION$|\.github/)' <<< "$names" || [[ -n "$beside" ]]; then
+            # README.md too: one of Setup's own tests reads it (0.10.1's release check failed on that test after
+            # 29 minutes; an everyday pull request that changes the README must run it).
+            if grep -Eq '^(installer/|VERSION$|README\.md$|\.github/)' <<< "$names" || [[ -n "$beside" ]]; then
               echo "setup=true" >> "$GITHUB_OUTPUT"; echo 'setup=true: Setup, or a file it ships or builds from, changed'
             else
               echo "setup=false" >> "$GITHUB_OUTPUT"; echo 'setup=false: nothing Setup builds from changed'
@@ -245,7 +247,7 @@ jobs:
       # everything from scratch: on 0.10.0 the game's build step took 1015 s and Setup's 154 s, against
       # 323 s and 26 s for an everyday check with the cache. Now a release keeps the third-party crates
       # (Bevy and the rest) from the cache and compiles the project's own code fresh: it restores the
-      # cache but never saves one (only the everyday step below saves), then cleans the project's own
+      # cache but never saves one, then cleans the project's own
       # packages in both build folders, so no object of the project's own code comes from a cache.
       # When no cache entry is found, or the restore fails, it builds from scratch as before.
       #
@@ -256,9 +258,10 @@ jobs:
       # where the entry used least recently is thrown away first, and that is main's, the one a release pull
       # request needs (it is read only at a release). The run on main after 0.10.1 found none and compiled for 22
       # minutes; it saved the first one. .github/workflows/keep-cache.yml reads main's entry every few days, so
-      # that GitHub does not drop it after seven days without a release.
+      # that GitHub does not drop it after seven days without a release (it runs from main's copy of the file, so
+      # from the first release that carries it). A run started by hand reads like a pull request and saves nothing.
       - name: Cache compiled Rust builds (a push reads and saves)
-        if: ${{ github.event_name != 'pull_request' && steps.version.outputs.release != 'true' }}
+        if: ${{ github.event_name == 'push' && steps.version.outputs.release != 'true' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -302,10 +305,11 @@ jobs:
           restore-keys: |
             rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      # A pull request with the full build (Setup touched), a release pull request and a tag build: read only.
+      # A pull request with the full build (Setup touched), a release pull request, a tag build and a run started by
+      # hand: read only.
       - name: Read the build cache (a pull request and a release build read, never save)
         id: release-cache
-        if: ${{ steps.version.outputs.release == 'true' || (github.event_name == 'pull_request' && steps.version.outputs.quick != 'true') }}
+        if: ${{ steps.version.outputs.release == 'true' || (github.event_name != 'push' && steps.version.outputs.quick != 'true') }}
         continue-on-error: true
         uses: actions/cache/restore@v6
         with:
