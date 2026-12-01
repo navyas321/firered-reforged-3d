@@ -286,7 +286,7 @@ mod tests {
         std::fs::write(&update, vec![9u8; 2048]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be and Pokémon that walk with their feet on the ground."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon that keep their true shape as they move, and every attack motion each Pokémon has."]);
     }
 
     /// 0.7.4 changed the scenery's recipe and not only the Pokémon's: an update adds Let's Go again when the
@@ -340,11 +340,11 @@ mod tests {
         assert!(r.missing.is_empty(), "{:?}", r.missing);
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) and trainers that throw their balls in battle."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle and people who keep their true shape as they move."]);
         let mut people = notes::note("letsgo_people", vec![], "");
         people.recipe = 2;
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), people]).unwrap();
-        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) and trainers that throw their balls in battle."]);
+        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle and people who keep their true shape as they move."]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_rooms", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());

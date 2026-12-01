@@ -1,0 +1,123 @@
+"""BL-3241: a joint's scale is not handed down to its children (Let's Go's joints compensate for it), so the .glb, whose
+format hands every scale down, must draw the same body. The pure checks below need no files; the real-path check
+(PIKACHU's own pack, whose Idle scales Spine1 and Spine2 on x) needs your own Let's Go files (FIRERED_LETSGO_ROMFS) and
+is skipped without them. Run: python -m pytest tools/letsgo/test_joint_scales.py (or run the file)."""
+import json, math, os, struct, sys, tempfile
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import char2glb
+
+ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS', '')
+Q0 = (0.0, 0.0, 0.0, 1.0)
+QZ90 = (0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4))
+
+
+def test_a_childs_size_is_its_own_and_its_offset_follows_the_parents_scale():
+    bones = [dict(name='a', parent=-1), dict(name='b', parent=0), dict(name='c', parent=1)]
+    locs = [((0, 0, 0), Q0, (1, 1, 1)), ((0, 2, 0), Q0, (0.5, 1, 1)), ((1, 0, 0), QZ90, (1, 1, 1))]
+    w = char2glb.world_matrices(bones, locs)
+    assert np.allclose(w[1][:3, 3], (0, 2, 0))
+    assert np.allclose(np.diag(w[1][:3, :3]), (0.5, 1, 1))
+    # c sits at b + (0.5 * 1, 0, 0): its offset is scaled by b's x scale; its size is its own (a pure quarter turn).
+    assert np.allclose(w[2][:3, 3], (0.5, 2, 0))
+    assert np.allclose(w[2][:3, :3], np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]), atol=1e-6)
+
+
+def test_with_no_scale_it_is_the_plain_product():
+    rng = np.random.default_rng(3)
+    bones = [dict(name='n%d' % i, parent=i - 1) for i in range(5)]
+    locs = []
+    for i in range(5):
+        q = rng.normal(size=4)
+        q /= np.linalg.norm(q)
+        locs.append((tuple(rng.normal(size=3)), tuple(q), (1, 1, 1)))
+    w = char2glb.world_matrices(bones, locs)
+    plain = np.eye(4)
+    for i in range(5):
+        plain = plain @ char2glb.trs_matrix(*locs[i])
+        assert np.allclose(w[i], plain)
+
+
+def glb_joint_worlds(path, clip, frame):
+    """Every bone node's world matrix in the file at `frame` of the named clip, the way glTF evaluates it."""
+    d = open(path, 'rb').read()
+    n = struct.unpack_from('<I', d, 12)[0]
+    j = json.loads(d[20:20 + n])
+    blob = d[28 + n:]
+    def acc(i):
+        a = j['accessors'][i]
+        v = j['bufferViews'][a['bufferView']]
+        k = {'SCALAR': 1, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        return np.frombuffer(blob, dtype='<f4', count=a['count'] * k, offset=v.get('byteOffset', 0) + a.get('byteOffset', 0)).reshape(a['count'], k)
+    anim = next(a for a in j['animations'] if a['name'] == clip)
+    value = {}
+    for ch in anim['channels']:
+        s = anim['samplers'][ch['sampler']]
+        t, v = acc(s['input']), acc(s['output'])
+        t = t[:, 0]
+        i = int(np.searchsorted(t, frame, side='right')) - 1
+        if i < 0:
+            x = v[0]
+        elif i >= len(t) - 1:
+            x = v[-1]
+        else:
+            u = (frame - t[i]) / (t[i + 1] - t[i])
+            x = v[i] * (1 - u) + v[i + 1] * u
+            if ch['target']['path'] == 'rotation':
+                x = v[i] + (v[i + 1] * (1 if np.dot(v[i], v[i + 1]) >= 0 else -1) - v[i]) * u
+                x = x / np.linalg.norm(x)
+        value[(ch['target']['node'], ch['target']['path'])] = x
+    nodes = j['nodes']
+    parent = {}
+    for i, nd in enumerate(nodes):
+        for c in nd.get('children', []):
+            parent[c] = i
+    cache = {}
+    def world(i):
+        if i not in cache:
+            nd = nodes[i]
+            t = value.get((i, 'translation'), nd.get('translation', (0, 0, 0)))
+            q = value.get((i, 'rotation'), nd.get('rotation', Q0))
+            s = value.get((i, 'scale'), nd.get('scale', (1, 1, 1)))
+            m = char2glb.trs_matrix(tuple(t), tuple(q), tuple(s))
+            cache[i] = (world(parent[i]) @ m) if i in parent else m
+        return cache[i]
+    joints = j['skins'][0]['joints']
+    return [world(k) for k in joints], [nodes[k] for k in range(len(joints))]
+
+
+def test_pikachus_file_draws_the_body_the_importer_measures():
+    if not ROMFS or not os.path.isdir(ROMFS):
+        try:
+            import pytest
+            pytest.skip('FIRERED_LETSGO_ROMFS is not set: needs your own Let\'s Go files')
+        except ImportError:
+            print('skipped: FIRERED_LETSGO_ROMFS is not set')
+            return
+    import gfpak, anim_names, import_letsgo_pokemon as ip
+    pack = os.path.join(ROMFS, 'bin', 'archive', 'pokemon', 'pm0025_00.gfpak')
+    with tempfile.TemporaryDirectory() as work:
+        out = os.path.join(work, 'pikachu.glb')
+        files = gfpak.read(pack)
+        clips = ip.clips_for(pack)
+        char2glb.convert(pack, out, texdir=os.path.join(work, 'tex'), clips=clips, size_rule=ip.drawn_height)
+        m = char2glb.gfbmdl.load(next(d for _, d in files if d[:4] == b'\x20\x00\x00\x00'))
+        bones = m['bones']
+        bind = [(tuple(b['trans']), tuple(char2glb.quat_xyz(*b['rot'])), tuple(b['scale'])) for b in bones]
+        idle = clips['Idle']
+        fps = float(idle['fps'])
+        for frame in (0, 7, 19):
+            mine = char2glb.world_matrices(bones, char2glb.pose_locals(bones, bind, idle, frame))
+            theirs, _ = glb_joint_worlds(out, 'Idle', frame / fps)
+            # The file's joints are drawn at the model's own scale, a root node's (the root joint is the identity).
+            k = theirs[0][0, 0] / mine[0][0, 0]
+            for i, b in enumerate(bones):
+                assert np.allclose(theirs[i][:3, :3] / k, mine[i][:3, :3], atol=2e-3), (b['name'], frame)
+                assert np.allclose(theirs[i][:3, 3] / k, mine[i][:3, 3], atol=0.05), (b['name'], frame)
+
+
+if __name__ == '__main__':
+    test_a_childs_size_is_its_own_and_its_offset_follows_the_parents_scale()
+    test_with_no_scale_it_is_the_plain_product()
+    test_pikachus_file_draws_the_body_the_importer_measures()
+    print('ok')

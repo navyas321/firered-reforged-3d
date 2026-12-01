@@ -9,7 +9,7 @@ walking clip is recorded as "moves": "hop" (it gets around on its idle animation
 Prints "pokemon <n>/<total> <key>: imported | failed (why)" per kind (Setup shows that as progress),
 then the totals. A kind that fails keeps its previous model, if any, and the game shows the marker.
 """
-import hashlib, json, math, os, shutil, sys, time
+import hashlib, json, math, os, re, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, char2glb, anim_names, stride_speed
 
@@ -73,7 +73,7 @@ def clips_for(pack):
     """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124)."""
     named = anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack))
     p = lambda *k: anim_names.pick(named, *k)
-    return {
+    clips = {
         'Idle': p('ba10_waitA', 'ba10_wait', 'fi01_wait'),
         'Walk': p('fi20_walk', 'fi21_run'),
         'Run': p('fi21_run', 'fi20_walk'),
@@ -83,6 +83,36 @@ def clips_for(pack):
         'Faint': p('ba41_down'),
         'FieldIdle': p('fi01_wait', 'kw01_wait'),
     }
+    # ML-16 (BL-3241): every attack motion the pack has comes after those, under Let's Go's own name (ba20_buturi01 a
+    # physical one, ba21_tokusyu02 a special one), so the game can ask for the one a move needs by name.
+    for name in sorted(named):
+        if ATTACK_NAME.match(name):
+            clips[name] = named[name]
+    return clips
+
+
+ATTACK_NAME = re.compile(r'^ba2[01]_(buturi|tokusyu)\d+$')
+
+
+def attacks_of(clips):
+    """The manifest's list of a kind's attack motions: for each, Let's Go's name, whether it is a physical or a special
+    one, its length in frames and seconds, and each timed mark of its file in seconds ('hit_s': where the contact lands,
+    the physical mark ButuriStart, else the special's EffectStart, else absent)."""
+    out = []
+    for name, a in clips.items():
+        if not ATTACK_NAME.match(name) or a is None:
+            continue
+        fps = float(a['fps'] or 30)
+        marks = {}
+        for n, first, _ in a.get('events', []):
+            marks.setdefault(n.split('/')[-1], round(first / fps, 4))
+        row = dict(clip=name, kind='physical' if 'buturi' in name else 'special', frames=int(a['frames']),
+                   seconds=round(max(1, a['frames'] - 1) / fps, 4), marks=marks)
+        hit = marks.get('ButuriStart', marks.get('EffectStart'))
+        if hit is not None:
+            row['hit_s'] = hit
+        out.append(row)
+    return out
 
 
 def main(romfs, only=None):
@@ -134,6 +164,7 @@ def main(romfs, only=None):
                          turn_low_m=(info['envelope'] or {}).get('low_m'),
                          turn_high_m=(info['envelope'] or {}).get('high_m'),
                          letsgo_pack=rel, moves=moves, dex=k['dex'],
+                         attacks=attacks_of(clips),
                          roam_speed=roam_speed(k['base_speed']),
                          weight_kg=k['weight_kg'], clips=info['clips'],
                          clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],

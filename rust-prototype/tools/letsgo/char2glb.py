@@ -93,20 +93,8 @@ def sample(keys, frame):
 def posed(pos, cols, bones, bind, ibm, skin_list, anim, frame=None):
     """Vertex positions skinned to `frame` of `anim` (its first key when None; bones the clip does not
     move keep their bind transform), with the same joints, weights and inverse bind matrices the GLB gets."""
-    local = []
-    for i, b in enumerate(bones):
-        t, q, sc = bind[i]
-        tr = anim['bones'].get(b['name'])
-        if tr:
-            t, q, sc = sample(tr['trans'], frame) or t, sample(tr['rot'], frame) or q, sample(tr['scale'], frame) or sc
-        local.append(trs_matrix(t, q, sc))
-    world = [None] * len(bones)
-    def w(i):
-        if world[i] is None:
-            par = bones[i]['parent']
-            world[i] = (w(par) @ local[i]) if 0 <= par < len(bones) and par != i else local[i]
-        return world[i]
-    skin = np.stack([w(i) @ ibm[i] for i in range(len(bones))])
+    world = world_matrices(bones, pose_locals(bones, bind, anim, frame))
+    skin = np.stack([world[i] @ ibm[i] for i in range(len(bones))])
     joints = np.array([[skin_list[k] if k < len(skin_list) else 0 for k in ids] for ids in cols[11]])
     weights = np.array(cols[12], dtype=np.float64)
     weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-9)
@@ -115,6 +103,63 @@ def posed(pos, cols, bones, bind, ibm, skin_list, anim, frame=None):
     for k in range(joints.shape[1]):
         out += weights[:, k, None] * np.einsum('nij,nj->ni', skin[joints[:, k]], homog)
     return out[:, :3]
+
+def scaled_joints(bones, clips):
+    """The joints with children and a scale other than one in their bind pose or in any clip the model keeps (BL-3241). A
+    joint without children hands its scale to nothing: it keeps its scale on its own node, as before."""
+    names = {b['name']: i for i, b in enumerate(bones)}
+    out = {i for i, b in enumerate(bones) if any(abs(float(s) - 1.0) > 1e-4 for s in b['scale'])}
+    for a, _ in clips.values():
+        for bname, tr in a['bones'].items():
+            if bname in names and tr['scale'] and any(abs(float(x) - 1.0) > 1e-4 for _, v in tr['scale'] for x in v):
+                out.add(names[bname])
+    parents = {b['parent'] for b in bones}
+    return {i for i in out if i in parents}
+
+
+def pose_locals(bones, bind, anim, frame):
+    """Every joint's local (translation, rotation, scale) at `frame` of `anim` (bones the clip does not move keep their
+    bind transform)."""
+    out = []
+    for i, b in enumerate(bones):
+        t, q, sc = bind[i]
+        tr = anim['bones'].get(b['name']) if anim else None
+        if tr:
+            t, q, sc = sample(tr['trans'], frame) or t, sample(tr['rot'], frame) or q, sample(tr['scale'], frame) or sc
+        out.append((t, q, sc))
+    return out
+
+
+def world_matrices(bones, locs):
+    """Every joint's world matrix from its local (translation, rotation, scale), the way Let's Go's rigs are authored
+    (Maya's segment scale compensate, which Let's Go's joints use: a joint's scale is not handed down to its children's
+    own size). A joint's linear part is its parent's turn (without any scale) times its own turn times its own scale;
+    a child's offset from its parent is scaled by the parent's scale (BL-3241). With no scale on any joint this is
+    the plain product of the local matrices."""
+    n = len(bones)
+    done = {}
+    def w(i):
+        if i not in done:
+            t, q, s = locs[i]
+            turn = trs_matrix((0, 0, 0), q, (1, 1, 1))[:3, :3]
+            par = bones[i]['parent']
+            if 0 <= par < n and par != i:
+                lin_p, turn_p, pos_p = w(par)
+                pos = pos_p + lin_p @ np.array(t, dtype=float)
+                turn = turn_p @ turn
+            else:
+                pos = np.array(t, dtype=float)
+            done[i] = (turn * np.array(s, dtype=float)[None, :], turn, pos)
+        return done[i]
+    out = []
+    for i in range(n):
+        lin, _, pos = w(i)
+        m = np.eye(4)
+        m[:3, :3] = lin
+        m[:3, 3] = pos
+        out.append(m)
+    return out
+
 
 def trs_matrix(t, q, s):
     x, y, z, w = q
@@ -706,20 +751,7 @@ def face_joint(bones):
 def joint_worlds(bones, bind, anim, frame):
     """Every joint's world matrix at `frame` of `anim` (bones the clip does not move keep their bind transform), as
     posed() builds them for the vertices."""
-    local = []
-    for i, b in enumerate(bones):
-        t, q, sc = bind[i]
-        tr = anim['bones'].get(b['name']) if anim else None
-        if tr:
-            t, q, sc = sample(tr['trans'], frame) or t, sample(tr['rot'], frame) or q, sample(tr['scale'], frame) or sc
-        local.append(trs_matrix(t, q, sc))
-    world = [None] * len(bones)
-    def w(i):
-        if world[i] is None:
-            par = bones[i]['parent']
-            world[i] = (w(par) @ local[i]) if 0 <= par < len(bones) and par != i else local[i]
-        return world[i]
-    return [w(i) for i in range(len(bones))]
+    return world_matrices(bones, pose_locals(bones, bind, anim, frame))
 
 
 # FT-8: a clip whose face turns less than this (degrees, highest against lowest) keeps its first frame.
@@ -801,22 +833,18 @@ def throw_release(bones, anim):
     if hand is None or frames < 3:
         return None
     def world(f):
-        cache = {}
-        def w(i):
-            if i not in cache:
-                b = bones[i]
-                t, q, s = tuple(b['trans']), quat_xyz(*b['rot']), tuple(b['scale'])
-                tr = anim['bones'].get(b['name'])
-                if tr:
-                    tt, qq, ss = sample(tr['trans'], f), sample(tr['rot'], f), sample(tr['scale'], f)
-                    t, q, s = tt or t, qq or q, ss or s
-                    if b['name'] == 'Origin' and tt:
-                        t = (0.0, tt[1], 0.0)   # in-place, as the model file plays it
-                loc = trs_matrix(t, q, s)
-                p = b['parent']
-                cache[i] = (w(p) @ loc) if 0 <= p < len(bones) and p != i else loc
-            return cache[i]
-        return w(hand)[:3, 3].copy(), (w(shoulder)[:3, 3].copy() if shoulder is not None else None)
+        locs = []
+        for b in bones:
+            t, q, s = tuple(b['trans']), quat_xyz(*b['rot']), tuple(b['scale'])
+            tr = anim['bones'].get(b['name'])
+            if tr:
+                tt, qq, ss = sample(tr['trans'], f), sample(tr['rot'], f), sample(tr['scale'], f)
+                t, q, s = tt or t, qq or q, ss or s
+                if b['name'] == 'Origin' and tt:
+                    t = (0.0, tt[1], 0.0)   # in-place, as the model file plays it
+            locs.append((t, q, s))
+        mats = world_matrices(bones, locs)
+        return mats[hand][:3, 3].copy(), (mats[shoulder][:3, 3].copy() if shoulder is not None else None)
     marks = [world(f) for f in range(frames)]
     pos = np.array([h for h, _ in marks])
     forward = np.gradient(pos[:, 2])
@@ -909,18 +937,25 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             g.j['nodes'][p].setdefault('children', []).append(i)
         else:
             roots.append(i)
-    world = [None] * len(bones)
-    def w(i):
-        if world[i] is None:
-            loc = trs_matrix(*bind[i])
-            p = bones[i]['parent']
-            world[i] = (w(p) @ loc) if 0 <= p < len(bones) and p != i else loc
-        return world[i]
-    ibm = [np.linalg.inv(w(i)) for i in range(len(bones))]
+    # BL-3241: a joint with a scale (bind or in any clip) keeps its scale on a helper node under it, and the vertices are
+    # skinned to the helper; its children hang from the joint itself, so they do not inherit the scale (their offset is
+    # scaled by it in their own translation track). glTF hands every scale down to the children; Let's Go's joints do not.
+    scaled = scaled_joints(bones, clips)
+    helper = {}
+    for i in sorted(scaled):
+        g.j['nodes'].append(dict(name=bones[i]['name'] + '__scale', scale=list(bones[i]['scale'])))
+        helper[i] = len(g.j['nodes']) - 1
+        g.j['nodes'][i]['scale'] = [1.0, 1.0, 1.0]
+        g.j['nodes'][i].setdefault('children', []).append(helper[i])
+    for i, b in enumerate(bones):
+        p = b['parent']
+        if 0 <= p < len(bones) and p != i and p in scaled:
+            g.j['nodes'][i]['translation'] = [float(s) * float(v) for s, v in zip(bones[p]['scale'], b['trans'])]
+    ibm = [np.linalg.inv(x) for x in world_matrices(bones, bind)]
     flat = [v for mtx in ibm for v in mtx.T.flatten()]   # column-major
     ibm_view = g.view(struct.pack('<%df' % len(flat), *flat))
     g.j['accessors'].append(dict(bufferView=ibm_view, componentType=5126, count=len(bones), type='MAT4'))
-    g.j['skins'] = [dict(joints=list(range(len(bones))), inverseBindMatrices=len(g.j['accessors']) - 1, skeleton=roots[0])]
+    g.j['skins'] = [dict(joints=[helper.get(i, i) for i in range(len(bones))], inverseBindMatrices=len(g.j['accessors']) - 1, skeleton=roots[0])]
     skin_list = [i for i, b in enumerate(bones) if not b['rigid']]
     # Meshes Let's Go hides while idling are parts for special moves (Bulbasaur's vine whips, a second
     # set of wings for Pidgeotto and Pidgeot, Sandslash's rolled-up ball, Gengar's mask). The game does
@@ -1150,13 +1185,32 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     for name, (a, _) in clips.items():
         chans, samps = [], []
         fps = float(a['fps'])
-        for bname, tr in a['bones'].items():
+        frames = int(a['frames'])
+        # Children of a scaled joint whose offset must follow the joint's scale in this clip, though the clip does not
+        # move them (BL-3241).
+        names = list(a['bones'])
+        for i, b in enumerate(bones):
+            p = b['parent']
+            if b['name'] not in a['bones'] and 0 <= p < len(bones) and p != i and p in scaled and (a['bones'].get(bones[p]['name']) or {}).get('scale'):
+                names.append(b['name'])
+        for bname in names:
             if bname not in index: continue
             ni = index[bname]
+            tr = a['bones'].get(bname) or dict(trans=None, rot=None, scale=None)
+            par = bones[ni]['parent']
+            psc = (a['bones'].get(bones[par]['name']) or {}).get('scale') if 0 <= par < len(bones) and par != ni and par in scaled else None
             for path, keys in (('translation', tr['trans']), ('rotation', tr['rot']), ('scale', tr['scale'])):
-                if not keys: continue
-                if path == 'translation' and bname == 'Origin':
+                target = helper[ni] if (path == 'scale' and ni in helper) else ni
+                if path == 'translation' and bname == 'Origin' and keys:
                     keys = [(f, (0.0, v[1], 0.0)) for f, v in keys]   # in-place locomotion
+                if path == 'translation' and par in scaled and 0 <= par < len(bones) and par != ni:
+                    # The offset is scaled by the parent's scale (its track, else its bind scale), every frame.
+                    pb = bones[par]
+                    if psc:
+                        keys = [(f, tuple(float(x) * float(y) for x, y in zip(sample(psc, f), sample(keys, f) or bones[ni]['trans']))) for f in range(frames)]
+                    elif keys and any(abs(float(s) - 1.0) > 1e-6 for s in pb['scale']):
+                        keys = [(f, tuple(float(s) * float(x) for s, x in zip(pb['scale'], v))) for f, v in keys]
+                if not keys: continue
                 times = [f / fps for f, _ in keys]
                 ia = g.acc(times, 'SCALAR', comp=5126, target=None, minmax=True)
                 kind = 'VEC4' if path == 'rotation' else 'VEC3'
@@ -1169,7 +1223,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 else:
                     oa = g.acc(vals, 'VEC3', target=None)
                 samps.append(dict(input=ia, output=oa, interpolation='LINEAR'))
-                chans.append(dict(sampler=len(samps) - 1, target=dict(node=ni, path=path)))
+                chans.append(dict(sampler=len(samps) - 1, target=dict(node=target, path=path)))
         g.j['animations'].append(dict(name=name, channels=chans, samplers=samps))
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]
