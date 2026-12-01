@@ -1982,7 +1982,7 @@ fn panel_cue(
     let want = if battle.active {
         (battle.integrated && director.waiting_for_button()).then(|| field_hud::confirm_key(pad_ui, &pad))
     } else if shown.0 && !p.menu && !p.title {
-        s.game.dialogue.as_ref().filter(|_| field.choice().is_none()).map(|_| field_hud::confirm_key(pad_ui, &pad))
+        s.game.dialogue.as_ref().filter(|_| field.choice().is_none() && field.waits_for_button()).map(|_| field_hud::confirm_key(pad_ui, &pad))
     } else {
         None
     };
