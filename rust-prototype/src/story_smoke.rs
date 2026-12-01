@@ -292,6 +292,11 @@ pub(super) fn drive(
             sm.shots.push(shot);
         }
     }
+    // The choosing card is pictured where it stands: while it is up and its picture is not taken, no key is pressed
+    // (a run's presses every 12 frames moved on before the card had slid in and stood).
+    if field.mon_pic.is_some() && !sm.moment_taken[2] {
+        return;
+    }
     if sm.finish_at.is_none() && sm.moment_taken.iter().all(|t| *t) && std::env::var_os("FR3D_STORY_MOMENTS").is_some() {
         sm.note("all four moments taken: the capture run ends here".to_string());
         sm.finish_at = Some(sm.frames + 30);

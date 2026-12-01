@@ -49,6 +49,8 @@ pub(super) struct LauncherSmoke {
     /// Frames in this step, and in all.
     t: u32,
     frames: u32,
+    /// Frames the first screen's picture has waited for its place to be drawn.
+    fresh_wait: u32,
     /// SAVE 1 as game A saved it, and game A's place then.
     save1: Vec<u8>,
     place1: String,
@@ -145,11 +147,23 @@ pub(super) fn drive(
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
+    (scenery, server): (Res<super::models::Scenery>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     sm.frames += 1;
     sm.t += 1;
+    // The first screen is pictured once its place is drawn: the step's clock stays ten frames short of the picture
+    // until the map's Let's Go scenery has loaded (a picture in the run's first second showed the buildings' shadows
+    // only), ten seconds at most.
+    // (Counted once each ten frames: 240 is 2400 frames, ten seconds at the run's 240 a second.)
+    if sm.step == 0 && sm.t == 60 && sm.fresh_wait < 240 {
+        let ready = scenery.scenes.get(&s.game.map).is_none_or(|scenes| scenes.iter().all(|h| server.is_loaded_with_dependencies(h)));
+        if !ready {
+            sm.t = 50;
+            sm.fresh_wait += 1;
+        }
+    }
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
         keys.release(k);
     }
