@@ -6,7 +6,23 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.9.0: every Kanto Pokémon battles
+### What's new in 0.9.1: the first real rooms
+
+- **Four rooms are real rooms now:** your bedroom, the ground floor of your house, a house in Viridian City and Viridian City's Pokémon Center. They are built from Let's Go's own furniture on FireRed's floor plan: the bed, the TV, the stairs, the kitchen, the Center's counter with the nurse behind it. Inside a room there is no sky any more.
+- **A new game starts in your bedroom,** as in FireRed.
+- **Fixed: a battle with some trainers closed the game as it began.** In 0.9.0 and earlier this happened with STORY SCRIPTS on, when a trainer's Pokémon knew a move from outside an old list (BROCK's ONIX was one).
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists the rooms as something your install can gain and makes them from your Let's Go files, building Let's Go's models again; while it does, it shows "Building Let's Go models: rooms".
+
+**Not yet:**
+- The other rooms from Pallet Town to Route 4 are still drawn the old way; they are turned into real rooms one by one.
+- Let's Go's scenery from Viridian City to Route 4.
+- The story from PROF. OAK's welcome onward.
+- Moves that only Pokémon from later regions learn.
+- Items from your BAG in battle, other than the POKé BALL.
+- Move animations and sounds; two-against-two battles.
+
+### In 0.9.0: every Kanto Pokémon battles
 
 - **All 151 Kanto Pokémon can battle.** Until now only the Pokémon you meet up to Route 4 could. Wild Pokémon and trainers' Pokémon now fight with their own moves and their own abilities, everywhere but the Pokémon Tower and the Safari Zone, whose own kinds of battle come later. Each move and ability is checked against the original game's code.
 - **Trainers choose their next Pokémon as FireRed's trainers do.** When one of a trainer's Pokémon faints, the trainer sends the one FireRed's own battle AI would pick, not the next in line.
@@ -16,13 +32,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Ledges look like ledges from every side.** A ledge you can jump down is a low bank with its drop on the side you jump down to, on side ledges as well as the ones facing you.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept.
-
-**Not yet:**
-- Rooms you can walk around in as real rooms, and Let's Go's scenery from Viridian City to Route 4: both are being built and come in the next version.
-- The story: a new game still starts you with a team to explore; the story from PROF. OAK's welcome onward comes after that.
-- Moves that only Pokémon from later regions learn.
-- Items from your BAG in battle, other than the POKé BALL.
-- Move animations and sounds; two-against-two battles.
 
 ### In 0.8.0: FireRed's moves
 
