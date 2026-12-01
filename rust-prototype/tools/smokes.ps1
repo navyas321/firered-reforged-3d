@@ -26,11 +26,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $root = Split-Path $PSScriptRoot -Parent
-# The battle-flow smoke plays 22 battles; it is split into four parts that
+# The battle-flow smoke plays 24 battles; it is split into four parts that
 # run side by side. A part plays its cases in order; each case sets up the team it needs.
 $flow = @(
     'win,twoturns,catch,failcatch,run,failrun',
-    'sendin,switch,refused,choose,loseafterswitch,trainer',
+    'sendin,switch,refused,choose,loseafterswitch,trainer,teamshare,teamsharetrainer',
     'levelup,forget,jump,keep,owed,lose',
     # WS-11c: the low-HP beep in and out of the red, and a status and a stat.
     'red,redend,status,ball'
