@@ -12,11 +12,11 @@ shown with a brace in it.
 import re
 
 
-def active_lines(text, defined):
+def active_lines(text, defined, passthrough=()):
     out, stack = [], []  # each open #if: [this branch is kept, a branch of it was already kept]
     for line in text.splitlines():
         word = line.strip()
-        if word.startswith('#'):
+        if word.startswith('#') and not word.startswith(passthrough):
             if word.startswith('#if') or word.startswith('#elif'):
                 found = re.fullmatch(r'#(?:el)?if\s+(?:defined\((\w+)\)|(REVISION\s*>=\s*0xA))', word)
                 assert found, f'a condition the importer does not know: {word}'
@@ -38,6 +38,14 @@ def active_lines(text, defined):
             out.append(line)
     assert not stack, 'an #if with no #endif'
     return '\n'.join(out)
+
+
+def firered_text(text):
+    """The FireRed build's text of a pokefirered source that holds both versions (#if defined(FIRERED) ... #elif
+    defined(LEAFGREEN) ... #endif): the LeafGreen side is never read (BL-3254: a regex over the raw text read both
+    sides of Dugtrio's learnset and took the last of Deoxys's two). #define lines pass through; any other directive
+    fails the import."""
+    return active_lines(text, {'FIRERED': 1, 'REVISION': 0}, ('#define',))
 
 
 def split_row(text, label):

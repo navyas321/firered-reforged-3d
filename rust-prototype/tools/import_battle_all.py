@@ -96,7 +96,8 @@ dex_weight = {n: int(w) for n, w in re.findall(r'\[NATIONAL_DEX_(\w+)\]\s*=\s*\{
 for name, kind in species.items():
     kind['weight'] = dex_weight[name[len('SPECIES_'):]]
 assert species['SPECIES_BULBASAUR']['weight'] == 69 and species['SPECIES_SNORLAX']['weight'] == 4600
-learnset_text = read('src/data/pokemon/level_up_learnsets.h')
+from choice_rows import firered_text
+learnset_text = firered_text(read('src/data/pokemon/level_up_learnsets.h'))
 learnsets = {}
 for name, body in re.findall(r's(\w+)LevelUpLearnset\[\]\s*=\s*\{(.*?)\};', learnset_text, re.S):
     learnsets[name] = [[int(l), m] for l, m in re.findall(r'LEVEL_UP_MOVE\(\s*(\d+),\s*(MOVE_\w+)\)', body)]

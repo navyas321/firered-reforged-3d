@@ -17,10 +17,30 @@ pub struct WildGroup {
     pub slots: Vec<WildSlot>,
 }
 
+/// One rod's draw in a fishing table: the slots it draws among and each one's chance (wild_encounter.c
+/// ChooseWildMonIndex_Fishing).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Rod {
+    pub slots: Vec<usize>,
+    pub chances: Vec<u8>,
+}
+
+/// A map's fishing table: ten slots, and the old, good and super rods' draws among them. Kept in the data; no rod is in
+/// the game yet, so nothing reads it (BL-3254).
+#[derive(Clone, Debug, Deserialize)]
+pub struct FishingGroup {
+    pub rate: u8,
+    pub slots: Vec<WildSlot>,
+    pub rods: HashMap<String, Rod>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct MapEncounters {
     pub land: Option<WildGroup>,
     pub water: Option<WildGroup>,
+    /// ROCK SMASH's table and the fishing table: kept in the data, read by nothing yet (BL-3254).
+    pub rock_smash: Option<WildGroup>,
+    pub fishing: Option<FishingGroup>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -658,5 +678,102 @@ mod tests {
         let (species, level) = enc.unwrap();
         assert!(["Pidgey", "Rattata"].contains(&species.as_str()));
         assert!(level >= 2 && level <= 5);
+    }
+
+    /// BL-3254: for every map and every kind of table, the game holds FireRed's own, read from the decomp's file as
+    /// wild_encounter.c does: the file has an entry per version where they differ (base_label ends _FireRed or _LeafGreen,
+    /// the template wraps each in #ifdef), a FireRed build has no _LeafGreen entry, and GetCurrentMapWildMonHeaderId takes the
+    /// first header of the map. Kinds, levels, rates, and the fishing table's rods, map by map.
+    #[test]
+    fn every_map_holds_firered_s_own_wild_tables() {
+        let text = std::fs::read_to_string("reference/pokefirered/src/data/wild_encounters.json").expect("the decomp's wild table file");
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let group = &file["wild_encounter_groups"][0];
+        // The decomp's own species names, as the data spells them (NIDORAN_F -> Nidoran_F).
+        let name = |s: &str| {
+            let mut out = String::new();
+            let mut start = true;
+            for c in s.trim_start_matches("SPECIES_").chars() {
+                out.extend(if start { c.to_uppercase().collect::<Vec<_>>() } else { c.to_lowercase().collect() });
+                start = !c.is_alphabetic();
+            }
+            out
+        };
+        let slots = |g: &serde_json::Value| -> Vec<(String, u64, u64)> {
+            g["mons"].as_array().unwrap().iter().map(|m| (name(m["species"].as_str().unwrap()), m["min_level"].as_u64().unwrap(), m["max_level"].as_u64().unwrap())).collect()
+        };
+        let have = |g: &WildGroup| -> Vec<(String, u64, u64)> { g.slots.iter().map(|s| (s.species.clone(), u64::from(s.min_level), u64::from(s.max_level))).collect() };
+        let mut first: HashMap<String, &serde_json::Value> = HashMap::new();
+        for e in group["encounters"].as_array().unwrap() {
+            if e["base_label"].as_str().unwrap().contains("LeafGreen") {
+                continue;
+            }
+            first.entry(e["map"].as_str().unwrap().trim_start_matches("MAP_").to_lowercase()).or_insert(e);
+        }
+        let data = Data::source();
+        let has_tables = |e: &serde_json::Value| ["land_mons", "water_mons", "rock_smash_mons", "fishing_mons"].iter().any(|k| e.get(*k).is_some_and(|v| !v.is_null()));
+        first.retain(|_, e| has_tables(e));
+        assert_eq!(data.encounters.len(), first.len(), "a map with tables, none left out and none added");
+        let rate_field = |kind: &str| group["fields"].as_array().unwrap().iter().find(|f| f["type"] == kind).unwrap()["encounter_rates"].clone();
+        let mut tables = 0;
+        for (map, e) in &first {
+            let got = &data.encounters[map];
+            for (kind, key, g) in [("land_mons", "land", &got.land), ("water_mons", "water", &got.water), ("rock_smash_mons", "rock_smash", &got.rock_smash)] {
+                match (e.get(kind).filter(|v| !v.is_null()), g) {
+                    (Some(want), Some(g)) => {
+                        tables += 1;
+                        assert_eq!(u64::from(g.rate), want["encounter_rate"].as_u64().unwrap(), "{map} {key} rate");
+                        assert_eq!(have(g), slots(want), "{map} {key}");
+                    }
+                    (None, None) => {}
+                    (w, g) => panic!("{map} {key}: the decomp has {} and the game {}", w.is_some(), g.is_some()),
+                }
+            }
+            match (e.get("fishing_mons").filter(|v| !v.is_null()), &got.fishing) {
+                (Some(want), Some(f)) => {
+                    tables += 1;
+                    assert_eq!(u64::from(f.rate), want["encounter_rate"].as_u64().unwrap(), "{map} fishing rate");
+                    let wanted = slots(want);
+                    assert_eq!(f.slots.iter().map(|s| (s.species.clone(), u64::from(s.min_level), u64::from(s.max_level))).collect::<Vec<_>>(), wanted, "{map} fishing");
+                    let chances = rate_field("fishing_mons");
+                    let groups = group["fields"].as_array().unwrap().iter().find(|f| f["type"] == "fishing_mons").unwrap()["groups"].clone();
+                    assert_eq!(f.rods.len(), 3, "old, good and super");
+                    for (rod, idx) in groups.as_object().unwrap() {
+                        let idx: Vec<usize> = idx.as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect();
+                        assert_eq!(f.rods[rod].slots, idx, "{map} {rod} slots");
+                        assert_eq!(f.rods[rod].chances, idx.iter().map(|&i| chances[i].as_u64().unwrap() as u8).collect::<Vec<_>>(), "{map} {rod} chances");
+                    }
+                }
+                (None, None) => {}
+                (w, g) => panic!("{map} fishing: the decomp has {} and the game {}", w.is_some(), g.is_some()),
+            }
+        }
+        assert!(tables > 400, "{tables} tables checked");
+    }
+
+    /// BL-3254: five places where FireRed and LeafGreen differ, as the game holds them (FireRed's), read from the decomp
+    /// by hand: LeafGreen's Pokemon are not there.
+    #[test]
+    fn firered_s_wild_kinds_where_leafgreen_differs() {
+        let data = Data::source();
+        let land = |m: &str, i: usize| data.encounters[m].land.as_ref().unwrap().slots[i].species.clone();
+        assert_eq!(land("route24", 3), "Oddish", "LeafGreen has Bellsprout");
+        assert_eq!(land("route5", 2), "Oddish", "LeafGreen has Bellsprout");
+        assert_eq!(land("route4", 2), "Ekans", "LeafGreen has Sandshrew");
+        assert_eq!(land("route11", 0), "Ekans", "LeafGreen has Sandshrew");
+        assert_eq!(land("viridian_forest", 6), "Metapod", "LeafGreen has Kakuna");
+        assert_eq!(data.encounters["route6"].water.as_ref().unwrap().slots[0].species, "Psyduck", "LeafGreen has Slowpoke");
+        // The fishing tables are kept, with each rod's slots and chances (nothing reads them yet: no rod is in the game).
+        let f = data.encounters["route22"].fishing.as_ref().unwrap();
+        assert_eq!((f.rate, f.slots.len()), (20, 10));
+        assert_eq!((f.rods["old_rod"].slots.clone(), f.rods["old_rod"].chances.clone()), (vec![0, 1], vec![70, 30]));
+        assert_eq!(f.rods["super_rod"].chances, vec![40, 40, 15, 4, 1]);
+        // The learnsets read FireRed's side too: Deoxys's 40 is ZAP CANNON (LeafGreen's is RECOVER), and Dugtrio has one
+        // SCRATCH and one SAND-ATTACK at 1 (the raw text had both sides' lines).
+        let core = crate::core::Data::source();
+        let moves = |kind: &str| core.species[&core.id(&format!("SPECIES_{kind}")).unwrap()].learnset.clone();
+        let (zap, scratch) = (core.id("MOVE_ZAP_CANNON").unwrap(), core.id("MOVE_SCRATCH").unwrap());
+        assert!(moves("DEOXYS").contains(&[40, zap]));
+        assert_eq!(moves("DUGTRIO").iter().filter(|m| m[1] == scratch).count(), 1);
     }
 }

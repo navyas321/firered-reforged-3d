@@ -59,7 +59,8 @@ for sid, body in entries(cpp(species_raw)):
         growth=int(fields['growthRate']), friendship=int(fields['friendship']),
         abilities=[int(v) for v in fields['abilities'].strip('{} ').split(',')], fields=fields)
 
-learnsets = read('src/data/pokemon/level_up_learnsets.h')
+from choice_rows import firered_text
+learnsets = firered_text(read('src/data/pokemon/level_up_learnsets.h'))
 sets = {name: [[int(level), move] for level, move in
     re.findall(r'LEVEL_UP_MOVE\((\d+),\s*(\w+)\)', body)]
     for name, body in re.findall(r'(s\w+LevelUpLearnset)\[\].*?\{(.*?)\};', learnsets, re.S)}
