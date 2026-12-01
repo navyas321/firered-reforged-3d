@@ -111,8 +111,9 @@ def stage_game(version):
     (game / 'data').mkdir()
     for f in (OUTPUT / 'data').glob('*.json'):
         shutil.copy2(f, game / 'data' / f.name)
-    # The files the game cannot start without (E-1d, D-370: every battle is the engine's, on battle_all.json).
-    lost = [n for n in ('world.json', 'battle_all.json') if not (game / 'data' / n).is_file()]
+    # The files the game cannot start without (E-1d, D-370: every battle is the engine's, on battle_all.json;
+    # S-3: Oak's welcome, on intro.json; S-6: the shops, on shops.json).
+    lost = [n for n in ('world.json', 'battle_all.json', 'intro.json', 'shops.json') if not (game / 'data' / n).is_file()]
     if lost:
         raise SystemExit(f'make_payload: output/data lacks {lost}: the game cannot start without them')
     for name in sorted(SHIPPED_ASSETS):
@@ -176,7 +177,7 @@ def stage_import_tools():
     repo = STAGE / 'importer' / 'repo'
     tools = repo / 'rust-prototype' / 'tools'
     (tools / 'letsgo').mkdir(parents=True)
-    for name in ('import_battle_art.py', 'import_music.py'):
+    for name in ('import_battle_art.py', 'import_music.py', 'import_sound.py'):
         shutil.copy2(PROTO / 'tools' / name, tools / name)
     wanted = letsgo_files()
     for f in wanted:
@@ -190,6 +191,9 @@ def stage_import_tools():
         + ', '.join(f.name for f in wanted if f.suffix != '.py'))
     # The people importer takes who is drawn by which Let's Go pack from the people table (BL-3109, PM-2).
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
+    # The room importer reads the rooms built and the kind table (design 0.9.0 C-1, FA-5).
+    for name in ('rooms.json', 'room-kinds.json', 'room-plans.json'):
+        shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)
     shutil.copy2(PROTO / 'data' / 'world.json', data / 'world.json')

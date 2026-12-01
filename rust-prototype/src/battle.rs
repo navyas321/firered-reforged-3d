@@ -2,6 +2,7 @@
 //! executed directly; unsupported state/opcodes are errors, never fallback AI.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use crate::show::ShowEvent;
 
 #[derive(Clone, Deserialize)]
 pub struct Species {
@@ -382,6 +383,23 @@ pub enum RunResult {
     Forbidden,
 }
 
+/// The status condition a status1 value shows in FireRed's battle box (see `Mon::status_label`).
+pub fn status_label_of(s: u32) -> Option<&'static str> {
+    if s & 0x7 != 0 {
+        Some("SLP")
+    } else if s & ((1 << 3) | (1 << 7)) != 0 {
+        Some("PSN")
+    } else if s & (1 << 4) != 0 {
+        Some("BRN")
+    } else if s & (1 << 5) != 0 {
+        Some("FRZ")
+    } else if s & (1 << 6) != 0 {
+        Some("PAR")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Mon {
     /// The name the battle shows: the player's nickname, else the kind's name (BL-2999).
@@ -451,28 +469,29 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET) on the player's own Pokemon in battle, 0 on the foe's: what
+    /// FireRed's badge boosts read (ShouldGetStatBadgeBoost, pokemon.c 2381-2382: the player's side only).
+    pub badges: u8,
     /// FLASH FIRE's flag (gBattleResources->flags RESOURCE_FLAG_FLASH_FIRE, include/battle.h 137): set when it took a
     /// FIRE move; cleared at the battle's start, every coming in (SwitchInClearSetData, BATON PASS too) and a faint.
     pub flash_fire: bool,
 }
+/// The one key rule for a battler's kind (Mon::kind_key, the show's battle boxes): the kind's name as the battle
+/// holds it ("Mr. Mime", "Farfetch'd") to the key the models and pictures use ("mr_mime", "farfetchd").
+pub fn kind_key_of(species: &str) -> String {
+    species.to_lowercase().replace(['\'', '.'], "").replace([' ', '-'], "_") // kind-key-source: the one rule
+}
 impl Mon {
+    /// The battler's kind as the game keys kinds everywhere (the models, the Summary, the POKéDEX:
+    /// models::species_key): the SPECIES_ constant's name in lower case ("bulbasaur", "mr_mime", "nidoran_f").
+    /// Taken from the kind, never from `name`, which shows a nickname when the Pokémon has one.
+    pub fn kind_key(&self) -> String {
+        kind_key_of(&self.species)
+    }
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
-        let s = self.status;
-        if s & 0x7 != 0 {
-            Some("SLP")
-        } else if s & ((1 << 3) | (1 << 7)) != 0 {
-            Some("PSN")
-        } else if s & (1 << 4) != 0 {
-            Some("BRN")
-        } else if s & (1 << 5) != 0 {
-            Some("FRZ")
-        } else if s & (1 << 6) != 0 {
-            Some("PAR")
-        } else {
-            None
-        }
+        status_label_of(self.status)
     }
     /// CalculateMonStats/CALC_STAT/ModifyStatByNature (pokemon.c).
     pub fn create(
@@ -481,9 +500,13 @@ impl Mon {
         ivs: [u16; 6],
         evs: [u16; 6],
         personality: u32,
-    ) -> Self {
+    ) -> Result<Self, String> {
         Self::create_at_level(data, index, 5, ivs, evs, personality)
     }
+    /// A battler of the battle data's kind `index` at `level`, with its default moves. Never an index into a table that
+    /// may lack what is asked: each default move's PP comes from move_data (today's moves, else the engine's whole
+    /// table, 355 moves); a kind, nature, level or move in no table is an Err naming it (Brock's ONIX and SCREECH,
+    /// 0.9.1).
     pub fn create_at_level(
         data: &Data,
         index: usize,
@@ -491,8 +514,15 @@ impl Mon {
         ivs: [u16; 6],
         evs: [u16; 6],
         personality: u32,
-    ) -> Self {
-        let species = &data.species[index];
+    ) -> Result<Self, String> {
+        let species = data.species.get(index).ok_or_else(|| format!("No kind number {index} in the battle data"))?;
+        let nature = data.natures.get((personality % 25) as usize).ok_or_else(|| format!("No nature {} in the battle data", personality % 25))?;
+        let experience = *data.experience.get(level.min(100) as usize).ok_or_else(|| format!("No experience for level {level} in the battle data"))?;
+        let pp = species
+            .moves
+            .iter()
+            .map(|m| data.move_data(m).map(|mv| mv.pp).ok_or_else(|| format!("{}'s move {m} is in no move table", species.name)))
+            .collect::<Result<Vec<u8>, String>>()?;
         let ability = if species.abilities[1] != 0 {
             species.abilities[(personality & 1) as usize]
         } else {
@@ -504,11 +534,11 @@ impl Mon {
             stats[i] = if i == 0 {
                 n + level + 10
             } else {
-                let modifier = data.natures[(personality % 25) as usize][i - 1];
+                let modifier = nature[i - 1];
                 ((n + 5) as i32 * (100 + 10 * modifier as i32) / 100) as u16
             };
         }
-        Self {
+        Ok(Self {
             name: species.name.clone(),
             species: species.name.clone(),
             level,
@@ -517,11 +547,11 @@ impl Mon {
             types: species.types,
             stages: [6; 7],
             moves: species.moves.clone(),
-            pp: species.moves.iter().map(|m| data.moves[m].pp).collect(),
+            pp,
             personality,
             ivs,
             evs,
-            experience: data.experience[level.min(100) as usize],
+            experience,
             status: 0,
             status2: 0,
             status3: 0,
@@ -544,8 +574,9 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            badges: 0,
             flash_fire: false,
-        }
+        })
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
     /// recalculates the stats and raises HP by the gain. Returns the levels reached. No new moves or
@@ -691,6 +722,7 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            badges: 0,
             flash_fire: false,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
@@ -1328,10 +1360,6 @@ fn accuracy_roll_with(
     true
 }
 
-/// The player's name in FireRed's lines ({B_PLAYER_NAME}). The save keeps no name yet (there is no naming screen),
-/// so every line says FireRed's default, from this one place.
-pub const PLAYER_NAME: &str = "RED";
-
 /// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
 /// gained{B_BUFF2}\n{B_BUFF3} EXP. Points!". B_BUFF2 is " a boosted" for a traded one (STRINGID_ABOOSTED); every
 /// Pokémon here is the player's own, so it is empty (STRINGID_EMPTYSTRING4).
@@ -1631,6 +1659,12 @@ pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
     let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
     let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
     let mut speed = stage(base, mon.stages[2]);
+    // THUNDERBADGE (GetWhoStrikesFirst, battle_main.c 3442-3446, 3467-3471): the player's Pokemon's speed times 1.1,
+    // after its stage and before MACHO BRACE and paralysis; under FireRed's rules only (today's games have no badge
+    // boosts, S-8).
+    if !modern_status && mon.badges & (1 << 2) != 0 {
+        speed = speed * 110 / 100;
+    }
     if mon.status & (1 << 6) != 0 {
         speed /= if modern_status { 2 } else { 4 };
     }
@@ -1639,7 +1673,7 @@ pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
 
 /// GetWhoStrikesFirst's speed with the held items (battle_main.c 3423-3478, D-275): weather_speed, then MACHO BRACE
 /// halves it and a QUICK CLAW that draws under the turn's number (gRandomTurnNumber) makes it the highest. `held` is the
-/// built held item on the engine's path (none on today's rules); no badge boost yet.
+/// built held item on the engine's path (none on today's rules). THUNDERBADGE's boost is in weather_speed (S-8).
 pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool) -> u32 {
     let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
     if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
@@ -2011,6 +2045,16 @@ pub struct Battle {
     /// tell a new turn's log from lines added to the last one (BL-2944).
     #[serde(skip)]
     pub log_starts: u32,
+    /// What the turn showed, in the order FireRed's scripts showed it (0.11.0 W-1, `show`): one event per show command
+    /// the engine ran, and each line of `log` in its place. Cleared with the log at the start of a move turn.
+    #[serde(skip)]
+    pub events: Vec<crate::show::ShowEvent>,
+    /// How many of the log's lines `events` already holds as `Line` events.
+    #[serde(skip)]
+    pub events_synced: usize,
+    /// A test's record of every show command the scripts ran, by name (the events must name the same ones).
+    #[serde(skip)]
+    pub show_trace: Option<Vec<&'static str>>,
     /// Team members besides the one in battle that fought this foe and are still standing: experience
     /// is shared with them (Cmd_getexp). Set by the field, which keeps the team (BL-2861, D-42).
     #[serde(skip)]
@@ -2112,6 +2156,9 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET), given by the field (Battle::set_badges); every Pokemon of
+    /// the player's that comes in carries them (Mon::badges).
+    pub badges: u8,
     /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
     /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
     pub not_first_strike: [bool; 2],
@@ -2127,6 +2174,15 @@ pub struct Battle {
     /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
     #[serde(skip)]
     pub baton_target: [Option<usize>; 2],
+    /// gCurrentMove as the last move's run left it (BL-3150): GetMostSuitableMonToSwitchInto's AI_CalcDmg reads it.
+    #[serde(skip)]
+    pub current_move: String,
+    /// BL-3150: the player chooses at Cmd_openpartyscreen, in the middle of the move (BATON PASS, U-TURN): with this set
+    /// and no choice yet, the run stops there (`awaiting_pick`) and the screen asks, then plays the turn again with it.
+    #[serde(skip)]
+    pub ask_mid_move: bool,
+    #[serde(skip)]
+    pub awaiting_pick: bool,
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2358,8 +2414,10 @@ impl Battle {
     pub fn new(data: &Data, seed: u32) -> Self {
         Self {
             mons: [
-                Mon::create(data, 0, [31; 6], [0; 6], 0),
-                Mon::create(data, 1, [0; 6], [0; 6], data.rival_personality),
+                // The tests' and tools' pair; the game never calls Battle::new (battle_screen's test), and every kind of
+                // the battle data is made at 5 and 50 by every_kind_is_made_at_5_and_50.
+                Mon::create(data, 0, [31; 6], [0; 6], 0).expect("the battle data's first kind"),
+                Mon::create(data, 1, [0; 6], [0; 6], data.rival_personality).expect("the battle data's second kind"),
             ],
             rng: Rng {
                 state: seed,
@@ -2378,6 +2436,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2419,10 +2480,14 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2504,6 +2569,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2545,10 +2613,14 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2617,6 +2689,9 @@ impl Battle {
             is_wild: true,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2658,10 +2733,14 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2892,6 +2971,14 @@ impl Battle {
         a = a * low * status / 100;
         Ok(a)
     }
+    /// The player's use of a BAG item takes the turn (B_ACTION_USE_ITEM): HandleAction_UseItem (battle_main.c 4150-4172),
+    /// which ends the FURY CUTTER count and DESTINY BOND, then the item's script on the engine, BattleScript_PlayerUseItem.
+    /// The item's own effect was worked out by the bag (item_use), as FireRed's menus do; the foe's turn follows
+    /// (`enemy_turn`).
+    pub fn use_item(&mut self, _data: &Data) -> Result<(), String> {
+        self.end_action_by_player();
+        crate::engine::player_uses_item(self, engine_data()?)
+    }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
@@ -2906,11 +2993,18 @@ impl Battle {
         } else {
             (self.firered_shakes(ball)?, false)
         };
+        // WS-5: the catch's five beats are events of the same list: the throw, one rock per shake (three before a
+        // click), then the break-out or the click, with FireRed's lines after.
+        self.show(ShowEvent::BallThrow { ball });
         if critical {
             // CT-6d: a critical capture has its own line (K-8's added lines: FireRed has none).
             self.log.push("A critical capture!".into());
         }
+        for _ in 0..shakes.min(3) {
+            self.show(ShowEvent::BallRock);
+        }
         if shakes == 4 {
+            self.show(ShowEvent::BallClick);
             self.mons[1].poke_ball = ball;
             self.caught = true;
             self.winner = Some(0);
@@ -2918,6 +3012,7 @@ impl Battle {
                 .push(format!("Gotcha! {} was caught!", self.mons[1].name));
             Ok(true)
         } else {
+            self.show(ShowEvent::BallBreakOut);
             self.log.push(
                 match shakes {
                     0 => "Oh no! The Pokémon broke free!",
@@ -3025,6 +3120,13 @@ impl Battle {
     /// screen to show (E-1d: never printed and passed over).
     pub fn send_in(&mut self, data: &Data, side: usize, mon: Mon) -> Result<(), String> {
         self.enter(side, mon);
+        // Cmd_switchinanim: the newcomer comes out of its ball, before its switch-in effects.
+        let event = self.switch_in_event(side);
+        self.show(event);
+        // The proof's record of the show commands counts this send-out as the command it stands for.
+        if let Some(trace) = self.show_trace.as_mut() {
+            trace.push("switchinanim");
+        }
         crate::engine::switch_in_effects(self, engine_data()?, side)?;
         // E-1b (#98's read): one that fainted on SPIKES as it came in takes the faint path at once
         // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon), with the battle's own data (its
@@ -3042,9 +3144,9 @@ impl Battle {
     }
     /// givepaydaymoney's line (sText_PlayerPickedUpMoney, "{B_PLAYER_NAME} picked up ¥{B_BUFF1}!"), said at the win
     /// while the battle is on screen (the field's say_battle_end); give_payday pays it after. None when none scattered.
-    pub fn payday_line(&self) -> Option<String> {
+    pub fn payday_line(&self, player: &str) -> Option<String> {
         let coins = u32::from(self.payday_money) * if self.prize_doubled { 2 } else { 1 };
-        (coins != 0).then(|| format!("{PLAYER_NAME} picked up {}!", crate::money(coins)))
+        (coins != 0).then(|| format!("{player} picked up {}!", crate::money(coins)))
     }
     /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
     /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
@@ -3098,13 +3200,24 @@ impl Battle {
             self.sure_hit_by[side ^ 1] = Some(side);
         }
     }
+    /// The player's badges for this battle (bit n: FLAG_BADGE0{n+1}_GET), on the battle and on the player's Pokemon in
+    /// it and in its party (S-8). The field gives them as a battle starts.
+    pub fn set_badges(&mut self, badges: u8) {
+        self.badges = badges;
+        self.mons[0].badges = badges;
+        for m in &mut self.party_order[0] {
+            m.badges = badges;
+        }
+    }
     pub fn enter(&mut self, side: usize, mon: Mon) {
         self.came_in[side] = Some(mon.clone());
         self.last_printed[side] = None;
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
+        let badges = if side == 0 { self.badges } else { 0 };
         let new = &mut self.mons[side];
+        new.badges = badges;
         new.flash_fire = false;
         new.stages = [6; 7];
         new.status2 = 0;
@@ -3411,8 +3524,55 @@ impl Battle {
     /// Both down in one move: the first's faint, then the other's (FireRed's tryfaintmon order); DREW is a loss.
     fn resolve_both_down(&mut self, _data: &Data, first: usize) {
         let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
-        self.log.extend(lines);
+        for (i, line) in lines.into_iter().enumerate() {
+            self.show_faint(first ^ i);
+            self.log.push(line);
+        }
         self.winner = Some(1);
+    }
+
+    /// Adds a line of the log to the events, in its place: the lines said since the last event first (no string id),
+    /// then the last one with FireRed's string id when it has one.
+    pub fn note_line(&mut self, id: Option<&str>) {
+        let from = self.events_synced.min(self.log.len());
+        let last = self.log.len();
+        for (i, text) in self.log.iter().enumerate().skip(from) {
+            let id = if i + 1 == last { id.map(str::to_owned) } else { None };
+            self.events.push(crate::show::ShowEvent::Line { text: text.clone(), id });
+        }
+        self.events_synced = self.log.len();
+    }
+    /// A show command ran: the lines said before it first, then its event.
+    pub fn show(&mut self, event: crate::show::ShowEvent) {
+        self.note_line(None);
+        self.events.push(event);
+    }
+    /// How many entries `show_events` has.
+    pub fn show_len(&self) -> usize {
+        self.events.len() + self.log.len().saturating_sub(self.events_synced.min(self.log.len()))
+    }
+    /// The turn's events with every line of the log in its place (lines said after the last event come last).
+    pub fn show_events(&self) -> Vec<crate::show::ShowEvent> {
+        let mut out = self.events.clone();
+        for text in self.log.iter().skip(self.events_synced.min(self.log.len())) {
+            out.push(crate::show::ShowEvent::Line { text: text.clone(), id: None });
+        }
+        out
+    }
+    /// switchinanim's event for the Pokemon on `side` now.
+    pub fn switch_in_event(&self, side: usize) -> ShowEvent {
+        let m = &self.mons[side];
+        ShowEvent::SwitchInAnim { side: side as u8, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, ball: m.poke_ball }
+    }
+    /// tryfaintmon's faint (BattleScript_FaintTarget): the cry, then the faint animation, then the line.
+    fn show_faint(&mut self, side: usize) {
+        self.show(ShowEvent::PlayFaintCry { side: side as u8 });
+        self.show(ShowEvent::FaintAnimation { side: side as u8 });
+    }
+    /// The log starts afresh: its events go with it.
+    pub fn clear_show(&mut self) {
+        self.events.clear();
+        self.events_synced = 0;
     }
     /// FireRed's B_ATK_NAME_WITH_PREFIX / B_DEF_NAME_WITH_PREFIX: the player's Pokémon by its name, the other side's
     /// with "Wild " or "Foe " before it (battle_message.c's prefixes), in capitals as the game's buffers hold them.
@@ -3427,6 +3587,7 @@ impl Battle {
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = winner ^ 1;
         self.winner = Some(winner);
+        self.show_faint(fainted);
         let line = self.fainted_line(fainted);
         self.log.push(line);
         if winner != 0 {
@@ -3605,6 +3766,7 @@ impl Battle {
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         self.log.clear();
+        self.clear_show();
         self.log_starts = self.log_starts.wrapping_add(1);
         // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
@@ -3685,6 +3847,33 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.9.1 (Brock's ONIX, SCREECH): every kind of the battle data is made at levels 5 and 50 under both rule sets, its
+    /// default moves each with their PP, though 81 of the 151 have a default move outside today's 52 (their PP comes
+    /// from the engine's whole table). A move in no table is an Err naming the kind and the move, never a panic.
+    #[test]
+    fn every_kind_is_made_at_5_and_50() {
+        let fire = Data::source();
+        assert_eq!(fire.species.len(), 151);
+        for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
+            let mut beyond_today = 0;
+            for (index, kind) in rules.species.iter().enumerate() {
+                beyond_today += usize::from(kind.moves.iter().any(|m| !rules.moves.contains_key(m)));
+                for level in [5, 50] {
+                    let mon = Mon::create_at_level(&rules, index, level, [31; 6], [0; 6], 0)
+                        .unwrap_or_else(|e| panic!("{} at {level}: {e}", kind.name));
+                    assert_eq!((mon.level, mon.moves.len()), (level, mon.pp.len()), "{}", kind.name);
+                    assert!(mon.pp.iter().all(|&pp| pp > 0), "{}: {:?} {:?}", kind.name, mon.moves, mon.pp);
+                }
+            }
+            assert!(beyond_today > 0, "the case the test is for: kinds whose default moves are not all in today's table");
+        }
+        let mut broken = fire.clone();
+        broken.species[0].moves.push("MOVE_NOT_IN_ANY_TABLE".into());
+        let err = Mon::create_at_level(&broken, 0, 5, [31; 6], [0; 6], 0).err().expect("a move in no table is an Err");
+        assert!(err.contains(&broken.species[0].name) && err.contains("MOVE_NOT_IN_ANY_TABLE"), "{err}");
+        assert!(Mon::create_at_level(&fire, 9999, 5, [31; 6], [0; 6], 0).is_err(), "a kind not in the data is an Err");
+    }
     #[test]
     fn the_battle_box_names_each_status_as_firered_does() {
         let mut m = Battle::new(&Data::source(), 1).mons[0].clone();
@@ -3814,7 +4003,7 @@ mod tests {
                 .iter()
                 .map(|n| n.as_u64().unwrap() as u16)
                 .collect();
-            let mut m = Mon::create(&d, v[0] as usize, [v[2]; 6], [v[3]; 6], v[4] as u32);
+            let mut m = Mon::create(&d, v[0] as usize, [v[2]; 6], [v[3]; 6], v[4] as u32).unwrap();
             m.level = v[1];
             m.recalculate(&d, v[0] as usize);
             assert_eq!(m.stats, &v[5..11], "C stat fixture {v:?}");
@@ -3976,7 +4165,7 @@ mod tests {
             assert!(!battle_mon.moves.is_empty());
 
             // Rival mon (e.g. Squirtle at index 1)
-            let rival_mon = Mon::create(&d, 1, [0; 6], [0; 6], d.rival_personality);
+            let rival_mon = Mon::create(&d, 1, [0; 6], [0; 6], d.rival_personality).unwrap();
             let mut b = Battle::from_matchup(&d, battle_mon, rival_mon, 0x5678);
             while b.winner.is_none() {
                 b.play(&d, 0).unwrap();
@@ -3987,6 +4176,31 @@ mod tests {
             assert_eq!(mon.experience, b.mons[0].experience);
         }
     }
+    #[test]
+    fn a_battlers_model_key_is_its_kind_never_its_nickname() {
+        // Orch's 0.9.0 finding: a nicknamed Pokémon (SKY) was looked up by the name shown and had no model.
+        // Every kind that can battle keys as models::species_key does (its SPECIES_ constant in lower case),
+        // with or without a nickname.
+        let battle_data = Data::source();
+        let core_data = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 0x12345678, calls: 0 };
+        let mut kinds = 0;
+        for (constant, &id) in core_data.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")) {
+            let Ok(mut mon) = crate::core::Pokemon::create(&core_data, &mut rng, id, 5, 31, None, crate::core::OtId::Player, 12345)
+            else {
+                continue;
+            };
+            let Ok(plain) = Mon::from_pokemon(&battle_data, &core_data, &mon) else { continue };
+            let want = constant.trim_start_matches("SPECIES_").to_lowercase(); // kind-key-source: the test's own expected key
+            assert_eq!(plain.kind_key(), want);
+            mon.nickname = Some("SKY".into());
+            let named = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
+            assert_eq!((named.name.as_str(), named.kind_key()), ("SKY", want));
+            kinds += 1;
+        }
+        assert_eq!(kinds, 151);
+    }
+
     #[test]
     fn amulet_coin_marks_the_participant_for_double_prize() {
         let battle_data = Data::source();
@@ -4065,8 +4279,8 @@ mod tests {
     #[test]
     fn wild_battle_catch_and_flee_mechanics() {
         let d = Data::source();
-        let player_mon = Mon::create(&d, 0, [31; 6], [0; 6], 0); // Charmander Lv 5
-        let wild_pidgey = Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234); // Pidgey Lv 3
+        let player_mon = Mon::create(&d, 0, [31; 6], [0; 6], 0).unwrap(); // Charmander Lv 5
+        let wild_pidgey = Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234).unwrap(); // Pidgey Lv 3
 
         let mut b = Battle::wild(&d, player_mon.clone(), wild_pidgey.clone(), 255, 0x1111);
         assert!(b.is_wild);
@@ -4098,8 +4312,8 @@ mod tests {
     #[test]
     fn the_modern_catch_formula_is_the_newest_generation_s() {
         let d = Data::source();
-        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0);
-        let mut foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0);
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let mut foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
         (foe.stats[0], foe.hp) = (100, 100);
         let fresh = |foe: &Mon| {
             let mut b = Battle::wild(&d, me.clone(), foe.clone(), 45, 7);
@@ -4147,8 +4361,8 @@ mod tests {
     #[test]
     fn run_attempts_and_basic_ball_rng_follow_source_order() {
         let d = Data::source();
-        let mut slow = Mon::create_at_level(&d, 0, 3, [0; 6], [0; 6], 0);
-        let mut fast = Mon::create_at_level(&d, 3, 50, [31; 6], [0; 6], 0);
+        let mut slow = Mon::create_at_level(&d, 0, 3, [0; 6], [0; 6], 0).unwrap();
+        let mut fast = Mon::create_at_level(&d, 3, 50, [31; 6], [0; 6], 0).unwrap();
         slow.stats[3] = 1;
         fast.stats[3] = 255;
         let mut battle = Battle::wild(&d, slow.clone(), fast.clone(), 1, 0);
@@ -4180,8 +4394,8 @@ mod tests {
     #[test]
     fn special_ball_multipliers_preserve_source_context_and_u8_order() {
         let data = Data::source();
-        let player = Mon::create_at_level(&data, 0, 5, [31; 6], [0; 6], 0);
-        let target = Mon::create_at_level(&data, 1, 5, [0; 6], [0; 6], 0);
+        let player = Mon::create_at_level(&data, 0, 5, [31; 6], [0; 6], 0).unwrap();
+        let target = Mon::create_at_level(&data, 1, 5, [0; 6], [0; 6], 0).unwrap();
         let mut battle = Battle::wild(&data, player, target, 45, 0);
 
         assert_eq!(battle.ball_multiplier(6).unwrap(), 10);
@@ -4223,8 +4437,8 @@ mod tests {
         assert_eq!(data.moves["MOVE_SCRATCH"].move_type, 0);
         assert_eq!(data.moves["MOVE_EMBER"].move_type, 10);
 
-        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0);
-        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0);
+        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0).unwrap();
+        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0).unwrap();
         attacker.stats[1] = 1;
         attacker.stats[4] = 100;
         defender.stats[2] = 200;
@@ -4244,8 +4458,8 @@ mod tests {
     #[test]
     fn stab_and_generation_three_type_chart_modify_damage_in_source_order() {
         let data = Data::source();
-        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0);
-        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0);
+        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0).unwrap();
+        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0).unwrap();
         attacker.types = [10, 10]; // Fire
         defender.types = [12, 3]; // Grass / Poison
         let raw = base_damage(&attacker, &defender, 40, 10, false);
@@ -4300,10 +4514,10 @@ mod tests {
         let flips: Vec<&str> = data.moves.iter().filter(|(_, m)| m.power != 0 && is_physical(true, m) != is_physical(false, m)).map(|(id, _)| id.as_str()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         assert_eq!(flips, ["MOVE_GUST", "MOVE_RAZOR_LEAF", "MOVE_SWIFT", "MOVE_VINE_WHIP"]);
         // GUST with the split uses Sp. Atk: a strong special attacker hits harder than without it.
-        let mut user = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
+        let mut user = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0).unwrap();
         user.stats[1] = 10;
         user.stats[4] = 200;
-        let target = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
+        let target = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0).unwrap();
         let gust = &data.moves["MOVE_GUST"];
         let with = typed_damage_as(&user, &target, gust.power, gust.move_type, false, is_physical(true, gust)).0;
         let without = typed_damage_as(&user, &target, gust.power, gust.move_type, false, is_physical(false, gust)).0;
@@ -4343,7 +4557,7 @@ mod tests {
     #[test]
     fn the_modern_formula_gives_the_simulator_s_damage() {
         let data = Data::source().with_modern_numbers().unwrap();
-        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0);
+        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, random percent, same type, type steps, the simulator's damage)
         let cases = [
             ("Rattata", "Pidgey", "MOVE_TACKLE", 100, true, 0, 36),
@@ -4381,7 +4595,7 @@ mod tests {
     #[test]
     fn a_modern_critical_hit_is_one_and_a_half_times() {
         let data = Data::source().with_modern_numbers().unwrap();
-        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0);
+        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, same type, type steps, the simulator's damage)
         for (a, d, id, stab, steps, want) in [
             ("Oddish", "Squirtle", "MOVE_ABSORB", true, 1, 48),
@@ -4404,14 +4618,14 @@ mod tests {
     #[test]
     fn modern_paralysis_and_burn() {
         let data = Data::source();
-        let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0);
+        let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0).unwrap();
         let speed = weather_speed(&m, 0, false);
         m.status = 1 << 6;
         assert_eq!(weather_speed(&m, 0, true), speed / 2);
         assert_eq!(weather_speed(&m, 0, false), speed / 4);
         assert_eq!(modern_final(41, false, 0, true, false), 20);
         assert_eq!(modern_final(41, false, 0, false, false), 41);
-        let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0);
+        let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0).unwrap();
         m.status = 1 << 4;
         let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
         let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true, false);
@@ -4445,7 +4659,7 @@ mod tests {
     /// A kind of the released data by name, at a level, with these moves.
     fn kind(data: &Data, name: &str, level: u16, moves: &[&str]) -> Mon {
         let index = data.species.iter().position(|s| s.name == name).unwrap();
-        let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+        let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0).unwrap();
         m.moves = moves.iter().map(|s| s.to_string()).collect();
         m.pp = moves.iter().map(|s| data.moves[*s].pp).collect();
         m

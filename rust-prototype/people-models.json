@@ -15,6 +15,8 @@
     "DAISY": {"pack": "tr0060_00_youngf", "note": "Let's Go has no model of her own for the rival's sister (A-145)"},
     "NURSE": {"pack": "tr0069_00_pc"},
     "CLERK": {"was": "clerk", "pack": "tr0071_00_clerkm", "note": "was tr0079_00_staffm; 71 is the Mart's clerk"},
+    "CABLE_CLUB_RECEPTIONIST": {"pack": "tr0080_00_stafff", "note": "S-1 (the Centers' 2F): first pick by name, the staff woman; for the PM-10 sheet"},
+    "MG_DELIVERYMAN": {"pack": "tr0079_00_staffm", "note": "S-1 (the Centers' 2F): first pick by name, the staff man; for the PM-10 sheet"},
     "GYM_GUY": {"pack": "tr0070_00_gym"},
     "BILL": {"pack": "tr0006_00_masaki"},
     "MR_FUJI": {"pack": "tr0007_00_fuji"},

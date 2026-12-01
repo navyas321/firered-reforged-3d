@@ -15,6 +15,8 @@ mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_screen;
+mod hand_back;
+mod item_flow;
 mod gpu_watch;
 mod battle_stage;
 mod display;
@@ -24,12 +26,15 @@ mod field_hud;
 mod field_screen;
 mod gamepad;
 mod input_gate;
+mod menu_sounds;
 mod music;
+mod sound_device;
 mod models;
 mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod story_smoke;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -60,6 +65,10 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod name_entry;
+mod mon_pic;
+// Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
+mod welcome;
+mod welcome_screen;
 mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
@@ -68,6 +77,9 @@ mod trainer_card;
 mod report;
 mod team_smoke;
 mod service_smoke;
+mod shop_draw;
+mod shop_screen;
+mod shop_smoke;
 mod smoke_report;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -102,6 +114,9 @@ struct Simulation {
 }
 #[derive(Resource)]
 struct Preferences {
+    /// The player's own switches as the preferences file holds them (#110's read, point 1). A way of playing (a
+    /// Story or a Free play game, Y-8) sets the values used while playing, below, and never these: only these are saved.
+    own: Own,
     field_scripts: bool,
     /// Wild Pokémon appear in tall grass (on unless config.ini says wild_encounters=0).
     wild_encounters: bool,
@@ -132,6 +147,9 @@ struct Preferences {
     battle_slice: bool,
     source_art: bool,
     music: bool,
+    /// The two volume rows of OPTION SOUND, 0 to 10 (W-3, Z-6).
+    music_volume: u8,
+    sound_volume: u8,
     free_move: bool,
     diagonal: bool,
     third_person: bool,
@@ -190,6 +208,16 @@ impl Plugin for CpuPreprocessingEverywhere {
     }
 }
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
+/// A volume row's value from config.ini: 0 to 10, 10 (full) when the line is missing or not a number.
+fn volume_line(ini: &str, key: &str) -> u8 {
+    ini.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<u8>().ok()).map_or(10, |v| v.min(10))
+}
+/// The next value of a volume row: left and right step by one without wrapping; A, Space and Enter step up and
+/// come round from 10 to 0.
+pub(crate) fn next_volume(value: u8, direction: i8, wraps: bool) -> u8 {
+    let v = i16::from(value.min(10)) + i16::from(direction.signum());
+    if v > 10 { if wraps { 0 } else { 10 } } else { v.max(0) as u8 }
+}
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
     match speed {
         1 => 2,
@@ -201,8 +229,10 @@ pub(crate) fn next_game_speed(speed: u8) -> u8 {
 impl Preferences {
     fn load(path: PathBuf) -> Self {
         let ini = std::fs::read_to_string(&path).unwrap_or_default();
+        let own = Own { scenes: ini.contains("actor_scenes=1"), scripts: ini.contains("field_scripts=1"), quick_start: !ini.contains("quick_start=0") };
         Self {
-            field_scripts: ini.contains("field_scripts=1"),
+            own,
+            field_scripts: own.scripts,
             wild_encounters: !ini.contains("wild_encounters=0"),
             // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
             // (D-24). An old game_speed= line is ignored, and dropped on the next save.
@@ -212,20 +242,22 @@ impl Preferences {
             battle_set: ini.contains("battle_style=set"),
             autosave: ini.contains("autosave=1"),
             import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
-            actor_scenes: ini.contains("actor_scenes=1"),
+            actor_scenes: own.scenes,
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
             trainer_models: !ini.contains("trainer_models=0"),
             pokemon_models: !ini.contains("pokemon_models=0"),
             letsgo_scenery: !ini.contains("letsgo_scenery=0"),
             effects: !ini.contains("effects=0"),
-            quick_start: !ini.contains("quick_start=0"),
+            quick_start: own.quick_start,
             battle_3d: !ini.contains("battle_3d=0"),
             letsgo_shading: !ini.contains("letsgo_shading=0"),
             native_state: ini.contains("native_state=1"),
             battle_slice: !ini.contains("battle_slice=0"),
             source_art: !ini.contains("source_textures=0"),
             music: ini.contains("music=1"),
+            music_volume: volume_line(&ini, "music_volume="),
+            sound_volume: volume_line(&ini, "sound_volume="),
             free_move: !ini.contains("free_movement=0"),
             diagonal: !ini.contains("diagonal_movement=0"),
             third_person: !ini.contains("third_person=0"),
@@ -254,7 +286,7 @@ impl Preferences {
     fn save(&self) {
         let text = format!(
             "[Prototype]\nfield_scripts={}\nnative_state={}\nbattle_slice={}\nsource_textures={}\nmusic={}\nfree_movement={}\ndiagonal_movement={}\nthird_person={}\ncamera_rotation={}\nsmooth_movement={}\n",
-            u8::from(self.field_scripts),
+            u8::from(self.own.scripts),
             u8::from(self.native_state),
             u8::from(self.battle_slice),
             u8::from(self.source_art),
@@ -265,9 +297,9 @@ impl Preferences {
             u8::from(self.orbit),
             u8::from(self.smooth)
         );
-        let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
+        let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.own.scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
-        let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
+        let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.own.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
         let text = format!(
             "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\nautosave={}\n",
             u8::from(self.saved_fullscreen),
@@ -276,7 +308,7 @@ impl Preferences {
             if self.battle_set { "set" } else { "shift" },
             u8::from(self.autosave)
         );
-        let text = format!("{text}gpu_preprocessing={}\n", u8::from(self.gpu_preprocessing));
+        let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume);
         let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
 ", self.import_line) };
         if let Err(e) = std::fs::write(&self.path, text) {
@@ -329,6 +361,28 @@ struct SpeedHint {
 #[derive(Resource)]
 struct TextBoxShown(bool);
 /// The text box always shows while it carries something to read or answer.
+/// Y-8 (0.10.0 S-3): the game is played as its save says. Story: FireRed's scripts and the map's scenes run, and the
+/// quick start gives nothing (Y-9). Free play: as before 0.10.0: the quick start's team; the scripts run only with
+/// MAP SCENES on (ADVANCED), which needs them. Set when a game starts or loads; the two switches are not in OPTION.
+/// The player's own switches that a way of playing overrides while it is played: MAP SCENES, and the scripts and
+/// quick start values the file holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Own {
+    scenes: bool,
+    scripts: bool,
+    quick_start: bool,
+}
+
+/// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
+/// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
+/// start, and the scripts and scenes as the player's MAP SCENES says (as before 0.10.0). OPTION shows the rows the way
+/// of playing obeys (point 2: MAP SCENES only in Free play).
+fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) {
+    let story = play == firered_native_prototype::core::Play::Story;
+    (p.field_scripts, p.actor_scenes, p.quick_start) = if story { (true, true, false) } else { (p.own.scenes, p.own.scenes, true) };
+    option_screen::set_story(story);
+}
+
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
     p.menu
         || s.game.dialogue.is_some()
@@ -364,11 +418,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 20] = [
+const TEST_FLAGS: [&str; 22] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
-    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    gpu_watch::FORCE,
+    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
+    "--story-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -425,6 +479,22 @@ fn main() {
             std::process::exit(1)
         }
     }
+    // S-3: Oak's welcome, FireRed's texts and names (intro.json beside world.json); a Story game cannot start without it.
+    let intro = match firered_native_prototype::intro::Intro::load(&path.with_file_name("intro.json")) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("Intro data error: {e}");
+            std::process::exit(1)
+        }
+    };
+    // S-6: the marts and the shop's words (shops.json beside world.json); a clerk's `pokemart` cannot open without it.
+    let shops = match firered_native_prototype::shops::Shops::load(&path.with_file_name("shops.json")) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Shop data error: {e}");
+            std::process::exit(1)
+        }
+    };
     let asset_root = if base.join("assets").is_dir() {
         base.join("assets")
     } else {
@@ -494,6 +564,8 @@ fn main() {
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
+    // S-6: a Story game's clerk across her counter, the shop's BUY and SELL, a full bag and the five-ball net.
+    let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
@@ -580,6 +652,14 @@ fn main() {
     if qa && !scene_smoke && !args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = false;
     }
+    if args.iter().any(|a| a == "--story-smoke") {
+        // Y-10: the story smoke walks by the grid's rules (route.rs), tile by tile as FireRed does.
+        prefs.free_move = false;
+        // It plays as a player does: wild Pokémon in the grass and walking about, as a player has them by default
+        // (every other test run turns them off so a random battle cannot derail it).
+        prefs.wild_encounters = true;
+        prefs.roaming = true;
+    }
     if bot.enabled {
         // The bot plays the real story on the grid, like the original.
         prefs.field_scripts = true;
@@ -634,17 +714,19 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
     let capture_roaming = capture.is_some() && args.iter().any(|a| a == "--roaming");
     // A random wild battle would derail any other scripted test run.
-    if qa && !grass_smoke && !roam_smoke && !capture_roaming {
+    // The story smoke plays as a player does and keeps both on (above).
+    let story_smoke = args.iter().any(|a| a == "--story-smoke");
+    if qa && !grass_smoke && !roam_smoke && !capture_roaming && !story_smoke {
         prefs.wild_encounters = false;
     }
     // Roaming Pokémon only in the roaming smoke; the grass smoke tests the classic path.
-    if qa && !roam_smoke && !capture_roaming {
+    if qa && !roam_smoke && !capture_roaming && !story_smoke {
         prefs.roaming = false;
     }
     if capture_roaming {
@@ -690,6 +772,17 @@ fn main() {
         // Grid movement (the smoke switches to free movement for one talk), nothing to start a battle.
         prefs.path = base.join("service-smoke-config.ini");
         prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.hud_hidden = false;
+    }
+    if shop_smoke {
+        // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
+        prefs.path = base.join("shop-smoke-config.ini");
+        prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
@@ -867,8 +960,14 @@ fn main() {
         .insert_resource(field)
         .insert_resource(persistence)
         .insert_resource(title_screen)
+        .insert_resource(welcome_screen::WelcomeScreen::new(intro))
+        .insert_resource(shop_screen::ShopScreen::new(shops))
+        .init_resource::<shop_draw::ShopDraw>()
+        .init_resource::<mon_pic::MonPic>()
         .insert_resource(launcher_run)
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
+        .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
+        .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,
@@ -894,6 +993,7 @@ fn main() {
         // hidden on a PC someone may be using or streaming from. music::SoundGate also keeps any hidden
         // window silent, in case a test run is missing from TEST_FLAGS.
         .insert_resource(music::Music::new(asset_root.clone(), qa))
+        .insert_resource(sound_device::SoundPlayer::new(asset_root.join("music/sound"), qa))
         .insert_resource(prefs)
         .insert_resource(bot)
         .insert_resource(Capture {
@@ -965,6 +1065,7 @@ fn main() {
                                 && !battle_flow
                                 && !team_smoke
                                 && !service_smoke
+                                && !shop_smoke
                                 && !launcher_smoke),
                         ..default()
                     }),
@@ -1024,6 +1125,7 @@ fn main() {
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
         .init_resource::<pokemon_screen::PokemonScreen>()
+        .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
@@ -1032,7 +1134,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
@@ -1075,6 +1177,8 @@ fn main() {
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
+        .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
+        .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1105,20 +1209,20 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
-                advance,
+                (advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
                 persistence::update,
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::camera, battle_stage::ball).chain(),
+                (battle_stage::update, battle_stage::camera, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
-                music::update,
+                (music::update, sound_device::output).chain(),
                 hud,
                 (battle_screen::draw, battle_stage::hud_style).chain(),
                 (
@@ -1148,7 +1252,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
-    mut title_screen: ResMut<launcher::Launcher>,
+    (mut title_screen, mut welcome): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1185,15 +1289,23 @@ fn input(
             launcher::Act::Load(slot) => {
                 *session = persistence::Session::open(files::path(&base, slot), true, &mut s.game, &world);
             }
-            launcher::Act::New => {
+            launcher::Act::New(play) => {
                 // H-7: overwrites nothing now. The new game's first autosave replaces the AUTOSAVE; where that
                 // held a game no SAVE has, the launcher asked first (V3-4). SAVE proposes the first empty save.
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
-                s.game = firered_native_prototype::Game::new(&world, "pallet");
-                *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
+                // V-8 (0.9.0 C-2): every new game, Story or Free play, begins where FireRed's does, in the player's
+                // room upstairs, as the intro import says (Session::begin).
+                *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, play, welcome.intro());
+                // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
+                // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
+                if play == firered_native_prototype::core::Play::Story {
+                    welcome.open(false, session.state.rng.next16());
+                }
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
+            // Y-8: the game is played as its save says, Story or Free play.
+            follow_play(&mut p, session.state.play());
             field.reset_world(&mut s);
             *field = field_screen::Field::new(session.state.rng.next16());
             battle.active = false;
@@ -1206,8 +1318,8 @@ fn input(
         title_screen.open = false;
         title_screen.just_changed = true;
     }
-    p.title = title_screen.blocks_field();
-    if title_screen.blocks_field() {
+    p.title = title_screen.blocks_field() || welcome.blocks_field();
+    if p.title {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         // The mouse is free on the launcher (H-14); a click into the game captures it again, as always.
@@ -1340,6 +1452,16 @@ fn input(
             p.music = !p.music;
             p.save();
         }
+        // The two volume rows (W-3, Z-6): left and right step, A comes round.
+        if matches!(pick, Some(KeyCode::F21 | KeyCode::F22)) {
+            let (direction, wraps) = if pad.option_dir == 0 { (1, true) } else { (pad.option_dir, false) };
+            if pick == Some(KeyCode::F21) {
+                p.music_volume = next_volume(p.music_volume, direction, wraps);
+            } else {
+                p.sound_volume = next_volume(p.sound_volume, direction, wraps);
+            }
+            p.save();
+        }
         // GAME SPEED (BL-3025 point 10): the same steps as Z on the field; never saved (D-24).
         if pick == Some(KeyCode::KeyZ) {
             p.game_speed = next_game_speed(p.game_speed);
@@ -1395,15 +1517,11 @@ fn input(
             p.wild_encounters = !p.wild_encounters;
             p.save();
         }
-        if pick == Some(KeyCode::Digit0) {
-            p.field_scripts = !p.field_scripts;
-            p.save();
-        }
-        if pick == Some(KeyCode::KeyM) {
-            p.actor_scenes = !p.actor_scenes;
-            if p.actor_scenes {
-                p.field_scripts = true;
-            }
+        // MAP SCENES, the player's own switch: a Free play game follows it at once (the scenes need FireRed's scripts).
+        // A Story game does not show the row and does not obey it (#110's read, point 2).
+        if pick == Some(KeyCode::KeyM) && session.state.play() == firered_native_prototype::core::Play::Free {
+            p.own.scenes = !p.own.scenes;
+            (p.actor_scenes, p.field_scripts) = (p.own.scenes, p.own.scenes);
             p.save();
         }
         if pick == Some(KeyCode::KeyV) {
@@ -1420,10 +1538,6 @@ fn input(
         }
         if pick == Some(KeyCode::KeyP) {
             p.pokemon_models = !p.pokemon_models;
-            p.save();
-        }
-        if pick == Some(KeyCode::KeyY) {
-            p.quick_start = !p.quick_start;
             p.save();
         }
         if pick == Some(KeyCode::KeyH) {
@@ -1636,7 +1750,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
-        KeyCode::KeyM => p.actor_scenes,
+        KeyCode::KeyM => p.own.scenes,
         KeyCode::KeyA => p.character_animation,
         KeyCode::KeyT => p.trainer_models,
         KeyCode::KeyP => p.pokemon_models,
@@ -1958,7 +2072,7 @@ mod font_safe_tests {
             if raw.chars().any(japanese) {
                 continue;
             }
-            if let Ok(pages) = super::field_screen::decode_pages(raw, &[]) {
+            if let Ok(pages) = super::field_screen::decode_pages(raw, &[], &["RED".to_string(), "BLUE".to_string()]) {
                 shown += 1;
                 for page in pages {
                     check(&page, &format!("field text {address}"));
@@ -2063,5 +2177,46 @@ mod palette_tests {
         same(p::BAR, t::BAR);
         same(p::SHADOW_WARM, t::SHADOW_WARM);
         assert_eq!(p::PANEL_RADIUS, t::PANEL_RADIUS);
+    }
+}
+
+#[cfg(test)]
+mod play_tests {
+    use super::{Preferences, follow_play};
+    use firered_native_prototype::core::Play;
+
+    /// Y-8 (0.10.0 S-3): a Story game runs FireRed's scripts and the map's scenes and has no quick start; a Free play
+    /// game has the quick start, and the scripts only with MAP SCENES on (as before 0.10.0).
+    #[test]
+    fn the_game_is_played_as_its_save_says() {
+        let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-play.ini"));
+        p.own.scenes = false;
+        follow_play(&mut p, Play::Story);
+        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, false));
+        follow_play(&mut p, Play::Free);
+        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (false, false, true));
+        p.own.scenes = true;
+        follow_play(&mut p, Play::Free);
+        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, true), "MAP SCENES needs the scripts");
+    }
+
+    /// #110's read, point 1: MAP SCENES off, a Story game, back to the title, FREE PLAY: the scripts and scenes are off,
+    /// and the preferences file, saved on the way, still says MAP SCENES off (and the scripts and quick start as before).
+    #[test]
+    fn a_story_game_never_changes_the_player_s_switches() {
+        let path = std::env::temp_dir().join(format!("fr3d-play-prefs-{}.ini", std::process::id()));
+        std::fs::write(&path, "[Prototype]\nfield_scripts=0\nactor_scenes=0\nquick_start=1\n").unwrap();
+        let mut p = Preferences::load(path.clone());
+        p.save();
+        let before = std::fs::read_to_string(&path).unwrap();
+        follow_play(&mut p, Play::Story);
+        assert!(p.actor_scenes && p.field_scripts);
+        p.save();
+        follow_play(&mut p, Play::Free);
+        assert_eq!((p.field_scripts, p.actor_scenes), (false, false), "FREE PLAY after a Story game: as the player set it");
+        p.save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "the preferences file is unchanged");
+        assert!(before.contains("actor_scenes=0"));
+        let _ = std::fs::remove_file(&path);
     }
 }

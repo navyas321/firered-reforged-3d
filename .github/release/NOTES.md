@@ -6,9 +6,50 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.8.0
+### What's new in 0.9.1: the first real rooms
 
-- **MEOWTH's eyes are both open.** 0.7.6's Setup left out the correction that opens them, so one stayed half shut. Setup makes the Pokémon again by itself when you update.
+- **Four rooms are real rooms now:** your bedroom, the ground floor of your house, a house in Viridian City and Viridian City's Pokémon Center. They are built from Let's Go's own furniture on FireRed's floor plan: the bed, the TV, the stairs, the kitchen, the Center's counter with the nurse behind it. Inside a room there is no sky any more.
+- **A new game starts in your bedroom,** as in FireRed.
+- **Fixed: a battle with some trainers closed the game as it began.** In 0.9.0 and earlier this happened with STORY SCRIPTS on, when a trainer's Pokémon knew a move from outside an old list (BROCK's ONIX was one).
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists the rooms as something your install can gain and makes them from your Let's Go files, building Let's Go's models again; while it does, it shows "Building Let's Go models: rooms".
+
+**Not yet:**
+- The other rooms from Pallet Town to Route 4 are still drawn the old way; they are turned into real rooms one by one.
+- Let's Go's scenery from Viridian City to Route 4.
+- The story from PROF. OAK's welcome onward.
+- Moves that only Pokémon from later regions learn.
+- Items from your BAG in battle, other than the POKé BALL.
+- Move animations and sounds; two-against-two battles.
+
+### In 0.9.0: every Kanto Pokémon battles
+
+- **All 151 Kanto Pokémon can battle.** Until now only the Pokémon you meet up to Route 4 could. Wild Pokémon and trainers' Pokémon now fight with their own moves and their own abilities, everywhere but the Pokémon Tower and the Safari Zone, whose own kinds of battle come later. Each move and ability is checked against the original game's code.
+- **Trainers choose their next Pokémon as FireRed's trainers do.** When one of a trainer's Pokémon faints, the trainer sends the one FireRed's own battle AI would pick, not the next in line.
+- **BATON PASS asks who comes in at the right moment:** after the move is used, as in FireRed, and you cannot back out of it. Under MODERN BATTLES, U-TURN asks the same way.
+- **Under MODERN BATTLES a move's PP is today's number.** Switch MODERN BATTLES off and it is FireRed's again; a Pokémon keeps the PP it has already spent either way, so nothing is lost by switching.
+- **People walk about.** People in towns and on routes move as they do in FireRed: some wander, some pace, some turn to look around. You see people from the next area as you come up to its border.
+- **Ledges look like ledges from every side.** A ledge you can jump down is a low bank with its drop on the side you jump down to, on side ledges as well as the ones facing you.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept.
+
+### In 0.8.0: FireRed's moves
+
+- **Battles run on a new engine that plays FireRed's own battle scripts, and every one of FireRed's 354 moves works.** Until now the game knew 52 moves. Your Pokémon learn FireRed's moves at FireRed's levels, wild Pokémon and trainers use them, and each move does what it does in FireRed, compared move by move against the original game's own code. A move your Pokémon should have learned earlier is offered at its next level-up, and from REMEMBER MOVES on its Summary.
+- **MODERN BATTLES.** The rule that was called PHYSICAL / SPECIAL is now MODERN BATTLES and does more. ON (it is on in the Modern rules): battles follow today's games. Each move is physical or special by itself, critical hits do one and a half times the damage, burn, paralysis and the other conditions do what they do today, the type chart is today's and has the FAIRY type, and Pokémon and moves have today's numbers. OFF (FireRed original): battles play as the 2004 game did.
+- **Newer moves under MODERN BATTLES.** The first 151 Pokémon learn by Let's Go's lists: FireRed's moves and 28 newer ones (AIR SLASH, DARK PULSE, DAZZLING GLEAM, FLARE BLITZ, MOONBLAST, PLAY ROUGH, STEALTH ROCK, U-TURN and the rest), at the levels Let's Go gives them. Switch MODERN BATTLES off and a newer move stays with your Pokémon but cannot be chosen.
+- **Your screens show the rules you play.** The Summary and the moves screen show a Pokémon's types and a move's type, power and accuracy as the battle uses them.
+- **A battle begins and ends in FireRed's own words:** "RIVAL BLUE would like to battle!", "Wild PIDGEY appeared!", "Foe WEEDLE fainted!", the EXP. Points and level lines, the trainer's last words and your prize money, and PROF. OAK's lessons in your first battle.
+- **Held items work in battle.** A Pokémon holding a berry eats it when it should, and the other held items do their part, your Pokémon's and trainers' alike.
+- **EXP. SHARE is a setting** under OPTION, RULES. ON (Modern): Pokémon in your team that did not battle get half the experience. OFF (FireRed original): only a Pokémon holding the EXP. SHARE item, as in FireRed.
+- **On a controller, LB now runs from a wild battle and RB throws a Poké Ball.** They were the other way round. The keyboard keys are unchanged.
+- **Fixed: trees no longer change as you cross from one area into the next.**
+- **Fixed: MEOWTH's eyes.** 0.7.6 said they were put right, but the correction did not reach that version's Setup and one eye stayed half shut. It does now: Setup makes the Pokémon models again when you update.
+- **Fixed: on a turn in which a Pokémon faints, poison, burn, weather and the like still act on the one left standing,** as in FireRed.
+
+**If you play with the Modern rules:** your Pokémon's stats and some moves' power and accuracy change with this version, because they are today's numbers now. Nothing is lost: switch MODERN BATTLES off and they are the 2004 numbers again.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the Pokémon models again from your Let's Go files, which takes a few minutes.
 
 ### In 0.7.6: every town reads as it plays, and people look like themselves
 

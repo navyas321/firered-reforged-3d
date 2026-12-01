@@ -54,6 +54,11 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("bag_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
     ("bag_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     ("bag_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
+    // The shop (S-6): the Bag's keys, through the same buttons.
+    ("shop_screen.rs", "move the cursor; how many", &MOVE, Key(FIELD, b(B::DPadDown))),
+    ("shop_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
+    ("shop_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
+    ("shop_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     // The Trainer Card.
     ("trainer_card.rs", "close", &[K::Backspace, K::Enter, K::Escape, K::ShiftLeft, K::Space], Key(FIELD, b(B::East))),
     // The POKéDEX.
@@ -85,6 +90,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "a move", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4], Key(FIGHT, b(B::South))),
     ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(super::BATTLE_RUN_BUTTON))),
     ("battle_screen.rs", "the team chooser", &[K::Digit6], Key(FIGHT, b(B::RightTrigger2))),
+    ("battle_screen.rs", "the BAG", &[K::Digit7], Key(FIGHT, b(B::LeftTrigger2))),
     ("battle_screen.rs", "throw a POKé BALL", &[K::KeyC], Key(FIGHT, b(super::BATTLE_BALL_BUTTON))),
     ("battle_screen.rs", "restart the practice battle", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),
     ("battle_screen.rs", "leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
@@ -99,6 +105,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("field_screen.rs", "cancel a script's multiple choice (where B may)", &[K::Escape, K::Backspace], Key(Ctx::MultiChoice { b_cancels: true }, b(B::East))),
     ("field_screen.rs", "a multiple choice's answers", &[K::Digit1, K::Digit2], Key(Ctx::MultiChoice { b_cancels: true }, b(B::West))),
     ("main.rs", "open and close OPTION", &[K::Tab], Key(Ctx::Menu, b(B::East))),
+    ("main.rs", "the volume rows of OPTION, SOUND", &[K::F21, K::F22], Option(b(B::South))),
     ("main.rs", "hide or show the text box", &[K::F1], Gesture("tap View")),
     ("main.rs", "close OPTION; leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
     ("main.rs", "game speed", &[K::KeyZ], Gesture("hold L3")),
@@ -134,6 +141,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("boxes_screen.rs", include_str!("boxes_screen.rs")),
     ("pokemon_screen.rs", include_str!("pokemon_screen.rs")),
     ("bag_draw.rs", include_str!("bag_draw.rs")),
+    ("shop_screen.rs", include_str!("shop_screen.rs")),
+    ("shop_draw.rs", include_str!("shop_draw.rs")),
 ];
 
 /// The keys a source reads: every `KeyCode::X` outside its tests, except where the game presses, releases

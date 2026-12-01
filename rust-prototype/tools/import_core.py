@@ -18,7 +18,7 @@ def read(path):
     sources[path] = hashlib.sha256(raw).hexdigest()
     return raw.decode()
 
-headers = ['global', 'pokemon', 'species', 'moves', 'items', 'abilities', 'pokedex']
+headers = ['global', 'pokemon', 'species', 'moves', 'items', 'abilities', 'pokedex', 'item_effects']
 prefix = '#define FIRERED 1\n#define TRUE 1\n#define FALSE 0\n' + ''.join(
     '#include "constants/' + h + '.h"\n' for h in headers)
 for h in headers:
@@ -78,19 +78,42 @@ for path in ['include/constants/species.h', 'include/constants/moves.h', 'includ
 # National Pokedex numbers are enum members, so the authoring compiler resolves them too.
 symbols.extend(re.findall(r'^\s+(NATIONAL_DEX_\w+),', read('include/constants/pokedex.h'), re.M))
 experience_source = read('src/data/pokemon/experience_tables.h')
+# FireRed's item effect table (gItemEffectTable): the bytes of every row, read by PokemonUseItemEffects. The authoring
+# compiler evaluates the table's own macros (ITEM4_HEAL_HP, ITEM6_HEAL_HP_FULL, a vitamin's friendship rows ...), so no
+# byte is typed here; the item of each row is the table's own index.
+effect_source = read('src/data/pokemon/item_effects.h')
+effect_rows = re.findall(r'\[(ITEM_\w+)\s*-\s*ITEM_POTION\]\s*=\s*(sItemEffect_\w+)', effect_source)
+assert len(effect_rows) == 63, len(effect_rows)
+# Which TMs and HMs each kind can learn (sTMHMLearnsets, a 64-bit mask over the machines, in two words): evaluated by the
+# authoring compiler from the table's own macros.
+tmhm_source = read('src/data/pokemon/tmhm_learnsets.h')
 # Let the authoring compiler evaluate original C table expressions and symbolic
 # aliases. This avoids duplicating growth formulas or losing reserved IDs.
-authoring = '#include <stdio.h>\ntypedef unsigned int u32;\n' + prefix + experience_source
+authoring = '#include <stdio.h>\ntypedef unsigned int u32;\ntypedef unsigned char u8;\ntypedef unsigned long long u64;\n' + prefix + experience_source
+authoring += '\n#include "data/pokemon/item_effects.h"\n#include "data/pokemon/tmhm_learnsets.h"\n'
 authoring += '\nint main(void) {\n' + '\n'.join(
     'printf("ID ' + name + ' %u\\n", (unsigned)(' + name + '));' for name in symbols)
+authoring += '\n' + '\n'.join(
+    'printf("EFFECT ' + item + ' %d", (int)sizeof(' + row + '));for(int i=0;i<(int)sizeof(' + row + ');i++)printf(" %u",(unsigned)' + row + '[i]);printf("\\n");'
+    for item, row in effect_rows)
+authoring += '\nfor (int s=0;s<(int)(sizeof(sTMHMLearnsets)/sizeof(sTMHMLearnsets[0]));s++) printf("TMHM %d %u %u\\n",s,sTMHMLearnsets[s][0],sTMHMLearnsets[s][1]);'
 authoring += '\nfor (int g=0;g<6;g++) for (int n=0;n<=100;n++) printf("EXP %d %d %u\\n",g,n,gExperienceTables[g][n]);\nreturn 0; }\n'
 with tempfile.TemporaryDirectory(dir=ROOT/'tools', prefix='core-import-') as temp:
     exe = Path(temp)/'tables.exe'
     env = dict(os.environ, PATH='C:/msys64/mingw64/bin;' + os.environ['PATH'])
-    subprocess.run(['C:/msys64/mingw64/bin/gcc.exe', '-x', 'c', '-I', str(REF/'include'),
+    subprocess.run(['C:/msys64/mingw64/bin/gcc.exe', '-x', 'c', '-I', str(REF/'include'), '-I', str(REF/'src'),
         '-', '-o', str(exe)], input=authoring, text=True, env=env, check=True)
     resolved = subprocess.check_output([str(exe)], text=True, env=env)
 ids = {name: int(value) for name, value in re.findall(r'^ID (\w+) (\d+)$', resolved, re.M)}
+# The item effect table as the authoring compiler evaluated it: item id -> the row's bytes (PokemonUseItemEffects reads
+# them by position). FireRed's own 63 rows, none left out; an item with no row has no effect (IS_POKEMON_ITEM, NULL).
+item_effects = {}
+for item, count, *row in (line.split()[1:] for line in resolved.splitlines() if line.startswith('EFFECT ')):
+    assert len(row) == int(count)
+    item_effects[str(ids[item])] = [int(b) for b in row]
+tmhm_learnsets = {int(s): [int(lo), int(hi)] for s, lo, hi in re.findall(r'^TMHM (\d+) (\d+) (\d+)$', resolved, re.M) if int(lo) or int(hi)}
+assert len(tmhm_learnsets) > 300 and (tmhm_learnsets[ids['SPECIES_GEODUDE']][0] | tmhm_learnsets[ids['SPECIES_GEODUDE']][1] << 32) >> (ids['ITEM_TM39'] - ids['ITEM_TM01']) & 1, len(tmhm_learnsets)
+assert len(item_effects) == 63 == len(effect_rows), (len(item_effects), [l for l in resolved.splitlines() if l.startswith('EFFECT ')][:3])
 for sid, name in pointer_pairs:
     if sid in species and name in sets:
         species[sid]['learnset'] = [[level, ids[move]] for level, move in sets[name] if move in ids]
@@ -129,7 +152,9 @@ money_rows = re.findall(r'\{\s*(TRAINER_CLASS_\w+|0xFF)\s*,\s*(\d+)\s*\}', read(
 money = {c: int(v) for c, v in money_rows}
 money_default = int(money_rows[-1][1])
 parties = {}
-for name, body in re.findall(r'(sParty_\w+)\[\]\s*=\s*\{(.*?)\n\};', read('src/data/trainer_parties.h'), re.S):
+# A party ends at its own "};": a one-line party ("{DUMMY_TRAINER_MON};") ends on its line, so the party after it
+# is never read as part of it (that took YOUNGSTER BEN's and BUG CATCHER ANTHONY's parties, BL-3017 / S-1).
+for name, body in re.findall(r'(sParty_\w+)\[\]\s*=\s*\{(.*?)\};', read('src/data/trainer_parties.h'), re.S):
     mons = []
     for mon in re.findall(r'\{(.*?)\}\s*,?\s*(?=\{|$)', body, re.S):
         f = dict(re.findall(r'\.(\w+)\s*=\s*([^,\n]+?)\s*,?\s*$', mon, re.M))
@@ -140,12 +165,17 @@ for name, body in re.findall(r'(sParty_\w+)\[\]\s*=\s*\{(.*?)\n\};', read('src/d
         mons.append([ids[f['species']], int(f['lvl']), int(f.get('iv', '0')), ids.get(f.get('heldItem', 'ITEM_NONE'), 0), move_ids])
     parties[name] = mons
 trainers = {}
+dropped = {}
 for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read('src/data/trainers.h'), re.S):
     if tname not in trainer_ids or tname == 'TRAINER_NONE':
         continue
     cls = re.search(r'\.trainerClass\s*=\s*(TRAINER_CLASS_\w+)', body)[1]
     party = re.search(r'\.party\s*=\s*\w+\((sParty_\w+)\)', body)
     if not party or party[1] not in parties:
+        raise ValueError(f'{tname}: its party is not read ({party and party[1]})')
+    if not parties[party[1]]:
+        # Ruby and Sapphire's leftovers: FireRed gives them DUMMY_TRAINER_MON and no map battles them.
+        dropped[tname] = 'a party with no Pokemon'
         continue
     trainers[str(trainer_ids[tname])] = dict(
         key=tname, cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
@@ -153,6 +183,11 @@ for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read(
         money=money.get(cls, money_default), party=parties[party[1]])
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['party'] == [[ids['SPECIES_WEEDLE'], 6, 0, 0, []], [ids['SPECIES_CATERPIE'], 6, 0, 0, []]]
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['cls'] == 'BUG CATCHER'
+assert trainers[str(trainer_ids['TRAINER_YOUNGSTER_BEN'])]['party'] == [[ids['SPECIES_RATTATA'], 11, 0, 0, []], [ids['SPECIES_EKANS'], 11, 0, 0, []]]
+assert [m[0] for m in trainers[str(trainer_ids['TRAINER_BUG_CATCHER_ANTHONY'])]['party']] == [ids['SPECIES_CATERPIE'], ids['SPECIES_CATERPIE']]
+# Every trainer FireRed names is imported or dropped for a reason the report gives; no other is left out.
+named = [t for t in trainer_ids if t != 'TRAINER_NONE' and not t.startswith(('TRAINERS_COUNT', 'MAX_TRAINERS'))]
+assert sorted(named) == sorted([t['key'] for t in trainers.values()] + list(dropped)), sorted(set(named) - {t['key'] for t in trainers.values()} - set(dropped))
 experience = [[0]*101 for _ in range(6)]
 for g, n, value in re.findall(r'^EXP (\d+) (\d+) (\d+)$', resolved, re.M):
     experience[int(g)][int(n)] = int(value)
@@ -209,6 +244,33 @@ for dex_name, body in re.findall(r'\[(NATIONAL_DEX_\w+)\]\s*=\s*\{(.*?)\n\s*\},'
         dex_descriptions[str(ids[dex_name])] = dex_bodies[description[1]]
 assert dex_categories['1'] == 'SEED' and dex_descriptions['1'].startswith('There is a plant seed on its back')
 assert len(dex_categories) >= 386 and len(dex_descriptions) >= 386, (len(dex_categories), len(dex_descriptions))
+# FireRed's words for using an item (party_menu.c's messages, battle_message.c's stat booster lines), raw as the
+# source writes them: {STR_VAR_1} the Pokemon's name, {STR_VAR_2} the second word, {PAUSE_UNTIL_PRESS} the wait.
+strings_c = read('src/strings.c')
+battle_message_c = read('src/battle_message.c')
+item_word_names = ['gText_WontHaveEffect', 'gText_UseOnWhichPokemon', 'gText_RestoreWhichMove', 'gText_BoostPp',
+    'gText_PkmnCuredOfPoison', 'gText_PkmnCuredOfParalysis', 'gText_PkmnWokeUp2', 'gText_PkmnBurnHealed',
+    'gText_PkmnThawedOut', 'gText_PPWasRestored', 'gText_PkmnBecameHealthy', 'gText_MovesPPIncreased',
+    'gText_PkmnElevatedToLvVar2', 'gText_PkmnBaseVar2StatIncreased', 'gText_PkmnSnappedOutOfConfusion',
+    'gText_PkmnGotOverInfatuation', 'gText_PkmnHPRestoredByVar2', 'gText_ItemEffect_HP', 'gText_ItemEffect_Attack',
+    'gText_ItemEffect_Defense', 'gText_ItemEffect_SpAtk', 'gText_ItemEffect_SpDef', 'gText_ItemEffect_Speed',
+    'gText_PkmnCantLearnMove', 'gText_PkmnAlreadyKnows', 'gText_PkmnNeedsToReplaceMove', 'gText_PkmnLearnedMove3',
+    'gText_WhichMoveToForget', 'gText_StopLearningMove2', 'gText_MoveNotLearned', 'gText_12PoofForgotMove',
+    'gText_TeachWhichPokemon', 'gText_Var1IsSelected', 'gOtherText_Use', 'gOtherText_Exit', 'gText_TmCase',
+    'gText_PokeSum_HmMovesCantBeForgotten']
+item_words = {}
+for name in item_word_names:
+    found = re.search(r'const u8 ' + name + r'\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', strings_c)
+    assert found, name
+    # The ellipsis FireRed's font draws as two dots is three plain dots here, as the game's other lines write it.
+    item_words[name] = found[1].replace('‥', '...')
+battle_word_names = ['gBattleText_MistShroud', 'gBattleText_GetPumped', 'gText_DefendersStatRose', 'gBattleText_Rose',
+    'sText_PlayerUsedItem', 'sText_ItemsCantBeUsedNow', 'sText_HP2', 'sText_Attack2', 'sText_Defense2', 'sText_Speed',
+    'sText_SpAtk2', 'sText_SpDef2', 'sText_Accuracy', 'sText_Evasiveness']
+for name in battle_word_names:
+    found = re.search(r'const u8 ' + name + r'\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', battle_message_c)
+    assert found, name
+    item_words[name] = found[1]
 text = dict(
     dex_categories=dex_categories,
     dex_descriptions=dex_descriptions,
@@ -217,7 +279,18 @@ text = dict(
     ability_names=[ability_names.get(i, '') for i in range(count)],
     ability_descriptions=[ability_descriptions.get(i, '') for i in range(count)],
     nature_names=[nature_names[i] for i in range(25)],
+    item_words=item_words,
 )
+# The script runner's bufferstdstring (scrcmd.c 1693): gStdStringPtrs (script_menu.c 574), in STDSTRING_ order
+# (constants/menu.h), each its text in strings.c ("POKe BALLS POCKET" as FireRed writes it).
+std_ids = defines('include/constants/menu.h', 'STDSTRING_')
+menu_text = read('src/script_menu.c')
+std_block = menu_text[menu_text.index('gStdStringPtrs[]'):]
+std_block = std_block[:std_block.index('};')]
+std_texts = strings(read('src/strings.c'), r'const u8 (gText_\w+)\[\]\s*=\s*_\("([^"]*)"\)')
+std_pairs = {std_ids[k]: std_texts[v] for k, v in re.findall(r'\[(STDSTRING_\w+)\]\s*=\s*(gText_\w+)', std_block)}
+text['std_strings'] = [std_pairs[i] for i in range(len(std_pairs))]
+assert len(std_pairs) == 29 and text['std_strings'][26] == 'POK\u00e9 BALLS POCKET', text['std_strings']
 assert len(move_names) == 354 and len(move_descriptions) == 354, (len(move_names), len(move_descriptions))
 assert move_names[str(ids['MOVE_TACKLE'])] == 'TACKLE' and nature_names[0] == 'HARDY' and len(nature_names) == 25
 assert ability_names[ability_ids['ABILITY_OVERGROW']] == 'OVERGROW' and all(text['ability_descriptions'][1:])
@@ -230,10 +303,17 @@ assert all('learnset' in s for s in species.values())
 assert species[str(ids['SPECIES_CATERPIE'])]['evolutions'] == [['EVO_LEVEL', 7, ids['SPECIES_METAPOD']]]
 assert species[str(ids['SPECIES_GLOOM'])]['evolutions'][0][0] == 'EVO_ITEM'
 assert sorted(s['dex'] for s in species.values() if 'dex' in s) == list(range(1, 387))
+# ItemIdToBattleMoveId (party_menu.c 4717): the move of TM01 to HM08, by the item's place after ITEM_TM01 in
+# sTMHMMoves (data/party_menu.h 1197).
+tm_text = read('src/data/party_menu.h')
+tm_block = tm_text[tm_text.index('sTMHMMoves[] ='):]
+tm_moves = [ids[m] for m in re.findall(r'\b(MOVE_\w+)', tm_block[:tm_block.index('};')])]
+assert len(tm_moves) == 58 and tm_moves[0] == ids['MOVE_FOCUS_PUNCH'] and ids['ITEM_HM08'] - ids['ITEM_TM01'] == 57
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers,
-    natures=natures, experience=experience, text=text)
+    natures=natures, experience=experience, text=text, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
-    counts=dict(species=len(species), moves=len(moves), items=len(item_data))), indent=2)+'\n')
+    counts=dict(species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects))), indent=2)+'\n')
 print(f'Imported {len(species)} species entries, {len(moves)} moves, {len(item_data)} items and six growth tables.')
+print(f'Imported {len(trainers)} trainers; left out {len(dropped)} with no Pokemon (Ruby and Sapphire leftovers)')

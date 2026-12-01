@@ -16,7 +16,7 @@ use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     Cell, Game, World,
-    core::{Data, State},
+    core::{Data, Play, State},
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -210,6 +210,7 @@ pub(super) fn read_summary(path: &Path, data: &Data, world: &World) -> Result<su
         pokedex: usize::from(st.pokedex.count(true, st.national_pokedex_enabled())),
         team: st.party.iter().map(|m| m.species).collect(),
         trainer_id: st.trainer_id,
+        player: st.player_name().into(),
     })
 }
 
@@ -235,6 +236,8 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     // Upgrade: format 1 (v0.2.0) only lacks fields that have defaults (nicknames, saved_at).
     saved.save_format = SAVE_FORMAT;
     saved.state.validate(data)?;
+    // A box never renamed is FireRed's BOX1 to BOX14 (a save from before holds the old "Box n").
+    saved.state.storage.firered_box_names();
     // A save from before this version: its Pokemon are owed the moves they passed in 0.4.0 (once).
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
     let actor_data = firered_native_prototype::actors::Data::source();
@@ -411,8 +414,20 @@ impl Session {
         session
     }
     /// NEW GAME (H-7): a new game that saves to `save` when the player chooses SAVE; nothing is read or written now.
+    /// It is a Story game (Y-8); `new_game_as` makes a Free play one.
     pub fn new_game(save: PathBuf, game: &mut Game, world: &World) -> Self {
+        Self::new_game_as(save, game, world, Play::Story)
+    }
+    /// The launcher's NEW GAME or FREE PLAY: the game placed where FireRed begins one (Game::new_game, by the intro
+    /// import, the same for both), then the session as `new_game_as` makes it.
+    pub fn begin(save: PathBuf, game: &mut Game, world: &World, play: Play, intro: &firered_native_prototype::intro::Intro) -> Self {
+        *game = Game::new_game(world, intro);
+        Self::new_game_as(save, game, world, play)
+    }
+    /// NEW GAME (Story) or FREE PLAY (Free play), the save remembering which (Y-8).
+    pub fn new_game_as(save: PathBuf, game: &mut Game, world: &World, play: Play) -> Self {
         let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
+        session.state.play = Some(play);
         session.active = true;
         session
     }
@@ -591,7 +606,7 @@ impl Session {
         }
         self.loaded_from = Some(self.path.clone());
         // The one autosave is left as it is: it may be another game's (H-3), and CONTINUE takes the newer.
-        Ok("RED saved the game.".into())
+        Ok(format!("{} saved the game.", self.state.player_name()))
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
@@ -914,7 +929,87 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// V-8 and the planner's one-source ruling: a Story game and a FREE PLAY game begin on the same tile, facing the
+    /// same way, and it is the intro import's start (new_game.c WarpToPlayersRoom); FireRed's is Red's room at (6, 6).
+    #[test]
+    fn story_and_free_play_begin_on_the_import_s_start() {
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let begun: Vec<_> = [Play::Story, Play::Free]
+            .into_iter()
+            .map(|play| {
+                let mut game = Game::new(&world, "pallet");
+                let session = Session::begin(Default::default(), &mut game, &world, play, &intro);
+                assert_eq!(session.state.play(), play);
+                (world.map(&game.map).source.clone(), game.position, game.facing)
+            })
+            .collect();
+        assert_eq!(begun[0], begun[1], "Story and Free play begin on one tile");
+        let start = (intro.start.source.clone(), firered_native_prototype::Cell(intro.start.x, intro.start.y), firered_native_prototype::SOUTH);
+        assert_eq!(begun[0], start, "the import's start");
+        assert_eq!(start, ("PalletTown_PlayersHouse_2F".to_string(), firered_native_prototype::Cell(6, 6), firered_native_prototype::SOUTH), "FireRed's");
+    }
+
     // Test 13: two new games differ; --seed repeats.
+    /// Y-8 (0.10.0 S-3): NEW GAME is a Story game and FREE PLAY a Free play one, and the save remembers which; a save
+    /// made before 0.10.0 (no mark) loads as Free play and stays so when saved again (A-18).
+    #[test]
+    fn the_save_remembers_story_or_free_play() {
+        let world = world();
+        let dir = std::env::temp_dir().join(format!("fr3d-play-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        for play in [Play::Story, Play::Free] {
+            let save = dir.join(format!("{play:?}.json"));
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::new_game_as(save.clone(), &mut game, &world, play);
+            assert_eq!(session.state.play(), play);
+            session.save_now(&game).unwrap();
+            let mut again = Game::new(&world, "pallet");
+            let loaded = Session::open(save.clone(), true, &mut again, &world);
+            assert!(loaded.error.is_empty(), "{}", loaded.error);
+            assert_eq!(loaded.state.play(), play, "kept by the save");
+        }
+        let mut game = Game::new(&world, "pallet");
+        assert_eq!(Session::new_game(dir.join("plain.json"), &mut game, &world).state.play(), Play::Story, "NEW GAME is the story");
+        // An older save: the mark removed from the file, as 0.9.0 wrote it.
+        let save = dir.join("old.json");
+        let mut session = Session::new_game_as(save.clone(), &mut game, &world, Play::Story);
+        session.save_now(&game).unwrap();
+        let text = std::fs::read_to_string(&save).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        json["state"].as_object_mut().unwrap().remove("play");
+        std::fs::write(&save, serde_json::to_string(&json).unwrap()).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let mut loaded = Session::open(save.clone(), true, &mut again, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert_eq!((loaded.state.play, loaded.state.play()), (None, Play::Free), "a save before 0.10.0 is Free play");
+        loaded.save_now(&again).unwrap();
+        let mut third = Game::new(&world, "pallet");
+        assert_eq!(Session::open(save, true, &mut third, &world).state.play(), Play::Free, "never turned into a Story save");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Y-6 (0.10.0 S-3): the save keeps the player's and the rival's names; a save without them says RED and BLUE; a
+    /// save card names its player; the rival trainer is called by the rival's name.
+    #[test]
+    fn the_save_keeps_the_names() {
+        let world = world();
+        let dir = std::env::temp_dir().join(format!("fr3d-names-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("named.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        assert_eq!((session.state.player_name(), session.state.rival_name()), ("RED", "BLUE"), "none chosen yet");
+        (session.state.player_name, session.state.rival_name) = (Some("FIRE".into()), Some("GARY".into()));
+        session.save_now(&game).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let loaded = Session::open(save.clone(), true, &mut again, &world);
+        assert_eq!((loaded.state.player_name(), loaded.state.rival_name()), ("FIRE", "GARY"));
+        assert_eq!(read_summary(&save, &loaded.data, &world).unwrap().player, "FIRE");
+        assert_eq!(loaded.data.trainer(326).unwrap().label(loaded.state.rival_name()), "RIVAL GARY");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn new_games_differ_and_seed_repeats() {
         let a = new_game_seed(&[]);

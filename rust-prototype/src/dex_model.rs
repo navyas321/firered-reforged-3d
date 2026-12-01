@@ -22,7 +22,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 
 /// Portrait slot 7 (render layer 31): after the team's six and RED's.
-const SLOT: usize = 7;
+pub(super) const SLOT: usize = 7;
 /// Where the model stands, far from every map and from the team's portraits.
 const AT: Vec3 = Vec3::new(4000., 0., 4000.);
 /// The turning envelope's outline fills this share of the picture's side.
@@ -115,8 +115,11 @@ pub(super) fn update(
     time: Res<Time<Real>>,
     (mut roots, children, meshes, globals): (Query<(&mut Character, &InheritedVisibility)>, Query<&Children>, Query<(&Aabb, &GlobalTransform)>, Query<&GlobalTransform>),
     mut transforms: Query<(&mut Transform, Option<&mut Projection>)>,
+    (field, session): (Res<super::field_screen::Field>, Res<super::persistence::Session>),
 ) {
-    let want = dex.open.then(|| dex.model_key.clone()).flatten().filter(|k| catalog.as_ref().is_some_and(|cat| cat.has(k)));
+    // The POKéDEX's highlighted kind while it is open; else the Pokémon a script shows (S-4's choosing scene, mon_pic).
+    let shown = if dex.open { dex.model_key.clone() } else { super::mon_pic::shown_key(&field, &session) };
+    let want = shown.filter(|k| catalog.as_ref().is_some_and(|cat| cat.has(k)));
     if want != m.key {
         m.clear(&mut c);
         let (Some(key), Some(catalog)) = (want, catalog.as_ref()) else { return };

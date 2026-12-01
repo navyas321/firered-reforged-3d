@@ -15,12 +15,12 @@ groups = json.loads(read('data/maps/map_groups.json'))
 numbers = {name:[g,n] for g,group in enumerate(groups['group_order']) for n,name in enumerate(groups[group])}
 originals = {m['id']:json.loads(read('data/maps/'+m['source']+'/map.json')) for m in world['maps']}
 symbols = set()
-for m in originals.values():
-    for obj in m['object_events']:
-        if obj.get('type') == 'clone': continue
-        symbols.update([obj['flag'],obj['movement_type'],obj.get('trainer_type', '0')])
-    for event in m['coord_events']:
+for m in world['maps']:
+    for obj in m['npcs']:
+        symbols.update([obj['flag'],obj['movement'],obj['trainer_type']])
+    for event in m['coords']:
         if event['type']=='trigger': symbols.update([event['var'],event['var_value']])
+    for hidden in m.get('hidden_items',[]): symbols.add(hidden['flag'])
 # RC-10 (BL-3140): what a map's own entering script (MAP_SCRIPT_ON_TRANSITION, with the labels of the same file it
 # calls or jumps to) does to its people: the flags it sets or clears and the objects it places, retypes, adds or
 # removes. Such a person is not drawn from a neighbouring map, since entering may change it.
@@ -66,24 +66,29 @@ for name,expr in re.findall(r'^NATIVE_VALUE_(\w+) (.*)$',pre,re.M):
 def value(s): return values[s] if s in values else int(s,0)
 maps = {}
 for m in world['maps']:
-    orig = originals[m['id']]
-    objects = []
-    for i,obj in enumerate(orig['object_events'],1):
-        if obj.get('type') == 'clone': continue
-        objects.append(dict(local_id=i,at=[obj['x'],obj['y']],elevation=obj['elevation'],
-            flag=value(obj['flag']),movement=value(obj['movement_type']),graphics=obj['graphics_id'],script=obj['script'],
-            trainer_type=value(obj.get('trainer_type', '0')), trainer_sight=value(obj.get('trainer_sight_or_berry_tree_id', '0')),
+    # The world's own list (SO-1): the same objects, by the same local ids, with FireRed's numbers for the runner.
+    # Each object's movement range (#87) is not in it: that alone is read from the original object, by its local id.
+    orig = dict(enumerate(originals[m['id']]['object_events'], 1))
+    objects = [dict(local_id=obj['local_id'],at=obj['at'],elevation=obj['elevation'],
+            flag=value(obj['flag']),movement=value(obj['movement']),graphics=obj['graphics'],script=obj['script'],
+            trainer_type=value(obj['trainer_type']), trainer_sight=value(obj['trainer_sight']),
             # event_object_movement.c IsCoordOutsideObjectEventMovementRange: 0 means no limit on that axis.
-            range=[value(str(obj.get('movement_range_x', 0))),value(str(obj.get('movement_range_y', 0)))]))
-    coords = [dict(at=[e['x'],e['y']],elevation=e['elevation'],variable=value(e['var']),
-        value=value(e['var_value']),script=e['script']) for e in orig['coord_events'] if e['type']=='trigger']
-    names = {obj.get('local_id'): i for i,obj in enumerate(orig['object_events'],1) if obj.get('local_id')}
+            range=[value(str(orig[obj['local_id']].get('movement_range_x', 0))),value(str(orig[obj['local_id']].get('movement_range_y', 0)))])
+        for obj in m['npcs']]
+    coords = [dict(at=e['at'],elevation=e['elevation'],variable=value(e['var']),
+        value=value(e['var_value']),script=e['script']) for e in m['coords'] if e['type']=='trigger']
+    # The map's entry scripts' flags and objects (#87), the objects by the world's local names.
+    names = {obj['local_name']: obj['local_id'] for obj in m['npcs'] if obj.get('local_name')}
     flags, touched = entry[m['id']]
     entry_objects = sorted({names[t] if t in names else int(t,0) for t in touched if t in names or re.fullmatch(r'\d+|0x[0-9a-fA-F]+',t)})
+    # The hidden items (SO-8): the cell, its height, the item by name, its own flag by number (GetHiddenItemAttr's
+    # HIDDEN_ITEM_FLAG is the FLAG_HIDDEN_ITEM_ constant's own value), how many and whether it lies underfoot.
+    hidden = [dict(at=h['at'],elevation=h['elevation'],item=h['item'],flag=value(h['flag']),quantity=h['quantity'],
+        underfoot=h['underfoot']) for h in m.get('hidden_items',[])]
     maps[m['id']] = dict(number=numbers[m['source']],script=m['source']+'_MapScripts',objects=objects,coords=coords,
-        entry_flags=sorted({value(f) for f in flags}),entry_objects=entry_objects)
+        entry_flags=sorted({value(f) for f in flags}),entry_objects=entry_objects,hidden=hidden)
 for path in ['src/script_movement.c','src/event_object_movement.c','src/script.c','src/scrcmd.c','src/field_control_avatar.c']:
     read(path)
 (ROOT/'data/actors.json').write_text(json.dumps(dict(revision=REV,maps=maps),indent=2)+'\n')
 (ROOT/'data/actors-provenance.json').write_text(json.dumps(dict(revision=REV,sources=sources,status='Native partial actor/scene port; detailed fidelity unverified.'),indent=2)+'\n')
-print('Imported',sum(len(m['objects']) for m in maps.values()),'objects and',sum(len(m['coords']) for m in maps.values()),'coordinate triggers')
+print('Imported',sum(len(m['objects']) for m in maps.values()),'objects,',sum(len(m['coords']) for m in maps.values()),'coordinate triggers and',sum(len(m['hidden']) for m in maps.values()),'hidden items')

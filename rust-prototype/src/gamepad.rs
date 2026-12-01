@@ -159,6 +159,9 @@ enum Ctx {
     StartMenu,
     /// The launcher (BL-3014): D-pad moves, A and Menu choose, B goes back, X deletes on LOAD GAME (H-18).
     Launcher,
+    /// Oak's welcome (0.10.0 S-3): D-pad moves, A is A, B is B; on the name entry B deletes, Y changes the page and
+    /// Menu finishes, as on the nickname screen.
+    Welcome,
     Choice,
     /// A script's multiple choice (D-103): A is the first answer, X the second; B cancels where the
     /// choice lets B cancel (FireRed's ignore-B), else B is the second answer as on a yes / no.
@@ -215,6 +218,9 @@ pub(super) struct Pad {
     /// This frame's OPTION row to change (its settings key), from A, left, right, Space or Enter. Only
     /// OPTION changes settings: the old Settings screen's number and letter keys are gone (D-101).
     pub option_pick: Option<KeyCode>,
+    /// Which way a left or right press changed the row (-1, +1); 0 for A, Space and Enter (a volume row steps up and
+    /// comes round).
+    pub option_dir: i8,
 }
 
 impl Pad {
@@ -293,7 +299,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
     // it keeps its old job (the settings).
     if button == B::Start {
         return vec![match ctx {
-            Ctx::Field | Ctx::StartMenu | Ctx::Launcher => KeyCode::Enter,
+            Ctx::Field | Ctx::StartMenu | Ctx::Launcher | Ctx::Welcome => KeyCode::Enter,
             Ctx::SaveQuestion => KeyCode::Backspace,
             _ => KeyCode::Tab,
         }];
@@ -322,6 +328,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             b if b == BATTLE_BALL_BUTTON => vec![KeyCode::KeyC],
             b if b == BATTLE_RUN_BUTTON => vec![KeyCode::Digit5],
             B::RightTrigger2 => vec![KeyCode::Digit6],
+            B::LeftTrigger2 => vec![KeyCode::Digit7],
             B::RightThumb => vec![KeyCode::KeyR],
             B::Select => vec![KeyCode::Escape],
             _ => vec![],
@@ -338,6 +345,12 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
             B::West => vec![KeyCode::Delete],
+            _ => vec![],
+        },
+        Ctx::Welcome => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::Backspace],
+            B::North => vec![KeyCode::KeyB],
             _ => vec![],
         },
         Ctx::StartMenu => match button {
@@ -506,7 +519,7 @@ fn context(
         Ctx::StartMenu
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
-    } else if battle.active && battle.team.is_some() {
+    } else if battle.active && (battle.team.is_some() || battle.bag.is_some() || battle.item_move.is_some()) {
         Ctx::BattleTeam
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }
@@ -569,16 +582,20 @@ pub(super) fn translate(
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
-    (window, time, report): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>),
+    (window, time, report, welcome): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
+    shop: Res<super::shop_screen::ShopScreen>,
 ) {
     let (p, s, battle, field, session, menu, launcher) = state;
     let pad = &mut *pad;
     pad.option_pick = None;
+    pad.option_dir = 0;
     let own = *SMOKE_PAD.lock().unwrap_or_else(|e| e.into_inner());
     let read = |e: Entity| pad_is_read(e, controllers_ignored(), own_pad_only(), own);
     pad.connected = pads.iter().any(|(e, _)| read(e));
     // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
-    let ctx = if report.open { Ctx::StartMenu } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
+    // The report screen (RP-7) and Oak's welcome (S-3) take the keys over everything else.
+    // The shop (S-6) is a screen of its own over a waiting script: it reads the buttons as the Bag does (the field's).
+    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {

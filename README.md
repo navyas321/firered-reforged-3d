@@ -12,16 +12,16 @@
 > [!IMPORTANT]
 > **This is a work in progress.** You can walk from Pallet Town to Fuchsia City, with wild battles from Route 1 to Route 18, and the story stops after your first rival battle. See [how far you can go today](#how-far-you-can-go-today).
 >
-> **No game files are included.** To get the battle sprites, the music and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
+> **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
 ## What makes it special
 
 Other ways to play FireRed on a PC are mostly one of two things: the original game made to run on a PC, still flat, or a new 3D game with battle rules of its own. This is FireRed's own game, rule for rule, in a 3D world where the wild Pokémon are out in the open.
 
-- **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code.
+- **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code. Battles are FireRed's own: an engine plays FireRed's battle scripts, for every one of its 354 moves.
 - **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, and you walk into one to battle it. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
-- **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (each move is physical or special by itself, as in today's games; the PC's boxes from the menu; forgotten moves learned again; an autosave) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
+- **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (MODERN BATTLES: today's battle rules, the type chart with FAIRY, today's numbers and Let's Go's newer moves; EXP. SHARE for the whole team; the PC's boxes from the menu; forgotten moves learned again; an autosave) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's own model of every person and Let's Go's scenery where it has been fitted, made from your own copy of the game.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
@@ -62,7 +62,7 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 | Pallet Town | Yes | Yes | No wild Pokémon | Yes | Choose your starter and battle your rival |
 | Route 1 | Yes | Yes | Yes | None | Not yet |
 | Viridian City | Yes | Yes | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
-| Route 22 | Yes | Yes | Yes | None | Not yet |
+| Route 22 | Yes | Yes | Yes | Yes | Not yet |
 | Route 2 | Yes | Yes | Yes | Yes | Not yet |
 | Viridian Forest | Yes | Not yet | Yes | None | Not yet |
 | Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
@@ -71,14 +71,13 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 | Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
 | The rest of Kanto | Most of it | Not yet | In part | Yes, with a Pokémon Center and Mart | Not yet |
 
-"Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere, with simple stand-in furniture for now, and their doors, stairs and exits are marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes, and Mart clerks give you Poké Balls.
+"Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere: four rooms are built from Let's Go's own furniture (your bedroom, your house's ground floor, a house in Viridian City and Viridian City's Pokémon Center), the rest have simple stand-in furniture for now, and their doors, stairs and exits are marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes, and Mart clerks give you Poké Balls. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
 
 ## What's coming
 
-- **Every move:** all of FireRed's moves, with today's battle rules under Modern.
-- **A real world:** rooms with their own doors and stairs, real furniture, and Let's Go scenery beyond Route 1.
+- **A real world:** the other rooms built like the first four, and Let's Go's scenery from Viridian City to Route 4.
+- **The story begins:** a new game from Professor Oak's welcome to the BOULDERBADGE, with shops, items and FireRed's sounds.
 - **Battles worth watching:** move animations, the real Poké Ball, sound effects, Mega Evolution and Alolan forms.
-- **The story:** from Professor Oak's welcome to the first badge.
 
 ## Install
 
@@ -99,7 +98,7 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 Setup only reads these files.
 
-- **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites and music.
+- **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites, the music, and FireRed's sound effects, fanfares and Pokémon cries (the volume of music and sound is set under OPTION, SOUND).
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery and battle arenas.
 - **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
 - **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.
@@ -172,7 +171,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after your first rival battle. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. Past Route 4 some wild Pokémon know moves the battles can't run yet, so wild battles there aren't ready. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED). There is no shop yet. Buildings use simple stand-in furniture, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after your first rival battle. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED). There is no shop yet. Apart from four rooms, buildings use simple stand-in furniture, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 

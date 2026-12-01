@@ -33,13 +33,17 @@ pub(super) struct StageState {
     spawned: bool,
     started: f32,
     shake: f32,
-    hp: Option<[u16; 2]>,
+    /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
+    shake_seen: u32,
+    /// The camera's blend towards the side view (0 the main view, 1 the attacker's side), and the side.
+    side_k: f32,
+    side: usize,
 }
 
 impl StageState {
     /// The stage camera is moving on purpose: the intro sweep (it ends 2.2 s in) or a hit shake.
     pub(super) fn animating(&self, now: f32) -> bool {
-        self.spawned && (now - self.started < 2.3 || now - self.shake < 0.4)
+        self.spawned && (now - self.started < 2.3 || now - self.shake < 0.4 || (self.side_k > 0.01 && self.side_k < 0.99))
     }
 }
 
@@ -73,6 +77,151 @@ pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
 #[derive(Component)]
 pub(super) struct BallPart;
 
+/// The drawn ball's own parts (hidden while a model of the ball is on the stage).
+#[derive(Component)]
+pub(super) struct DrawnBall;
+
+/// The model that draws a ball item (0.11.0 W-2): Let's Go's own model for the five balls that have a pack (MASTER,
+/// ULTRA, GREAT, POKE, PREMIER), the POKE BALL's for every other ball. FireRed's item numbers
+/// (include/constants/items.h).
+fn ball_key(ball: u16) -> &'static str {
+    match ball {
+        1 => "ball_master",
+        2 => "ball_ultra",
+        3 => "ball_great",
+        12 => "ball_premier",
+        _ => "ball_poke",
+    }
+}
+/// The clips the importer gives every ball model, by name (tools/letsgo/import_letsgo_balls.py BALL_CLIPS).
+pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1", "Rock2", "Rock3", "Close", "Click", "Wait"];
+/// The ball model is 8.5 cm across at its own size; the stage draws it as large as the drawn ball was (radius 0.12).
+const BALL_SCALE: f32 = 3.0;
+/// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
+const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
+
+/// A ball model standing in the stage's ball, for one ball key.
+#[derive(Component)]
+pub(super) struct BallModel {
+    key: &'static str,
+    /// Its animation player has the clips (they load after the scene).
+    ready: bool,
+}
+/// On the model's animation player: the graph's node of each clip, and the clip posed now.
+#[derive(Component)]
+pub(super) struct BallClips {
+    key: &'static str,
+    nodes: [AnimationNodeIndex; 9],
+    current: Option<usize>,
+}
+
+/// Brings the ball's model and its clips in for the ball item the director is showing, and poses the clip the director
+/// asks for. A ball with no model (an older import, or none of Let's Go's) stays the drawn one.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ball_model(
+    mut c: Commands,
+    director: Res<super::battle_director::Director>,
+    state: Res<StageState>,
+    catalog: Res<models::Catalog>,
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut parent: Query<(Entity, &mut Transform), With<BallPart>>,
+    mut models: Query<(Entity, &mut BallModel, &mut Visibility), Without<DrawnBall>>,
+    mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
+    children: Query<&Children>,
+    mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
+) {
+    let on = director.player.ball.is_some() && state.spawned;
+    let key = ball_key(director.player.ball_item);
+    let has = catalog.has(key);
+    let Ok((parent, mut parent_at)) = parent.single_mut() else { return };
+    // The model is brought in the first time its ball is shown.
+    if on && has && !models.iter().any(|(_, m, _)| m.key == key) {
+        let scene = catalog.scene(key);
+        c.entity(parent).with_children(|p| {
+            p.spawn((
+                BallModel { key, ready: false },
+                SceneRoot(scene),
+                Transform::from_translation(Vec3::NEG_Y * BALL_RADIUS).with_scale(Vec3::splat(BALL_SCALE)),
+                Visibility::Hidden,
+            ));
+        });
+        return;
+    }
+    let mut shown = false;
+    for (entity, mut model, mut visibility) in &mut models {
+        if !model.ready {
+            // Its clips: the glTF's named animations, once the file and its scene are both there.
+            let Some(gltf) = gltfs.get(&catalog.gltf(model.key)) else { continue };
+            let names: Vec<Handle<AnimationClip>> = BALL_CLIP_NAMES.iter().filter_map(|n| gltf.named_animations.get(*n).cloned()).collect();
+            if names.len() != BALL_CLIP_NAMES.len() {
+                continue;
+            }
+            let (graph, indices) = AnimationGraph::from_clips(names);
+            let graph = graphs.add(graph);
+            for e in children.iter_descendants(entity) {
+                if players.get(e).is_ok() {
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None }));
+                    model.ready = true;
+                }
+            }
+            continue;
+        }
+        let this = on && model.key == key;
+        *visibility = if this { Visibility::Inherited } else { Visibility::Hidden };
+        shown |= this;
+    }
+    // A model's own clips rock and open it: the drawn ball's tilt and burst are not added to them.
+    if on && shown {
+        if matches!(director.player.ball, Some(super::battle_director::Ball::Resting(_) | super::battle_director::Ball::Opening(_))) {
+            parent_at.rotation = Quat::IDENTITY;
+        }
+        if matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+            parent_at.scale = Vec3::ONE;
+        }
+    }
+    // The drawn ball shows only where no model is.
+    for mut v in &mut drawn {
+        *v = if on && !shown { Visibility::Inherited } else { Visibility::Hidden };
+    }
+    // The clip the director asks for, posed at its moment (paused, set each frame); none: the ball as it stands.
+    for (_, mut player, clips) in &mut players {
+        let Some(mut clips) = clips else { continue };
+        if clips.key != key || !on {
+            continue;
+        }
+        use super::battle_director::BallClip;
+        let want = director.player.ball_clip.map(|(clip, t)| {
+            let i = match clip {
+                BallClip::Absorb => 0,
+                BallClip::Open => 1,
+                BallClip::Fall => 2,
+                BallClip::Rock(n) => 3 + usize::from(n.min(2)),
+                BallClip::Click => 7,
+            };
+            (i, t)
+        });
+        match want {
+            Some((i, t)) => {
+                if clips.current != Some(i) {
+                    player.stop_all();
+                    player.play(clips.nodes[i]);
+                    clips.current = Some(i);
+                }
+                if let Some(active) = player.animation_mut(clips.nodes[i]) {
+                    active.seek_to(t);
+                    active.pause();
+                }
+            }
+            None => {
+                if clips.current.take().is_some() {
+                    player.stop_all();
+                }
+            }
+        }
+    }
+}
+
 /// Places the ball the director describes: in an arc from the player's side to the Pokemon, then on the
 /// ground in front of it, tilting as it rocks; gone when no catch plays.
 pub(super) fn ball(
@@ -87,8 +236,14 @@ pub(super) fn ball(
         return;
     };
     *v = Visibility::Inherited;
-    let from = spot(0) + Vec3::new(0.3, 1.1, 0.);
-    let rest = spot(1) + Vec3::new(0., 0.13, 0.35);
+    // The ball is thrown from the side that owns it and lands in front of the Pokemon it holds (a catch: the player's
+    // ball, the foe's Pokemon; a send-out: the trainer's ball, its own Pokemon).
+    let from = match director.player.ball_from {
+        0 => spot(0) + Vec3::new(0.3, 1.1, 0.),
+        _ => spot(1) + Vec3::new(0.3, 1.4, -1.6),
+    };
+    let side = director.player.ball_side.min(1);
+    let rest = spot(side) + Vec3::new(0., 0.13, if side == 1 { 0.35 } else { -0.35 });
     match b {
         Ball::Flying(k) => {
             let arc = (k * std::f32::consts::PI).sin() * 1.2;
@@ -122,6 +277,7 @@ pub(super) fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     balls: Query<Entity, With<BallPart>>,
+    director: Res<super::battle_director::Director>,
 ) {
     // The ball exists once, hidden until a catch plays.
     if balls.is_empty() {
@@ -129,7 +285,7 @@ pub(super) fn update(
         let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
         let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
-            b.spawn((Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
             b.spawn((Mesh3d(meshes.add(Sphere::new(0.121))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
             b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123, 0.018))), MeshMaterial3d(dark.clone())));
@@ -148,22 +304,100 @@ pub(super) fn update(
         }
         state.spawned = true;
         state.started = time.elapsed_secs();
-        state.hp = None;
+        state.shake_seen = director.player.shake_serial;
     } else if !want && state.spawned {
         for e in &parts {
             c.entity(e).despawn();
         }
         state.spawned = false;
     }
-    if want {
-        let hp = [screen.battle.mons[0].hp, screen.battle.mons[1].hp];
-        if let Some(old) = state.hp {
-            if hp[0] < old[0] || hp[1] < old[1] {
-                state.shake = time.elapsed_secs();
-            }
-        }
-        state.hp = Some(hp);
+    // A hit the director shows shakes the camera (nothing guesses it from the HP).
+    if want && director.player.shake_serial != state.shake_seen {
+        state.shake_seen = director.player.shake_serial;
+        state.shake = time.elapsed_secs();
     }
+}
+
+/// The camera's vertical field of view.
+const FOV_Y_DEGREES: f32 = 42.;
+/// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
+/// name cards, above the text box (the box's top edge is about 0.74 of the way down).
+pub(super) const SAFE_TOP: f32 = 0.17;
+pub(super) const SAFE_BOTTOM: f32 = 0.72;
+
+/// Where a standing Pokemon's top and bottom fall on the screen (0 the top edge, 1 the bottom) seen from `eye` towards
+/// `look`; None when it is behind the camera.
+pub(super) fn screen_span(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Option<(f32, f32)> {
+    let forward = (look - eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let up = right.cross(forward);
+    let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
+    let at = |p: Vec3| {
+        let v = p - eye;
+        let z = v.dot(forward);
+        (z > 0.05).then(|| 0.5 - v.dot(up) / z / (2. * half))
+    };
+    Some((at(feet + Vec3::Y * height)?, at(feet)?))
+}
+
+/// Does every subject (feet, height) stay whole inside the part of the screen above the text box?
+fn fits(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> bool {
+    subjects.iter().all(|(feet, h)| screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= SAFE_TOP && bottom <= SAFE_BOTTOM))
+}
+
+/// Tilts the view so the subjects, together, sit in the middle of the safe part of the screen.
+fn centre(eye: Vec3, mut look: Vec3, subjects: &[(Vec3, f32)]) -> Vec3 {
+    let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
+    let target = (SAFE_TOP + SAFE_BOTTOM) / 2.;
+    for _ in 0..10 {
+        let spans: Vec<(f32, f32)> = subjects.iter().filter_map(|(f, h)| screen_span(eye, look, *f, *h)).collect();
+        if spans.len() != subjects.len() {
+            break;
+        }
+        let (top, bottom) = spans.iter().fold((f32::MAX, f32::MIN), |a, s| (a.0.min(s.0), a.1.max(s.1)));
+        let seen = (eye - look).length() * 2. * half;
+        // Too low on the screen: look lower, and it rises.
+        look.y -= ((top + bottom) / 2. - target) * seen;
+    }
+    look
+}
+
+/// A close view of one Pokemon from behind it, towards `toward` (the attacker's side, the foe's side, the first sight of
+/// a wild one): as far back as its own height needs, so the whole of it stays inside the part of the screen above the
+/// text box, whatever its size. Returns the eye and the point looked at.
+pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) {
+    let height = height.max(0.2);
+    let dir = (toward - feet).with_y(0.).normalize_or_zero();
+    let mut d = (2.7 * height).max(0.9);
+    let mut best = (feet, feet);
+    for _ in 0..16 {
+        let eye = feet - dir * d + Vec3::X * 0.25 * d + Vec3::Y * 0.5 * height;
+        let aim = feet.lerp(toward, 0.25) + Vec3::Y * 0.5 * height;
+        let look = centre(eye, aim, &[(feet, height)]);
+        best = (eye, look);
+        if fits(eye, look, &[(feet, height)]) {
+            break;
+        }
+        d *= 1.1;
+    }
+    best
+}
+
+/// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
+/// line (and tilted) until all of them fit.
+pub(super) fn main_view(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> (Vec3, Vec3) {
+    let mut k = 1.;
+    let mut best = (eye, look);
+    for _ in 0..24 {
+        let e = look + (eye - look) * k;
+        let l = centre(e, look, subjects);
+        best = (e, l);
+        if fits(e, l, subjects) {
+            break;
+        }
+        k *= 1.07;
+    }
+    best
 }
 
 /// Runs after presentation::animate and overrides the scene camera while a battle is on.
@@ -171,7 +405,9 @@ pub(super) fn camera(
     p: Res<Preferences>,
     screen: Res<battle_screen::Screen>,
     stages: Res<Stages>,
-    state: Res<StageState>,
+    mut state: ResMut<StageState>,
+    director: Res<super::battle_director::Director>,
+    catalog: Res<models::Catalog>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
 ) {
@@ -188,17 +424,36 @@ pub(super) fn camera(
     if std::env::args().any(|a| a == "--capture") {
         t += 3.; // QA stills show the settled view, not the intro sweep
     }
-    // Main view: over the trainer's shoulder towards the foe, like Let's Go.
-    let eye = STAGE + Vec3::new(0.9, 1.5, 5.6);
-    let look = STAGE + Vec3::new(-0.1, 0.45, -1.0);
+    // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
+    let height = |i: usize| {
+        let key = director.player.kind_on(i, director.directing(), &screen.battle);
+        if catalog.has(&key) { catalog.height(&key) } else { 0.7 }
+    };
+    let (h0, h1) = (height(0), height(1));
+    // Main view: over the trainer's shoulder towards the foe, like Let's Go, backed away as far as the biggest of the
+    // two needs.
+    let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), h0), (spot(1), h1)]);
     // Intro: start close on the wild Pokemon, then pull back over the player's side.
-    let intro_eye = spot(1) + Vec3::new(1.2, 0.7, 2.6);
-    let intro_look = spot(1) + Vec3::Y * 0.35;
+    let (intro_eye, intro_look) = close_view(spot(1), spot(0), h1);
     let k = ((t - 0.6) / 1.6).clamp(0., 1.);
     let k = k * k * (3. - 2. * k);
     let mut eye = intro_eye.lerp(eye, k);
-    let look = intro_look.lerp(look, k);
-    // Idle drift and a short shake when anyone loses HP.
+    let mut look = intro_look.lerp(look, k);
+    // The three views (WS-4): the main one, the attacker's side while its clip plays, and back for the hit. The camera
+    // moves only as the director's events change the view, and eases there.
+    let (want_side, side) = match director.player.view {
+        Some(super::battle_director::View::Side(s)) => (1., s),
+        _ => (0., state.side),
+    };
+    state.side = side;
+    let rate = 1. - (-time.delta_secs() * 7.).exp();
+    state.side_k += (want_side - state.side_k) * rate;
+    if state.side_k > 0.001 {
+        let (side_eye, side_look) = close_view(spot(side), spot(1 - side), if side == 0 { h0 } else { h1 });
+        eye = eye.lerp(side_eye, state.side_k);
+        look = look.lerp(side_look, state.side_k);
+    }
+    // Idle drift and a short shake when a hit is shown.
     eye += Vec3::new((t * 0.35).sin() * 0.25, (t * 0.5).sin() * 0.05, 0.);
     let since = time.elapsed_secs() - state.shake;
     if since < 0.35 {
@@ -206,7 +461,7 @@ pub(super) fn camera(
         eye += Vec3::new((since * 90.).sin() * a, (since * 70.).cos() * a, 0.);
     }
     *camera.0 = Transform::from_translation(eye).looking_at(look, Vec3::Y);
-    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 42_f32.to_radians(), near: 0.05, far: 600., ..default() });
+    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
 }
 
 /// Battle HUD over the 3D stage: compact translucent cards at the top, the latest log
@@ -290,5 +545,32 @@ pub(super) fn hud_style(
         node.margin = if on { UiRect { top: Val::Auto, bottom: px(super::ui_tokens::BATTLE_STAGE_GAP), ..default() } } else { UiRect::ZERO };
         node.padding = if on { UiRect::axes(px(across), px(down)) } else { UiRect::ZERO };
         bg.0 = if on { text_color.with_alpha(super::ui_tokens::BATTLE_GLASS) } else { Color::NONE };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In every battle view the Pokemon the view is of stays whole inside the part of the screen above the text box, by
+    /// its own height: a small kind and a large one, from each side, and the main view with both on the stage.
+    #[test]
+    fn every_view_keeps_its_subject_whole_above_the_text_box() {
+        let mine = spot(0);
+        let foe = spot(1);
+        for h in [0.25_f32, 0.5, 1.0, 2.0, 4.5] {
+            for (feet, toward) in [(mine, foe), (foe, mine)] {
+                let (eye, look) = close_view(feet, toward, h);
+                let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "close view of a {h} m Pokemon: {top:.2} to {bottom:.2}");
+            }
+        }
+        for (a, b) in [(0.25_f32, 0.25_f32), (0.25, 4.5), (4.5, 0.25), (1.0, 1.0), (4.5, 4.5)] {
+            let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(mine, a), (foe, b)]);
+            for (feet, h) in [(mine, a), (foe, b)] {
+                let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "main view of {a} m and {b} m: a {h} m one at {top:.2} to {bottom:.2}");
+            }
+        }
     }
 }

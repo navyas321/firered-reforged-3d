@@ -31,7 +31,8 @@ impl Entry {
             Entry::Pokedex => "POKéDEX",
             Entry::Pokemon => "POKéMON",
             Entry::Bag => "BAG",
-            Entry::Player => "RED",
+            // The menu shows the save's own name (draw: State::player_name); this is the default's.
+            Entry::Player => firered_native_prototype::core::DEFAULT_PLAYER_NAME,
             Entry::Save => "SAVE",
             Entry::Option => "OPTION",
             Entry::Exit => "EXIT",
@@ -65,6 +66,10 @@ impl Entry {
 /// The entries shown: FireRed's order, each once it is earned (POKéDEX once the player has it, POKéMON
 /// with a team).
 impl StartMenu {
+    /// What the menu has selected (the cursor, the save picked, the question's answer), for the cursor sound.
+    pub fn selection(&self) -> String {
+        format!("{}/{:?}/{:?}", self.cursor, self.picking, self.asking)
+    }
     /// The highlighted row (for the smokes).
     pub(super) fn highlighted(&self) -> usize {
         self.cursor
@@ -376,6 +381,7 @@ pub(super) fn controls(
     mut card: ResMut<super::trainer_card::TrainerCard>,
     mut dex: ResMut<super::pokedex_screen::PokedexScreen>,
     (boxes, mut title): (Res<super::boxes_screen::BoxesScreen>, ResMut<super::launcher::Launcher>),
+    hand: Res<super::hand_back::HandBack>,
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -422,6 +428,10 @@ pub(super) fn controls(
         }
         Some(_) => return,
         None => {}
+    }
+    // A screen that handed back to the menu this frame spent the key (hand_back.rs).
+    if hand.keys_used() {
+        return;
     }
     let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     if !menu.open {
@@ -695,7 +705,7 @@ pub(super) fn draw(
     let this_game = {
         let st = &session.state;
         let badges = (0..8u16).filter(|i| st.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + i)).count();
-        save_facts(badges, usize::from(st.pokedex.count(true, st.national_pokedex_enabled())), st.play_seconds)
+        save_facts(st.player_name(), badges, usize::from(st.pokedex.count(true, st.national_pokedex_enabled())), st.play_seconds)
     };
     let save_cards: Vec<(String, String, String)> = if menu.picking.is_some() {
         (1..=super::files::MANUAL)
@@ -744,7 +754,9 @@ pub(super) fn draw(
             .with_children(|m| {
                 for (i, e) in list.iter().enumerate() {
                     let (icon, accent) = e.icon();
-                    parts::menu_button(m, &kit, e.label(), icon, accent, i == cursor, Accent::Flame);
+                    // FireRed's menu names the player by the save's name (Y-6).
+                    let label = if *e == Entry::Player { session.state.player_name() } else { e.label() };
+                    parts::menu_button(m, &kit, label, icon, accent, i == cursor, Accent::Flame);
                 }
             });
             parts::help_line(root, &kit, help);
@@ -824,7 +836,7 @@ pub(super) fn save_card(n: usize, card: &super::files::Card, current: bool) -> (
         Card::Game(s) | Card::Damaged(s) => (
             name,
             super::launcher::short_place(&s.place),
-            format!("RED  ·  BADGES {}  ·  POKéDEX {}  ·  {}", s.badges, s.pokedex, play_clock(s.play_seconds)),
+            format!("{}  ·  BADGES {}  ·  POKéDEX {}  ·  {}", s.player, s.badges, s.pokedex, play_clock(s.play_seconds)),
         ),
         Card::Empty => (name, String::new(), "No save".into()),
         other => (name, String::new(), super::launcher::card_line(other).unwrap_or_default().to_string()),
@@ -877,8 +889,8 @@ pub(super) fn save_menu_mouse(
 }
 
 /// FireRed's facts beside SAVE's question, for the game being saved: PLAYER, BADGES, POKéDEX, TIME.
-pub(super) fn save_facts(badges: usize, pokedex: usize, play_seconds: u64) -> Vec<(&'static str, String)> {
-    vec![("PLAYER", "RED".into()), ("BADGES", badges.to_string()), ("POKéDEX", pokedex.to_string()), ("TIME", play_clock(play_seconds))]
+pub(super) fn save_facts(player: &str, badges: usize, pokedex: usize, play_seconds: u64) -> Vec<(&'static str, String)> {
+    vec![("PLAYER", player.into()), ("BADGES", badges.to_string()), ("POKéDEX", pokedex.to_string()), ("TIME", play_clock(play_seconds))]
 }
 
 /// Play time as hours and minutes ("3:42"), as FireRed's Trainer Card writes it.
@@ -909,18 +921,23 @@ pub(super) fn portraits_for_team(
     sheet: Res<super::style_sheet::StyleSheet>,
     (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
     server: Res<AssetServer>,
+    welcome: Res<super::welcome_screen::WelcomeScreen>,
 ) {
     if sheet.active() {
         return;
     }
-    // By kind, whatever the player named them (a nickname is not a model).
-    let keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+    // By kind, whatever the player named them (a nickname is not a model); then, while Oak's welcome is up, OAK and
+    // NIDORAN F (S-3), drawn with the set.
+    let mut keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+    let extra = welcome.stage_keys(catalog.as_deref());
+    keys.extend(extra.iter().cloned());
     // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.
     if keys == menu.portrait_keys && menu.portraits_drawn && !portraits.redraw {
         return;
     }
     let Some(catalog) = catalog else { return };
-    portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
+    let team = keys.len() - extra.len();
+    portraits.draw_with(&mut c, &mut images, &server, &catalog, &keys[..team], &extra, &parts_q);
     menu.portrait_keys = keys;
     menu.portraits_drawn = true;
 }
@@ -971,7 +988,7 @@ mod tests {
     /// FireRed's box beside SAVE's question (BL-3025 point 6): the game being saved, in FireRed's order.
     #[test]
     fn save_s_box_shows_firered_s_four_facts() {
-        let f = save_facts(2, 15, 3 * 3600 + 42 * 60 + 9);
+        let f = save_facts("RED", 2, 15, 3 * 3600 + 42 * 60 + 9);
         let want: Vec<(&str, String)> = vec![("PLAYER", "RED".into()), ("BADGES", "2".into()), ("POKéDEX", "15".into()), ("TIME", "3:42".into())];
         assert_eq!(f, want);
     }
@@ -982,7 +999,7 @@ mod tests {
     #[test]
     fn save_s_menu_asks_what_each_save_needs() {
         use super::super::files::{Card, Summary};
-        let game = Summary { place: "Route 4".into(), saved_at: 0, play_seconds: 72 * 60, badges: 1, pokedex: 9, team: vec![1], trainer_id: 5 };
+        let game = Summary { place: "Route 4".into(), saved_at: 0, play_seconds: 72 * 60, badges: 1, pokedex: 9, team: vec![1], trainer_id: 5, player: "RED".into() };
         assert_eq!(pick(2, &Card::Empty, false), Pick::SaveNow);
         assert_eq!(pick(2, &Card::Game(game.clone()), true), Pick::Ask(SaveAsk::Firered(2)));
         assert_eq!(pick(2, &Card::Game(game.clone()), false), Pick::Ask(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into())));

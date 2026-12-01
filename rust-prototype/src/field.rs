@@ -13,7 +13,56 @@ pub struct Data {
     pub handlers: Vec<String>,
     pub std: Vec<u32>,
     pub texts: HashMap<u32, String>,
+    /// Oak's rating of the POKeDEX (prof_pc.c GetProfOaksRatingMessageByCount), imported: tools/import_field.py.
+    #[serde(default)]
+    pub rating: Rating,
 }
+
+/// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
+/// MEW with MEW caught, the complete text, and the text for any other count.
+#[derive(Deserialize, Default)]
+pub struct Rating {
+    pub below: Vec<(u16, String)>,
+    pub without_mew: String,
+    pub complete: String,
+    pub beyond: String,
+}
+
+/// KANTO_DEX_COUNT, JOHTO_DEX_COUNT and NATIONAL_DEX_COUNT (include/constants/pokedex.h 424-426: MEW, CELEBI, DEOXYS).
+const KANTO_DEX_COUNT: u16 = 151;
+const JOHTO_DEX_COUNT: u16 = 251;
+const NATIONAL_DEX_COUNT: u16 = 386;
+
+/// GetProfOaksRatingMessageByCount (prof_pc.c 38-104) for `count` caught: the rating text's label and whether the
+/// POKeDEX is complete (gSpecialVar_Result). All of Kanto but one with MEW caught is not complete: MEW does not count.
+pub fn rating_text(rating: &Rating, count: u16, mew_caught: bool) -> (&str, bool) {
+    if let Some((_, text)) = rating.below.iter().find(|(n, _)| count < *n) {
+        return (text, false);
+    }
+    match count {
+        c if c == KANTO_DEX_COUNT - 1 && mew_caught => (&rating.without_mew, false),
+        c if c == KANTO_DEX_COUNT - 1 || c == KANTO_DEX_COUNT => (&rating.complete, true),
+        _ => (&rating.beyond, false),
+    }
+}
+
+/// HasAllMons (pokedex.c 123-150): every Pokemon caught but MEW, LUGIA, HO-OH, CELEBI, JIRACHI and DEOXYS.
+pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
+    (1..KANTO_DEX_COUNT).chain(KANTO_DEX_COUNT + 1..=JOHTO_DEX_COUNT - 3).chain(JOHTO_DEX_COUNT + 1..=NATIONAL_DEX_COUNT - 2).all(caught)
+}
+
+/// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
+/// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
+/// test_script_coverage.py reads this list.
+pub const VM_SPECIALS: [&str; 7] = [
+    "GetProfOaksRatingMessage",
+    "HasAllMons",
+    "ShouldTryRematchBattle",
+    "CalculatePlayerPartyCount",
+    "ValidateSavedWonderCard",
+    "GetPCBoxToSendMon",
+    "ShouldShowBoxWasFullMessage",
+];
 impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/field.json"))
@@ -61,8 +110,18 @@ pub enum Host {
     CloseMessage,
     WaitMessage,
     WaitButton,
+    /// `playse` (false) or `playfanfare` (true) with the song's number.
     Sound(u16, bool),
+    /// `waitse` (false: no wait, Z-7) or `waitfanfare` (true).
     WaitSound(bool),
+    /// `playmoncry`: the species (VarGet) and the cry mode (CRY_MODE_*).
+    PlayCry { species: u16, mode: u16 },
+    /// `waitmoncry`.
+    WaitCry,
+    /// `dofieldeffect` and `waitfieldeffect` with the effect's number (FLDEFF_*): only the Pokemon Center's heal has a
+    /// sound; the others are read and left, as before.
+    DoFieldEffect(u16),
+    WaitFieldEffect(u16),
     Delay(u16),
     YesNo(u8, u8),
     Multichoice {
@@ -99,6 +158,12 @@ pub enum Host {
         flags: u16,
     },
     WildBattle,
+    /// The money box (showmoneybox, updatemoneybox: shown; hidemoneybox: hidden), scrcmd.c ScrCmd_*moneybox.
+    MoneyBox(bool),
+    /// The shop (pokemart): the address of its item list, .2byte item ids ending with ITEM_NONE.
+    Pokemart(u32),
+    /// A map cell's metatile changed (setmetatile), on the current map, at map coordinates.
+    SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -540,39 +605,9 @@ impl Vm {
             "bufferstdstring" => {
                 let i = self.byte(data)? as usize;
                 let index = self.value(data, state)?;
-                let text = match index {
-                    0 => "COOL",
-                    1 => "BEAUTY",
-                    2 => "CUTE",
-                    3 => "SMART",
-                    4 => "TOUGH",
-                    5 => "COOL",
-                    6 => "BEAUTY",
-                    7 => "CUTE",
-                    8 => "SMART",
-                    9 => "TOUGH",
-                    10 => "ITEMS",
-                    11 => "KEY ITEMS",
-                    12 => "POKEMON BALLS",
-                    13 => "TMs & HMs",
-                    14 => "BERRIES",
-                    15 => "BOULDERBADGE",
-                    16 => "CASCADEBADGE",
-                    17 => "THUNDERBADGE",
-                    18 => "RAINBOWBADGE",
-                    19 => "SOULBADGE",
-                    20 => "MARSHBADGE",
-                    21 => "VOLCANOBADGE",
-                    22 => "EARTHBADGE",
-                    23 => "COINS",
-                    24 => "ITEMS POCKET",
-                    25 => "KEY ITEMS POCKET",
-                    26 => "POKE BALLS POCKET",
-                    27 => "TM CASE",
-                    28 => "BERRY POUCH",
-                    _ => return Err(format!("Unknown std string {index}")),
-                };
-                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = text.into();
+                // gStdStringPtrs (script_menu.c 574): FireRed's own words, imported (tools/import_core.py).
+                let text = core.text.std_strings.get(usize::from(index)).ok_or_else(|| format!("Unknown std string {index}"))?;
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = text.clone();
             }
             "applymovement" | "applymovementat" => {
                 let id = self.value(data, state)?;
@@ -676,13 +711,42 @@ impl Vm {
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
             }
-            "dofieldeffect" => {
-                let _effect = self.value(data, state)?;
-            }
-            "waitfieldeffect" => {
-                let _effect = self.value(data, state)?;
-            }
+            "dofieldeffect" => return Ok(Some(Host::DoFieldEffect(self.value(data, state)?))),
+            "waitfieldeffect" => return Ok(Some(Host::WaitFieldEffect(self.value(data, state)?))),
             "waitstate" => return Ok(Some(Host::WaitState)),
+            // The money box (scrcmd.c ScrCmd_showmoneybox / hidemoneybox / updatemoneybox): x, y and, for show and
+            // update, whether it is drawn at all. The field keeps it shown or hidden; the amount is the player's.
+            "showmoneybox" | "updatemoneybox" => {
+                let (_x, _y, disable) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::MoneyBox(disable == 0)));
+            }
+            // ScrCmd_hidemoneybox reads nothing; the macro's two 0 bytes after it run as two nops (opcode 0).
+            "hidemoneybox" => return Ok(Some(Host::MoneyBox(false))),
+            "pokemart" => return Ok(Some(Host::Pokemart(self.word(data)?))),
+            // scrcmd.c ScrCmd_setmetatile: x, y, the metatile and whether it blocks, each through VarGet.
+            "setmetatile" => {
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                let (metatile, impassable) = (self.value(data, state)?, self.value(data, state)? != 0);
+                return Ok(Some(Host::SetMetatile { x, y, metatile, impassable }));
+            }
+            // The message box's frame: a sign's or the usual one (ScrCmd_signmsg / normalmsg). The field draws one
+            // box for both.
+            "signmsg" | "normalmsg" => {}
+            // A cry, and the wait for it (ScrCmd_playmoncry: VarGet(species), the mode as written; SOUND-cries.md CR-4).
+            "playmoncry" => {
+                // ScrCmd_playmoncry: both operands go through VarGet.
+                let species = self.value(data, state)?;
+                let mode = self.value(data, state)?;
+                return Ok(Some(Host::PlayCry { species, mode }));
+            }
+            "waitmoncry" => return Ok(Some(Host::WaitCry)),
+            // A choice laid out in a grid (ScrCmd_multichoicegrid): the same choice as multichoice, its items per row
+            // a matter of layout.
+            "multichoicegrid" => {
+                let (left, top, multichoice_id, _per_row) = (self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let ignore_b = self.byte(data)? != 0;
+                return Ok(Some(Host::Multichoice { left, top, multichoice_id, ignore_b }));
+            }
             "special" | "specialvar" => {
                 let destination = if name == "specialvar" {
                     Some(self.half(data)?)
@@ -701,6 +765,58 @@ impl Vm {
                     .get(&address)
                     .ok_or("Unresolved special")?
                     .clone();
+                let result = destination.unwrap_or(0x800d);
+                match name.as_str() {
+                    // GetProfOaksRatingMessage (prof_pc.c 106-109): ShowFieldMessage of the rating for VAR_0x8004's count,
+                    // VAR_RESULT TRUE when complete; the script waits on it (waitmessage) as on any message.
+                    "GetProfOaksRatingMessage" => {
+                        let count = state.events.var_get(0x8004)?;
+                        let (text, complete) = rating_text(&data.rating, count, state.pokedex.caught_national(KANTO_DEX_COUNT));
+                        state.events.var_set(0x800d, u16::from(complete))?;
+                        return Ok(Some(Host::Message(data.label(text)?)));
+                    }
+                    // HasAllMons (pokedex.c 123-150).
+                    "HasAllMons" => {
+                        state.events.var_set(result, u16::from(has_all_mons(|n| state.pokedex.caught_national(n))))?;
+                        return Ok(None);
+                    }
+                    // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
+                    // whose rematch was already fought. The VS SEEKER is not in the game yet, so neither can be: FALSE, as
+                    // FireRed answers for a player who never used it.
+                    "ShouldTryRematchBattle" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // ValidateSavedWonderCard (mystery_gift.c 180-189): TRUE only for a saved Wonder Card. The game has no
+                    // Mystery Gift, so no card can be saved: FALSE, and a Center's 2F hides its deliveryman as FireRed does.
+                    "ValidateSavedWonderCard" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // GetPCBoxToSendMon (field_specials.c 1980-1983): the box last sent to before this send.
+                    "GetPCBoxToSendMon" => {
+                        state.events.var_set(result, u16::from(state.pc_box_to_send_mon))?;
+                        return Ok(None);
+                    }
+                    // ShouldShowBoxWasFullMessage (field_specials.c 1985-1993): once per destination box, and only when it
+                    // is not the box the player has open.
+                    "ShouldShowBoxWasFullMessage" => {
+                        use crate::core::{FLAG_SHOWN_BOX_WAS_FULL_MESSAGE, VAR_PC_BOX_TO_SEND_MON};
+                        let show = !state.events.flag_get(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE)
+                            && u16::from(state.storage.current_box) != state.events.var_get(VAR_PC_BOX_TO_SEND_MON)?;
+                        if show {
+                            state.events.flag_set(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
+                        }
+                        state.events.var_set(result, u16::from(show))?;
+                        return Ok(None);
+                    }
+                    // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
+                    "CalculatePlayerPartyCount" => {
+                        state.events.var_set(result, state.party.len() as u16)?;
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
                 return Ok(Some(Host::Special { name, destination }));
             }
             "givemon" => {
@@ -809,10 +925,10 @@ impl Vm {
             "hidemonpic" => {
                 return Ok(Some(Host::HideMonPic));
             }
+            // The music a script changes to: the map's own song is chosen by `music.rs`, so this is read and left.
             "playbgm" => {
-                let song = self.half(data)?;
+                let _song = self.half(data)?;
                 let _save = self.byte(data)?;
-                return Ok(Some(Host::Sound(song, false)));
             }
             "savebgm" => {
                 let _song = self.half(data)?;
@@ -852,6 +968,16 @@ impl Vm {
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
+                    // trainerbattle_no_intro (asm/macros/event.inc 772-774): no intro, the loss text only, then the
+                    // battle as mode 0's (battle_setup.c TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT).
+                    3 => {
+                        self.battle_defeat_text = self.word(data)?;
+                        self.battle_victory_text = 0;
+                        self.battle_trainer = trainer;
+                        self.battle_flags = flags;
+                        self.post_battle_pc = self.pc;
+                        self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
+                    }
                     1 | 2 => {
                         let _intro = self.word(data)?;
                         self.battle_defeat_text = self.word(data)?;
@@ -872,6 +998,20 @@ impl Vm {
                     flags: self.battle_flags,
                 }));
             }
+            // ScrCmd_bufferboxname (scrcmd.c 1725-1732): the box's name (a variable's box) into a string.
+            "bufferboxname" => {
+                let i = self.byte(data)? as usize;
+                let box_id = usize::from(self.value(data, state)?);
+                let name = state.storage.name(box_id).to_string();
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
+            }
+            // ScrCmd_erasebox (scrcmd.c 1494-1503): its four bytes read, nothing else; FireRed's own body is commented
+            // out.
+            "erasebox" => {
+                for _ in 0..4 {
+                    self.byte(data)?;
+                }
+            }
             "gotopostbattlescript" => {
                 self.pc = self.post_battle_pc.take();
             }
@@ -879,6 +1019,36 @@ impl Vm {
         }
         Ok(None)
     }
+}
+
+/// S-7 pick-ups: the specials of FireRed's item scripts (data/scripts/obtain_item.inc), one place for the field and the
+/// tests. BufferTMHMMoveName (field_specials.c 2056-2066): for a TM or HM in VAR_0x8004 its move's name in the first
+/// string, TRUE; else FALSE. SetHiddenItemFlag (field_specials.c 158-161): the flag in VAR_0x8004 set. None: another.
+pub fn item_special(name: &str, destination: Option<u16>, strings: &mut [String; 3], core: &CoreData, state: &mut State) -> Option<Result<(), String>> {
+    match name {
+        "BufferTMHMMoveName" => Some((|| {
+            let item = state.events.var_get(0x8004)?;
+            let move_name = core.tm_hm_move(item).and_then(|m| core.text.move_name(m));
+            if let Some(n) = move_name {
+                strings[0] = n.to_string();
+            }
+            state.events.var_set(destination.unwrap_or(0x800d), u16::from(move_name.is_some())).map(|_| ())
+        })()),
+        "SetHiddenItemFlag" => Some(state.events.var_get(0x8004).map(|flag| {
+            state.events.flag_set(flag);
+        })),
+        _ => None,
+    }
+}
+
+/// A hidden item pressed (field_control_avatar.c 500-502): VAR_0x8005 its item, VAR_0x8004 its flag, VAR_0x8006 how
+/// many, as EventScript_HiddenItemScript reads them. Its item ITEM_NONE is coins (the script's own branch).
+pub fn hidden_item_vars(h: &crate::HiddenItem, core: &CoreData, state: &mut State) -> Result<(), String> {
+    let item = *core.ids.get(&h.item).ok_or_else(|| format!("Unknown hidden item {}", h.item))?;
+    state.events.var_set(0x8005, item)?;
+    state.events.var_set(0x8004, h.flag)?;
+    state.events.var_set(0x8006, h.quantity)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1037,6 +1207,84 @@ mod tests {
         panic!("Rival script did not reach dotrainerbattle");
     }
 
+    /// ScrCmd_playmoncry reads its species and its mode through VarGet: a script that passes a variable for each (as
+    /// FireRed's do for the species, and may for the mode) gets the variables' values.
+    #[test]
+    fn playmoncry_reads_its_species_and_its_mode_through_the_variables() {
+        let mut field = Data::source();
+        let core = crate::core::Data::source();
+        let opcode = |name: &str| field.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(name)).unwrap_or_else(|| panic!("no {name}")) as u8;
+        let (cry, end) = (opcode("playmoncry"), opcode("end"));
+        let at = field.bytes.len() as u32;
+        // playmoncry VAR_0x8005, VAR_0x8004; playmoncry SPECIES 25 (a plain number), 1; end
+        field.bytes.extend([cry, 0x05, 0x80, 0x04, 0x80, cry, 25, 0, 1, 0, end]);
+        field.labels.insert("TestPlayCry".into(), at);
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x8005, 7).unwrap();
+        state.events.var_set(0x8004, 2).unwrap();
+        let mut vm = Vm::start(&field, "TestPlayCry").unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(h) => seen.push(h),
+                Step::Budget => {}
+            }
+        }
+        assert_eq!(seen, [Host::PlayCry { species: 7, mode: 2 }, Host::PlayCry { species: 25, mode: 1 }]);
+    }
+
+    /// S-2: the commands the runner lacked, each reached in a FireRed script of the first part (with its arguments
+    /// read as FireRed reads them, so the script goes on): the money box, the shop, setmetatile, the grid choice, the
+    /// sign frame and the cry.
+    #[test]
+    fn the_first_part_s_missing_commands_run() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let reach = |label: &str, want: &dyn Fn(&Host) -> bool| {
+            let mut state = State::new(&core, 42, 1234);
+            state.add_money(3000);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut seen = false;
+            for _ in 0..200 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => break,
+                    Step::Host(h) => seen |= want(&h),
+                    Step::Budget => {}
+                }
+                if seen {
+                    break;
+                }
+            }
+            seen
+        };
+        assert!(reach("PewterCity_Museum_1F_EventScript_EntranceTrigger", &|h| matches!(h, Host::MoneyBox(true))));
+        assert!(reach("ViridianCity_Mart_EventScript_HideQuestionnaire", &|h| matches!(h, Host::SetMetatile { x: 1, y: 3, impassable: true, .. })));
+        assert!(reach("ViridianCity_School_EventScript_ChooseBlackboardTopic", &|h| matches!(h, Host::Multichoice { left: 7, top: 1, ignore_b: false, .. })));
+        // A sign's frame and a cry: no request, the script runs on to its end.
+        assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
+        assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
+    }
+
+    /// S-2: trainerbattle_no_intro (mode 3, TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT): MIGUEL's battle in Mt. Moon starts
+    /// with his loss text kept, and the script goes on after it.
+    #[test]
+    fn a_no_intro_trainer_battle_is_mode_3() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "MtMoon_B2F_EventScript_BattleMiguel").unwrap();
+        for _ in 0..64 {
+            if let Step::Host(Host::TrainerBattle { mode, trainer, .. }) = vm.run(&field, &core, &mut state, 32).unwrap() {
+                assert_eq!((mode, trainer), (3, 170)); // TRAINER_SUPER_NERD_MIGUEL
+                assert_eq!(vm.battle_defeat_text, field.label("MtMoon_B2F_Text_MiguelDefeat").unwrap());
+                assert!(vm.post_battle_pc.is_some());
+                return;
+            }
+        }
+        panic!("MIGUEL's script did not reach dotrainerbattle");
+    }
+
     #[test]
     fn viridian_mart_parcel_scene_gives_oaks_parcel_and_sets_vars() {
         let field = Data::source();
@@ -1171,5 +1419,397 @@ mod tests {
         }
         assert_eq!(state.party[0].hp, max_hp);
         assert!(state.party[0].pp[0] > 0);
+    }
+
+
+    /// S-7 pick-ups: one pick-up script run to its end as the field runs it: the item specials by `item_special`,
+    /// removeobject by `Actors::remove` (its flag set), no question asked. The texts shown (by address) and the strings.
+    fn pick_up(field: &Data, core: &CoreData, state: &mut State, actors: &mut crate::actors::Actors, label: &str) -> Result<(Vec<u32>, [String; 3]), String> {
+        let mut vm = Vm::start(field, label)?;
+        let mut shown = Vec::new();
+        for _ in 0..256 {
+            match vm.run(field, core, state, 64)? {
+                Step::End => return Ok((shown, vm.strings.clone())),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Special { name, destination }) => {
+                    let mut strings = vm.strings.clone();
+                    item_special(&name, destination, &mut strings, core, state).ok_or(format!("special {name}"))??;
+                    vm.strings = strings;
+                }
+                Step::Host(Host::Object { command, id, .. }) if command == "removeobject" => actors.remove(id, state),
+                _ => {}
+            }
+        }
+        Err(format!("{label} did not end"))
+    }
+    /// Every item in the BAG, counted (any pocket).
+    fn items_held(state: &State) -> u32 {
+        state.bag.pockets.iter().flatten().filter(|s| s.item != 0).map(|s| u32::from(s.quantity)).sum()
+    }
+    /// One item's count in the BAG.
+    fn held(core: &CoreData, state: &State, item: &str) -> u16 {
+        let id = core.ids[item];
+        core.pocket(id).map_or(0, |p| state.bag.pockets[p].iter().filter(|s| s.item == id).map(|s| s.quantity).sum())
+    }
+    /// Takes one item ball of `map` (its object) in `state` as the field does: VAR_LAST_TALKED is its local id.
+    fn take_ball(field: &Data, core: &CoreData, actor_data: &crate::actors::Data, state: &mut State, map: &str, o: &crate::actors::Object) -> Result<(Vec<u32>, [String; 3], crate::actors::Actors), String> {
+        let mut actors = crate::actors::Actors::default();
+        actors.load(actor_data, map, state, &[])?;
+        state.events.var_set(0x800f, o.local_id)?;
+        let (shown, strings) = pick_up(field, core, state, &mut actors, &o.script)?;
+        Ok((shown, strings, actors))
+    }
+    /// Finds one hidden item in `state` as the field does (field::hidden_item_vars, then FireRed's script).
+    fn find_hidden(field: &Data, core: &CoreData, state: &mut State, h: &crate::HiddenItem) -> Result<(Vec<u32>, [String; 3]), String> {
+        hidden_item_vars(h, core, state)?;
+        pick_up(field, core, state, &mut crate::actors::Actors::default(), "EventScript_HiddenItemScript")
+    }
+
+    /// S-7 (E6, SO-8): every item ball and every hidden item of every imported map is picked up by FireRed's own script:
+    /// the item is in the BAG, its flag is set, FireRed's lines are said ("found one", or the TM's with its move, then
+    /// "put ... in the ... POCKET") and a ball is gone. Zero that cannot. Apart, counted: the story's own balls (a
+    /// starter, an ELECTRODE, the SILPH SCOPE: their scenes' scripts), the hidden items underfoot (the ITEMFINDER's) and
+    /// the GAME CORNER's coins (the COIN CASE's). All 87 balls and 93 hidden items are one of these.
+    #[test]
+    fn every_item_ball_and_hidden_item_can_be_picked_up() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let (found, found_n, tm, put) = (
+            field.labels["Text_FoundOneItem"],
+            field.labels["Text_FoundXItems"],
+            field.labels["Text_FoundTMHMContainsMove"],
+            field.labels["Text_PutItemAway"],
+        );
+        let (mut balls, mut story_balls, mut tms, mut hidden, mut underfoot, mut coins) = (0, 0, 0, 0, 0, 0);
+        let mut cannot = Vec::new();
+        let mut maps: Vec<_> = actor_data.maps.keys().cloned().collect();
+        maps.sort();
+        for map in &maps {
+            let m = &actor_data.maps[map];
+            for o in m.objects.iter().filter(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL") {
+                if !o.script.contains("_EventScript_Item") {
+                    story_balls += 1;
+                    continue;
+                }
+                balls += 1;
+                let mut state = State::new(&core, 42, 1234);
+                let before = items_held(&state);
+                match take_ball(&field, &core, &actor_data, &mut state, map, o) {
+                    Ok((shown, strings, actors)) => {
+                        let gone = !actors.actors.iter().any(|a| a.object.local_id == o.local_id && a.present);
+                        let said = shown.last() == Some(&put) && (shown.contains(&found) || shown.contains(&tm));
+                        if shown.contains(&tm) {
+                            tms += 1;
+                            if strings[0].is_empty() {
+                                cannot.push(format!("{map} {}: no move named", o.script));
+                            }
+                        }
+                        if !(gone && said && o.flag != 0 && state.events.flag_get(o.flag) && items_held(&state) > before) {
+                            cannot.push(format!("{map} {}: gone {gone} said {said} shown {shown:?}", o.script));
+                        }
+                    }
+                    Err(e) => cannot.push(format!("{map} {}: {e}", o.script)),
+                }
+            }
+            for h in &m.hidden {
+                if h.underfoot {
+                    underfoot += 1;
+                    continue;
+                }
+                if h.item == "ITEM_NONE" {
+                    coins += 1;
+                    continue;
+                }
+                hidden += 1;
+                let mut state = State::new(&core, 42, 1234);
+                let before = held(&core, &state, &h.item);
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, _)) => {
+                        let line = if h.quantity == 1 { found } else { found_n };
+                        let ok = shown == [line, put] && state.events.flag_get(h.flag) && held(&core, &state, &h.item) == before + h.quantity;
+                        if !ok {
+                            cannot.push(format!("{map} {} at {:?}: shown {shown:?}", h.item, h.at));
+                        }
+                    }
+                    Err(e) => cannot.push(format!("{map} {} at {:?}: {e}", h.item, h.at)),
+                }
+            }
+        }
+        assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
+        assert!(tms > 0, "a TM ball says its move");
+        assert_eq!((balls, story_balls), (79, 8), "the 87 balls");
+        assert_eq!((hidden, underfoot, coins), (77, 4, 12), "the 93 hidden items");
+    }
+
+    /// S-7: with no room in the BAG the ball stays and its flag stays clear, FireRed's two lines said ("Obtained the
+    /// POTION!", "Too bad! The BAG is full..."); a hidden item likewise ("found one POTION!", the same refusal).
+    #[test]
+    fn a_full_bag_refuses_a_ball_and_a_hidden_item_in_firered_s_words() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let mut state = State::new(&core, 42, 1234);
+        let (potion, antidote) = (core.ids["ITEM_POTION"], core.ids["ITEM_ANTIDOTE"]);
+        let mut fillers: Vec<u16> = core.items.keys().copied().filter(|&i| i != 0 && i != potion && i != antidote && core.pocket(i) == Some(0)).collect();
+        fillers.sort();
+        assert!(fillers.len() >= state.bag.pockets[0].len());
+        for (slot, item) in state.bag.pockets[0].iter_mut().zip(fillers) {
+            (slot.item, slot.quantity) = (item, 1);
+        }
+        assert!(!state.bag.has_space(&core, potion, 1));
+        let bag = items_held(&state);
+        let forest = &actor_data.maps["viridian_forest"];
+        let ball = forest.objects.iter().find(|o| o.script == "ViridianForest_EventScript_ItemPotion").unwrap();
+        let (shown, strings, actors) = take_ball(&field, &core, &actor_data, &mut state, "viridian_forest", ball).unwrap();
+        assert_eq!(shown, [field.labels["Text_ObtainedTheX"], field.labels["Text_TooBadBagFull"]]);
+        assert_eq!(strings[1], "POTION");
+        assert!(!state.events.flag_get(ball.flag) && actors.actors.iter().any(|a| a.object.local_id == ball.local_id && a.present), "it stays");
+        let h = forest.hidden.iter().find(|h| h.item == "ITEM_POTION").unwrap();
+        let (shown, _) = find_hidden(&field, &core, &mut state, h).unwrap();
+        assert_eq!(shown, [field.labels["Text_FoundOneItem"], field.labels["Text_TooBadBagFull"]]);
+        assert!(!state.events.flag_get(h.flag));
+        assert_eq!(items_held(&state), bag, "nothing added");
+    }
+
+    /// S-7 on the first part's own maps: Viridian Forest's four balls (POKe BALL, ANTIDOTE, two POTIONs) and two hidden
+    /// items (POTION, ANTIDOTE) go into the BAG, said with FireRed's pocket names, and after a save and a load none of
+    /// them is there again. Route 1 has none (its clerk's POTION is his own giveitem). FireRed's std strings are the
+    /// runner's (gStdStringPtrs).
+    #[test]
+    fn viridian_forest_s_items_are_picked_up_and_stay_gone_and_route_1_has_none() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let route1 = &actor_data.maps["route1"];
+        assert!(route1.hidden.is_empty() && !route1.objects.iter().any(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL"));
+        assert_eq!(core.text.std_strings.len(), 29);
+        assert_eq!((core.text.std_strings[12].as_str(), core.text.std_strings[26].as_str()), ("POK\u{e9} BALLS", "POK\u{e9} BALLS POCKET"));
+        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let forest = &actor_data.maps["viridian_forest"];
+        let mut state = State::new(&core, 42, 1234);
+        let start = ["ITEM_POKE_BALL", "ITEM_ANTIDOTE", "ITEM_POTION"].map(|i| held(&core, &state, i));
+        // Before: the four balls are there and the two hidden items can be found.
+        let mut actors = crate::actors::Actors::default();
+        actors.load(&actor_data, "viridian_forest", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let balls: Vec<_> = forest.objects.iter().filter(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL").collect();
+        assert_eq!(balls.len(), 4);
+        assert!(balls.iter().all(|o| world.map("viridian_forest").npcs.iter().any(|n| n.local_id == o.local_id)));
+        assert_eq!(world.map("viridian_forest").hidden.len(), 2);
+        for o in &balls {
+            let (_, strings, _) = take_ball(&field, &core, &actor_data, &mut state, "viridian_forest", o).unwrap();
+            let pocket = if o.script.ends_with("PokeBall") { "POK\u{e9} BALLS POCKET" } else { "ITEMS POCKET" };
+            assert_eq!(strings[2], pocket, "{}", o.script);
+        }
+        for h in &forest.hidden {
+            find_hidden(&field, &core, &mut state, h).unwrap();
+        }
+        let now = ["ITEM_POKE_BALL", "ITEM_ANTIDOTE", "ITEM_POTION"].map(|i| held(&core, &state, i));
+        assert_eq!([now[0] - start[0], now[1] - start[1], now[2] - start[2]], [1, 2, 3]);
+        // A save and a load: the flags keep them gone.
+        let state: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        actors.load(&actor_data, "viridian_forest", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        assert!(balls.iter().all(|o| !world.map("viridian_forest").npcs.iter().any(|n| n.local_id == o.local_id)), "the balls stay gone");
+        assert!(world.map("viridian_forest").hidden.is_empty(), "the hidden items too");
+    }
+
+    /// S-7 (SO-8): A on a hidden item's cell starts FireRed's hidden-item script, facing any way, at the player's
+    /// height or for an item at height 0 (GetBackgroundEventAtPosition); not at another height, not with the story's
+    /// scripts off, and not once its flag is set. Underfoot ones are not found so (the ITEMFINDER's).
+    #[test]
+    fn a_hidden_item_is_found_by_pressing_a_on_its_cell() {
+        let (core, actor_data) = (CoreData::source(), crate::actors::Data::source());
+        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut state = State::new(&core, 42, 1234);
+        let mut actors = crate::actors::Actors::default();
+        actors.load(&actor_data, "viridian_forest", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let h = world.map("viridian_forest").hidden.iter().find(|h| h.elevation != 0).cloned().unwrap();
+        let press = |world: &crate::World, scripts: bool, elevation: u8| {
+            let mut game = crate::Game::new(world, "viridian_forest");
+            (game.field_scripts, game.elevation) = (scripts, elevation);
+            game.interact_at(world, h.at);
+            (game.pending_script.map(|s| s.0), game.pending_hidden)
+        };
+        assert_eq!(press(&world, true, h.elevation), (Some("EventScript_HiddenItemScript".into()), Some(h.clone())));
+        assert_eq!(press(&world, true, h.elevation + 1), (None, None), "another height");
+        assert_eq!(press(&world, false, h.elevation), (None, None), "story scripts off");
+        state.events.flag_set(h.flag);
+        actors.sync(&mut world, &state);
+        assert_eq!(press(&world, true, h.elevation), (None, None), "found already");
+        let gym = &actor_data.maps["viridian_gym"];
+        actors.load(&actor_data, "viridian_gym", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        assert!(gym.hidden.iter().any(|h| h.underfoot) && world.map("viridian_gym").hidden.iter().all(|h| !h.underfoot));
+    }
+
+
+    /// GetProfOaksRatingMessageByCount (prof_pc.c 38-104), imported: below 10 the first text, each ten its own, all of
+    /// Kanto but MEW complete unless MEW itself is caught, all of Kanto complete, any other count the first text again.
+    #[test]
+    fn oak_rates_the_pokedex_by_firered_s_thresholds() {
+        let field = Data::source();
+        let r = &field.rating;
+        assert_eq!(r.below.len(), 15);
+        assert_eq!(rating_text(r, 0, false), ("PokedexRating_Text_LessThan10", false));
+        assert_eq!(rating_text(r, 9, false).0, "PokedexRating_Text_LessThan10");
+        assert_eq!(rating_text(r, 10, false).0, "PokedexRating_Text_LessThan20");
+        assert_eq!(rating_text(r, 149, false).0, "PokedexRating_Text_LessThan150");
+        assert_eq!(rating_text(r, 150, false), ("PokedexRating_Text_Complete", true), "all but MEW");
+        assert_eq!(rating_text(r, 150, true), ("PokedexRating_Text_LessThan150", false), "MEW does not count");
+        assert_eq!(rating_text(r, 151, true), ("PokedexRating_Text_Complete", true));
+        assert_eq!(rating_text(r, 152, false).0, "PokedexRating_Text_LessThan10");
+        for (_, text) in &r.below {
+            assert!(field.labels.contains_key(text), "{text} is a text of the archive");
+        }
+        // HasAllMons: all but MEW, LUGIA, HO-OH, CELEBI, JIRACHI, DEOXYS.
+        let skipped = [151u16, 249, 250, 251, 385, 386];
+        assert!(has_all_mons(|n| !skipped.contains(&n)));
+        assert!(!has_all_mons(|n| n != 1 && !skipped.contains(&n)));
+    }
+
+    /// Talks to Oak from RatePokedexOrTryGiveBalls (the lab's scene 6, from the POKeDEX on) to the script's end as the
+    /// field runs it: the texts shown (by address). The field's own specials as the field answers them: GetPokedexCount's
+    /// two counts, the quest log never recording.
+    fn talk_to_oak(field: &Data, core: &crate::core::Data, state: &mut State) -> Vec<u32> {
+        let mut vm = Vm::start(field, "PalletTown_ProfessorOaksLab_EventScript_RatePokedexOrTryGiveBalls").unwrap();
+        let mut shown = Vec::new();
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return shown,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Special { name, destination }) => {
+                    if name == "GetPokedexCount" {
+                        let (seen, caught) = (state.pokedex.count(false, false), state.pokedex.count(true, false));
+                        state.events.var_set(0x8005, seen).unwrap();
+                        state.events.var_set(0x8006, caught).unwrap();
+                    }
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("Oak's script did not end");
+    }
+
+    /// The four specials of Oak's rating (the first part's script coverage): with only the starter caught he asks after the team
+    /// (no rating); with two kinds caught he rates the POKeDEX in FireRed's words; with only the starter, no POKe BALL
+    /// and Route 22's rival met, he gives five POKe BALLS.
+    #[test]
+    fn oak_rates_the_pokedex_or_gives_balls() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let ball = core.ids["ITEM_POKE_BALL"];
+        let rating = field.labels["PokedexRating_Text_LessThan10"];
+        let fresh = |kinds: &[&str], balls: u16| {
+            let mut state = State::new(&core, 42, 1234);
+            for k in kinds {
+                state.pokedex.set_caught(core.ids[*k], 1).unwrap();
+            }
+            for slot in state.bag.pockets.iter_mut().flatten() {
+                if slot.item == ball {
+                    *slot = crate::core::Slot::default();
+                }
+            }
+            if balls > 0 {
+                let State { bag, events, .. } = &mut state;
+                assert!(bag.add(&core, events, ball, balls));
+            }
+            state
+        };
+        let held = |state: &State| state.bag.pockets.iter().flatten().filter(|s| s.item == ball).map(|s| s.quantity).sum::<u16>();
+        // Only the starter, with POKe BALLS: no rating.
+        let mut state = fresh(&["SPECIES_BULBASAUR"], 5);
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(!shown.is_empty() && !shown.contains(&rating), "{shown:?}");
+        // Two kinds: FireRed's rating for fewer than ten, not complete.
+        let mut state = fresh(&["SPECIES_BULBASAUR", "SPECIES_PIDGEY"], 5);
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(shown.contains(&rating), "{shown:?}");
+        assert_eq!(state.events.var_get(0x800d).unwrap(), 0, "not complete");
+        // Only the starter, no POKe BALL, Route 22's rival met (VAR_MAP_SCENE_ROUTE22 >= 2, read from the script's own
+        // compare): five POKe BALLS.
+        let at = field.labels["PalletTown_ProfessorOaksLab_EventScript_PlayerOutOfBalls"] as usize;
+        assert_eq!(field.handlers[field.bytes[at] as usize], "ScrCmd_compare_var_to_value");
+        let route22 = u16::from_le_bytes([field.bytes[at + 1], field.bytes[at + 2]]);
+        let mut state = fresh(&["SPECIES_BULBASAUR"], 0);
+        state.events.var_set(route22, 2).unwrap();
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(shown.contains(&field.labels["PalletTown_ProfessorOaksLab_Text_ReceivedFivePokeBalls"]), "{shown:?}");
+        assert_eq!(held(&state), 5);
+    }
+
+
+    /// Buys MAGIKARP from Route 4 Center's seller as the field runs the script: YES to buying, NO to a nickname, the
+    /// player a boy. The texts shown (by address) and the strings at the end.
+    fn buy_magikarp(field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3]) {
+        let mut vm = Vm::start(field, "Route4_PokemonCenter_1F_EventScript_MagikarpSalesman").unwrap();
+        let (mut shown, mut answers) = (Vec::new(), 0);
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, vm.strings.clone()),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::PlayerGender) => {
+                    state.events.var_set(0x800d, 0).unwrap();
+                }
+                Step::Host(Host::YesNo(..)) => {
+                    state.events.var_set(0x800d, u16::from(answers == 0)).unwrap();
+                    answers += 1;
+                }
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("the seller's script did not end");
+    }
+
+    /// MAGIKARP's seller with the team full: the MAGIKARP goes to the PC as SendMonToPC sends it, and FireRed's line says
+    /// where (bufferboxname). With the open box's room: "sent to BOX1". With the open box full: it goes to the next box
+    /// and FireRed says the box was full, naming the box it was last sent to (GetPCBoxToSendMon) and the one it went to,
+    /// once (ShouldShowBoxWasFullMessage). Money goes down by 500 each time.
+    #[test]
+    fn magikarp_s_seller_sends_to_the_pc_when_the_team_is_full() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (magikarp, rattata) = (core.ids["SPECIES_MAGIKARP"], core.ids["SPECIES_RATTATA"]);
+        let fresh = || {
+            let mut state = State::new(&core, 42, 1234);
+            state.money = 1000;
+            while state.party.len() < 6 {
+                let mon = crate::core::Pokemon::create(&core, &mut state.rng, rattata, 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+                state.party.push(mon);
+            }
+            state
+        };
+        let in_box = |state: &State, b: usize| state.storage.boxes[b].iter().flatten().filter(|m| m.species == magikarp).count();
+        // The open box has room.
+        let mut state = fresh();
+        assert_eq!(state.storage.names[0], "BOX1", "FireRed's box name");
+        let (shown, strings) = buy_magikarp(&field, &core, &mut state);
+        assert_eq!((in_box(&state, 0), state.money), (1, 500));
+        assert_eq!(strings[0], "BOX1");
+        assert!(shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "{shown:?}");
+        // The open box is full: the next one, and the line that the box was full.
+        let mut state = fresh();
+        let filler = state.party[0].clone();
+        for slot in state.storage.boxes[0].iter_mut() {
+            *slot = Some(filler.clone().into());
+        }
+        let (shown, strings) = buy_magikarp(&field, &core, &mut state);
+        assert_eq!((in_box(&state, 1), state.money), (1, 500));
+        assert_eq!((strings[0].as_str(), strings[2].as_str()), ("BOX2", "BOX1"), "sent to BOX2, BOX1 was full");
+        assert!(shown.contains(&field.labels["Text_MonSentToBoxSomeonesBoxFull"]), "{shown:?}");
+        assert!(state.events.flag_get(crate::core::FLAG_SHOWN_BOX_WAS_FULL_MESSAGE), "said once");
+    }
+
+    /// A box never renamed is FireRed's BOX1 to BOX14; a save from before held "Box n" for it and gets FireRed's, a name
+    /// the player gave is kept.
+    #[test]
+    fn a_box_never_renamed_has_firered_s_name() {
+        let mut storage = crate::core::PokemonStorage::default();
+        assert_eq!((storage.names[0].as_str(), storage.names[13].as_str()), ("BOX1", "BOX14"));
+        storage.names[2] = "Box 3".into();
+        storage.names[3] = "FISH".into();
+        storage.names[4] = "Box 9".into();
+        storage.firered_box_names();
+        assert_eq!((storage.names[2].as_str(), storage.names[3].as_str(), storage.names[4].as_str()), ("BOX3", "FISH", "Box 9"));
     }
 }

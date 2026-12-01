@@ -261,7 +261,7 @@ pub fn gain_evs(evs: [u16; 6], yields: [u16; 6], held: Option<&Held>) -> [u16; 6
 /// gain x1.5, rounding down; a loss as it is. The game has no friendship gain yet (only the faint outside battle's
 /// loss, which the bell leaves alone): each gain that comes must pass through this.
 pub fn friendship_delta(held: Option<&Held>, delta: i16) -> i16 {
-    if delta > 0 && held.is_some_and(|h| h.effect == "HOLD_EFFECT_FRIENDSHIP_UP") { 150 * delta / 100 } else { delta }
+    crate::core::soothe_bell_delta(delta, held.is_some_and(|h| h.effect == "HOLD_EFFECT_FRIENDSHIP_UP"))
 }
 
 /// MACHO BRACE (GetWhoStrikesFirst, battle_main.c 3447-3448, 3472-3473): the holder's speed halved, rounding down, after
@@ -535,7 +535,7 @@ mod tests {
     fn holder(hp: u16) -> Mon {
         let data = crate::battle::Data::source();
         let index = data.species.iter().position(|s| s.name == "Rattata").unwrap();
-        let mut m = Mon::create_at_level(&data, index, 30, [31; 6], [0; 6], 0);
+        let mut m = Mon::create_at_level(&data, index, 30, [31; 6], [0; 6], 0).unwrap();
         m.moves = vec!["MOVE_TACKLE".into(), "MOVE_TAIL_WHIP".into()];
         m.pp = vec![25, 30];
         m.hp = hp.min(m.stats[0]);

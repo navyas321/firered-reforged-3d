@@ -46,14 +46,21 @@ enum Case {
     Jump,
     /// BL-2967: the same question; B moves the cursor to "Do not learn", A: the moves stay as they were.
     Keep,
-    /// BL-2967, D-57: level 25 teaches SWEET SCENT, which the battles can't run yet: one line, remembered
-    /// on the Pokémon, no question. (Each move batch, BL-2968, moves this case to a move still not run.)
+    /// BL-2967, D-57: level 25 teaches SWEET SCENT. Every FireRed move runs since E-1d, so none is owed any
+    /// more: it is asked like any other, B keeps the four moves, and nothing is remembered for later.
     Owed,
     Lose,
     /// BL-2951: Bug Catcher Rick (Weedle, Caterpie): "WEEDLE fainted!", "BUG CATCHER RICK sent out
     /// CATERPIE!", the win, and FireRed's prize (3 x 6 x 4).
     Trainer,
+    /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
+    /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
+    Film,
 }
+/// Cases that only a run naming them plays (they are not part of the full set).
+const NAMED_ONLY: [Case; 1] = [Case::Film];
+/// The film strip's scenes in order: what each turn shows.
+const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
 const CASES: [Case; 18] = [
     Case::Win,
     Case::TwoTurns,
@@ -86,10 +93,10 @@ fn select_cases(list: Option<&str>) -> (Vec<Case>, Vec<String>) {
     let names: Vec<&str> = list.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
     let failures = names
         .iter()
-        .filter(|n| !CASES.iter().any(|c| case_name(*c) == **n))
+        .filter(|n| !CASES.iter().chain(NAMED_ONLY.iter()).any(|c| case_name(*c) == **n))
         .map(|n| format!("--battle-flow-cases: no case named {n:?}"))
         .collect();
-    let cases: Vec<Case> = CASES.iter().copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
+    let cases: Vec<Case> = CASES.iter().chain(NAMED_ONLY.iter()).copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
     let failures = if cases.is_empty() { [failures, vec!["--battle-flow-cases names no case".into()]].concat() } else { failures };
     (cases, failures)
 }
@@ -146,6 +153,12 @@ pub(super) struct BattleFlowSmoke {
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
+    /// `--battle-flow-film`: a picture every third of a second while the director plays a turn.
+    film: bool,
+    film_clock: f32,
+    film_n: u32,
+    /// The film case: the next scene to play.
+    film_scene: usize,
 }
 
 impl BattleFlowSmoke {
@@ -153,7 +166,7 @@ impl BattleFlowSmoke {
     /// None for every case. An unknown name is a failure of the run, not a smaller run.
     pub fn new(enabled: bool, result: PathBuf, cases: Option<&str>) -> Self {
         let (cases, failures) = select_cases(cases);
-        Self { result: enabled.then_some(result), cases, failures, ..default() }
+        Self { result: enabled.then_some(result), cases, failures, film: std::env::args().any(|a| a == "--battle-flow-film"), ..default() }
     }
     fn case(&self) -> Option<Case> {
         self.cases.get(self.case).copied()
@@ -254,6 +267,18 @@ pub(super) fn drive(
                 }
                 return;
             }
+            // The cases are FireRed's (pokefirered's lines, its learn list: TACKLE first, LEECH SEED at 7, VINE
+            // WHIP at 10, SWEET SCENT at 25), so the run plays by FireRed's rules; a new game starts under MODERN
+            // BATTLES, whose list (Let's Go's) differs. The starter is given the moves FireRed's list gives it.
+            {
+                session.state.rules = Some(firered_native_prototype::core::Rules::firered());
+                session.follow_rules();
+                let persistence::Session { data, state, .. } = &mut *session;
+                if let Some(m) = state.party.first_mut() {
+                    m.moves = data.initial_moves(m.species, m.level);
+                    m.pp = m.moves.map(|id| data.moves.get(&id).map_or(0, |mv| mv.pp));
+                }
+            }
             // Route 1, a Poke Ball supply for the catches.
             s.place("route1", Cell(10, 6), None);
             let ball = session.data.ids["ITEM_POKE_BALL"];
@@ -324,6 +349,19 @@ pub(super) fn drive(
                         }
                     }
                 }
+            }
+            // The film: the starter alone with a physical, a special, a status move at the foe and one on itself.
+            if case == Case::Film {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.party.truncate(1);
+                let id = |n: &str| data.ids[n];
+                if let Some(m) = state.party.get_mut(0) {
+                    m.moves = [id("MOVE_TACKLE"), id("MOVE_EMBER"), id("MOVE_GROWL"), id("MOVE_DEFENSE_CURL")];
+                    let _ = m.recalculate(data);
+                }
+                let _ = state.heal_party(data);
+                sm.film_scene = 0;
+                sm.film_n = 0;
             }
             // The move-learning cases (BL-2967): the starter alone, its experience one short of the level.
             if matches!(case, Case::Forget | Case::Jump | Case::Keep | Case::Owed) {
@@ -412,6 +450,13 @@ pub(super) fn drive(
                 }
                 Case::Switch | Case::Refused | Case::LevelUp => {}
                 Case::Forget | Case::Jump | Case::Keep | Case::Owed => b.mons[1].hp = 1,
+                // A foe that outlasts five turns and does not hurt: the film's scenes are about the show.
+                Case::Film => {
+                    b.mons[1].hp = 500;
+                    b.mons[1].stats[0] = 500;
+                    b.mons[1].stats[1] = 1;
+                    b.mons[1].stats[3] = 1;
+                }
                 // Strong enough to knock out both, one after the other.
                 Case::LoseAfterSwitch => {
                     b.mons[1].hp = 500;
@@ -431,6 +476,15 @@ pub(super) fn drive(
         Stage::Fight => {
             if music.wanted.is_some() && sm.music_in_battle.is_none() {
                 sm.music_in_battle = music.wanted;
+            }
+            if sm.film && battle.active && !director.choosing() && director.player.white == 0. {
+                sm.film_clock += time.delta_secs();
+                if sm.film_clock >= 0.33 {
+                    sm.film_clock = 0.;
+                    sm.film_n += 1;
+                    let scene = if case == Case::Film { FILM_SCENES[sm.film_scene.saturating_sub(1).min(FILM_SCENES.len() - 1)] } else { "turn" };
+                    shot(&mut c, sm, format!("film-{tag}-{scene}-{:03}", sm.film_n));
+                }
             }
             if director.player.white > 0.5 {
                 shot(&mut c, sm, format!("{tag}-flash"));
@@ -561,6 +615,59 @@ pub(super) fn drive(
                 keys.press(key);
                 return;
             }
+            // The film: one scene a turn, a move key every ten frames the buttons are up.
+            if case == Case::Film {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                let scene = sm.film_scene;
+                match scene {
+                    0..=3 => keys.press([KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][scene]),
+                    4 => {
+                        // A turn whose first move misses (the script's own miss: no attack animation, the sound of a miss): the
+                        // rules' own roll, found by playing a copy of the battle from other seeds (TACKLE is 95 accurate),
+                        // then given to the real one.
+                        // The foe's SAND-ATTACKs must not decide it: the stage is the move's own.
+                        // TACKLE is 100 accurate under MODERN BATTLES: the foe's evasion at the top stage makes a miss likely.
+                        battle.battle.mons[0].stages[5] = 6;
+                        battle.battle.mons[1].stages[6] = 12;
+                        let mut found = None;
+                        let (mut played, mut first_error) = (0u32, None);
+                        for i in 1..20_000u32 {
+                            let seed = i.wrapping_mul(2_654_435_761);
+                            let mut copy = battle.battle.clone();
+                            copy.rng.state = seed;
+                            match copy.play(&battle.data, 0) {
+                                Ok(()) => played += 1,
+                                Err(e) => {
+                                    first_error.get_or_insert(e);
+                                    continue;
+                                }
+                            }
+                            if copy.show_events().iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::EffectivenessSound { side: 1, result: firered_native_prototype::show::Effect::Missed })) {
+                                found = Some(seed);
+                                break;
+                            }
+                        }
+                        match found {
+                            Some(seed) => battle.battle.rng.state = seed,
+                            None => sm.failures.push(format!("film: no seed makes TACKLE miss ({played} turns played, first error {first_error:?})")),
+                        }
+                        keys.press(KeyCode::Digit1);
+                    }
+                    _ => {
+                        // The last blow: the foe has 1 HP and the attacker's accuracy is at the top stage (it hits).
+                        battle.battle.mons[1].hp = 1;
+                        battle.battle.mons[0].stages[5] = 12;
+                        battle.battle.mons[1].stages[6] = 6;
+                        keys.press(KeyCode::Digit1);
+                    }
+                }
+                if sm.film_scene < FILM_SCENES.len() {
+                    sm.film_scene += 1;
+                }
+                return;
+            }
             // The failed catch or run: once its line is shown, leave by running.
             let seen = |l: &str| director.player.shown.iter().any(|x| x == l);
             if case == Case::TwoTurns && !sm.then_run && director.player.shown.len() > 2 {
@@ -588,7 +695,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
@@ -609,8 +716,10 @@ pub(super) fn drive(
             if evo.blocks_field() || !evo.queue.is_empty() || !battle.evolve_after.is_empty() {
                 return;
             }
-            // A whiteout's lines are read first (the lose case).
-            if s.game.dialogue.is_some() {
+            // A whiteout's lines are read first (the lose cases), then FireRed's after-whiteout script
+            // (EventScript_AfterWhiteOutMomHeal at home, EventScript_AfterWhiteOutHeal at a Center) runs to its end:
+            // the player has control only after it, so the step is timed from there.
+            if s.game.dialogue.is_some() || field.after_whiteout.is_some() || field.active() {
                 if sm.stage_frames % 8 == 0 {
                     keys.press(KeyCode::Space);
                 }
@@ -684,7 +793,7 @@ pub(super) fn drive(
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
                             && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
-                            && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("Bulbasaur learned LEECH SEED!"))
+                            && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("BULBASAUR learned LEECH SEED!"))
                     }
                     Case::Forget | Case::Jump | Case::Keep | Case::Owed => {
                         let d = &session.data;
@@ -692,15 +801,15 @@ pub(super) fn drive(
                         let lead = session.state.party.first();
                         let moves = |names: [&str; 4]| lead.is_some_and(|m| m.moves == names.map(id));
                         let exact = |l: &str| sm.lines.iter().any(|x| x == l);
-                        let asked_lines = exact("Bulbasaur is trying to learn VINE WHIP.") && exact("But Bulbasaur can't learn more than four moves.");
+                        let asked_lines = exact("BULBASAUR is trying to learn VINE WHIP.") && exact("But BULBASAUR can't learn more than four moves.");
                         match case {
                             Case::Forget => {
                                 asked_lines
                                     && sm.forget_asked
                                     && exact("1, 2, and... ... ... Poof!")
-                                    && exact("Bulbasaur forgot TAIL WHIP.")
+                                    && exact("BULBASAUR forgot TAIL WHIP.")
                                     && exact("And...")
-                                    && exact("Bulbasaur learned VINE WHIP!")
+                                    && exact("BULBASAUR learned VINE WHIP!")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[3] == d.moves[&id("MOVE_VINE_WHIP")].pp)
                                     && has("EXP. Points!")
@@ -710,9 +819,9 @@ pub(super) fn drive(
                                 asked_lines
                                     && sm.forget_asked
                                     && sm.forget_keys == 3
-                                    && exact("Bulbasaur forgot GROWL.")
-                                    && !exact("Bulbasaur forgot TAIL WHIP.")
-                                    && exact("Bulbasaur learned VINE WHIP!")
+                                    && exact("BULBASAUR forgot GROWL.")
+                                    && !exact("BULBASAUR forgot TAIL WHIP.")
+                                    && exact("BULBASAUR learned VINE WHIP!")
                                     && moves(["MOVE_TACKLE", "MOVE_VINE_WHIP", "MOVE_LEECH_SEED", "MOVE_TAIL_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[1] == d.moves[&id("MOVE_VINE_WHIP")].pp)
                                     && has("EXP. Points!")
@@ -720,16 +829,18 @@ pub(super) fn drive(
                             Case::Keep => {
                                 asked_lines
                                     && sm.forget_asked
-                                    && exact("Bulbasaur did not learn VINE WHIP.")
+                                    && exact("BULBASAUR did not learn VINE WHIP.")
                                     && !has("forgot")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_TAIL_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10)
                             }
                             _ => {
-                                !sm.forget_asked
-                                    && exact("Bulbasaur can't learn SWEET SCENT in this version yet. It will be offered later.")
+                                exact("BULBASAUR is trying to learn SWEET SCENT.")
+                                    && exact("But BULBASAUR can't learn more than four moves.")
+                                    && exact("BULBASAUR did not learn SWEET SCENT.")
+                                    && !has("can't learn SWEET SCENT in this version yet")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
-                                    && lead.is_some_and(|m| m.level == 25 && m.owed_moves == vec![[id("MOVE_SWEET_SCENT"), 25]])
+                                    && lead.is_some_and(|m| m.level == 25 && m.owed_moves.is_empty())
                             }
                         }
                     }
@@ -741,6 +852,8 @@ pub(super) fn drive(
                             && has("is out of usable POKéMON!")
                     }
                     Case::Lose => has("is out of usable POKéMON!"),
+                    // Every scene was played and the last blow won it.
+                    Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
                     Case::Trainer => {
                         has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
                     }
