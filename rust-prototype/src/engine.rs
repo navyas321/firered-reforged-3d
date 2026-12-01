@@ -1323,12 +1323,21 @@ pub fn text_of(data: &BattleData, id: &str, fills: &[(&str, &str)]) -> Option<St
 /// Shows a FireRed line. One with a placeholder the engine does not fill yet stops the move, named.
 fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), String> {
     if let Some(text) = data.strings.get(id).filter(|t| !t.is_empty()) {
-        let l = line(b, data, text, r);
-        if l.contains('{') {
-            return Err(format!("{}: the line {id} has a placeholder not built yet: {l}", r.move_id));
+        // Page by page, as FireRed's printer shows a string: a page followed by "\\p" waits for the button (its line carries
+        // the page marker id), the last one carries the string's own id.
+        let pages = page_waits(text);
+        for (i, (page, _)) in pages.iter().enumerate() {
+            let l = line(b, data, page, r);
+            if l.contains('{') {
+                return Err(format!("{}: the line {id} has a placeholder not built yet: {l}", r.move_id));
+            }
+            b.log.push(l);
+            if i + 1 == pages.len() {
+                b.note_line(Some(id));
+            } else {
+                b.note_line(Some(&page_id(id)));
+            }
         }
-        b.log.push(l);
-        b.note_line(Some(id));
         // The first battle: a stat fallen teaches OAK's second lesson (battle_controller_oak_old_man.c 1767-1773).
         if id == "STRINGID_DEFENDERSSTATFELL" && b.first_battle && b.flags & 2 == 0 {
             b.flags |= 2;
@@ -1343,25 +1352,50 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
 /// 507-515: gText_ForPetesSake, gText_InflictingDamageIsKey, gText_WinEarnsPrizeMoney and the rest) are such strings.
 pub fn string_pages(id: &str, player: &str) -> Vec<String> {
     let Some(raw) = active().and_then(|all| all.strings.get(id)) else { return Vec::new() };
-    raw.replace("{B_PLAYER_NAME}", player)
-        .split("\\p")
-        .map(|page| page.replace("\\n", "\n").replace("\\l", "\n"))
-        .filter(|page| !page.trim().is_empty())
+    page_waits(&raw.replace("{B_PLAYER_NAME}", player)).into_iter().map(|(page, _)| page.replace("\\n", "\n").replace("\\l", "\n")).collect()
+}
+
+/// A string's pages as FireRed's text printer shows them, each with whether it waits for the button: the string is split at
+/// every "\\p", and a page waits exactly when its text is followed by "\\p" (every page but the last, and the last only
+/// when the string ends in it). A piece with no text is no page.
+pub fn page_waits(raw: &str) -> Vec<(String, bool)> {
+    let pieces: Vec<&str> = raw.split("\\p").collect();
+    let last = pieces.len() - 1;
+    pieces
+        .iter()
+        .enumerate()
+        .filter(|(_, piece)| !piece.replace("\\n", "").replace("\\l", "").trim().is_empty())
+        .map(|(i, piece)| ((*piece).to_string(), i < last))
         .collect()
 }
 
-/// Whether FireRed's text of a battle string waits for a button: it holds a page break ("\p": the text printer stops with its
-/// arrow until A or B is newly pressed, text.c TextPrinterWaitWithDownArrow). A string without one passes by itself
-/// (printstring, then waitmessage's frames). From the text itself, for narration as for a person's words, for every string
-/// of the table (BL-3226; the owner's word, 2026-12-01: a battle line needs the button where FireRed's does).
+/// The id a page that is followed by "\\p" carries when a string is said page by page (the last page carries the string's own).
+pub fn page_id(id: &str) -> String {
+    format!("{id}{PAGE_MARK}")
+}
+const PAGE_MARK: char = '#';
+/// The id of a PERSON's own words said in a battle from the field's script (a trainer's defeat text, the rival's victory
+/// text): not a string of the battle table, and every page of it waits for the button, as a person's line always does.
+pub const SPEECH_ID: &str = "FIELD_SPEECH#";
+
+/// Whether the line with this id waits for a button, from FireRed's text: a page marked as followed by "\\p" does; a string's
+/// last page does when the string ends in "\\p" (text.c TextPrinterWaitWithDownArrow: A or B newly pressed). Everything
+/// else passes by itself (printstring, then waitmessage's frames). For narration as for a person's words, for every string
+/// of the table (BL-3226).
 pub fn waits_for_button(id: &str) -> bool {
-    active().and_then(|all| all.strings.get(id)).is_some_and(|raw| raw.contains("\\p"))
+    if id.ends_with(PAGE_MARK) {
+        return true;
+    }
+    active().and_then(|all| all.strings.get(id)).and_then(|raw| page_waits(raw).last().map(|(_, waits)| *waits)).unwrap_or(false)
 }
 
 /// Says a string of FireRed's by its pages, one line each, each carrying the string's id (so each waits as the string does).
 pub fn say_oak(b: &mut Battle, id: &str, player: &str) {
-    for page in string_pages(id, player) {
-        b.say(page, Some(id));
+    let pages = string_pages(id, player);
+    let last = pages.len().saturating_sub(1);
+    for (i, page) in pages.into_iter().enumerate() {
+        // A page followed by "\\p" carries the marker id, the last one the string's own (it waits when the string ends in it).
+        b.say(page, Some(&if i < last { page_id(id) } else { id.to_string() }));
     }
 }
 

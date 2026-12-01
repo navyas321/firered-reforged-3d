@@ -2075,4 +2075,42 @@ mod tests {
         let four = time_to_choose(4.);
         assert!(four < one / 3., "1x {one:.2} s, 4x {four:.2} s");
     }
+
+    /// BL-3226, pages: a string is shown page by page and a page waits exactly when FireRed's text has a page break after it,
+    /// so the eleven strings with a break only in the middle keep their last page free: "Will RED change POKéMON?" opens the
+    /// chooser at once. Read from the strings by name; the shift question's two lines go through the director.
+    #[test]
+    fn a_page_waits_only_where_a_page_break_follows_it() {
+        use firered_native_prototype::engine::{page_waits, waits_for_button};
+        let all = firered_native_prototype::engine::active().expect("the engine's data");
+        let middle = [
+            "STRINGID_ENEMYABOUTTOSWITCHPKMN", "STRINGID_PKMNOBTAINEDXYOBTAINEDZ", "STRINGID_POKEFLUTECATCHY", "STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER",
+            "STRINGID_PLAYERWHITEOUT2", "STRINGID_PLAYERPAIDPRIZEMONEY", "STRINGID_PKMNTRANSFERREDSOMEONESPC", "STRINGID_PKMNTRANSFERREDBILLSPC",
+            "STRINGID_PKMNBOXSOMEONESPCFULL", "STRINGID_PKMNBOXBILLSPCFULL",
+        ];
+        for id in middle {
+            let pages = page_waits(&all.strings[id]);
+            assert!(pages.len() >= 2, "{id} has several pages");
+            assert!(pages[..pages.len() - 1].iter().all(|(_, waits)| *waits), "{id}: each page before the last waits");
+            assert!(!waits_for_button(id), "{id}: its last page has no page break after it");
+        }
+        // sText_GhostWasMarowak is "The GHOST was MAROWAK!\\p\\n": its one page is followed by the break, so it waits.
+        assert!(waits_for_button("STRINGID_GHOSTWASMAROWAK"));
+        // The shift question as the field says it: the first page waits (its id carries the page mark), the question does not.
+        let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
+        let events = [said("STRINGID_ENEMYABOUTTOSWITCHPKMN#", "BUG CATCHER RICK is about to use CATERPIE."), said("STRINGID_ENEMYABOUTTOSWITCHPKMN", "Will RED change POKéMON?")];
+        let mut p = Player::default();
+        p.begin(turn_beats(&events, false, "PIDGEY", true));
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button() && p.shown.len() == 1, "the first page holds for the button");
+        p.step(1. / 60., true, false);
+        for _ in 0..200 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.choosing() && p.shown.len() == 2, "the question passed by itself to the buttons");
+        // A person's words from the field's script wait, every page.
+        assert!(waits_for_button(firered_native_prototype::engine::SPEECH_ID));
+    }
 }
