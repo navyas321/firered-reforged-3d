@@ -1,3 +1,8 @@
+# tools/letsgo_released: the field importer AS RELEASED (the 0.10.x file and the helpers it imports, unchanged).
+# It exists so that Pallet Town's and Route 1's scenery files stay byte for byte what players already have: the new
+# importer (tools/letsgo/import_letsgo_field.py) runs this one for the released maps, then makes the new maps.
+# The test that proves the bytes: tools/letsgo/test_released_importer.py (runs where FIRERED_LETSGO_ROMFS is set).
+# It goes away when Pallet Town and Route 1 are re-fitted by the new importer and their look is accepted.
 """Import Let's Go field scenery into the Rust slice.
 
 usage: python import_letsgo_field.py <Let's Go RomFS root> <out assets dir>

@@ -1,4 +1,4 @@
-"""S-9: the caches in gf2glb.convert change no byte of what it writes (needs Let's Go's files: LG_ROMFS or skipped)."""
+"""S-9: the caches in gf2glb.convert change no byte of what it writes (needs your own Let's Go files: FIRERED_LETSGO_ROMFS, or skipped)."""
 import hashlib
 import os
 import sys
@@ -9,10 +9,10 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gf2glb, import_letsgo_field as imp  # noqa: E402
 
-ROMFS = os.environ.get('LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs')
+ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
 
 
-@pytest.mark.skipif(not os.path.isdir(ROMFS), reason="Let's Go's files are not here")
+@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
 def test_a_warm_convert_writes_the_bytes_a_cold_one_does():
     work = tempfile.mkdtemp()
     models = imp.Models(ROMFS, work)
