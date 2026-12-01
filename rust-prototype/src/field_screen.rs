@@ -93,6 +93,9 @@ pub(super) struct Field {
     selected: u16,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
+    /// How many times the nurse's bow (FireRed's Movement_Bow) has been asked for: heal_screen.rs draws it (with MAP SCENES
+    /// off her movement is left out, the bow is still seen).
+    pub(super) bows: u32,
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
@@ -141,6 +144,15 @@ pub(super) struct Field {
     shift_pending: bool,
 }
 impl Field {
+    /// A field effect plays and the script waits for it (the Pokemon Center's healing scene): the field is to be seen, with
+    /// no empty text box over it.
+    pub(super) fn effect_playing(&self) -> bool {
+        matches!(self.waiting, Some(Host::WaitFieldEffect(_)))
+    }
+    /// The local id of the person talked to (the nurse, for the healing scene).
+    pub(super) fn selected_person(&self) -> u16 {
+        self.selected
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -170,6 +182,7 @@ impl Field {
             coord_cell: None,
             selected: 0,
             hold: Default::default(),
+            bows: 0,
             before_game: None,
             before_actors: None,
             actor_time: 0.,
@@ -2067,6 +2080,8 @@ pub(super) fn update(
                     if sound.sounds.heal_effect_waiting() {
                         return Ok(());
                     }
+                    // The effect is over: the line that stayed up through it goes with it (the next line is the script's).
+                    simulation.game.dialogue = None;
                 }
                 // `waitmoncry`: until the cry has sounded.
                 Host::WaitCry => {
@@ -2135,6 +2150,9 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
+                        if field.data.label("Movement_Bow").is_ok_and(|bow| bow == address) {
+                            field.bows += 1;
+                        }
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
@@ -2222,7 +2240,13 @@ pub(super) fn update(
                     }
                     // The Pokemon Center's heal (FLDEFF_POKECENTER_HEAL): a ball sound for each Pokemon, then the heal
                     // fanfare; the nurse's script waits for it. Every other effect is read and left.
-                    Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => sound.sounds.heal_effect(session.state.party.len().max(1)),
+                    Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => {
+                        sound.sounds.heal_effect(session.state.party.len().max(1));
+                        // FireRed's script closes no message before the effect: the line said last stays in the box through it.
+                        if !field.last_page.is_empty() {
+                            simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                        }
+                    }
                     Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL) => {
                         if sound.sounds.heal_effect_waiting() {
                             field.waiting = Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));
