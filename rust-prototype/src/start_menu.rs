@@ -922,14 +922,15 @@ pub(super) fn portraits_for_team(
     (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
     server: Res<AssetServer>,
     welcome: Res<super::welcome_screen::WelcomeScreen>,
+    title: Res<super::launcher::Launcher>,
 ) {
     if sheet.active() {
         return;
     }
-    // By kind, whatever the player named them (a nickname is not a model); then, while Oak's welcome is up, OAK and
-    // NIDORAN F (S-3), drawn with the set.
+    // By kind, whatever the player named them (a nickname is not a model); then, from the first screen on and while
+    // Oak's welcome is up, OAK, the rival and NIDORAN F (S-3), drawn with the set before anyone can reach them.
     let mut keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
-    let extra = welcome.stage_keys(catalog.as_deref());
+    let extra = welcome.stage_keys(catalog.as_deref(), title.open);
     keys.extend(extra.iter().cloned());
     // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.
     if keys == menu.portrait_keys && menu.portraits_drawn && !portraits.redraw {

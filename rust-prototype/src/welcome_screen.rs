@@ -21,6 +21,17 @@ use firered_native_prototype::intro::Intro;
 
 /// NIDORAN F, the Pokémon Oak shows (CreateNidoranFSprite), by its model key.
 const NIDORAN_F: &str = "nidoran_f";
+/// The longest the controls page holds A while the figures' pictures are drawn (s): a model that never draws does not
+/// keep the welcome shut.
+const FIGURES_WAIT_MAX: f32 = 3.0;
+/// Every figure the welcome's stage shows, by FireRed's graphics: OAK, the rival, the player.
+const FIGURES: [&str; 3] = ["OBJ_EVENT_GFX_PROF_OAK", "OBJ_EVENT_GFX_BLUE", "OBJ_EVENT_GFX_RED_NORMAL"];
+
+/// Whether every figure the stage will show has its picture: each of `keys` whose model is installed is drawn. A
+/// figure with no model installed is not waited for (the stage shows it as the design says for no model, at once).
+fn figures_drawn<'a>(keys: impl IntoIterator<Item = &'a str>, installed: impl Fn(&str) -> bool, drawn: impl Fn(&str) -> bool) -> bool {
+    keys.into_iter().filter(|k| installed(k)).all(drawn)
+}
 
 /// The rows of the controls page: FireRed's button and its text (the SELECT and L / R pages are left out: neither
 /// has its FireRed job in this game).
@@ -66,6 +77,10 @@ pub(super) struct WelcomeScreen {
     just_changed: bool,
     root: Option<Entity>,
     drawn: Option<String>,
+    /// Every figure's picture is drawn (or none is installed, or the wait is over): until then the controls page holds A,
+    /// so no page with a figure shows before its picture. How long it has held, in seconds.
+    ready: bool,
+    waited: f32,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -73,12 +88,14 @@ pub(super) struct Answer(usize);
 
 impl WelcomeScreen {
     pub fn new(intro: Intro) -> Self {
-        Self { intro, welcome: None, just_changed: false, root: None, drawn: None }
+        Self { intro, welcome: None, just_changed: false, root: None, drawn: None, ready: false, waited: 0. }
     }
     /// Opens the welcome: the new game's player model count (Y-7) and FireRed's Random() for an empty player name.
     pub fn open(&mut self, two_models: bool, draw: u16) {
         self.welcome = Some(Welcome::new(self.intro.clone(), two_models, draw));
         self.just_changed = true;
+        self.ready = false;
+        self.waited = 0.;
     }
     /// FireRed's intro import, which also says where every new game begins (Game::new_game).
     pub fn intro(&self) -> &Intro {
@@ -88,11 +105,12 @@ impl WelcomeScreen {
     pub fn blocks_field(&self) -> bool {
         self.welcome.is_some() || self.just_changed
     }
-    /// The models the welcome's stage shows, drawn as portraits while it is up (S-3): OAK and the rival (FireRed's
-    /// PROF_OAK and BLUE pictures, by the people table) and NIDORAN F; the player is RED's picture, drawn with every
-    /// set. Nothing when it is closed.
-    pub fn stage_keys(&self, catalog: Option<&Catalog>) -> Vec<String> {
-        if self.welcome.is_none() {
+    /// The models the welcome's stage shows, drawn as portraits (S-3): OAK and the rival (FireRed's PROF_OAK and BLUE
+    /// pictures, by the people table) and NIDORAN F; the player is RED's picture, drawn with every set. They are asked
+    /// for from the first screen on (`first_screen`: the launcher is up), not at NEW GAME, so they are usually drawn
+    /// before anyone reaches them. Nothing when neither is up.
+    pub fn stage_keys(&self, catalog: Option<&Catalog>, first_screen: bool) -> Vec<String> {
+        if self.welcome.is_none() && !first_screen {
             return vec![];
         }
         let key = |graphics: &str| firered_native_prototype::people_models::model_key_in(graphics, |k| catalog.is_some_and(|c| c.has(k)));
@@ -149,6 +167,10 @@ pub(super) fn controls(
         return;
     }
     let Some(welcome) = screen.welcome.as_mut() else { return };
+    // The controls page holds A until every figure's picture is drawn: a page with a figure never shows without it.
+    if welcome.on_controls() && !screen.ready {
+        return;
+    }
     let mut presses: Vec<Key> = if welcome.entry.is_some() {
         super::team_screen::name_presses(&keys, &typed).into_iter().map(Key::Name).collect()
     } else {
@@ -186,6 +208,7 @@ pub(super) fn draw(
     pictures: Res<Portraits>,
     catalog: Option<Res<Catalog>>,
     server: Res<AssetServer>,
+    time: Res<Time>,
 ) {
     let s = &mut *screen;
     let Some(w) = &s.welcome else {
@@ -195,12 +218,21 @@ pub(super) fn draw(
         s.drawn = None;
         return;
     };
+    // Ready once every figure with an installed model has its picture (none installed: at once), or after the most
+    // the controls page waits.
+    let installed = |k: &str| catalog.as_deref().is_some_and(|c| c.has(k));
+    let keys: Vec<&str> = FIGURES.iter().filter_map(|g| firered_native_prototype::people_models::model_key_in(g, installed)).chain([NIDORAN_F]).collect();
+    if !s.ready {
+        s.waited += time.delta_secs();
+        s.ready = figures_drawn(keys.iter().copied(), installed, |k| pictures.extra(k).is_some()) || s.waited >= FIGURES_WAIT_MAX;
+    }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let pad_ui = pad.shows_pad();
     // The stage: who FireRed shows (OAK, the player, the rival) once that model is drawn (no stand-in picture of a
-    // person), and NIDORAN F while it is out (its model's picture, else its other picture).
+    // person), and NIDORAN F while it is out: its model's picture; its other picture (the ROM's, else its letter) only
+    // when no model of it is installed, so a model on its way never shows as a letter.
     let oak = w.figure().and_then(|f| WelcomeScreen::figure_key(f, catalog.as_deref())).and_then(|k| pictures.extra(k));
-    let nidoran = w.nidoran_shown().then(|| pictures.extra(NIDORAN_F).unwrap_or_else(|| portraits::fallback(&server, NIDORAN_F)));
+    let nidoran = w.nidoran_shown().then(|| pictures.extra(NIDORAN_F)).flatten().or_else(|| (w.nidoran_shown() && !installed(NIDORAN_F)).then(|| portraits::fallback(&server, NIDORAN_F)));
     let state = format!("{} {:?} {:?} {} {:?} {pad_ui} {:?} {} {}", w.on_controls(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some());
     if s.drawn.as_ref() == Some(&state) {
         return;
@@ -301,4 +333,22 @@ fn name_entry(root: &mut ChildSpawnerCommands, kit: &Kit, title: &str, entry: &E
                 parts::text_entry(p, kit, entry, Accent::Flame, None);
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The controls page holds A while a figure whose model is installed is not drawn yet (pictures late: the page
+    /// waits), lets it through once all are drawn, and never waits for a figure with no model (no models: no wait).
+    #[test]
+    fn the_first_page_waits_only_for_installed_figures_not_yet_drawn() {
+        let keys = ["tr0004_00_doctor", "tr0023_00_green", "red", NIDORAN_F];
+        let all = |_: &str| true;
+        let none = |_: &str| false;
+        assert!(!figures_drawn(keys, all, |k| k == "red"), "OAK, the rival and NIDORAN F not drawn yet: wait");
+        assert!(figures_drawn(keys, all, all), "every picture drawn: go");
+        assert!(figures_drawn(keys, none, none), "no models installed: no wait");
+        assert!(figures_drawn(keys, |k| k == "red", |k| k == "red"), "only RED installed and drawn: go");
+    }
 }
