@@ -1071,7 +1071,7 @@ pub(super) fn draw(
     // The director's lines and buttons (W2), grouped to stay within Bevy's parameter limit.
     directed: (
         Res<super::battle_director::Director>,
-        Local<(usize, bool)>,
+        Local<(usize, bool, usize)>,
         Query<(&Action, &mut Visibility, &mut BackgroundColor, &mut Node), With<Button>>,
         Res<super::persistence::Session>,
         Query<(&mut Node, Has<SlotRow>, Has<LearnRow>, Has<BagRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>, With<BagRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
@@ -1173,7 +1173,8 @@ pub(super) fn draw(
     *shown = Some(mode);
     // A world battle's text and buttons follow the director (W2): redraw when a line is added or the
     // buttons come up or go.
-    let now = (director.player.shown.len(), director.choosing());
+    // ... or another letter of the line is printed (BL-3215).
+    let now = (director.player.shown.len(), director.choosing(), director.player.letters_shown());
     let played_changed = *played != now;
     *played = now;
     // A button for something this battle does not have (a fifth move slot, a ball against a trainer, the
@@ -1350,7 +1351,8 @@ pub(super) fn draw(
             // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
             // A page FireRed's text waits on shows its prompt.
             let shown = &director.player.shown;
-            let mut text = shown.last().cloned().unwrap_or_default();
+            // Printed letter by letter at the TEXT SPEED, as FireRed prints a battle line (BL-3215).
+            let mut text: String = shown.last().map(|l| l.chars().take(director.player.letters_shown()).collect()).unwrap_or_default();
             if director.waiting_for_button() {
                 // On the message's last line, so the box keeps its two lines.
                 text.push_str(&format!("   {}", if ui { format!("{}: Continue", n(Gb::South)) } else { "Space: Continue".to_string() }));

@@ -1809,8 +1809,9 @@ mod tests {
         let mut row = 0;
         // Up from GAME's first row wraps to GAME's last.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(row, 2);
+        assert_eq!(row, 3);
         assert_eq!(at(row).key, KeyCode::KeyZ, "GAME SPEED, GAME's last row");
+        assert_eq!(at(0).key, KeyCode::F28, "TEXT SPEED, FireRed's first row, where OPTION opens (BL-3215)");
         keys_for(Ctx::Menu, Source::Stick(Dir::Down), true, &mut row);
         assert_eq!(row, 0);
         // RB: the next group; A, left and right change the highlighted row.
@@ -1897,6 +1898,16 @@ mod tests {
         assert_eq!(prefs.game_speed, 1);
         prefs.save();
         assert!(!std::fs::read_to_string(&ini).unwrap().contains("game_speed"));
+        // TEXT SPEED (BL-3215) is kept: FAST where the file says nothing or nonsense; the player's choice comes back.
+        assert_eq!(prefs.text_speed, 2, "no line: FAST");
+        assert!(std::fs::read_to_string(&ini).unwrap().contains("text_speed=fast"));
+        for (line, want) in [("text_speed=slow", 0), ("text_speed=mid", 1), ("text_speed=fast", 2), ("text_speed=warp", 2)] {
+            std::fs::write(&ini, format!("[Prototype]\n{line}\n")).unwrap();
+            let prefs = super::super::Preferences::load(ini.clone());
+            assert_eq!(prefs.text_speed, want, "{line}");
+            prefs.save();
+            assert_eq!(super::super::Preferences::load(ini.clone()).text_speed, want, "{line} after a save");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

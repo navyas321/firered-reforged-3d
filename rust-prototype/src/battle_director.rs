@@ -350,11 +350,17 @@ const FLASH_SECS: f32 = 0.1;
 /// on at once. It was 0.85 s for every line.
 /// The opening's two lines keep the old time, so the start stays about 2.5 s (design A5).
 const OPENING_LINE_SECS: f32 = 0.85;
-const LINE_BASE_SECS: f32 = 1.0;
-const LINE_SECS_PER_LETTER: f32 = 0.03;
-const LINE_MAX_SECS: f32 = 2.4;
-pub(super) fn line_secs(line: &str) -> f32 {
-    (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
+/// FireRed's TEXT SPEED (BL-3215): how many frames each letter of a battle line takes to print, SLOW, MID and FAST
+/// (new_menu_helpers.c 27-32, sTextSpeedFrameDelays; the battle's message window prints at GetTextSpeedSetting,
+/// battle_message.c 2778-2785).
+pub(super) const TEXT_SPEED_FRAMES: [u8; 3] = [8, 4, 1];
+pub(super) const TEXT_SPEED_NAMES: [&str; 3] = ["SLOW", "MID", "FAST"];
+/// How long FireRed takes to print a line at `frames` a letter: the script's next command (the attack's animation
+/// after the attack's line; the waitmessage after a result's) runs when the last letter is out, and nothing waits a
+/// reading time on top. Until 0.10.1 every line stayed 1.0 s and 0.03 s a letter, up to 2.4 s (the owner, playing it:
+/// "there's a bit too much of a delay between texts appearing in battle").
+pub(super) fn print_secs(line: &str, frames: u8) -> f32 {
+    line.chars().filter(|c| *c != '\n').count() as f32 * f32::from(frames) / 60.
 }
 const RETURN_FADE_SECS: f32 = 0.3;
 /// Holding confirm runs through the lines, each shown at least this long.
@@ -570,6 +576,9 @@ pub(super) struct Player {
     /// A catch's click has stopped every song (FireRed's m4aMPlayAllStop on the click's 95th frame): the battle's song
     /// is over; the catch's own song starts once the ball is done (music.rs).
     pub songs_stopped: bool,
+    /// The player's TEXT SPEED, 0 SLOW, 1 MID, 2 FAST (OPTION; FireRed's own setting): how fast a line is printed. None
+    /// (a turn just begun, a test) is FAST.
+    pub text_speed: Option<u8>,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
@@ -607,6 +616,26 @@ impl Player {
     /// The line on screen now.
     pub fn line(&self) -> Option<&str> {
         self.current.as_ref().and_then(Self::text)
+    }
+    /// The frames a letter takes at the player's TEXT SPEED (FAST where none was set: `begin` starts a turn afresh, and
+    /// the director sets the speed again before every step).
+    fn letter_frames(&self) -> u8 {
+        TEXT_SPEED_FRAMES[usize::from(self.text_speed.unwrap_or(2).min(2))]
+    }
+    /// How many letters of the line on screen are printed so far: FireRed prints a battle line letter by letter at the
+    /// TEXT SPEED. Everything, once the line's print is over, at the opening, and for a page that waits for its button
+    /// (FireRed prints those too; the page is shown whole here so that its button is never waited for blind).
+    pub fn letters_shown(&self) -> usize {
+        match &self.current {
+            Some(Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _)) if self.turns_begun => {
+                let per = f32::from(self.letter_frames()) / 60.;
+                let printed = (self.t / per) as usize + 1;
+                // A line break takes no time of its own.
+                let mut left = printed;
+                l.chars().take_while(|c| { if *c != '\n' { if left == 0 { return false; } left -= 1; } true }).count()
+            }
+            _ => usize::MAX,
+        }
     }
     fn text(beat: &Beat) -> Option<&str> {
         match beat {
@@ -791,7 +820,8 @@ impl Player {
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
                 let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
-                let stay = if self.turns_begun { line_secs(line).max(floor) } else { OPENING_LINE_SECS };
+                // FireRed's time for the line: its print, then the wait its script has after it (waitmessage), if any.
+                let stay = if self.turns_begun { print_secs(line, self.letter_frames()) + floor } else { OPENING_LINE_SECS };
                 if let Beat::LineOut(_, side) = &beat {
                     self.send_out_sounds(*side, (before / SEND_OUT_SECS).min(1.), (self.t / SEND_OUT_SECS).min(1.));
                     self.come_out(*side, (self.t / SEND_OUT_SECS).min(1.));
@@ -1118,6 +1148,7 @@ pub(super) fn run(
         let dt = time.delta_secs().min(0.1) * f32::from(p.game_speed.max(1));
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
+        d.player.text_speed = Some(p.text_speed);
         if !p.menu {
             if let Some(Cue::LeaveBattle) = d.player.step(dt, confirm, held) {
                 screen.active = false;
@@ -1688,28 +1719,45 @@ mod tests {
         assert_eq!(shown.last().map(String::as_str), Some("Got away safely!"));
     }
 
-    /// A line stays long enough to read, longer for a longer line, never past the limit; confirm still
-    /// moves on at once (owner, 2026-11-29).
+    /// BL-3215: a line takes FireRed's time, its letters at the TEXT SPEED (8, 4 or 1 frames each) and nothing more;
+    /// it is printed letter by letter; confirm still moves on at once.
     #[test]
-    fn a_line_stays_by_its_length_and_confirm_moves_on() {
-        assert!((line_secs("Go! SKY!") - 1.24).abs() < 0.001);
-        assert!(line_secs("Bulbasaur used TACKLE!") > 1.6 && line_secs("Bulbasaur used TACKLE!") < 1.7);
-        assert_eq!(line_secs(&"x".repeat(200)), LINE_MAX_SECS);
-        let turn = || {
+    fn a_line_takes_its_print_at_the_text_speed_and_confirm_moves_on() {
+        let line = "Bulbasaur used TACKLE!"; // 22 letters
+        assert_eq!(TEXT_SPEED_FRAMES, [8, 4, 1]);
+        for (speed, frames) in [(0, 176.), (1, 88.), (2, 22.)] {
+            assert!((print_secs(line, TEXT_SPEED_FRAMES[speed]) - frames / 60.).abs() < 1e-4, "speed {speed}");
+        }
+        assert_eq!(print_secs("a\nb", 4), print_secs("ab", 4), "a line break takes no time");
+        let turn = |speed: Option<u8>| {
             let mut p = Player::default();
             p.begin(vec![Beat::Choose]);
             p.step(0.01, false, false);
-            p.chosen(vec![Beat::Line("Bulbasaur used TACKLE!".into()), Beat::Choose]);
-            p.step(0.01, false, false);
+            p.chosen(vec![Beat::Line(line.into()), Beat::Choose]);
+            p.text_speed = speed;
+            p.step(0.001, false, false);
             p
         };
-        let mut p = turn();
-        p.step(0.9, false, false);
-        assert!(p.showing_line(), "a turn's line is still on screen after 0.9 s (it left at 0.85 s before)");
-        p.step(0.9, false, false);
-        p.step(0.01, false, false);
-        assert!(p.choosing(), "gone by itself after its time");
-        let mut p = turn();
+        // FAST (also when no speed was set): 22 frames, then the next thing.
+        for speed in [Some(2), None] {
+            let mut p = turn(speed);
+            assert_eq!(p.letters_shown(), 1, "the first letter is out at once");
+            p.step(10. / 60., false, false);
+            assert!(p.showing_line() && p.letters_shown() == 11, "{} letters after 10 frames", p.letters_shown());
+            p.step(13. / 60., false, false);
+            p.step(0.001, false, false);
+            assert!(p.choosing(), "gone when its last letter is printed (it stayed 1.66 s before)");
+        }
+        // MID: 88 frames.
+        let mut p = turn(Some(1));
+        p.step(80. / 60., false, false);
+        assert!(p.showing_line() && p.letters_shown() == 21, "{} letters after 80 frames at MID", p.letters_shown());
+        p.step(9. / 60., false, false);
+        p.step(0.001, false, false);
+        assert!(p.choosing());
+        // Not printing a line (the buttons are up): everything of the last line shows.
+        assert_eq!(p.letters_shown(), usize::MAX);
+        let mut p = turn(Some(0));
         p.step(0.01, true, false);
         p.step(0.01, false, false);
         assert!(p.choosing(), "confirm moves on at once");
@@ -1771,7 +1819,8 @@ mod tests {
         assert_eq!(p.box_of(1).unwrap().hp, 40);
     }
 
-    /// A line stays as long as FireRed's waitmessage asks when that is longer than its own time.
+    /// A line with FireRed's waitmessage after it stays for its print and then the wait (Cmd_waitmessage counts its
+    /// frames once the print is over).
     #[test]
     fn a_wait_after_a_line_keeps_it_up() {
         let events = vec![ShowEvent::Line { text: "Hi!".into(), id: None }, ShowEvent::WaitMessage { frames: 180 }];
@@ -1781,10 +1830,11 @@ mod tests {
         p.begin(vec![Beat::Choose]);
         p.step(0.01, false, false);
         p.chosen(beats);
+        p.text_speed = Some(1); // MID: 3 letters, 12 frames
         p.step(0.01, false, false);
-        p.step(2.5, false, false);
-        assert!(p.showing_line(), "still up past line_secs");
-        p.step(0.6, false, false);
+        p.step(3.1, false, false);
+        assert!(p.showing_line(), "still up: the print's 0.2 s and the wait's 3 s are not over");
+        p.step(0.12, false, false);
         p.step(0.01, false, false);
         assert!(p.choosing());
     }

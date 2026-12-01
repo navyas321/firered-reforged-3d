@@ -133,6 +133,9 @@ struct Preferences {
     /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
     /// (false, FireRed's default) does.
     battle_set: bool,
+    /// TEXT SPEED (FireRed's own OPTION row, BL-3215): 0 SLOW, 1 MID, 2 FAST; how fast a battle line is printed.
+    /// It starts at FAST (FireRed starts at MID, the pace the owner called too slow).
+    text_speed: u8,
     /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
     import_line: String,
     /// 0.6.0's AUTOSAVE line, no longer read (AUTOSAVE is a rule, H-16): kept as it was in config.ini.
@@ -222,6 +225,12 @@ pub(crate) fn next_volume(value: u8, direction: i8, wraps: bool) -> u8 {
     let v = i16::from(value.min(10)) + i16::from(direction.signum());
     if v > 10 { if wraps { 0 } else { 10 } } else { v.max(0) as u8 }
 }
+/// TEXT SPEED from config.ini's `text_speed=slow|mid|fast` line: FAST when there is none or it says anything else.
+fn text_speed_line(ini: &str) -> u8 {
+    let said = ini.lines().find_map(|l| l.strip_prefix("text_speed=")).unwrap_or_default().trim().to_uppercase();
+    battle_director::TEXT_SPEED_NAMES.iter().position(|n| *n == said).map_or(2, |i| i as u8)
+}
+
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
     match speed {
         1 => 2,
@@ -245,6 +254,7 @@ impl Preferences {
             speed_hint: SpeedHint::default(),
             roaming: !ini.contains("roaming=0"),
             battle_set: ini.contains("battle_style=set"),
+            text_speed: text_speed_line(&ini),
             autosave: ini.contains("autosave=1"),
             import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
             actor_scenes: own.scenes,
@@ -316,6 +326,7 @@ impl Preferences {
             u8::from(self.autosave)
         );
         let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume);
+        let text = format!("{text}text_speed={}\n", battle_director::TEXT_SPEED_NAMES[usize::from(self.text_speed.min(2))].to_lowercase());
         let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
 ", self.import_line) };
         if let Err(e) = std::fs::write(&self.path, text) {
@@ -1502,6 +1513,11 @@ fn input(
         }
         if pick == Some(KeyCode::KeyO) {
             p.battle_set = !p.battle_set;
+            p.save();
+        }
+        // TEXT SPEED (BL-3215): SLOW, MID, FAST, round again.
+        if pick == Some(KeyCode::F28) {
+            p.text_speed = (p.text_speed.min(2) + 1) % 3;
             p.save();
         }
         if pick == Some(KeyCode::F17) {
