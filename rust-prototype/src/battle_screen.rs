@@ -30,6 +30,8 @@ pub(super) struct Screen {
     other: Option<Data>,
     /// The BAG's list is open (0.10.0 S-7): the items a battle can use.
     pub bag: Option<BagPick>,
+    /// The BAG's pocket and cursors as it was last left in a battle: it opens there again (OPEN_BAG_LAST, item_menu.c 350-353).
+    pub bag_memory: BagPick,
     /// A PP item waits for the move it restores (FireRed's "Restore which move?").
     pub item_move: Option<ItemMove>,
     /// BL-3150: the battle as the turn began, while the player chooses who BATON PASS (or U-TURN) brings in: the turn was
@@ -37,11 +39,19 @@ pub(super) struct Screen {
     baton_turn: Option<Battle>,
 }
 
-/// The open BAG in a battle: the highlighted item, and FireRed's answer to the last refused use.
+/// The open BAG in a battle (CH-1): the pocket (0 ITEMS, 1 KEY ITEMS, 2 POKe BALLS), the highlighted item in each pocket
+/// (FireRed keeps one cursor a pocket), and FireRed's answer to the last refused use.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct BagPick {
-    pub cursor: usize,
+    pub pocket: usize,
+    pub cursors: [usize; 3],
     pub note: Option<String>,
+}
+impl BagPick {
+    /// The highlighted row of the open pocket.
+    pub fn cursor(&self) -> usize {
+        self.cursors[self.pocket]
+    }
 }
 
 /// A PP item and who it goes to, waiting for the move.
@@ -55,14 +65,38 @@ pub(super) struct ItemMove {
 /// How many items the BAG's buttons show at a time.
 pub(super) const BAG_PAGE: usize = 6;
 
-/// The items a battle's BAG offers, as (item, how many): what FireRed lets you use in a battle (the item's own
-/// battleUseFunc: medicine, PP items and the stat boosters), from the ITEMS pocket, in the bag's order.
-pub(super) fn battle_items(session: &super::persistence::Session) -> Vec<(u16, u16)> {
+/// The items a battle's BAG offers in a pocket, as (item, how many), in the bag's order (CH-1): the ones FireRed's own
+/// item table gives a battle use (its `battleUsage`, read from the data). A SAFARI BALL is listed only in a Safari
+/// battle, which this game does not have yet.
+pub(super) fn battle_items(session: &super::persistence::Session, pocket: usize) -> Vec<(u16, u16)> {
     let data = &session.data;
-    super::bag_screen::items(session, 0)
+    let safari = data.ids.get("ITEM_SAFARI_BALL").copied();
+    super::bag_screen::items(session, pocket)
         .into_iter()
-        .filter(|(id, _)| matches!(firered_native_prototype::item_use::battle_use(data, *id), "BattleUseFunc_Medicine" | "BattleUseFunc_Ether" | "BattleUseFunc_StatBooster"))
+        .filter(|(id, _)| Some(*id) != safari)
+        .filter(|(id, _)| data.items.get(id).and_then(|i| i.fields.get("battleUsage")).and_then(|v| v.as_u64()).unwrap_or(0) != 0)
         .collect()
+}
+
+/// The POKe BALLS pocket's pocket number.
+pub(super) const BALL_POCKET: usize = 2;
+/// The pockets the battle's BAG has, in FireRed's order (CH-1): ITEMS, KEY ITEMS, POKe BALLS.
+pub(super) const BAG_POCKETS: usize = 3;
+
+/// The ball the ball button throws (CH-4, CH-6) and how many are carried: the selected ball, or, when none of that kind
+/// is carried, the first kind of the pocket. None with no ball at all.
+pub(super) fn selected_ball(session: &super::persistence::Session) -> Option<(u16, u16)> {
+    let list = battle_items(session, BALL_POCKET);
+    list.iter().find(|(id, _)| *id == session.state.selected_ball).or(list.first()).copied()
+}
+
+/// What the ball button shows (CH-4): the ball's number, its count (0 when none is carried: the button greyed) and
+/// whether more than one kind is carried (the arrows).
+pub(super) fn ball_button(session: &super::persistence::Session) -> (u16, u16, bool) {
+    match selected_ball(session) {
+        Some((ball, count)) => (ball, count, battle_items(session, BALL_POCKET).len() > 1),
+        None => (session.state.selected_ball, 0, false),
+    }
 }
 
 /// A move a team member can learn only by forgetting one (team design C5, decision D-57).
@@ -202,6 +236,7 @@ impl Screen {
             modern: false,
             other: None,
             bag: None,
+            bag_memory: BagPick::default(),
             item_move: None,
         }
     }
@@ -283,12 +318,78 @@ impl Screen {
                 self.team = Some(TeamPick { forced: false, cursor: self.party_slot, note: None, baton: None, item: Some(item) });
             }
             "BattleUseFunc_StatBooster" => self.use_item_now(item, self.party_slot, 0, session),
+            // CH-2: a ball chosen in the BAG is the throw (the one code path of the ball button).
+            "BattleUseFunc_PokeBallEtc" => {
+                if let Err(e) = self.throw_ball(item, session) {
+                    if let Some(b) = self.bag.as_mut() {
+                        b.note = Some(e);
+                    }
+                }
+            }
             _ => {
                 if let Some(b) = self.bag.as_mut() {
                     b.note = Some(super::bag_screen::NOT_YET.into());
                 }
             }
         }
+    }
+    /// BattleUseFunc_PokeBallEtc (item_use.c 737-747) and the throw it starts (CH-2, CH-3), the one path of the ball
+    /// button and of the BAG: with the team and every box full, FireRed's "The BOX is full." comes back (the caller shows
+    /// it; nothing is spent, no turn passes); else one ball of that kind leaves the BAG, the BAG closes, and the throw
+    /// is the turn's action (Battle::throw_ball: "{PLAYER} used {BALL}!", then the catch, or against a trainer FireRed's
+    /// two lines), the foe's turn after a throw that did not end the battle. The ball thrown is the selected one (CH-5, CH-6);
+    /// when none of its kind is left the next kind in the pocket's order takes its place.
+    fn throw_ball(&mut self, ball: u16, session: &mut super::persistence::Session) -> Result<(), String> {
+        if session.state.player_and_storage_full() {
+            let text = firered_native_prototype::item_use::word(&session.data, "gText_BoxFull");
+            return Err(firered_native_prototype::item_use::expand(text, "", ""));
+        }
+        let before = battle_items(session, BALL_POCKET);
+        let at = before.iter().position(|(id, _)| *id == ball).ok_or("That ball is not in the BAG.")?;
+        let name = super::bag_screen::item_name(&session.data, ball);
+        let player = session.state.player_name().to_string();
+        let thrown = {
+            let super::persistence::Session { data, state, .. } = &mut *session;
+            if !state.bag.remove(data, ball, 1) {
+                return Err("That ball is not in the BAG.".into());
+            }
+            self.battle.throw_ball(ball, &player, &name)
+        };
+        match thrown {
+            // A throw the rules refuse (the battle says so before it says anything) spends nothing.
+            Err(e) => {
+                let super::persistence::Session { data, state, .. } = &mut *session;
+                let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+                let _ = bag.add(data, events, ball, 1);
+                Err(e)
+            }
+            Ok(caught) => {
+                session.state.selected_ball = ball;
+                let after = battle_items(session, BALL_POCKET);
+                if !after.iter().any(|(id, _)| *id == ball) && !after.is_empty() {
+                    session.state.selected_ball = after[at % after.len()].0;
+                }
+                self.bag = None;
+                self.error.clear();
+                if !caught {
+                    if let Err(e) = self.battle.enemy_turn(&self.data) {
+                        self.error = e;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+    /// CH-5 (a): left and right on the battle's row step the selected ball through the kinds carried, in the pocket's
+    /// order, wrapping. No turn passes and no ball is thrown; with fewer than two kinds nothing changes.
+    fn step_ball(&mut self, forward: bool, session: &mut super::persistence::Session) {
+        let list = battle_items(session, BALL_POCKET);
+        if list.len() < 2 {
+            return;
+        }
+        let at = list.iter().position(|(id, _)| *id == session.state.selected_ball).unwrap_or(0);
+        let to = if forward { (at + 1) % list.len() } else { (at + list.len() - 1) % list.len() };
+        session.state.selected_ball = list[to].0;
     }
     /// A Pokemon picked for the item: a PP item asks which move first (party_menu.c ItemUseCB_TryRestorePP).
     fn pick_for_item(&mut self, slot: usize, session: &mut super::persistence::Session) {
@@ -415,14 +516,14 @@ impl Screen {
             }
             Action::Bag => {
                 if self.integrated && self.battle.winner.is_none() && self.team.is_none() {
-                    self.bag = Some(BagPick::default());
+                    self.bag = Some(BagPick { note: None, ..self.bag_memory.clone() });
                 }
             }
             Action::BagBack => self.bag = None,
             Action::BagItem(i) => {
                 let Some(pick) = self.bag.clone() else { return };
-                let list = battle_items(session);
-                let at = pick.cursor.min(list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE + i;
+                let list = battle_items(session, pick.pocket);
+                let at = pick.cursor().min(list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE + i;
                 if let Some(&(item, _)) = list.get(at) {
                     self.choose_item(item, session);
                 }
@@ -512,37 +613,26 @@ impl Screen {
                     }
                 }
             }
+            // CH-4, CH-5: the ball button always throws the selected ball, at one press. With no ball it does nothing; a
+            // trainer's battle has no such button.
             Action::Catch => {
                 if !self.battle.is_wild {
-                    self.error = "The trainer blocked the BALL!".into();
                 } else if self.battle.winner.is_some() {
                     self.error = "The battle has already ended!".into();
-                } else if session.state.player_and_storage_full() {
-                    self.error = "The Pokémon Boxes are full!".into();
-                } else {
-                    let ball = session.data.ids["ITEM_POKE_BALL"];
-                    if !session.state.bag.remove(&session.data, ball, 1) {
-                        self.error = "No POKE BALLS are available.".into();
-                    } else {
-                        match self.battle.catch(ball) {
-                            Ok(false) => {
-                                if let Err(e) = self.battle.enemy_turn(&self.data) {
-                                    self.error = e;
-                                }
-                            }
-                            Ok(true) => {}
-                            Err(e) => {
-                                // Unsupported ball logic must not consume the item.
-                                let super::persistence::Session { data, state, .. } = &mut *session;
-                                let firered_native_prototype::core::State { bag, events, .. } =
-                                    state;
-                                let _ = bag.add(data, events, ball, 1);
-                                self.error = e;
-                            }
-                        }
+                } else if let Some((ball, _)) = selected_ball(session) {
+                    if let Err(e) = self.throw_ball(ball, session) {
+                        self.error = e;
                     }
                 }
             }
+            Action::BallPrev | Action::BallNext => {
+                if self.battle.is_wild && self.battle.winner.is_none() {
+                    self.step_ball(action == Action::BallNext, session);
+                }
+            }
+        }
+        if let Some(b) = &self.bag {
+            self.bag_memory = b.clone();
         }
     }
 }
@@ -597,6 +687,9 @@ pub(super) struct ButtonSpoken(pub String);
 pub(super) enum Action {
     Move(usize),
     Catch,
+    /// CH-5 (a): the small arrows each side of the ball button, which step the selected ball back and forward.
+    BallPrev,
+    BallNext,
     Run,
     Reset,
     Close,
@@ -613,7 +706,7 @@ pub(super) enum Action {
 }
 /// What the battle's buttons say besides a move's or a Pokémon's name: in capitals, as FireRed writes its
 /// own choices (owner: "Do what pkmn actual uses", D-185; FireRed's own lower-case e with an accent kept).
-const CHOICES: [&str; 6] = ["POKéMON", "POKé BALL", "RUN", "RESTART", "RETURN", "DO NOT LEARN"];
+const CHOICES: [&str; 6] = ["POKéMON", "BALL", "RUN", "RESTART", "RETURN", "DO NOT LEARN"];
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
 pub(super) struct LearnRow;
@@ -667,6 +760,12 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                         info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
                             track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
                         });
+                        // WS-7: your own Pokemon's experience bar (the fill is HpBar(2), drawn with the HP bars).
+                        if index == 0 {
+                            info.spawn((Node{width:percent(100),height:px(super::ui_tokens::EXP_BAR_H),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
+                                track.spawn((HpBar(2),Node{width:percent(0),height:percent(100),..default()},BackgroundColor(super::ui_tokens::SKY),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
+                            });
+                        }
                     });
                 });
             }
@@ -675,20 +774,32 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
             b.spawn((Log,Text::new(""),TextFont{font_size:21.,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
-        panel.spawn((ActionRow,Node{column_gap:px(10),height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
+        // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
+        // message box above it gives way, so every line of buttons is on the screen.
+        panel.spawn((ActionRow,Node{column_gap:px(10),min_height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
             for (action,label) in [
                 (Action::Move(0),"1 Move 1"),
                 (Action::Move(1),"2 Move 2"),
                 (Action::Move(2),"3 Move 3"),
                 (Action::Move(3),"4 Move 4"),
-                (Action::Catch,"C POKé BALL"),
+                (Action::Catch,"C BALL"),
                 (Action::Run,"5 RUN"),
                 (Action::Team,"6 POKéMON"),
                 (Action::Bag,"7 BAG"),
                 (Action::Reset,"R RESTART"),
                 (Action::Close,"Esc RETURN"),
             ] {
-                battle_button(row, action, label);
+                if action == Action::Catch {
+                    // The ball button and its two arrows are one group: they never break across lines, they move to the next
+                    // line together.
+                    row.spawn(Node { column_gap: px(10), ..default() }).with_children(|group| {
+                        battle_button(group, Action::BallPrev, "<");
+                        battle_button(group, Action::Catch, label);
+                        battle_button(group, Action::BallNext, ">");
+                    });
+                } else {
+                    battle_button(row, action, label);
+                }
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
@@ -814,30 +925,39 @@ pub(super) fn controls(
             screen.act(Action::Slot(slot), &mut session);
         }
     } else if screen.bag.is_some() {
-        // The BAG's list (0.10.0 S-7): 1-6 use the item on that row of the page, arrows move through the whole list,
-        // Space uses the highlighted one, Shift or Esc goes back.
+        // The BAG (CH-1): 1-6 use the item on that row of the page, up and down move through the pocket's list, left and
+        // right change the pocket (as the field BAG does), Space uses the highlighted one, Shift or Esc goes back.
         const DIGITS: [KeyCode; BAG_PAGE] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
-        let len = battle_items(&session).len();
+        let pocket = screen.bag.as_ref().map_or(0, |b| b.pocket);
+        let len = battle_items(&session, pocket).len();
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
         if let Some(b) = screen.bag.as_mut() {
-            b.cursor = b.cursor.min(len.saturating_sub(1));
-            let before = b.cursor;
-            if len > 0 && (keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft)) {
-                b.cursor = (b.cursor + len - 1) % len;
-            } else if len > 0 && (keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight)) {
-                b.cursor = (b.cursor + 1) % len;
+            let at = b.pocket;
+            b.cursors[at] = b.cursors[at].min(len.saturating_sub(1));
+            let before = (b.pocket, b.cursors[at]);
+            if len > 0 && keys.just_pressed(KeyCode::ArrowUp) {
+                b.cursors[at] = (b.cursors[at] + len - 1) % len;
+            } else if len > 0 && keys.just_pressed(KeyCode::ArrowDown) {
+                b.cursors[at] = (b.cursors[at] + 1) % len;
+            } else if keys.just_pressed(KeyCode::ArrowLeft) {
+                b.pocket = (b.pocket + BAG_POCKETS - 1) % BAG_POCKETS;
+            } else if keys.just_pressed(KeyCode::ArrowRight) {
+                b.pocket = (b.pocket + 1) % BAG_POCKETS;
             }
-            if b.cursor != before {
+            if (b.pocket, b.cursors[b.pocket]) != before {
                 b.note = None;
             }
             if (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && len > 0 {
-                chosen = Some(b.cursor % BAG_PAGE);
+                chosen = Some(b.cursors[at] % BAG_PAGE);
             }
         }
         if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
             screen.act(Action::BagBack, &mut session);
         } else if let Some(i) = chosen {
             screen.act(Action::BagItem(i), &mut session);
+        }
+        if let Some(b) = screen.bag.clone() {
+            screen.bag_memory = b;
         }
     } else {
         let action = if keys.just_pressed(KeyCode::Digit6) {
@@ -892,6 +1012,10 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
         Some(Action::Run)
     } else if keys.just_pressed(KeyCode::KeyC) {
         Some(Action::Catch)
+    } else if keys.just_pressed(KeyCode::ArrowLeft) {
+        Some(Action::BallPrev)
+    } else if keys.just_pressed(KeyCode::ArrowRight) {
+        Some(Action::BallNext)
     } else if keys.just_pressed(KeyCode::KeyR) {
         Some(Action::Reset)
     } else if keys.just_pressed(KeyCode::Escape) {
@@ -906,7 +1030,7 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
 pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize) -> bool {
     match action {
         Action::Move(slot) => slot < own_moves,
-        Action::Catch | Action::Run => is_wild,
+        Action::Catch | Action::Run | Action::BallPrev | Action::BallNext => is_wild,
         Action::Team => integrated,
         Action::Reset | Action::Close => !integrated,
         // The chooser has a button for each Pokémon in the team, and no empty ones.
@@ -996,8 +1120,11 @@ pub(super) fn draw(
     // The BAG's list, and a PP item's move (0.10.0 S-7), shown while the buttons are up.
     let bagging = if screen.integrated && director.choosing() { screen.bag.clone() } else { None };
     let moving = if screen.integrated && director.choosing() { screen.item_move.clone() } else { None };
-    let bag_list = if bagging.is_some() { battle_items(&session) } else { Vec::new() };
-    let bag_start = bagging.as_ref().map_or(0, |b| b.cursor.min(bag_list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE);
+    let bag_list = bagging.as_ref().map_or_else(Vec::new, |b| battle_items(&session, b.pocket));
+    let bag_start = bagging.as_ref().map_or(0, |b| b.cursor().min(bag_list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE);
+    // The ball button (CH-4, CH-5): the selected ball, its count, and whether more than one kind is carried.
+    let (ball, ball_count, several) = ball_button(&session);
+    let ball_name = super::bag_screen::item_name(&session.data, ball);
     for (mut node, slots, learn_row, bag_row) in &mut rows {
         let row = if learning.is_some() || moving.is_some() {
             (false, true, false)
@@ -1054,7 +1181,8 @@ pub(super) fn draw(
     let own_moves = screen.battle.mons[0].moves.len();
     if screen.active {
         for (action, _, _, mut node) in &mut button_vis {
-            let want = if button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()) { Display::Flex } else { Display::None };
+            let arrows = !matches!(action, Action::BallPrev | Action::BallNext) || several;
+            let want = if arrows && button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()) { Display::Flex } else { Display::None };
             if node.display != want {
                 node.display = want;
             }
@@ -1085,7 +1213,7 @@ pub(super) fn draw(
                 }
             }
             if let (Action::BagItem(i), Some(b)) = (action, &bagging) {
-                let c = if bag_start + *i == b.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                let c = if bag_start + *i == b.cursor().min(bag_list.len().saturating_sub(1)) { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
                 if bg.0 != c {
                     bg.0 = c;
                 }
@@ -1134,13 +1262,13 @@ pub(super) fn draw(
         text.0 = if screen.battle.is_wild {
             if ui {
                 format!(
-                    "Wild battle. Throw Poké Balls with [{}], fight with [{moves}], switch with [{}], or flee with [{}].",
+                    "Wild battle. Throw a ball with [{}], fight with [{moves}], switch with [{}], or flee with [{}].",
                     n(super::gamepad::BATTLE_BALL_BUTTON),
                     n(Gb::RightTrigger2),
                     n(super::gamepad::BATTLE_RUN_BUTTON)
                 )
             } else {
-                "Wild battle. Throw Poké Balls with [C], fight with [1-4], switch with [6], or flee with [5].".into()
+                "Wild battle. Throw a ball with [C], fight with [1-4], switch with [6], or flee with [5].".into()
             }
         } else {
             "Original FireRed trainer AI and four opening moves. Fixed test starter and random seed.".into()
@@ -1167,7 +1295,16 @@ pub(super) fn draw(
             format!("{name}  Lv. {level}{status}")
         };
     }
+    // The experience bar: the director's fill while it plays one, else your Pokemon's own.
+    let exp = director.player.exp_bar.filter(|_| director.directing()).unwrap_or_else(|| {
+        let m = &screen.battle.mons[0];
+        screen.data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&m.species)).map_or((0, 1), |i| m.exp_bar(&screen.data, i))
+    });
     for (bar, mut node, mut colour) in &mut bars {
+        if bar.0 == 2 {
+            node.width = percent(100. * exp.0 as f32 / exp.1.max(1) as f32);
+            continue;
+        }
         let (_, _, hp, max, _) = shown(bar.0);
         node.width = percent(100. * hp as f32 / max.max(1) as f32);
         // Green, yellow, red as on the menu cards (ui_parts::hp_colours).
@@ -1189,9 +1326,9 @@ pub(super) fn draw(
         format!("{}   {help}", words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" }))
     });
     let bag_prompt = bagging.as_ref().filter(|_| picking.is_none()).map(|b| {
-        let help = if ui { format!("D-pad + {}: Use   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-6, or arrows + Space: Use   Shift: Back".into() };
+        let help = if ui { format!("D-pad up/down + {}: Use   D-pad left/right: Pocket   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back".into() };
         let ask = if bag_list.is_empty() { "There is nothing to use.".to_string() } else { "Use which item?".to_string() };
-        format!("{}   {help}", b.note.clone().unwrap_or(ask))
+        format!("{}   {}   {help}", super::bag_screen::POCKETS[b.pocket], b.note.clone().unwrap_or(ask))
     });
     let prompt = forget.or(restoring).or_else(|| picking.as_ref().map(|team| {
         if team.item.is_some() {
@@ -1240,13 +1377,16 @@ pub(super) fn draw(
             }
         } else if let Some(_ai) = &screen.battle.last_ai {
             swap(format!(
-                "Turn {}   |   Enemy move used   |   Choose your move [1-4], Catch [C], or Run [5]",
+                "Turn {}   |   Enemy move used   |   Choose your move [1-4], {}or Run [5]",
                 screen.battle.turn,
+                if ball_count > 0 { format!("throw {ball_name} [C], ") } else { String::new() },
             ))
         } else if screen.battle.is_wild {
             swap(format!(
-                "Wild {} appeared! Lv. {}. Catch with [C] or attack with [1-4].",
-                screen.battle.mons[1].name, screen.battle.mons[1].level
+                "Wild {} appeared! Lv. {}. {}",
+                screen.battle.mons[1].name,
+                screen.battle.mons[1].level,
+                if ball_count > 0 { format!("Throw {ball_name} with [C] or attack with [1-4].") } else { "Attack with [1-4].".to_string() },
             ))
         } else {
             // The practice battle's two Pokémon (BL-3113, D-296): the player's own, and the lab rival's.
@@ -1286,7 +1426,7 @@ pub(super) fn draw(
                     keys.push((label.0, String::new()));
                     continue;
                 };
-                if bagging.as_ref().is_some_and(|b| b.cursor == bag_start + i) {
+                if bagging.as_ref().is_some_and(|b| b.cursor().min(bag_list.len().saturating_sub(1)) == bag_start + i) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
                 let key = if ui { super::gamepad::CHOICE_BUTTONS.get(i).map(|b| n(*b).to_string()).unwrap_or_default() } else { (i + 1).to_string() };
@@ -1365,8 +1505,18 @@ pub(super) fn draw(
                 }
             }
             Action::Catch => {
-                if screen.battle.is_wild { ((if ui { n(super::gamepad::BATTLE_BALL_BUTTON) } else { "C" }).to_string(), CHOICES[1].into()) } else { none() }
+                // CH-4: the name and the count of the ball a press throws; greyed with 0 when none is carried.
+                if ball_count == 0 {
+                    c = grey;
+                }
+                if screen.battle.is_wild {
+                    ((if ui { n(super::gamepad::BATTLE_BALL_BUTTON) } else { "C" }).to_string(), format!("{}  x{ball_count}", super::bag_screen::item_name(&session.data, ball)))
+                } else {
+                    none()
+                }
             }
+            Action::BallPrev => (String::new(), "<".into()),
+            Action::BallNext => (String::new(), ">".into()),
             Action::Run => {
                 if screen.battle.is_wild { ((if ui { n(super::gamepad::BATTLE_RUN_BUTTON) } else { "5" }).to_string(), CHOICES[2].into()) } else { none() }
             }
@@ -1773,5 +1923,217 @@ mod tests {
         // The chooser has one button for each Pokémon in the team; the learning prompt always its five.
         assert!(wild(Action::Slot(2)) && !wild(Action::Slot(3)) && trainer(Action::Slot(5)));
         assert!(wild(Action::Forget(4)));
+    }
+
+    // ---- CH-11: choosing which ball to throw ----
+
+    type Sess = super::super::persistence::Session;
+
+    /// Carries exactly these balls (by constant, with how many), nothing else of the POKe BALLS pocket.
+    fn carry(s: &mut Sess, balls: &[(&str, u16)]) {
+        let Sess { data, state, .. } = s;
+        let all: Vec<u16> = data.ids.iter().filter(|(k, _)| k.ends_with("_BALL") && k.starts_with("ITEM_")).map(|(_, v)| *v).collect();
+        for id in all {
+            let have = firered_native_prototype::shops::in_bag(data, state, id);
+            if have > 0 && data.pocket(id) == Some(2) {
+                state.bag.remove(data, id, have);
+            }
+        }
+        for (name, n) in balls {
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, data.ids[*name], *n), "{name}");
+        }
+    }
+    fn held(s: &Sess, name: &str) -> u16 {
+        firered_native_prototype::shops::in_bag(&s.data, &s.state, s.data.ids[name])
+    }
+
+    /// A wild battle in the world against a level 20 foe of kind 3: `certain` makes the catch certain (1 HP, asleep, the
+    /// highest catch rate), else a foe that nearly always breaks free.
+    fn wild_screen(s: &Sess, certain: bool) -> super::Screen {
+        use firered_native_prototype::battle::{Battle, Mon};
+        let mut screen = super::Screen::new(true);
+        screen.integrated = true;
+        let player = Mon::from_pokemon(&screen.data, &s.data, &s.state.party[0]).unwrap();
+        let mut foe = Mon::create_at_level(&screen.data, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        let rate = if certain { 255 } else { 3 };
+        if certain {
+            (foe.hp, foe.status) = (1, 2);
+        }
+        screen.battle = Battle::wild(&screen.data, player, foe, rate, 5);
+        screen.battle.begin().unwrap();
+        screen
+    }
+
+    /// CH-4, CH-5, CH-6: the ball button throws the selected ball at one press, with one kind or several; left and right
+    /// step through exactly the kinds carried, in the pocket's order, and wrap, with no turn and no ball spent; a kind that
+    /// runs out hands over to the next; the save remembers.
+    #[test]
+    fn the_ball_button_throws_the_selected_ball_and_left_and_right_step_it() {
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POKE_BALL", 5), ("ITEM_GREAT_BALL", 3), ("ITEM_ULTRA_BALL", 1)]);
+        let mut screen = wild_screen(&s, false);
+        let lines = screen.battle.log.len();
+        assert_eq!(super::selected_ball(&s), Some((s.data.ids["ITEM_POKE_BALL"], 5)), "a save with no choice: the POKe BALL");
+        assert_eq!(super::ball_button(&s), (s.data.ids["ITEM_POKE_BALL"], 5, true), "several kinds: the arrows");
+        // Right, right, right wraps: GREAT, ULTRA, POKe; left goes back round.
+        let ids = ["ITEM_GREAT_BALL", "ITEM_ULTRA_BALL", "ITEM_POKE_BALL"].map(|n| s.data.ids[n]);
+        for want in ids {
+            screen.act(Action::BallNext, &mut s);
+            assert_eq!(s.state.selected_ball, want);
+        }
+        screen.act(Action::BallPrev, &mut s);
+        assert_eq!(s.state.selected_ball, ids[1], "left wraps to the last kind");
+        assert_eq!((held(&s, "ITEM_POKE_BALL"), held(&s, "ITEM_GREAT_BALL"), held(&s, "ITEM_ULTRA_BALL")), (5, 3, 1), "no ball spent");
+        assert_eq!((screen.battle.turn, screen.battle.log.len()), (0, lines), "no turn, no line");
+        // One press throws the selected ULTRA BALL, the only one: its kind runs out, the next in the pocket's order is
+        // selected (the POKe BALL takes the ULTRA BALL's place at the end of the pocket).
+        screen.act(Action::Catch, &mut s);
+        assert_eq!(held(&s, "ITEM_ULTRA_BALL"), 0);
+        assert_eq!(screen.battle.log[lines], "RED used ULTRA BALL!", "{:?}", screen.battle.log);
+        assert_eq!(s.state.selected_ball, s.data.ids["ITEM_POKE_BALL"], "handed over");
+        assert_eq!(super::ball_button(&s), (s.data.ids["ITEM_POKE_BALL"], 5, true));
+        // Two kinds left: still stepping. One kind only: the arrows go and a stale choice is replaced.
+        screen.act(Action::BallPrev, &mut s);
+        assert_eq!(s.state.selected_ball, s.data.ids["ITEM_GREAT_BALL"]);
+        carry(&mut s, &[("ITEM_GREAT_BALL", 2)]);
+        assert_eq!(super::ball_button(&s), (s.data.ids["ITEM_GREAT_BALL"], 2, false), "one kind: no arrows");
+        screen.act(Action::BallNext, &mut s);
+        assert_eq!(s.state.selected_ball, s.data.ids["ITEM_GREAT_BALL"], "with one kind nothing steps");
+        s.state.selected_ball = s.data.ids["ITEM_ULTRA_BALL"];
+        assert_eq!(super::selected_ball(&s), Some((s.data.ids["ITEM_GREAT_BALL"], 2)), "a kind not carried: the first kind of the pocket");
+        // The save remembers the selected ball; a save made before it has the POKe BALL.
+        s.state.selected_ball = s.data.ids["ITEM_GREAT_BALL"];
+        let saved = serde_json::to_string(&s.state).unwrap();
+        let back: firered_native_prototype::core::State = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.selected_ball, s.data.ids["ITEM_GREAT_BALL"]);
+        let mut old: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        old.as_object_mut().unwrap().remove("selected_ball");
+        let old: firered_native_prototype::core::State = serde_json::from_value(old).unwrap();
+        assert_eq!(old.selected_ball, s.data.ids["ITEM_POKE_BALL"]);
+        // No ball at all: the button is greyed with a count of 0 and a press does nothing.
+        carry(&mut s, &[]);
+        assert_eq!(super::ball_button(&s).1, 0);
+        let (turn, lines) = (screen.battle.turn, screen.battle.log.len());
+        screen.act(Action::Catch, &mut s);
+        assert_eq!((screen.battle.turn, screen.battle.log.len(), screen.error.as_str()), (turn, lines, ""), "FireRed has no line for it");
+    }
+
+    /// CH-5 (b), CH-2: a ball thrown from the BAG's POKe BALLS pocket becomes the selected ball; the BAG's pockets list
+    /// what FireRed's table gives a battle use and no SAFARI BALL.
+    #[test]
+    fn a_ball_thrown_from_the_bag_becomes_the_selected_one() {
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POKE_BALL", 5), ("ITEM_SAFARI_BALL", 4), ("ITEM_GREAT_BALL", 3)]);
+        let list = super::battle_items(&s, 2);
+        assert_eq!(list.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [s.data.ids["ITEM_POKE_BALL"], s.data.ids["ITEM_GREAT_BALL"]], "no SAFARI BALL outside a Safari battle");
+        assert!(super::battle_items(&s, 0).iter().all(|(id, _)| s.data.items[id].fields["battleUsage"].as_u64() != Some(0)), "the table's battle use, read from the data");
+        let mut screen = wild_screen(&s, true);
+        screen.act(Action::Bag, &mut s);
+        assert_eq!(screen.bag.as_ref().expect("the BAG opens").pocket, 0, "first time: the ITEMS pocket");
+        // OPEN_BAG_LAST: it opens on the pocket it was last left on.
+        screen.act(Action::BagBack, &mut s);
+        screen.bag_memory.pocket = 2;
+        screen.act(Action::Bag, &mut s);
+        assert_eq!(screen.bag.as_ref().unwrap().pocket, 2);
+        screen.act(Action::BagItem(1), &mut s);
+        assert!(screen.bag.is_none(), "the BAG closes at the throw");
+        assert_eq!(held(&s, "ITEM_GREAT_BALL"), 2);
+        assert_eq!(s.state.selected_ball, s.data.ids["ITEM_GREAT_BALL"]);
+        assert_eq!(screen.battle.log.last().unwrap(), &format!("Gotcha! {} was caught!", screen.battle.mons[1].name));
+        assert!(screen.battle.log.iter().any(|l| l == "RED used GREAT BALL!"));
+        assert!(screen.battle.caught && screen.battle.mons[1].poke_ball == s.data.ids["ITEM_GREAT_BALL"]);
+    }
+
+    /// CH-2, CH-3, CH-11 (c): with the team and every box full, FireRed's line is shown in the BAG, the BAG stays open,
+    /// no ball is spent and no turn passes; against a trainer the ball is spent, both of FireRed's lines are said in order
+    /// after the throw's and the foe moves.
+    #[test]
+    fn the_bag_s_way_a_full_box_says_firered_s_line_and_a_trainer_blocks() {
+        use firered_native_prototype::core::BoxPokemon;
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POKE_BALL", 5)]);
+        let mut screen = wild_screen(&s, true);
+        let lines = screen.battle.log.len();
+        let mon = s.state.party[0].clone();
+        while s.state.party.len() < 6 {
+            s.state.party.push(mon.clone());
+        }
+        for slots in s.state.storage.boxes.iter_mut() {
+            slots.fill(Some(BoxPokemon::from(mon.clone())));
+        }
+        screen.act(Action::Bag, &mut s);
+        screen.bag.as_mut().unwrap().pocket = 2;
+        screen.act(Action::BagItem(0), &mut s);
+        assert_eq!(screen.bag.as_ref().and_then(|b| b.note.as_deref()), Some("The BOX is full."));
+        assert_eq!((held(&s, "ITEM_POKE_BALL"), screen.battle.turn, screen.battle.log.len()), (5, 0, lines), "nothing spent, no turn");
+        screen.act(Action::BagBack, &mut s);
+        screen.act(Action::Catch, &mut s);
+        assert_eq!((screen.error.as_str(), held(&s, "ITEM_POKE_BALL")), ("The BOX is full.", 5), "the button is the same path");
+        // A trainer's Pokemon.
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POKE_BALL", 5)]);
+        let mut screen = super::Screen::new(true);
+        screen.integrated = true;
+        screen.battle = firered_native_prototype::battle::Battle::new(&screen.data, 5);
+        screen.battle.begin().unwrap();
+        let lines = screen.battle.log.len();
+        assert!(!screen.battle.is_wild);
+        screen.act(Action::Bag, &mut s);
+        screen.bag.as_mut().unwrap().pocket = 2;
+        screen.act(Action::BagItem(0), &mut s);
+        let said: Vec<&str> = screen.battle.log[lines..].iter().map(String::as_str).collect();
+        assert_eq!(&said[..3], ["RED used POKé BALL!", "The TRAINER blocked the BALL!", "Don't be a thief!"], "{said:?}");
+        assert!(said[3..].iter().any(|l| l.contains(" used ")), "the foe moves: {said:?}");
+        assert_eq!(held(&s, "ITEM_POKE_BALL"), 4, "the ball is spent");
+        assert!(screen.bag.is_none() && screen.battle.winner.is_none());
+        // The ball button against a trainer does nothing.
+        let before = screen.battle.log.len();
+        screen.act(Action::Catch, &mut s);
+        assert_eq!((screen.battle.log.len(), held(&s, "ITEM_POKE_BALL")), (before, 4));
+    }
+
+    /// CH-7 (LG-50), CH-11 (a): every ball item FireRed's table gives BattleUseFunc_PokeBallEtc goes through the one
+    /// path: listed when carried (the SAFARI BALL only in a Safari battle), thrown, counted down by one, its own number
+    /// stored on the caught Pokemon, its model chosen; and no kind of ball is told from another by a number in the screen.
+    #[test]
+    fn all_twelve_balls_go_through_one_path() {
+        let mut s = session(Some(0));
+        let balls: Vec<u16> = {
+            let mut v: Vec<u16> = s.data.items.iter().filter(|(_, i)| i.fields.get("battleUseFunc").and_then(|f| f.as_str()) == Some("BattleUseFunc_PokeBallEtc")).map(|(id, _)| *id).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(balls.len(), 12, "FireRed's twelve balls");
+        let safari = s.data.ids["ITEM_SAFARI_BALL"];
+        let models: std::collections::HashSet<&str> = ["ball_master", "ball_ultra", "ball_great", "ball_premier", "ball_poke"].into_iter().collect();
+        for &ball in &balls {
+            let name = s.data.items[&ball].fields["itemId"].as_str().unwrap().to_string();
+            carry(&mut s, &[(name.as_str(), 3)]);
+            assert_eq!(super::battle_items(&s, 2).iter().any(|(id, _)| *id == ball), ball != safari, "{name} listed when carried");
+            assert!(models.contains(super::super::battle_stage::ball_key(ball)), "{name}'s model");
+            if ball == safari {
+                continue;
+            }
+            let mut screen = wild_screen(&s, true);
+            s.state.selected_ball = ball;
+            screen.act(Action::Catch, &mut s);
+            assert_eq!(screen.error, "", "{name}");
+            assert_eq!(held(&s, &name), 2, "{name} counted down by one");
+            assert!(screen.battle.caught, "{name}: a sleeping foe on 1 HP is caught by any ball");
+            assert_eq!(screen.battle.mons[1].poke_ball, ball, "{name}'s number is stored");
+            assert!(screen.battle.log.iter().any(|l| *l == format!("RED used {}!", super::super::bag_screen::item_name(&s.data, ball))), "{name}: {:?}", screen.battle.log);
+        }
+        // The SAFARI BALL is refused by the rules, spending nothing, and never listed.
+        carry(&mut s, &[("ITEM_SAFARI_BALL", 3)]);
+        let mut screen = wild_screen(&s, true);
+        assert!(screen.throw_ball(safari, &mut s).is_err());
+        assert_eq!(held(&s, "ITEM_SAFARI_BALL"), 3);
+        // The screen's own code names no ball by its number or its constant.
+        let source = include_str!("battle_screen.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        for bad in ["ITEM_POKE_BALL", "ITEM_GREAT_BALL", "ITEM_ULTRA_BALL", "ITEM_MASTER_BALL", "ITEM_PREMIER_BALL"] {
+            assert!(!code.contains(bad), "battle_screen.rs names {bad}");
+        }
     }
 }

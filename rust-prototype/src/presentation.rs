@@ -491,7 +491,9 @@ pub(super) fn setup(
             bottom: px(super::ui_tokens::TEXT_BOX_BOTTOM),
             left: percent(4),
             width: percent(92),
-            padding: UiRect::all(px(16)),
+            // The same box as FireRed's other dialogue boxes (Y-16, Y-17): two lines of its type fill it.
+            min_height: px(super::ui_tokens::TEXT_BOX_H),
+            padding: UiRect::all(px(super::ui_tokens::PANEL_PAD)),
             ..default()
         },
         BackgroundColor(super::ui_tokens::TEXT_BOX_FILL),

@@ -227,8 +227,12 @@ pub const HELP_H: f32 = 46.;
 pub const PROMPT_H: f32 = 44.;
 pub const GLYPH: f32 = 26.;
 pub const DIALOG_W: f32 = 520.;
-pub const TEXT_BOX_H: f32 = 132.;
+/// FireRed's dialogue box (Y-16): two lines of `DIALOGUE` with their line gap, and the panel's padding, fill it. Its
+/// height follows the type, to at most a quarter of the screen's height (checked by a test over every text).
+pub const TEXT_BOX_H: f32 = DIALOGUE.size * DIALOGUE_LINE * 2. + PANEL_PAD * 2.;
 pub const KEY_W: f32 = 54.;
+/// A question panel's least height (the shop's and the BAG's own text box).
+pub const QUESTION_BOX_H: f32 = 132.;
 /// Space inside capsules: left (beside the disc), right.
 pub const PAD_DISC: f32 = 8.;
 pub const PAD_END: f32 = 22.;
@@ -405,6 +409,11 @@ pub const DETAIL_NAME: Type = Type { bold: true, size: 34. };
 pub const PANEL_BUTTON: Type = Type { bold: true, size: 19. };
 pub const ROW_NAME: Type = Type { bold: true, size: 19. };
 pub const BODY: Type = Type { bold: false, size: 18. };
+/// The type of every box that speaks FireRed's lines (Y-16, Y-17): the welcome, the field's talk and signs, the
+/// evolution. Set with the box: the widest line FireRed's texts show spans the box's inner width.
+pub const DIALOGUE: Type = Type { bold: false, size: 45. };
+/// Its line height as a share of the type's size (Bevy's own default).
+pub const DIALOGUE_LINE: f32 = 1.2;
 pub const BODY_SMALL: Type = Type { bold: false, size: 15. };
 pub const PROMPT: Type = Type { bold: false, size: 16. };
 pub const NUMBER: Type = Type { bold: true, size: 14. };
@@ -429,8 +438,8 @@ pub const MIN_TEXT: f32 = 11.;
 
 /// Every style above, for the size and contrast tests.
 #[cfg(test)]
-pub const ALL_TYPES: [Type; 21] = [
-    TITLE, MENU_ENTRY, CARD_NAME, DETAIL_NAME, PANEL_BUTTON, ROW_NAME, BODY, BODY_SMALL, PROMPT, NUMBER, LEVEL,
+pub const ALL_TYPES: [Type; 22] = [
+    TITLE, MENU_ENTRY, CARD_NAME, DETAIL_NAME, PANEL_BUTTON, ROW_NAME, BODY, DIALOGUE, BODY_SMALL, PROMPT, NUMBER, LEVEL,
     LEVEL_LABEL, CHIP, SMALL_CHIP, TYPE_CHIP, GLYPH_TEXT, GLYPH_WIDE_TEXT, ROW_COUNT, TAB, DETAIL_NUMBER, HEADER_INFO,
 ];
 
@@ -525,7 +534,7 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("a physical chip".into(), ON_ACCENT, CATEGORY_PHYSICAL, CHIP),
         ("a special chip".into(), ON_ACCENT, CATEGORY_SPECIAL, CHIP),
         ("a status chip".into(), ON_ACCENT, CATEGORY_STATUS, CHIP),
-        ("ink in the text box".into(), INK, TEXT_BOX_FILL.with_alpha(1.), BODY),
+        ("ink in the text box".into(), INK, TEXT_BOX_FILL.with_alpha(1.), DIALOGUE),
         ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
         ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),
         ("a battle button".into(), BATTLE_INK, BATTLE_BUTTON, PANEL_BUTTON),
@@ -659,5 +668,70 @@ mod tests {
             assert!(face.glyph_index(c).is_some(), "Poppins Bold has no {c:?}");
             assert!(medium.glyph_index(c).is_some(), "Poppins Medium has no {c:?}");
         }
+    }
+
+    /// The advance of `text` in the face at `size`, the widest line of it.
+    fn widest_line(face: &ttf_parser::Face, text: &str, size: f32) -> f32 {
+        let em = f32::from(face.units_per_em());
+        text.split('\n')
+            .map(|l| l.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / em * size)
+            .fold(0., f32::max)
+    }
+
+    /// Y-16: every text FireRed's boxes show, as the game shows it (pages of at most two lines, the player's and the
+    /// rival's name filled in at seven of the widest letter, a variable at six of the widest capital), has no line
+    /// wider than the box's inner width and no more than two lines; the widest line spans the box (the type is the
+    /// largest whole size that fits it); and two lines of the type with the padding make the box, within a quarter of
+    /// the screen's height. Y-17: every box of the kind takes its type from `DIALOGUE` (a box is built by
+    /// `ui_parts::text_box` or the field's panel, neither with a size of its own).
+    #[test]
+    fn firereds_lines_fill_the_dialogue_box_and_never_run_out_of_it() {
+        let face = ttf_parser::Face::parse(POPPINS_MEDIUM, 0).unwrap();
+        let inner = EVOLUTION_BOX_W - 2. * PANEL_PAD;
+        let names = ["W".repeat(7), "W".repeat(7)];
+        let vars: Vec<String> = (0..9).map(|_| "M".repeat(6)).collect();
+        let japanese = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
+        let mut texts: Vec<(String, String)> = vec![];
+        for file in ["data/field.json", "data/intro.json"] {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+            for (k, raw) in v["texts"].as_object().unwrap() {
+                if let Some(raw) = raw.as_str().filter(|r| !r.chars().any(japanese)) {
+                    texts.push((format!("{file} {k}"), raw.to_string()));
+                }
+            }
+        }
+        assert!(texts.len() > 3000, "the texts were read: {}", texts.len());
+        let (mut shown, mut widest, mut worst) = (0, 0f32, String::new());
+        let mut check = |from: &str, page: &str| {
+            let page = crate::font_safe(page);
+            assert!(page.split('\n').count() <= 2, "{from}: more than two lines: {page:?}");
+            let w = widest_line(&face, &page, 1.);
+            if w > widest {
+                (widest, worst) = (w, format!("{from}: {page:?}"));
+            }
+            shown += 1;
+        };
+        for (from, raw) in &texts {
+            // A text with a control code the game does not port is not shown (decode_pages says Err).
+            if let Ok(pages) = crate::field_screen::decode_pages(raw, &vars, &names) {
+                for page in pages {
+                    check(from, &page);
+                }
+            }
+        }
+        // The evolution's three lines, a nickname at ten of the widest letter.
+        for phase in [crate::evolution_screen::Phase::Hold(0.), crate::evolution_screen::Phase::Done, crate::evolution_screen::Phase::Stopped] {
+            let run = crate::evolution_screen::Run { slot: 0, name: "W".repeat(10), into: 1, phase };
+            check("the evolution", &crate::evolution_screen::line(&run, &"W".repeat(10)));
+        }
+        assert!(shown > 4000, "pages checked: {shown}");
+        // No line is cut: the widest line at the type fits the inner width ...
+        let at = |size: f32| widest * size;
+        assert!(at(DIALOGUE.size) <= inner, "the widest line {worst} is {} wide in a box {inner} wide", at(DIALOGUE.size));
+        // ... and it spans it: the next whole size would not fit.
+        assert!(at(DIALOGUE.size + 1.) > inner, "a size up still fits ({}): the type is too small for its box; widest {worst}", at(DIALOGUE.size + 1.));
+        // Two lines of the type and the padding are the box, and the box is no taller than a quarter of the screen.
+        assert!((TEXT_BOX_H - (2. * DIALOGUE.size * DIALOGUE_LINE + 2. * PANEL_PAD)).abs() < 1e-3);
+        assert!(TEXT_BOX_H <= 720. / 4., "the box is {TEXT_BOX_H} high, a quarter of 720 is 180");
     }
 }
