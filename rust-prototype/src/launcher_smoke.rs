@@ -165,7 +165,8 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
         }
         // BL-3250: a page that should show a figure shows one on screen: counted from the drawn entities (the stage's
         // figures), whichever the page: OAK, the player, the rival, NIDORAN F, PIKACHU.
-        let should = usize::from(w.figure().is_some()) + usize::from(w.nidoran_shown() || w.pikachu_shown());
+        // (The name entry is a page of its own: no stage under it.)
+        let should = if w.entry.is_some() { 0 } else { usize::from(w.figure().is_some()) + usize::from(w.nidoran_shown() || w.pikachu_shown()) };
         if should > 0 {
             sm.check(&format!("{name}: the page's {should} figure(s) are on screen"), drawn >= should, format!("{drawn} drawn"));
         }
