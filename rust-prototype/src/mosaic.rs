@@ -24,6 +24,10 @@ const WGSL: &str = r#"
 
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
+    // A material made only to be drawn once, unseen (battle_start.rs warm): nothing.
+    if (blocks.x <= 0.0) {
+        return vec4<f32>(0.0);
+    }
     let size = vec2<f32>(textureDimensions(scene));
     // The first pixel of the block the point is in (the mosaic's rule), read at the middle of that source pixel.
     let first = floor(in.uv * blocks) / blocks + 0.5 / size;
@@ -44,6 +48,13 @@ pub(super) struct MosaicMaterial {
 impl UiMaterial for MosaicMaterial {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+}
+
+impl MosaicMaterial {
+    /// The material that shows nothing, for the warm-up that builds its pipeline before the first pulse.
+    pub(super) fn dormant(scene: Handle<Image>) -> Self {
+        Self { blocks: Vec2::ZERO, scene }
     }
 }
 

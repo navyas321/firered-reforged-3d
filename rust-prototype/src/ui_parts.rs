@@ -428,8 +428,13 @@ pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: 
 
 /// A device glyph: round for A B X Y, a pill for LB RB and keyboard keys.
 pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
+    glyph_look(p, kit, label, None);
+}
+
+/// A glyph in the prompt bar's light (None) or on an accent's fill: the cue (`wait_cue`) stands on a light box and on a dark one.
+fn glyph_look(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, accent: Option<Accent>) {
     let round_glyph = label.chars().count() == 1;
-    p.spawn((
+    let mut g = p.spawn((
         Node {
             min_width: px(t::GLYPH),
             height: px(t::GLYPH),
@@ -438,10 +443,55 @@ pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
             justify_content: JustifyContent::Center,
             ..default()
         },
-        BackgroundColor(t::ON_ACCENT),
         round(t::GLYPH / 2.),
+    ));
+    match accent {
+        None => g.insert(BackgroundColor(t::ON_ACCENT)),
+        Some(a) => g.insert(kit.fill(a)),
+    };
+    let ink = accent.map_or(t::INK, |a| kit.on_fill(a));
+    g.with_child(kit.text(if round_glyph { t::GLYPH_TEXT } else { t::GLYPH_WIDE_TEXT }, label, ink));
+}
+
+/// Marks a button cue (`wait_cue`) so `bob_wait_cues` moves it.
+#[derive(Component)]
+pub struct WaitCue;
+
+/// The button a waiting line asks for, in the corner of its box, as Let's Go's message window shows its cursor
+/// (BL-3226): the prompt bar's own glyph for `label` (on the flame fill, which stands on the paper box and the dark one
+/// alike), at the cursor's share of the box, bobbing (`bob_wait_cues`). One part
+/// for every box where a line waits for the button: the battle's and the field's text panel, `text_box`, `question_box`.
+/// The box must be a container (every node is one); the cue takes no room in its layout.
+pub fn wait_cue(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
+    p.spawn((
+        WaitCue,
+        UiTransform::default(),
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(t::CUE_RIGHT),
+            bottom: px(t::CUE_BOTTOM),
+            height: px(t::CUE_H),
+            align_items: AlignItems::Center,
+            ..default()
+        },
     ))
-    .with_child(kit.text(if round_glyph { t::GLYPH_TEXT } else { t::GLYPH_WIDE_TEXT }, label, t::INK));
+    .with_children(|c| glyph_look(c, kit, label, Some(Accent::Flame)));
+}
+
+/// The cue's bob: a transform only (the box's layout never moves), `CUE_BOB` pixels over `CUE_BOB_SECS`.
+pub fn bob_wait_cues(time: Res<Time<Real>>, mut cues: Query<&mut UiTransform, With<WaitCue>>) {
+    let y = bob_offset(time.elapsed_secs());
+    for mut tf in &mut cues {
+        let want = Val2::px(0., y);
+        if tf.translation != want {
+            tf.translation = want;
+        }
+    }
+}
+
+/// The cue's offset (pixels, down is positive) at `secs`: an even swing of `CUE_BOB` pixels in all.
+pub fn bob_offset(secs: f32) -> f32 {
+    t::CUE_BOB / 2. * (secs / t::CUE_BOB_SECS * std::f32::consts::TAU).sin()
 }
 
 /// Tabs in a header: LB, the pills, RB. Selected: paper with ink; the others the accent's deep shade.
@@ -843,7 +893,8 @@ pub fn choice_panel<H: Bundle>(p: &mut ChildSpawnerCommands, kit: &Kit, view: &L
 
 /// The dialogue text box with the speaker's name as a chip: the one part for every box that speaks FireRed's lines
 /// (Y-16, Y-17). Its type is `DIALOGUE` and its height two lines of it with the padding, whatever the text.
-pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, text: &str, width: f32) {
+/// `cue`: the button's label while the line waits for it (`wait_cue`), None while it does not.
+pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, text: &str, width: f32, cue: Option<&str>) {
     panel(
         p,
         Node { width: px(width), min_height: px(t::TEXT_BOX_H), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() },
@@ -857,17 +908,24 @@ pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, 
                 .with_child(kit.text(t::PANEL_BUTTON, s, kit.on_fill(Accent::Flame)));
             }
             b.spawn((Text::new(text), kit.fonts.font(t::DIALOGUE).with_line_height(bevy::text::LineHeight::RelativeToFont(t::DIALOGUE_LINE)), TextColor(t::INK)));
+            if let Some(label) = cue {
+                wait_cue(b, kit, label);
+            }
         },
     );
 }
 
 /// A question panel's text (the shop's, the BAG's): its own part and size, beside buttons; not FireRed's dialogue box.
-pub fn question_box(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str, width: f32) {
+/// `cue` as in `text_box`: given where the line waits for the button and not for a choice.
+pub fn question_box(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str, width: f32, cue: Option<&str>) {
     panel(
         p,
         Node { width: px(width), min_height: px(t::QUESTION_BOX_H), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() },
         |b| {
             b.spawn(kit.text(t::BODY, text, t::INK));
+            if let Some(label) = cue {
+                wait_cue(b, kit, label);
+            }
         },
     );
 }

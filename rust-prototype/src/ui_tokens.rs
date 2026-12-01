@@ -20,6 +20,16 @@ pub const PAPER_SOFT: Color = Color::srgba_u8(0xFF, 0xFD, 0xF8, 245);
 pub const FLAME: Color = Color::srgb_u8(0xF0, 0x52, 0x2B);
 pub const FLAME_2: Color = Color::srgb_u8(0xFF, 0x7A, 0x3D);
 pub const FLAME_DARK: Color = Color::srgb_u8(0xC4, 0x3A, 0x17);
+
+// A battle's start (BL-3233) is drawn in FireRed's fire colours, one set for the rings, the smear and the versus shot's
+// speed lines (owner, 2026-12-01: "red and orange or firered colors").
+/// The deepest of them: the band behind the trainers' heads in the versus shot.
+pub const START_DEEP_RED: Color = Color::srgb(0.78, 0.13, 0.10);
+pub const START_FIRE_RED: Color = Color::srgb(0.92, 0.25, 0.14);
+/// FireRed's fire-type orange (F08030).
+pub const START_ORANGE: Color = Color::srgb(0.94, 0.50, 0.19);
+/// The hottest part, toward the white.
+pub const START_WARM_LIGHT: Color = Color::srgb(1.00, 0.86, 0.55);
 /// Bag; the experience bar.
 pub const SKY: Color = Color::srgb_u8(0x2F, 0x8F, 0xE0);
 pub const SKY_2: Color = Color::srgb_u8(0x56, 0xB0, 0xF5);
@@ -275,6 +285,16 @@ pub const TEXT_BOX_W: f32 = 552.;
 pub const KEY_W: f32 = 54.;
 /// A question panel's least height (the shop's and the BAG's own text box).
 pub const QUESTION_BOX_H: f32 = 132.;
+/// The button cue of a line that waits for it (BL-3226), as Let's Go's message window shows its cursor: its
+/// message_cursor_00 is 40 by 40 in the window's 160 high (read from bin/app/message_window), at the right end below the
+/// middle; here that share of the dialogue box's height, in the corner, bobbing a few pixels up and down.
+pub const CUE_SHARE: f32 = 40. / 160.;
+pub const CUE_H: f32 = TEXT_BOX_H * CUE_SHARE;
+pub const CUE_RIGHT: f32 = PANEL_PAD * 0.25;
+pub const CUE_BOTTOM: f32 = TEXT_BOX_H * 0.1;
+/// How far the cue travels and how long a cycle takes (seconds).
+pub const CUE_BOB: f32 = 4.;
+pub const CUE_BOB_SECS: f32 = 0.6;
 /// Space inside capsules: left (beside the disc), right.
 pub const PAD_DISC: f32 = 8.;
 pub const PAD_END: f32 = 22.;

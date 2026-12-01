@@ -40,6 +40,21 @@ fn hand_or_reach(hands: &Hands, side: usize) -> Vec3 {
     })
 }
 
+/// How high each side's trainer stands on the stage (its Head bone's height above its feet), read from the model by
+/// `models::hands` every frame; None while the trainer is not on the stage. The trainer shots frame by it.
+#[derive(Resource, Default)]
+pub(super) struct Heads(pub [Option<f32>; 2]);
+
+/// The head's top is a little above its bone (the bone is where the neck meets it).
+const HEAD_TOP: f32 = 0.14;
+/// A trainer whose model has not shown its head yet stands this tall for the shots (a grown person's).
+const FALLBACK_HEIGHT: f32 = 1.6;
+
+/// The trainer's height for its shots: its own head bone, else a grown person's.
+fn trainer_height(head: Option<f32>) -> f32 {
+    head.map_or(FALLBACK_HEIGHT, |y| (y + HEAD_TOP).clamp(0.5, 4.))
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Stages {
     scenes: HashMap<String, Handle<Scene>>,
@@ -88,10 +103,80 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     c.insert_resource(stages);
     c.insert_resource(StageState::default());
     c.insert_resource(Hands::default());
+    c.insert_resource(Heads::default());
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.scenes.is_empty()
+}
+
+/// The versus shot's backdrop: speed lines in FireRed's fire colours where the place's scenery would be (BL-3233).
+#[derive(Component)]
+pub(super) struct SpeedLines;
+
+/// The speed lines' picture, drawn here (no picture file): rows across the picture's height, a deep red band at its middle
+/// (behind the trainers' heads, so a trainer in red does not vanish into it), fire red and orange streaks with warm-light
+/// highlights running above and below. It repeats sideways.
+fn speed_lines_image() -> Image {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const W: usize = 256;
+    const H: usize = 128;
+    let rgb = |c: Color| {
+        let s = Srgba::from(c);
+        [s.red, s.green, s.blue]
+    };
+    let (deep, fire, orange, warm) = (rgb(ui_tokens::START_DEEP_RED), rgb(ui_tokens::START_FIRE_RED), rgb(ui_tokens::START_ORANGE), rgb(ui_tokens::START_WARM_LIGHT));
+    let mix = |a: [f32; 3], b: [f32; 3], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    let mut px = vec![[0f32; 3]; W * H];
+    for y in 0..H {
+        // 0 at the middle band, 1 at the top and the bottom.
+        let d = ((y as f32 + 0.5) / H as f32 - 0.5).abs() * 2.;
+        let ground = mix([deep[0] * 0.4, deep[1] * 0.4, deep[2] * 0.4], mix(deep, fire, 0.5), ((d - 0.25) / 0.75).clamp(0., 1.));
+        for x in 0..W {
+            px[y * W + x] = ground;
+        }
+    }
+    let mut seed = 0x9E37_79B9_u32;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 10_000) as f32 / 10_000.
+    };
+    for _ in 0..150 {
+        let y0 = (rnd() * H as f32) as usize;
+        let rows = 1 + (rnd() * 3.) as usize;
+        let d = ((y0 as f32 + 0.5) / H as f32 - 0.5).abs() * 2.;
+        let x0 = (rnd() * W as f32) as usize;
+        let len = 24 + (rnd() * 150.) as usize;
+        // Near the middle band only the deep and fire reds run, thin and dim; farther out orange and the warm light.
+        let heat = rnd();
+        let colour = if d < 0.3 {
+            mix(deep, fire, heat * 0.8)
+        } else if heat < 0.45 {
+            fire
+        } else if heat < 0.85 {
+            orange
+        } else {
+            warm
+        };
+        let strength = if d < 0.3 { 0.55 } else { 0.95 };
+        for r in 0..rows {
+            let y = (y0 + r).min(H - 1);
+            for i in 0..len {
+                // The ends fade, so a streak is a streak and not a bar.
+                let k = (i as f32 / len as f32 * std::f32::consts::PI).sin().max(0.);
+                let at = &mut px[y * W + (x0 + i) % W];
+                *at = mix(*at, colour, k * strength);
+            }
+        }
+    }
+    let data: Vec<u8> = px.iter().flat_map(|c| [(c[0] * 255.) as u8, (c[1] * 255.) as u8, (c[2] * 255.) as u8, 255]).collect();
+    let mut image = Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: ImageAddressMode::Repeat, address_mode_v: ImageAddressMode::ClampToEdge, ..ImageSamplerDescriptor::linear() });
+    image
 }
 
 /// The ball a catch throws (W3; design B-8: drawn by the game, no asset): a red top, a white band.
@@ -322,7 +407,32 @@ pub(super) fn update(
     mut materials: ResMut<Assets<StandardMaterial>>,
     balls: Query<Entity, With<BallPart>>,
     director: Res<super::battle_director::Director>,
+    mut images: ResMut<Assets<Image>>,
+    mut lines: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<SpeedLines>>,
 ) {
+    // The speed lines stand behind the foe's trainer, once; the versus shot shows them (and only it).
+    if lines.is_empty() {
+        let material = materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(speed_lines_image())),
+            unlit: true,
+            fog_enabled: false,
+            ..default()
+        });
+        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(60., 8.))), MeshMaterial3d(material), Transform::from_translation(STAGE + Vec3::new(0., 1.6, -7.5)), Visibility::Hidden));
+    }
+    let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
+    for (material, mut visibility) in &mut lines {
+        let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
+        if *visibility != want {
+            *visibility = want;
+        }
+        if versus {
+            if let Some(m) = materials.get_mut(&material.0) {
+                // Three pictures across the backdrop, moving sideways.
+                m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::new(3., 1.), 0., Vec2::new(time.elapsed_secs() * 0.6, 0.));
+            }
+        }
+    }
     // The ball exists once, hidden until a catch plays.
     if balls.is_empty() {
         let red = materials.add(StandardMaterial { base_color: Color::srgb_u8(214, 40, 40), perceptual_roughness: 0.5, ..default() });
@@ -444,6 +554,108 @@ pub(super) fn main_view(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> (Vec
     best
 }
 
+/// One shot of a trainer's opening: where the camera stands, what it looks at, and its lens.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shot {
+    pub eye: Vec3,
+    pub look: Vec3,
+    pub fov: f32,
+}
+
+/// The versus shot's lens: narrow, so the foe's trainer across the stage is not a speck behind the player's back.
+const VERSUS_FOV_DEGREES: f32 = 22.;
+/// Where the picture's width puts what the versus shot shows: the player's back near the left edge, the foe's trainer right of
+/// the middle (fractions of the width).
+const VERSUS_PLAYER_AT: f32 = 0.2;
+const VERSUS_FOE_AT: f32 = 0.74;
+/// How far behind the player's trainer the versus camera stands, in metres.
+const VERSUS_BEHIND: f32 = 1.6;
+
+/// The shots of a trainer's opening (BL-3233), placed from the stage's own spots and the trainers' heights, never from
+/// numbers for one trainer: `player_h` and `foe_h` are the two trainers' heights. A cut view only; others return the main view.
+pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, foe_h: f32) -> Shot {
+    use super::battle_director::View;
+    let default_fov = FOV_Y_DEGREES.to_radians();
+    let aspect = 16. / 9.;
+    let foe = spot(3);
+    match view {
+        // The foe's trainer alone, whole, at the left of the picture, seen from in front of him.
+        View::Pose => {
+            let h = foe_h;
+            let aim = foe + Vec3::Y * 0.5 * h;
+            let (mut eye, mut look) = (foe + Vec3::new(0., 0.5 * h, 2.4 * h), aim);
+            let mut d = 2.4 * h;
+            for _ in 0..16 {
+                eye = foe + Vec3::new(0., 0.5 * h, d);
+                look = centre(eye, aim, &[(foe, h)]);
+                if fits(eye, look, &[(foe, h)]) {
+                    break;
+                }
+                d *= 1.1;
+            }
+            // Looking to his right puts him at the left: a fifth of the picture's width.
+            let width = 2. * d * (default_fov / 2.).tan() * aspect;
+            look.x += 0.22 * width;
+            Shot { eye, look, fov: default_fov }
+        }
+        // Behind the player's trainer, his back and cap near at the left, the foe's trainer across from him at the right.
+        View::Versus => {
+            let fov = VERSUS_FOV_DEGREES.to_radians();
+            let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
+            let me = spot(2);
+            let (ez, ey) = (me.z + VERSUS_BEHIND, me.y + 0.93 * player_h);
+            let (dz1, dz2) = (ez - me.z, ez - foe.z);
+            // The eye's sideways place and the view's sideways slope that put the two at their places across the picture:
+            // a point `dz` ahead and `x` across lands at 0.5 + ((x - eye) / dz - slope) / (2 tw).
+            let (a, b) = ((VERSUS_PLAYER_AT - 0.5) * 2. * tw, (VERSUS_FOE_AT - 0.5) * 2. * tw);
+            let ex = (me.x / dz1 - foe.x / dz2 - (a - b)) / (1. / dz1 - 1. / dz2);
+            let slope = (foe.x - ex) / dz2 - b;
+            // Its upward slope puts the foe's head a little above the middle of the picture.
+            let up = (0.9 * foe_h - ey) / dz2 - (0.5 - 0.40) * 2. * th;
+            let l = 10.;
+            Shot { eye: Vec3::new(ex, ey, ez), look: Vec3::new(ex + slope * l, ey + up * l, ez - l), fov }
+        }
+        // His head and the hand with the ball, from in front of him and a little to his left.
+        View::Close => {
+            let h = foe_h;
+            let (part_feet, part_h) = (foe + Vec3::Y * 0.42 * h, 0.62 * h);
+            let aim = foe + Vec3::new(-0.10 * h, 0.74 * h, 0.);
+            let mut d = 1.2 * h;
+            let (mut eye, mut look) = (aim, aim);
+            for _ in 0..16 {
+                eye = foe + Vec3::new(0.12 * h, 0.75 * h, d);
+                look = centre(eye, aim, &[(part_feet, part_h)]);
+                if fits(eye, look, &[(part_feet, part_h)]) {
+                    break;
+                }
+                d *= 1.1;
+            }
+            Shot { eye, look, fov: default_fov }
+        }
+        // Him whole and the way the ball goes, from the player's side at an angle.
+        View::Mid => {
+            let h = foe_h;
+            let aim = foe + Vec3::new(0., 0.55 * h, 1.1);
+            let away = Vec3::new(0.5, 0.12, 1.).normalize();
+            let mut d = 2.6 * h;
+            let (mut eye, mut look) = (aim, aim);
+            for _ in 0..16 {
+                eye = aim + away * d;
+                look = centre(eye, aim, &[(foe, h)]);
+                if fits(eye, look, &[(foe, h)]) {
+                    break;
+                }
+                d *= 1.1;
+            }
+            Shot { eye, look, fov: default_fov }
+        }
+        View::Main | View::Side(_) => {
+            let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), 0.7), (spot(1), 0.7)]);
+            Shot { eye, look, fov: default_fov }
+        }
+    }
+}
+
 /// Runs after presentation::animate and overrides the scene camera while a battle is on.
 pub(super) fn camera(
     p: Res<Preferences>,
@@ -452,16 +664,40 @@ pub(super) fn camera(
     mut state: ResMut<StageState>,
     director: Res<super::battle_director::Director>,
     catalog: Res<models::Catalog>,
+    heads: Res<Heads>,
+    mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 2])>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
 ) {
-    let on = screen.active && enabled(&p, &stages) && state.spawned;
+    // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
+    let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on stage.
     if let Some(fog) = camera.2.as_mut() {
         let falloff = if on { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
         if format!("{:?}", fog.falloff) != format!("{falloff:?}") { fog.falloff = falloff; }
     }
+    // A new battle starts with no height kept from the last one's views.
+    if !on {
+        *latched = Default::default();
+    }
     if !on || p.menu {
+        return;
+    }
+    // A trainer's opening cuts to its shots (BL-3233): placed from the trainers' spots and heights, no easing, no drift.
+    if let Some(view) = director.player.view.filter(|v| v.is_cut()) {
+        // The heads are read once when a view begins (as soon as the model shows its head) and kept for that view: the camera
+        // does not drift with the pose's own motion.
+        if latched.0 != Some(view) {
+            *latched = (Some(view), [None; 2]);
+        }
+        for side in 0..2 {
+            if latched.1[side].is_none() {
+                latched.1[side] = heads.0[side];
+            }
+        }
+        let shot = trainer_shot(view, trainer_height(latched.1[0]), trainer_height(latched.1[1]));
+        *camera.0 = Transform::from_translation(shot.eye).looking_at(shot.look, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
         return;
     }
     let mut t = time.elapsed_secs() - state.started;
@@ -477,12 +713,7 @@ pub(super) fn camera(
     // Main view: over the trainer's shoulder towards the foe, like Let's Go, backed away as far as the biggest of the
     // two needs.
     let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), h0), (spot(1), h1)]);
-    // Intro: start close on the wild Pokemon, then pull back over the player's side.
-    let (intro_eye, intro_look) = close_view(spot(1), spot(0), h1);
-    let k = ((t - 0.6) / 1.6).clamp(0., 1.);
-    let k = k * k * (3. - 2. * k);
-    let mut eye = intro_eye.lerp(eye, k);
-    let mut look = intro_look.lerp(look, k);
+    let (mut eye, mut look) = (eye, look);
     // The three views (WS-4): the main one, the attacker's side while its clip plays, and back for the hit. The camera
     // moves only as the director's events change the view, and eases there.
     let (want_side, side) = match director.player.view {
@@ -523,7 +754,26 @@ pub(super) fn hud_style(
     mut c: Commands,
     mut hud_hidden: Local<bool>,
     mut last: Local<Option<bool>>,
+    director: Res<super::battle_director::Director>,
+    mut cards_hidden: Local<bool>,
+    mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
 ) {
+    // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
+    let empty = screen.active && director.opening() && !director.player.showing_line();
+    for mut v in &mut log_vis {
+        let want = if empty { Visibility::Hidden } else { Visibility::Inherited };
+        if *v != want {
+            *v = want;
+        }
+    }
+    // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
+    let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
+    if cut != *cards_hidden {
+        *cards_hidden = cut;
+        for (_, parent) in images.iter() {
+            c.entity(parent.parent()).insert(if cut { Visibility::Hidden } else { Visibility::Inherited });
+        }
+    }
     let on = enabled(&p, &stages);
     // The field HUD box (parent of the Hud text) would sit over the stage; the player can also
     // hide it while exploring (F1 / View, decided in hud()).
