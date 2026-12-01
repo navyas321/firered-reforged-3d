@@ -422,8 +422,8 @@ pub(super) fn line_secs(line: &str) -> f32 {
 const RETURN_FADE_SECS: f32 = 0.3;
 /// Holding confirm runs through the lines, each shown at least this long.
 const HELD_LINE_SECS: f32 = 0.12;
-/// A button held after a press that passed a line hurries the beats only once it has been held this long.
-const HOLD_AFTER_PRESS_SECS: f32 = 0.5;
+/// A button hurries a beat only once it has been held this long inside that beat.
+const HOLD_IN_BEAT_SECS: f32 = 0.5;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
 /// 626-700): FireRed's own strings gText_ForPetesSake, gText_TheTrainerThat and gText_TryBattling (battle_message.c
@@ -645,9 +645,11 @@ pub(super) struct Player {
     /// send-out while it plays (the stage poses the clip at them, so the hand and the ball agree).
     pub throw_serial: [u32; 2],
     pub throw_t: [Option<f32>; 2],
-    /// How long the button has been held without a break, and whether a press has passed a beat since it went down.
+    /// How long the button has been held inside the beat now, whether it was already down when the battle began (it hurries
+    /// nothing until released once), and whether a step has run yet.
     held_secs: f32,
-    press_guard: bool,
+    stale_hold: bool,
+    stepped: bool,
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
     pub beaten: bool,
     /// The opening's piece being played and how far into it (0 to 1): what the full-window effect draws.
@@ -922,19 +924,23 @@ impl Player {
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
         let mut cue = None;
-        // ONE rule for every hurry: a button held when a beat begins hurries it, but a press that passes a line hurries
-        // nothing after it unless the button is STILL held half a second later (a tap is not a hold).
+        // ONE rule for every hurry (BL-3236): a button hurries a beat only once it has been held half a second INSIDE that beat,
+        // and a button that was already down when the battle began (the run button held in the field) hurries nothing
+        // until it has been released once.
+        if !self.stepped {
+            self.stepped = true;
+            self.stale_hold = held && !confirm;
+        }
         if held {
             self.held_secs += dt;
         } else {
             self.held_secs = 0.;
-            self.press_guard = false;
+            self.stale_hold = false;
         }
-        if confirm && matches!(self.current, Some(Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::LineOut(..) | Beat::Wait(_))) {
-            self.press_guard = true;
+        if confirm {
             self.held_secs = 0.;
         }
-        let held = held && (!self.press_guard || self.held_secs >= HOLD_AFTER_PRESS_SECS);
+        let held = held && !self.stale_hold && self.held_secs >= HOLD_IN_BEAT_SECS;
         for (left, ask) in std::mem::take(&mut self.later) {
             if left - dt <= 0. {
                 self.sounds.push(ask);
@@ -954,6 +960,7 @@ impl Player {
                 }
             }
             self.t = 0.;
+            self.held_secs = 0.;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
             }
@@ -989,7 +996,7 @@ impl Player {
         };
         self.fx = None;
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
@@ -1966,14 +1973,14 @@ mod tests {
             p.release = [1.27, 1.27];
             let mut n = 0;
             while !p.idle() && n < 10_000 {
-                p.step(1. / 60., press && n == 30, held);
+                p.step(1. / 60., press && n == 30, held && n > 0);
                 n += 1;
             }
             n
         };
         let (plain, held, pressed) = (steps(false, false), steps(true, false), steps(false, true));
         assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
-        assert!(held * 3 < plain, "held {held} against {plain}");
+        assert!(held * 2 < plain, "held {held} against {plain}");
         assert_eq!(pressed, plain, "a press does not skip it");
     }
 
@@ -2148,7 +2155,8 @@ mod tests {
         // Rings 0.7, smear 0.7, white 0.4, wipe 0.5 before the first line.
         assert!((2.3..2.4).contains(&first), "a trainer's opening effects took {first:.2} s");
         let (_, held_views, held_first, _) = run(rick.clone(), true);
-        assert!(held_first * 1.8 < first, "held {held_first:.2} s against {first:.2} s");
+        // A button already down when the battle began hurries nothing: the opening's shots are never hurried.
+        assert!((held_first - first).abs() < 0.1, "held {held_first:.2} s against {first:.2} s");
         // A held button hurries the send-out's line as it does today (the Pokemon stands at once), so the close and the mid shots
         // may go by; the wipe's pose and the versus shot are still shown, and the main view ends it.
         let held_order: Vec<View> = held_views.iter().map(|(v, ..)| *v).collect();
@@ -2194,8 +2202,7 @@ mod tests {
             s.step(1. / 60., s.waiting_for_button(), true);
             secs += 1. / 60.;
         }
-        // The press that passes the first line is not a hold: half a second after it the button is held again.
-        assert!(secs < 1.9, "held start took {secs:.2} s");
+        assert!(secs > 2.0, "a button already down at the start hurries nothing: {secs:.2} s");
     }
 
     #[test]
