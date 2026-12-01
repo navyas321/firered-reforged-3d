@@ -327,7 +327,7 @@ pub(super) fn check(
             {
                 sm.wandered_unready += 1;
             }
-            let ok = |c| roam::eligible(map, c) || roam::plain_ground(map, c); // plain ground beside the grass too (BL-3216)
+            let ok = |c| roamers.state.outside_ok(map, r, c); // grass, or plain ground within 2 steps of its patch (BL-3216)
             if !ok(r.cell) || !ok(r.from) {
                 sm.bad_ground.push(format!("{} at {:?}", r.species, r.cell));
             }

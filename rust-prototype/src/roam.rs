@@ -350,6 +350,22 @@ impl RoamState {
     pub fn all(&self) -> &[Roamer] {
         &self.roamers
     }
+    /// `c` is a legal place for `r` to stand: grass, or plain ground at most [`OUT_REACH`] steps from a cell of the
+    /// patch it came from, on that cell's elevation (BL-3216). The tests and the hidden run check it on real maps.
+    pub fn outside_ok(&self, map: &Map, r: &Roamer, c: Cell) -> bool {
+        if eligible(map, c) {
+            return true;
+        }
+        let Some(h) = r.home else { return false };
+        let reach = i32::from(OUT_REACH);
+        plain_ground(map, c)
+            && (-reach..=reach).any(|dx| {
+                (-reach..=reach).any(|dy| {
+                    let p = Cell(c.0 + dx, c.1 + dy);
+                    dx.abs() + dy.abs() <= reach && self.grounds.patch_of.get(&p) == Some(&h) && map.elevation(p) == map.elevation(c)
+                })
+            })
+    }
     pub fn get(&self, id: u32) -> Option<&Roamer> {
         self.roamers.iter().find(|r| r.id == id)
     }
@@ -562,7 +578,8 @@ impl RoamState {
                         StepKind::Out => self.steps_home(ctx, h, n).unwrap_or(u8::MAX),
                         StepKind::No => continue,
                     };
-                    if left != u8::MAX && free(self, n) && best.is_none_or(|(b, ..)| left < b) {
+                    // Only a step that brings it closer; with none free it stays this pause.
+                    if left < here && free(self, n) && best.is_none_or(|(b, ..)| left < b) {
                         best = Some((left, d, n));
                     }
                 }
@@ -583,7 +600,8 @@ impl RoamState {
                     let Some(there) = self.steps_home(ctx, h, next).filter(|&k| k >= 1) else { return (d, None) };
                     // Further out only while the pauses left still cover the walk back.
                     let room = r.noticed || there <= here || r.away + here + 1 <= OUT_PAUSES;
-                    if room && self.rng.next() % OUT_ODDS == 0 {
+                    // A step toward its patch is always allowed; only a step along or further out is a 1 in 8.
+                    if there < here || (room && self.rng.next() % OUT_ODDS == 0) {
                         return (d, Some(next));
                     }
                 }
@@ -758,10 +776,12 @@ pub fn plain_ground(map: &Map, c: Cell) -> bool {
         && !matches!(b, 0x10..=0x1b | 0x30..=0x3b | 0x50..=0x53 | 0x60..=0x6f)
 }
 
-/// Stepping from `from` onto `to` does not plug a one-cell-wide way: walkable ground on at least two of the
-/// other three sides of `to`.
+/// Stepping from `from` onto `to` does not plug a one-cell-wide way: at least two of the other three sides of `to`
+/// are ground a Pokemon (or the player) could really walk to from `to`: grass or plain ground on the same
+/// elevation (so not water, a ledge, a person, or another level).
 fn keeps_way_open(map: &Map, from: Cell, to: Cell) -> bool {
-    DIRS.iter().filter(|&&d| to.offset(d) != from && map.terrain_walkable(to.offset(d))).count() >= 2
+    let open = |c: Cell| (eligible(map, c) || plain_ground(map, c)) && map.elevation(c) == map.elevation(to);
+    DIRS.iter().filter(|&&d| to.offset(d) != from && open(to.offset(d))).count() >= 2
 }
 
 fn toward(from: Cell, to: Cell) -> Cell {
@@ -919,7 +939,7 @@ mod tests {
                 for r in &st.roamers {
                     for c in [r.from, r.cell] {
                         // On the grass, or (rarely, BL-3216) on plain ground beside it.
-                        assert!(eligible(map, c) || plain_ground(map, c), "{map_id}: {:?} neither grass nor plain ground", c);
+                        assert!(st.outside_ok(map, r, c), "{map_id}: {:?} neither grass nor plain ground within 2 steps of its patch", c);
                         assert!(!map.warps.iter().any(|w| w.at == c), "{map_id}: on a warp");
                     }
                     assert!(st.roamers.iter().filter(|o| o.cell == r.cell).count() == 1, "{map_id}: two on {:?}", r.cell);
