@@ -256,7 +256,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome, roamers): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>),
+    (field, battle, welcome, roamers, fade): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
 ) {
@@ -348,7 +348,9 @@ pub(super) fn drive(
     let beat = &BEATS[sm.beat];
     let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
-    if !busy && (beat.reached)(&seen) {
+    // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
+    // arrival was pictured black in the dark of the way through).
+    if !busy && fade.alpha() == 0. && (beat.reached)(&seen) {
         let name = beat.name;
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
@@ -409,8 +411,9 @@ pub(super) fn drive(
     }
     if field.active() && field.wants_choice() {
         if sm.frames % 20 == 0 {
-            // YES, except to a nickname (the name stays the kind's).
-            keys.press(if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
+            // YES, except to a nickname (the name stays the kind's); a list of more rows is chosen where its cursor is.
+            let two_rows = field.choice().is_some_and(|l| l.direct_keys());
+            keys.press(if !two_rows { KeyCode::Space } else if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
         }
         return;
     }

@@ -3,6 +3,7 @@ use super::{persistence::Session, Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     actors::{Actors, Data as ActorData},
+    choice_list::{ChoiceList, Opened, Request},
     core::State,
     field::{Data, Host, Step, Vm},
 };
@@ -53,6 +54,10 @@ pub(super) struct Field {
     before: Option<State>,
     name: String,
     waiting: Option<Host>,
+    /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
+    choice: Option<ChoiceList>,
+    /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
+    choice_answer: Option<(u16, bool)>,
     remaining: f64,
     message_ack: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
@@ -121,6 +126,8 @@ impl Field {
             before: None,
             name: String::new(),
             waiting: None,
+            choice: None,
+            choice_answer: None,
             remaining: 0.,
             message_ack: false,
             last_page: String::new(),
@@ -180,16 +187,20 @@ impl Field {
     pub fn sighting_focus(&self) -> Option<(u16, bool)> {
         self.sighting.as_ref().map(|s| (s.id, s.walking))
     }
-    /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
-    /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
-    pub fn multichoice_b_cancels(&self) -> Option<bool> {
-        match self.waiting {
-            Some(Host::Multichoice { ignore_b, .. }) => Some(!ignore_b),
-            _ => None,
-        }
-    }
+    /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
+        matches!(self.waiting, Some(Host::Choice(_))) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+    }
+    /// The script's list, open or suspended, for the part that draws it and the prompt bar.
+    pub fn choice(&self) -> Option<&ChoiceList> {
+        self.choice.as_ref()
+    }
+    pub(super) fn choice_mut(&mut self) -> Option<&mut ChoiceList> {
+        self.choice.as_mut()
+    }
+    /// The player answered the open list: the value to write into VAR_RESULT and whether the list closes.
+    pub(super) fn answer_choice(&mut self, value: u16, closes: bool) {
+        self.choice_answer = Some((value, closes));
     }
     pub fn reset_world(&mut self, simulation: &mut Simulation) {
         if let Some(world) = self.fixture.take() {
@@ -203,6 +214,8 @@ impl Field {
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
+        self.choice = None;
+        self.choice_answer = None;
         self.before = None;
         self.before_game = None;
         self.before_actors = None;
@@ -1132,9 +1145,6 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
-/// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
-pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
-
 pub(super) fn begin_wild_battle(
     species_name: &str,
     level: u8,
@@ -1272,20 +1282,42 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
     None
 }
 
-/// S-9 (Y-12): the story of this release ends at the BOULDERBADGE; the first step onto Route 3 after it (the road
-/// on from Pewter City) says so, once, in a Story game.
-const STORY_END_PLACE: &str = "route3";
-const STORY_END_SAID: &str = "FLAG_GAME_STORY_END_SAID_BOULDER";
 pub(super) const STORY_END_LINE: &str =
     "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
 
-/// Whether arriving on `map` is the moment for the story's end-for-now line: a Story game, the BOULDERBADGE won, the
-/// line not said before.
-fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> bool {
-    map == STORY_END_PLACE
+/// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
+/// BOULDERBADGE, 2 the CASCADEBADGE), the map whose arrival says the line, the game's own flag that remembers it was
+/// said, the line, and whether the stretch is in the game. Only the furthest built row is said, once, in a Story game;
+/// FireRed's own blocked ways do the rest.
+pub(super) struct StoryEnd {
+    pub badge: u16,
+    pub place: &'static str,
+    pub said: &'static str,
+    pub line: &'static str,
+    pub built: bool,
+}
+pub(super) const STORY_ENDS: [StoryEnd; 2] = [
+    // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
+    StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
+    // 0.12.0 (G-4): Bill's door on Route 25 (arriving in his SEA COTTAGE) while his scene is not built; built when the
+    // stretch to the CASCADEBADGE is in the game.
+    StoryEnd { badge: 2, place: "route25_sea_cottage", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: false },
+];
+
+/// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
+/// not said before.
+fn story_end_in<'a>(rows: &'a [StoryEnd], map: &str, state: &firered_native_prototype::core::State) -> Option<&'a StoryEnd> {
+    let row = rows.iter().rev().find(|r| r.built)?;
+    (map == row.place
         && state.play() == firered_native_prototype::core::Play::Story
-        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG)
-        && !state.events.flag_get(firered_native_prototype::game_flags::id(STORY_END_SAID))
+        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + row.badge - 1)
+        && !state.events.flag_get(firered_native_prototype::game_flags::id(row.said)))
+    .then_some(row)
+}
+
+/// Whether arriving on `map` is the moment for the story's end-for-now line (STORY_ENDS).
+fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> Option<&'static StoryEnd> {
+    story_end_in(&STORY_ENDS, map, state)
 }
 
 /// The line a player reads when a script ends early (Y-11).
@@ -1578,9 +1610,9 @@ pub(super) fn update(
         if map_changed {
             field.encounters.reset_modifiers();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
-            if simulation.game.dialogue.is_none() && story_ends_here(&cur_cell.0, &session.state) {
-                session.state.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
-                simulation.game.dialogue = Some((String::new(), vec![STORY_END_LINE.into()], 0));
+            if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
+                session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
+                simulation.game.dialogue = Some((String::new(), vec![row.line.into()], 0));
             }
         }
         let walked = previous.is_some_and(|(map, cell)| {
@@ -1749,37 +1781,17 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
-                Host::YesNo(_, _) => {
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(1)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(0)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
+                // A list a script asked for (LP-12): choice_screen::controls takes the player's presses and leaves the
+                // answer; the script goes on with it in VAR_RESULT. A list that stays open (BADGES) is suspended, not closed.
+                Host::Choice(_) => {
+                    let Some((value, closes)) = field.choice_answer.take() else {
                         return Ok(());
                     };
-                    session.state.events.var_set(0x800d, choice)?;
+                    session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
                     simulation.game.dialogue = None;
-                }
-                Host::Multichoice { ignore_b, .. } => {
-                    // B cancels (MULTI_B_PRESSED) unless the choice ignores B, as in FireRed (D-103).
-                    let cancel = !ignore_b && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Backspace));
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(0)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(1)
-                    } else if cancel {
-                        Some(0x7f)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
-                        return Ok(());
-                    };
-                    session.state.events.var_set(0x800d, choice)?;
-                    simulation.game.dialogue = None;
+                    if closes {
+                        field.choice = None;
+                    }
                 }
                 Host::TrainerBattle {
                     mode,
@@ -2078,38 +2090,40 @@ pub(super) fn update(
                         field.waiting = Some(Host::Delay(frames));
                         return Ok(());
                     }
-                    Host::YesNo(x, y) => {
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { "1: Yes    2: No".to_string() } else { format!("{}\n\n1: Yes    2: No", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    // The lists a script asks (LP-12): one part for all of them. The page that is open stays shown under it,
+                    // unchanged (the last page a script's message left, when the box was closed to wait for a key).
+                    Host::Choice(Request::ReturnToListMenu) => {
+                        // Task_SuspendListMenu gives the list its input back at the same row and scroll; with no list
+                        // suspended the script just goes on (ReturnToListMenu, field_specials.c 1469-1482).
+                        if field.choice.as_mut().is_some_and(ChoiceList::resume) {
+                            field.choice_answer = None;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.waiting = Some(Host::Choice(Request::ReturnToListMenu));
+                            return Ok(());
                         }
-                        field.waiting = Some(Host::YesNo(x, y));
-                        return Ok(());
                     }
-                    Host::Multichoice {
-                        left,
-                        top,
-                        multichoice_id,
-                        ignore_b,
-                    } => {
-                        let answers = format!("1: Yes    2: No{}", if ignore_b { "" } else { MULTI_CANCEL });
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n{answers}", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { answers } else { format!("{}\n\n{answers}", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    Host::Choice(request) => {
+                        if !matches!(request, Request::ListMenu { .. }) {
+                            // gSpecialVar_Result = SCR_MENU_UNSET (script_menu.c 700, 727).
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                         }
-                        field.waiting = Some(Host::Multichoice {
-                            left,
-                            top,
-                            multichoice_id,
-                            ignore_b,
-                        });
-                        return Ok(());
+                        match ChoiceList::open(&request, &session.data.choice_lists)? {
+                            // A list FireRed does not know answers 127 at once (Task_CreateScriptListMenu's default).
+                            Opened::Answer(value) => {
+                                session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
+                            }
+                            Opened::List(list) => {
+                                if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                    simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                }
+                                field.choice = Some(list);
+                                field.choice_answer = None;
+                                field.waiting = Some(Host::Choice(request));
+                                return Ok(());
+                            }
+                        }
                     }
                     Host::Door { .. } => {}
                     Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),
@@ -3189,15 +3203,46 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        assert!(!story_ends_here("route3", st), "not before the badge");
+        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_BOULDER");
+        assert!(story_ends_here("route3", st).is_none(), "not before the badge");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_ends_here("route3", st));
-        assert!(!story_ends_here("pewter", st), "only on Route 3");
-        st.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
-        assert!(!story_ends_here("route3", st), "once");
+        assert!(story_ends_here("route3", st).is_some());
+        assert!(story_ends_here("pewter", st).is_none(), "only on Route 3");
+        st.events.flag_set(said);
+        assert!(story_ends_here("route3", st).is_none(), "once");
         st.play = Some(firered_native_prototype::core::Play::Free);
-        st.events.flag_clear(firered_native_prototype::game_flags::id(STORY_END_SAID));
-        assert!(!story_ends_here("route3", st), "not in Free play");
+        st.events.flag_clear(said);
+        assert!(story_ends_here("route3", st).is_none(), "not in Free play");
+    }
+
+    /// G-4: the story's end is the table's furthest built row. With the CASCADEBADGE's stretch built, Route 3 says
+    /// nothing any more and Bill's door says the line after the second badge, once; every row's flag is the game's own.
+    #[test]
+    fn only_the_furthest_built_stretch_says_where_the_story_ends() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for row in &STORY_ENDS {
+            assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
+            let _ = firered_native_prototype::game_flags::id(row.said);
+        }
+        // The built rows are the table's first ones, so exactly one is the furthest built; today it is 0.10.0's Route 3
+        // row (the CASCADEBADGE's row is turned on with the story smoke's pass to that badge, G-1).
+        let built = STORY_ENDS.iter().take_while(|r| r.built).count();
+        assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
+        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route3"), "today's end: Route 3");
+        let both = [
+            StoryEnd { built: true, ..STORY_ENDS[0] },
+            StoryEnd { built: true, ..STORY_ENDS[1] },
+        ];
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let st = &mut session.state;
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
+        assert!(story_end_in(&both, "route3", st).is_none(), "Route 3's row is no longer said");
+        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not before the CASCADEBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
+        assert_eq!(story_end_in(&both, "route25_sea_cottage", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"));
+        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE"));
+        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "once");
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the

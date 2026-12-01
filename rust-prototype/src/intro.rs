@@ -95,6 +95,24 @@ impl Intro {
     }
 }
 
+/// `scroll_pages` over every page a box is given, whatever made them (a script, a person's line, the whiteout, the story's
+/// end): the one paging for every text shown in FireRed's dialogue box (Y-17).
+pub fn scroll_all(pages: &[String]) -> Vec<String> {
+    pages
+        .iter()
+        .flat_map(|page| {
+            // A question's answers ("1: Yes 2: No" lines) stay with the last two lines.
+            let body_end = page.rfind("1: Yes").map_or(page.len(), |i| page[..i].trim_end().len());
+            let mut scrolled = scroll_pages(&page[..body_end]);
+            match scrolled.last_mut() {
+                Some(last) => last.push_str(&page[body_end..]),
+                None => scrolled.push(page.clone()),
+            }
+            scrolled
+        })
+        .collect()
+}
+
 /// FireRed's text box shows two lines: a longer text scrolls on at A, two lines at a time (Y-16). One page of at most two
 /// lines for each two lines of `page`, empty ones dropped; a page of one or two lines is itself.
 pub fn scroll_pages(page: &str) -> Vec<String> {

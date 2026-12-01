@@ -318,8 +318,7 @@ pub(super) fn drive(
                 session.follow_rules();
                 let persistence::Session { data, state, .. } = &mut *session;
                 if let Some(m) = state.party.first_mut() {
-                    m.moves = data.initial_moves(m.species, m.level);
-                    m.pp = m.moves.map(|id| data.moves.get(&id).map_or(0, |mv| mv.pp));
+                    m.set_moves(data, data.initial_moves(m.species, m.level));
                 }
             }
             // Route 1, a Poke Ball supply for the catches.
@@ -399,7 +398,7 @@ pub(super) fn drive(
                 state.party.truncate(1);
                 let id = |n: &str| data.ids[n];
                 if let Some(m) = state.party.get_mut(0) {
-                    m.moves = [id("MOVE_TACKLE"), id("MOVE_EMBER"), id("MOVE_GROWL"), id("MOVE_DEFENSE_CURL")];
+                    m.set_moves(data, [id("MOVE_TACKLE"), id("MOVE_EMBER"), id("MOVE_GROWL"), id("MOVE_DEFENSE_CURL")]);
                     let _ = m.recalculate(data);
                 }
                 let _ = state.heal_party(data);
@@ -418,7 +417,7 @@ pub(super) fn drive(
                     }
                     let _ = m.recalculate(data);
                     let fourth = if case == Case::Owed { "MOVE_VINE_WHIP" } else { "MOVE_TAIL_WHIP" };
-                    m.moves = [id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id(fourth)];
+                    m.set_moves(data, [id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id(fourth)]);
                     m.owed_moves.clear();
                     sm.level_before = m.level;
                 }

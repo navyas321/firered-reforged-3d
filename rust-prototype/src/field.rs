@@ -1,6 +1,7 @@
 //! Native field bytecode interpreter translated from script.c/scrcmd.c.
 //! New behaviour UNVERIFIED. Unsupported commands fail at their exact boundary.
 use crate::core::{Data as CoreData, State};
+pub use crate::choice_list::Request;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -54,14 +55,17 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 7] = [
+pub const VM_SPECIALS: [&str; 10] = [
     "GetProfOaksRatingMessage",
     "HasAllMons",
     "ShouldTryRematchBattle",
     "CalculatePlayerPartyCount",
     "ValidateSavedWonderCard",
+    "WonderNews_GetRewardInfo",
     "GetPCBoxToSendMon",
     "ShouldShowBoxWasFullMessage",
+    "ListMenu",
+    "ReturnToListMenu",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -123,13 +127,9 @@ pub enum Host {
     DoFieldEffect(u16),
     WaitFieldEffect(u16),
     Delay(u16),
-    YesNo(u8, u8),
-    Multichoice {
-        left: u8,
-        top: u8,
-        multichoice_id: u8,
-        ignore_b: bool,
-    },
+    /// A list the script asks (LP-12): `yesnobox`, `multichoice`, `multichoicedefault`, `multichoicegrid` and the specials
+    /// ListMenu and ReturnToListMenu, as one request; the field shows the list and writes the answer into VAR_RESULT.
+    Choice(Request),
     Special {
         name: String,
         destination: Option<u16>,
@@ -691,22 +691,19 @@ impl Vm {
                 let frames = self.half(data)?;
                 return Ok(Some(Host::Delay(frames)));
             }
+            // The five commands that ask for a list (scrcmd.c 1411-1492), each with its own bytes: the place, the set, the row
+            // the cursor starts on (multichoicedefault), the columns (multichoicegrid) and the flag.
             "yesnobox" => {
-                let x = self.byte(data)?;
-                let y = self.byte(data)?;
-                return Ok(Some(Host::YesNo(x, y)));
+                let (left, top) = (self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::Choice(Request::YesNo { left, top })));
             }
             "multichoice" => {
-                let left = self.byte(data)?;
-                let top = self.byte(data)?;
-                let multichoice_id = self.byte(data)?;
-                let ignore_b = self.byte(data)? != 0;
-                return Ok(Some(Host::Multichoice {
-                    left,
-                    top,
-                    multichoice_id,
-                    ignore_b,
-                }));
+                let (left, top, id, flag) = (self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::Choice(Request::Multichoice { left, top, id, default: 0, flag })));
+            }
+            "multichoicedefault" => {
+                let (left, top, id, default, flag) = (self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::Choice(Request::Multichoice { left, top, id, default, flag })));
             }
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
@@ -740,12 +737,10 @@ impl Vm {
                 return Ok(Some(Host::PlayCry { species, mode }));
             }
             "waitmoncry" => return Ok(Some(Host::WaitCry)),
-            // A choice laid out in a grid (ScrCmd_multichoicegrid): the same choice as multichoice, its items per row
-            // a matter of layout.
+            // A choice laid out in a grid (ScrCmd_multichoicegrid): the set in `columns` columns.
             "multichoicegrid" => {
-                let (left, top, multichoice_id, _per_row) = (self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?);
-                let ignore_b = self.byte(data)? != 0;
-                return Ok(Some(Host::Multichoice { left, top, multichoice_id, ignore_b }));
+                let (left, top, id, columns, flag) = (self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::Choice(Request::Grid { left, top, id, columns, flag })));
             }
             "special" | "specialvar" => {
                 let destination = if name == "specialvar" {
@@ -793,6 +788,12 @@ impl Vm {
                         state.events.var_set(result, 0)?;
                         return Ok(None);
                     }
+                    // WonderNews_GetRewardInfo (wonder_news.c 68-75): NEWS_REWARD_NONE (0) when Mystery Gift is off or no
+                    // Wonder News is saved; the game has neither, so Cerulean House 4's man says there is nothing new.
+                    "WonderNews_GetRewardInfo" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
                     // GetPCBoxToSendMon (field_specials.c 1980-1983): the box last sent to before this send.
                     "GetPCBoxToSendMon" => {
                         state.events.var_set(result, u16::from(state.pc_box_to_send_mon))?;
@@ -810,6 +811,10 @@ impl Vm {
                         state.events.var_set(result, u16::from(show))?;
                         return Ok(None);
                     }
+                    // ListMenu (field_specials.c 1164-1255): the list is VAR_0x8004's; ReturnToListMenu (1469-1482) gives the
+                    // suspended one its input again. Both are the field's list (choice_list.rs), asked as any list is.
+                    "ListMenu" => return Ok(Some(Host::Choice(Request::ListMenu { id: state.events.var_get(crate::choice_list::VAR_0X8004)? }))),
+                    "ReturnToListMenu" => return Ok(Some(Host::Choice(Request::ReturnToListMenu))),
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
@@ -1103,7 +1108,7 @@ mod tests {
             match vm.run(field, core, state, 64).unwrap() {
                 Step::End => break,
                 Step::Host(Host::Message(a)) => shown.push(a),
-                Step::Host(Host::YesNo(..)) => {
+                Step::Host(Host::Choice(Request::YesNo { .. })) => {
                     state.events.var_set(0x800D, 1).unwrap(); // VAR_RESULT: YES
                 }
                 // As the field runs it (field_screen.rs): the Kanto counts into VAR_0x8005 and VAR_0x8006.
@@ -1260,7 +1265,7 @@ mod tests {
         };
         assert!(reach("PewterCity_Museum_1F_EventScript_EntranceTrigger", &|h| matches!(h, Host::MoneyBox(true))));
         assert!(reach("ViridianCity_Mart_EventScript_HideQuestionnaire", &|h| matches!(h, Host::SetMetatile { x: 1, y: 3, impassable: true, .. })));
-        assert!(reach("ViridianCity_School_EventScript_ChooseBlackboardTopic", &|h| matches!(h, Host::Multichoice { left: 7, top: 1, ignore_b: false, .. })));
+        assert!(reach("ViridianCity_School_EventScript_ChooseBlackboardTopic", &|h| matches!(h, Host::Choice(Request::Grid { left: 7, top: 1, columns: 3, flag: 0, .. }))));
         // A sign's frame and a cry: no request, the script runs on to its end.
         assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
         assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
@@ -1395,7 +1400,7 @@ mod tests {
                 Step::Budget => {}
                 Step::Host(host) => {
                     match host {
-                        Host::Multichoice { .. } => {
+                        Host::Choice(Request::Multichoice { .. }) => {
                             // Player selects "Yes" (choice index 0)
                             state.events.var_set(0x800d, 0).unwrap();
                         }
@@ -1664,6 +1669,34 @@ mod tests {
         assert!(!has_all_mons(|n| n != 1 && !skipped.contains(&n)));
     }
 
+    /// Cerulean House 4's WONDER NEWS berry man with no Wonder News saved (the game has no Mystery Gift):
+    /// WonderNews_GetRewardInfo answers NEWS_REWARD_NONE and he says FireRed's "nothing entertaining" line, then the
+    /// script ends.
+    #[test]
+    fn the_wonder_news_man_has_no_news_without_mystery_gift() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "CeruleanCity_House4_EventScript_WonderNewsBerryMan").unwrap();
+        let mut shown = Vec::new();
+        let mut ended = false;
+        for _ in 0..256 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => {
+                    ended = true;
+                    break;
+                }
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        assert!(ended, "the script ends");
+        assert_eq!(shown, [field.labels["CeruleanCity_House4_Text_NothingEntertaining"]]);
+    }
+
     /// Talks to Oak from RatePokedexOrTryGiveBalls (the lab's scene 6, from the POKeDEX on) to the script's end as the
     /// field runs it: the texts shown (by address). The field's own specials as the field answers them: GetPokedexCount's
     /// two counts, the quest log never recording.
@@ -1748,7 +1781,7 @@ mod tests {
                 Step::Host(Host::PlayerGender) => {
                     state.events.var_set(0x800d, 0).unwrap();
                 }
-                Step::Host(Host::YesNo(..)) => {
+                Step::Host(Host::Choice(Request::YesNo { .. })) => {
                     state.events.var_set(0x800d, u16::from(answers == 0)).unwrap();
                     answers += 1;
                 }
