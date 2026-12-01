@@ -300,6 +300,10 @@ for path in ['src/item.c', 'src/event_data.c', 'src/new_game.c', 'include/random
              'include/constants/flags.h', 'include/constants/vars.h']:
     read(path)
 assert len(species) == 411 and len(moves) == 356 and len(natures) == 25
+# DEOXYS's stats are the FireRed build's own (pokemon.c sDeoxysBaseStats, the ATTACK forme), not species_info.h's (BL-3254).
+from choice_rows import firered_deoxys_base
+_deoxys = firered_deoxys_base(read('src/pokemon.c'))
+species[str(ids['SPECIES_DEOXYS'])]['base'] = [_deoxys[k] for k in ['baseHP', 'baseAttack', 'baseDefense', 'baseSpeed', 'baseSpAttack', 'baseSpDefense']]
 assert all('learnset' in s for s in species.values())
 assert species[str(ids['SPECIES_CATERPIE'])]['evolutions'] == [['EVO_LEVEL', 7, ids['SPECIES_METAPOD']]]
 assert species[str(ids['SPECIES_GLOOM'])]['evolutions'][0][0] == 'EVO_ITEM'

@@ -4,5 +4,15 @@
   "sha256": "a6399199987e1bdf8502e9bfdcfc9d8ad57d74df206d22ba20f020492bd3bf7c",
   "total_maps": 124,
   "rule": "first entry of a map that is not _LeafGreen (a FireRed build has no _LeafGreen entry)",
-  "leafgreen_entries_skipped": 132
+  "leafgreen_entries_skipped": 132,
+  "headers_kept_as_variants": 8,
+  "gated_maps": [
+    "seven_island_tanoby_ruins_dilford_chamber",
+    "seven_island_tanoby_ruins_liptoo_chamber",
+    "seven_island_tanoby_ruins_monean_chamber",
+    "seven_island_tanoby_ruins_rixy_chamber",
+    "seven_island_tanoby_ruins_scufib_chamber",
+    "seven_island_tanoby_ruins_viapois_chamber",
+    "seven_island_tanoby_ruins_weepth_chamber"
+  ]
 }

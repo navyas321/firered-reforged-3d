@@ -41,6 +41,17 @@ pub struct MapEncounters {
     /// ROCK SMASH's table and the fishing table: kept in the data, read by nothing yet (BL-3254).
     pub rock_smash: Option<WildGroup>,
     pub fishing: Option<FishingGroup>,
+    /// The ALTERING CAVE's nine headers, one picked by the variable (wild_encounter.c 184-190); the map's own tables above
+    /// are the first. Read by nobody yet (BL-3254).
+    pub variants: Option<Variants>,
+    /// The flag that gives the map a header at all (the TANOBY chambers, UnlockedTanobyOrAreNotInTanoby). Read by nobody yet.
+    pub gated_by: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Variants {
+    pub picked_by: String,
+    pub tables: Vec<MapEncounters>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -710,6 +721,19 @@ mod tests {
             }
             first.entry(e["map"].as_str().unwrap().trim_start_matches("MAP_").to_lowercase()).or_insert(e);
         }
+        // The C's own numbers: 264 headers in the file, 132 for each version (the template wraps each in its #ifdef), so a
+        // FireRed build has 132; they stand on 124 maps, the ALTERING CAVE holding 9 of them (variants picked by its variable),
+        // and the 7 TANOBY chambers give none until a flag.
+        let entries = group["encounters"].as_array().unwrap();
+        let with = |s: &str| entries.iter().filter(|e| e["base_label"].as_str().unwrap().ends_with(s)).count();
+        assert_eq!((entries.len(), with("_FireRed"), with("_LeafGreen")), (264, 132, 132), "the pinned file's headers");
+        let mut per_map: HashMap<String, usize> = HashMap::new();
+        for e in entries.iter().filter(|e| !e["base_label"].as_str().unwrap().contains("LeafGreen")) {
+            *per_map.entry(e["map"].as_str().unwrap().to_lowercase()).or_default() += 1;
+        }
+        let several: Vec<_> = per_map.iter().filter(|(_, n)| **n > 1).collect();
+        assert_eq!(several, vec![(&"map_six_island_altering_cave".to_string(), &9)], "a map with more than one FireRed header that is not on the list");
+        assert_eq!(per_map.len(), 124);
         let data = Data::source();
         let has_tables = |e: &serde_json::Value| ["land_mons", "water_mons", "rock_smash_mons", "fishing_mons"].iter().any(|k| e.get(*k).is_some_and(|v| !v.is_null()));
         first.retain(|_, e| has_tables(e));
@@ -748,7 +772,20 @@ mod tests {
                 (w, g) => panic!("{map} fishing: the decomp has {} and the game {}", w.is_some(), g.is_some()),
             }
         }
-        assert!(tables > 200, "{tables} tables checked (a handful of them would be a test that checks nothing)");
+        assert_eq!(tables, 219, "the tables of the 124 maps' first FireRed headers: land, water, rock smash, fishing");
+        // The expected, listed gap: the ALTERING CAVE's other eight headers (132 headers = 124 maps + 8) are held as variants.
+        let cave = &data.encounters["six_island_altering_cave"];
+        let v = cave.variants.as_ref().expect("the nine variants");
+        assert_eq!((v.picked_by.as_str(), v.tables.len()), ("VAR_ALTERING_CAVE_WILD_SET", 9));
+        let nine: Vec<_> = entries.iter().filter(|e| e["map"] == "MAP_SIX_ISLAND_ALTERING_CAVE" && !e["base_label"].as_str().unwrap().contains("LeafGreen")).collect();
+        for (i, e) in nine.iter().enumerate() {
+            assert_eq!(have(v.tables[i].land.as_ref().unwrap()), slots(&e["land_mons"]), "variant {i}");
+        }
+        assert_eq!(first.len() + v.tables.len() - 1, 132, "124 maps and the 8 variants are the 132 headers");
+        // The TANOBY chambers: a header only after FLAG_SYS_UNLOCKED_TANOBY_RUINS.
+        let gated: Vec<_> = data.encounters.iter().filter(|(_, e)| e.gated_by.is_some()).map(|(m, _)| m.clone()).collect();
+        assert_eq!(gated.len(), 7, "{gated:?}");
+        assert!(gated.iter().all(|m| m.starts_with("seven_island_tanoby_ruins_") && data.encounters[m].gated_by.as_deref() == Some("FLAG_SYS_UNLOCKED_TANOBY_RUINS")));
     }
 
     /// BL-3254: five places where FireRed and LeafGreen differ, as the game holds them (FireRed's), read from the decomp

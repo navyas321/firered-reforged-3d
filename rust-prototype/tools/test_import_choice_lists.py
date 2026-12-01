@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from choice_rows import active_lines, firered_text, split_row  # noqa: E402
+from choice_rows import active_lines, firered_deoxys_base, firered_text, split_row  # noqa: E402
 
 REF = ROOT / 'reference' / 'pokefirered'
 
@@ -61,6 +61,12 @@ class FireRedText(unittest.TestCase):
         self.assertEqual(kept.count('sDeoxysLevelUpLearnset[]'), 1)
         self.assertIn('LEVEL_UP_MOVE(40, MOVE_ZAP_CANNON)', kept)
         self.assertNotIn('MOVE_RECOVER', kept[kept.index('sDeoxysLevelUpLearnset[]'):])
+
+
+class DeoxysStats(unittest.TestCase):
+    def test_the_attack_forme_of_a_firered_build(self):
+        c = (ROOT / 'reference/pokefirered/src/pokemon.c').read_text(encoding='utf-8')
+        self.assertEqual(firered_deoxys_base(c), dict(baseHP=50, baseAttack=180, baseDefense=20, baseSpeed=150, baseSpAttack=180, baseSpDefense=20))
 
 
 class Imported(unittest.TestCase):

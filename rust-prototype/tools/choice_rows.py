@@ -48,6 +48,18 @@ def firered_text(text):
     return active_lines(text, {'FIRERED': 1, 'REVISION': 0}, ('#define',))
 
 
+def firered_deoxys_base(pokemon_c):
+    """FireRed's DEOXYS base stats: CalculateMonStats takes them from pokemon.c's sDeoxysBaseStats (GetDeoxysStat, the
+    ATTACK forme in a FireRed build), not from species_info.h, which holds the normal forme. Read with the same
+    `#if defined(FIRERED)` rule as the learnsets; returns the species_info.h field names (baseHP ... baseSpDefense)."""
+    at = pokemon_c.index('sDeoxysBaseStats[]')
+    block = pokemon_c[pokemon_c.rindex('#if defined(FIRERED)', 0, at):pokemon_c.index('#endif', at) + len('#endif')]
+    stats = dict(re.findall(r'\[STAT_(\w+)\]\s*=\s*(\d+)', firered_text(block)))
+    names = {'HP': 'baseHP', 'ATK': 'baseAttack', 'DEF': 'baseDefense', 'SPEED': 'baseSpeed', 'SPATK': 'baseSpAttack', 'SPDEF': 'baseSpDefense'}
+    assert set(stats) == set(names), stats
+    return {names[k]: int(v) for k, v in stats.items()}
+
+
 def split_row(text, label):
     parts = re.split(r'\{CLEAR_TO 0x[0-9A-Fa-f]+\}', text)
     assert len(parts) <= 2, f'{label}: more than one {{CLEAR_TO}} in the row {text!r}'

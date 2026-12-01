@@ -88,6 +88,9 @@ effect_names = [n for n, _ in defines(read('include/constants/battle_move_effect
 labels, instructions, tables = script(['data/battle_scripts_1.s', 'data/battle_scripts_2.s'])
 effect_scripts = tables['gBattleScriptsForMoveEffects']
 species = entries(read('src/data/pokemon/species_info.h'), 'SPECIES_')
+# DEOXYS's stats are the FireRed build's own (pokemon.c sDeoxysBaseStats, the ATTACK forme), not species_info.h's (BL-3254).
+from choice_rows import firered_deoxys_base
+species['SPECIES_DEOXYS'].update(firered_deoxys_base(read('src/pokemon.c')))
 # Each kind's Pokédex weight in tenths of a kilogram (LOW KICK, Cmd_weightdamagecalculation through
 # GetPokedexHeightWeight): gPokedexEntries is by NATIONAL_DEX_*, and sSpeciesToNationalPokedexNum maps SPECIES_X to
 # NATIONAL_DEX_X by the same name for every kind.
