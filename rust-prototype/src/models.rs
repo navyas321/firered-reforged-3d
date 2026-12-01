@@ -1614,6 +1614,8 @@ mod tests {
     /// the same height, and at the grid's own edge (no step, no extrapolation).
     #[test]
     fn the_ground_of_a_made_up_height_file_steps_half_a_tile_at_a_ledge_and_is_level_at_a_seam_and_an_edge() {
+        use super::scenery_from;
+        use bevy::prelude::Handle;
         let dir = std::env::temp_dir().join(format!("fr3d-ground-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         // One tile wide, two tall, 8 samples a tile: the high terrace (0.5) to z 0.5, the low (0.0) beyond it.
