@@ -16,8 +16,9 @@ pub(super) enum Role {
     Battle(usize),
     /// A wild Pokémon roaming the grass (roaming.rs).
     Wild(u32),
-    /// The player's trainer standing behind their Pokemon on the 3D battle stage.
-    Trainer,
+    /// A side's trainer (0 the player's RED, 1 the person the battle is with) standing behind its Pokemon on the 3D
+    /// battle stage.
+    Trainer(usize),
     /// Drawn alone for the look report (`--model-sheet`), on its own render layer.
     Sheet,
     /// The same, idling with the idle it roams with (the look report's field picture, D-37).
@@ -47,8 +48,10 @@ pub(super) struct Character {
     pub ready: bool,
     role: Role,
     previous: Option<Vec3>,
-    speed: f32,
+    /// The clip a movement plays and its rate, chosen once for the movement (gait.rs); `motion` is the clip asked for.
+    mover: firered_native_prototype::gait::Mover,
     motion: usize,
+    rate: f32,
     /// The one-shot clip playing (an attack, a hurt, a faint) and when it is given up on.
     action: Option<(usize, f32)>,
     /// The director asked for a clip and it has not ended yet (the director's beat waits for it).
@@ -60,6 +63,9 @@ pub(super) struct Character {
     animated: bool,
     /// Idle held still at this many seconds (the look report's measured pictures), else None.
     hold: Option<f32>,
+    /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
+    throw_seen: u32,
+    beaten_shown: bool,
 }
 struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -73,9 +79,13 @@ struct Model {
     dex: u16,
     /// Tiles per second when roaming, from the kind's base Speed (D-17); 1.5 for older imports.
     roam_speed: f32,
-    /// Tiles per second the Idle/Walk/Run clip covers at 1x (0 = unknown); used to
-    /// pick the clip and playback rate so feet match ground speed.
-    speeds: [f32; 3],
+    /// Tiles per second the ground must pass under the model for its feet to stand still in the Idle/Walk/Run clip at 1x
+    /// (0 = unknown), used to pick the clip and the playback rate (gait.rs). The importer measures it from the made
+    /// clips (`stride_speed`, BL-3183); a clip it could not measure (a flier or a crawler has no planted foot) and an
+    /// import from before it keep the recorded Origin travel (`clip_speed`).
+    stride: [f32; 3],
+    /// The moment (seconds) of the Walk and Run clips at which a foot has just been planted: where a walk starts.
+    plant: [f32; 3],
     /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
     idle_s: f32,
     /// How high it usually floats above the ground in metres (0 on the ground), from the importer.
@@ -93,6 +103,8 @@ struct Model {
     /// FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX page, from the importer:
     /// distance from its turn axis, lowest and highest point, metres (None for an import from before it).
     turn: Option<(f32, f32, f32)>,
+    /// A person with a Throw clip: the moment of it (seconds) at which the hand lets the ball go, from the importer.
+    throw_release: Option<f32>,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -174,6 +186,10 @@ impl Catalog {
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
         self.0.contains_key(key)
+    }
+    /// Where the model's Throw clip lets the ball go (seconds into it); None for a model with no Throw clip.
+    pub(super) fn throw_release(&self, key: &str) -> Option<f32> {
+        self.0.get(key).and_then(|m| m.throw_release)
     }
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
@@ -557,6 +573,12 @@ pub(super) struct RoomPiece {
     pub size: Vec3,
     /// FA-8: the height one stands at on it.
     pub stand: Option<f32>,
+    /// RC-17: how far the lowest third of the piece (what touches the floor) lies in front of the box's back, in cells.
+    pub base_back: f32,
+    /// RC-18: the height of the piece's lowest point (a thing hung on a wall).
+    pub bottom: f32,
+    /// RC-19: the piece was scaled as a whole because none of its kind fits within the squeeze bound: its room is not drawn.
+    pub unbound: bool,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -569,7 +591,8 @@ impl RoomArt {
             return None;
         }
         let plan = rooms::plan(map);
-        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind))).then_some((look, plan))
+        // RC-19: a room holding a piece below the squeeze bound is not built.
+        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind)) && (!look.pieces.values().any(|p| p.unbound) || rooms::room(map).is_some_and(|r| r.released))).then_some((look, plan))
     }
 }
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
@@ -605,7 +628,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -617,6 +640,9 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     whole: p["whole"].as_bool().filter(|w| *w).and_then(|_| Some((p["squeeze"][0].as_f64()? as f32, p["squeeze"][1].as_f64()? as f32))),
                     size: Vec3::new(f(0), f(1), f(2)),
                     stand: p["stand"].as_f64().map(|s| s as f32),
+                    base_back: p["base_back"].as_f64().unwrap_or(0.) as f32,
+                    bottom: p["y"][0].as_f64().unwrap_or(0.) as f32,
+                    unbound: p["unbound"].is_number(),
                 }))
             })
             .collect();
@@ -786,12 +812,19 @@ pub(super) struct Previews {
 #[derive(Component)]
 pub(super) struct Playback {
     owner: Entity,
-    /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip). A pack that lacks
-    /// one uses the other attack clip, then its Idle (W-1, WS-3).
-    clips: [AnimationNodeIndex; 7],
+    /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
+    /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
+    /// trainer's Idle is its BattleIdle where the model has it.
+    clips: [AnimationNodeIndex; 11],
     current: usize,
 }
-const MOTIONS: [&str; 7] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special"];
+const MOTIONS: [&str; 11] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose"];
+/// The motions of a trainer's own clips (MOTIONS' places).
+const THROW: usize = 7;
+const LOSE_START: usize = 8;
+const LOSE: usize = 9;
+/// The foe's trainer's pose as a battle's picture first shows it (Let's Go's ba0002_wait02; its Idle where the model has none).
+const POSE: usize = 10;
 #[derive(Resource)]
 pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
@@ -806,9 +839,16 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 /// The keys the catalog holds, set once when it is made: an install whose models are an older import's draws its
 /// people by their older keys until Setup adds the files again (BL-3109 review N1).
 static HELD_KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+/// The model of the foe's trainer the player has: of the person the battle is with (an object's picture, `OBJ_EVENT_GFX_...`)
+/// or of the trainer's own picture (`TRAINER_PIC_...`), through the people table; None when it has none (nobody stands there).
+pub(super) fn foe_trainer_key(catalog: &Catalog, spec: Option<&str>) -> Option<&'static str> {
+    let spec = spec?;
+    let key = if spec.starts_with("TRAINER_PIC_") { firered_native_prototype::people_models::pic_key(spec) } else { npc_key(spec) };
+    key.filter(|k| catalog.has(k))
+}
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -849,7 +889,8 @@ pub(super) fn setup(
             moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
             roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
             dex: entry["dex"].as_u64().unwrap_or(0) as u16,
-            speeds,
+            stride: stride_speeds(&entry, speeds),
+            plant: triple(&entry["plant_start_s"]),
             idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
             float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
             field_idle: entry["field_idle"].as_bool().unwrap_or(false),
@@ -857,6 +898,7 @@ pub(super) fn setup(
             scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
             portrait_s: portrait_moment(&entry),
             turn: turn_envelope(&entry),
+            throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
@@ -902,6 +944,20 @@ pub(super) fn setup(
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
 }
+/// Three numbers of a manifest entry's list (0 where missing or not a number).
+fn triple(v: &serde_json::Value) -> [f32; 3] {
+    let mut out = [0.; 3];
+    for (i, x) in v.as_array().into_iter().flatten().take(3).enumerate() {
+        out[i] = x.as_f64().map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.).unwrap_or(0.);
+    }
+    out
+}
+/// The stride speeds of a manifest entry: the importer's measured ones (`stride_speed`), the recorded clip speeds where a
+/// clip has none (a flier or a crawler has no planted foot; an older import has no measure).
+fn stride_speeds(entry: &serde_json::Value, recorded: [f32; 3]) -> [f32; 3] {
+    let measured = triple(&entry["stride_speed"]);
+    std::array::from_fn(|i| if measured[i] > 0. { measured[i] } else { recorded[i] })
+}
 /// FT-9: the manifest's `turn_radius_m`, `turn_low_m`, `turn_high_m`, when all three are there and make a cylinder.
 pub(super) fn turn_envelope(entry: &serde_json::Value) -> Option<(f32, f32, f32)> {
     let get = |k: &str| entry[k].as_f64().map(|v| v as f32).filter(|v| v.is_finite());
@@ -946,13 +1002,22 @@ fn scene_ready(
             c.entity(child).insert(Visibility::Hidden);
         }
     }
-    let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
-    root.animated = attach_clips(&mut c, event.entity, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+    let mode = idle_mode(root.role, &root.key, &catalog);
+    root.animated = attach_clips(&mut c, event.entity, &root.key, mode, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
 }
 
-/// One animation graph per kind and idle (battle or field), shared by every model of it.
+/// Which idle a model stands with: its battle one (0), a roaming Pokemon's field one (1, D-36), or a trainer's BattleIdle (2).
+fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
+    if matches!(role, Role::Trainer(_)) {
+        2
+    } else {
+        u8::from(matches!(role, Role::Wild(_) | Role::SheetField) && catalog.0.get(key).is_some_and(|m| m.field_idle))
+    }
+}
+
+/// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, bool), (Handle<AnimationGraph>, [AnimationNodeIndex; 7])>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 11])>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -966,7 +1031,7 @@ fn attach_clips(
     c: &mut Commands,
     owner: Entity,
     key: &str,
-    field: bool,
+    mode: u8,
     children: &Query<&Children>,
     catalog: &Catalog,
     gltfs: &Assets<bevy::gltf::Gltf>,
@@ -975,11 +1040,15 @@ fn attach_clips(
     kinds: &mut KindGraphs,
 ) -> bool {
     let Some(gltf) = gltfs.get(&catalog.gltf(key)) else { return false };
-    let wanted = (key.to_owned(), field);
+    let wanted = (key.to_owned(), mode);
     let shared = match kinds.0.get(&wanted).filter(|(h, _)| graphs.contains(h.id())) {
         Some(found) => Some(found.clone()),
         None => gltf.named_animations.get("Idle").cloned().map(|battle_idle| {
-            let idle = if field { gltf.named_animations.get("FieldIdle").cloned().unwrap_or(battle_idle) } else { battle_idle };
+            let idle = match mode {
+                1 => gltf.named_animations.get("FieldIdle").cloned().unwrap_or(battle_idle),
+                2 => gltf.named_animations.get("BattleIdle").cloned().unwrap_or(battle_idle),
+                _ => battle_idle,
+            };
             // A model without a walking clip (moves "hop") uses its idle clip for walking and running.
             let walk = gltf.named_animations.get("Walk").cloned().unwrap_or_else(|| idle.clone());
             let run = gltf.named_animations.get("Run").cloned().unwrap_or_else(|| walk.clone());
@@ -993,6 +1062,11 @@ fn attach_clips(
                 named("Hurt").unwrap_or_else(|| base[0].clone()),
                 named("Faint").unwrap_or_else(|| base[0].clone()),
                 special,
+                // A person's throw and defeat (a pack without them stands in its idle).
+                named("Throw").unwrap_or_else(|| base[0].clone()),
+                named("LoseStart").unwrap_or_else(|| base[0].clone()),
+                named("Lose").or_else(|| named("LoseStart")).unwrap_or_else(|| base[0].clone()),
+                named("BattlePose").unwrap_or_else(|| base[0].clone()),
             ];
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
             let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
@@ -1024,8 +1098,8 @@ pub(super) fn late_clips(
 ) {
     for (e, mut root) in &mut roots {
         if root.ready && !root.animated {
-            let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
-            root.animated = attach_clips(&mut c, e, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+            let mode = idle_mode(root.role, &root.key, &catalog);
+            root.animated = attach_clips(&mut c, e, &root.key, mode, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
         }
     }
 }
@@ -1040,7 +1114,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>),
+    (roamers, mut director, team, close, replay): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -1062,8 +1136,10 @@ pub(super) fn update(
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
-    let mut trainer = false;
+    let mut trainers = [false; 2];
     let mut previews = [false; 2];
+    // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
+    let foe_trainer: Option<&str> = foe_trainer_key(&catalog, battle.trainer_graphics.as_deref());
     for (entity, mut root, mut transform, mut visibility) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -1095,6 +1171,7 @@ pub(super) fn update(
                         *visibility = Visibility::Hidden;
                         root.previous = None;
                         root.motion = 0;
+                        root.mover = Default::default();
                         continue;
                     }
                 }
@@ -1176,14 +1253,49 @@ pub(super) fn update(
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => true,
-            Role::Trainer => {
-                if !(battle.active && stage && p.red_model) {
+            Role::Trainer(side) => {
+                // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
+                // opening to its end (a wild battle has none: no key).
+                let wanted = if side == 0 { Some("red").filter(|_| p.red_model) } else { foe_trainer.filter(|_| p.trainer_models) };
+                if !(battle.active && stage) || wanted != Some(root.key.as_str()) {
                     c.entity(entity).despawn();
                     continue;
                 }
-                trainer = true;
-                transform.translation = battle_stage::spot(2);
-                transform.rotation = battle_stage::facing(2);
+                trainers[side] = true;
+                let at = battle_stage::trainer_spot(side);
+                transform.translation = battle_stage::spot(at);
+                transform.rotation = battle_stage::facing(at);
+                if directed {
+                    // Each send-out is a throw: the Throw clip plays once (a model without one stands as it is). The
+                    // foe's trainer slumps when its defeat line is reached.
+                    let serial = director.player.throw_serial[side];
+                    if serial != root.throw_seen {
+                        if director.player.throw_t[side].is_none() {
+                            // That send-out is over: there is nothing left to throw.
+                            root.throw_seen = serial;
+                        } else if root.ready {
+                            // Seen once it has really started on a model that is there (one still loading throws when it
+                            // is, posed at the send-out's own moment).
+                            root.throw_seen = serial;
+                            if catalog.throw_release(&root.key).is_some() {
+                                root.action = Some((THROW, f32::MAX));
+                            }
+                        }
+                    }
+                    // The foe's trainer stands in its pose from the wipe until its throw begins (the throw sets its own clip).
+                    if side == 1 {
+                        let posing = director.player.pose;
+                        if posing && root.action.is_none() {
+                            root.action = Some((POSE, f32::MAX));
+                        } else if !posing && matches!(root.action, Some((POSE, _))) {
+                            root.action = None;
+                        }
+                    }
+                    if side == 1 && director.player.beaten && !root.beaten_shown {
+                        root.beaten_shown = true;
+                        root.action = Some((LOSE_START, f32::MAX));
+                    }
+                }
                 true
             }
         };
@@ -1193,27 +1305,41 @@ pub(super) fn update(
             Vec2::new(delta.x, delta.z).length()
         });
         root.previous = Some(transform.translation);
-        let sample = if distance > 0.5 { 0. } else { distance / time.delta_secs().max(0.001) };
-        root.speed += (sample - root.speed) * (1. - (-time.delta_secs() * 15.).exp());
-        let moving = match root.role {
+        // One clip for one movement (BL-3183, gait.rs): whether the model is going by the game's own movement, and the
+        // pace of that movement (FireRed's step, the player's own state, a roaming Pokemon's speed), never a speed
+        // measured from the drawn position.
+        let walking = distance > 0.00001 && distance <= 0.5;
+        let (going, pace) = match root.role {
             Role::Player => {
-                let moving = if s.free_active && !s.game.script_locked { s.free.moving }
-                    else { s.game.motion.as_ref().is_some_and(|m| m.from != m.to) || (s.game.script_locked && distance > 0.00001 && distance <= 0.5) };
-                moving && !still && !battle.active
+                let grid = s.game.motion.as_ref().filter(|m| m.from != m.to).map(|m| firered_native_prototype::gait::step_pace(
+                    ((m.to.0 - m.from.0) as f32).hypot((m.to.1 - m.from.1) as f32), u16::from(m.duration)));
+                if s.free_active && !s.game.script_locked {
+                    (s.free.moving, grid.or(Some(s.free.pace)))
+                } else if grid.is_some() {
+                    (true, grid)
+                } else {
+                    (s.game.script_locked && walking, field.actors.player_pace())
+                }
             }
-            Role::Npc(_) => distance > 0.00001 && !still && !battle.active,
-            Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
-                && !still
-                && !battle.active,
-            Role::Battle(_) | Role::Trainer | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => false,
+            Role::Npc(id) => (walking, field.actors.pace(id)),
+            Role::Wild(id) => match roamers.state.get(id) {
+                Some(r) if r.moving() => match r.movement {
+                    firered_native_prototype::roam::Movement::Walk(v) => (true, Some(v)),
+                    _ => (false, None),
+                },
+                _ => (false, None),
+            },
+            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => (false, None),
         };
-        let grid_run = matches!(root.role, Role::Player) && !s.free_active
-            && s.game.motion.as_ref().is_some_and(|m| m.duration <= 11 && !m.jump);
-        let native = catalog.0.get(&root.key).map_or([0.; 3], |m| m.speeds);
-        // Source clips: switch to Run once Walk would need more than its midpoint speed.
-        let run_from = if native[1] > 0. && native[2] > 0. { (native[1] * native[2]).sqrt() } else { 5.3 };
-        root.motion = if !enabled || !p.character_animation || !moving { 0 }
-            else if root.speed > run_from || grid_run { 2 } else { 1 };
+        let moving = going && enabled && p.character_animation && !still && !battle.active;
+        let stride = catalog.0.get(&root.key).map_or([0.; 3], |m| m.stride);
+        // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
+        let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
+        let mut mover = std::mem::take(&mut root.mover);
+        mover.advance(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride);
+        root.motion = mover.clip;
+        root.rate = mover.rate;
+        root.mover = mover;
         if let Some((clip, until)) = root.action {
             if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
         }
@@ -1221,9 +1347,11 @@ pub(super) fn update(
             if let Some(motion) = preview.0 { root.motion = motion; }
         }
     }
-    let want_trainer = battle.active && stage && p.red_model;
-    if want_trainer && !trainer && catalog.0.contains_key("red") {
-        spawn(&mut c, &catalog, "red", Role::Trainer, battle_stage::spot(2));
+    if battle.active && stage && p.red_model && !trainers[0] && catalog.0.contains_key("red") {
+        spawn(&mut c, &catalog, "red", Role::Trainer(0), battle_stage::spot(2));
+    }
+    if let Some(key) = foe_trainer.filter(|_| battle.active && stage && p.trainer_models && !trainers[1]) {
+        spawn(&mut c, &catalog, key, Role::Trainer(1), battle_stage::spot(3));
     }
     if battle.active && p.pokemon_models {
         for (i, present) in previews.into_iter().enumerate() {
@@ -1241,25 +1369,45 @@ pub(super) fn update(
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _)) = roots.get(playback.owner) else { continue };
         // An attack clip that has played to its end hands back to the idle.
-        if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished()) {
+        let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
+        if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
+            finished.push(playback.owner);
+        }
+        // A trainer's throw and the start of its defeat play once; the throw is posed at the director's own moment of the
+        // send-out while it plays, so the hand and the ball agree at any speed, and plays on by itself after it.
+        if matches!(playback.current, THROW | LOSE_START) && root.motion == playback.current && over() {
             finished.push(playback.owner);
         }
         if root.motion != playback.current {
-            let duration = if p.character_animation { Duration::from_millis(140) } else { Duration::ZERO };
+            // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
+            // a moment a foot has just been planted.
+            let field_clips = playback.current < 3 && root.motion < 3;
+            let duration = if !p.character_animation { Duration::ZERO }
+                else if field_clips && root.motion == 0 { Duration::from_millis(150) }
+                else if field_clips { Duration::from_millis(120) }
+                else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[root.motion], duration);
-            if root.motion < 3 { active.repeat(); }
+            if root.motion < 3 || root.motion == LOSE || root.motion == POSE { active.repeat(); }
+            if (1..=2).contains(&root.motion) && root.action.is_none() {
+                active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[root.motion]));
+            }
             playback.current = root.motion;
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[root.motion]);
         }
-        let native = if playback.current < 3 { catalog.0.get(&root.key).map_or(0., |m| m.speeds[playback.current]) } else { 0. };
-        let rate = if native > 0. && root.speed > 0.05 { (root.speed / native).clamp(0.6, 2.5) } else { 1. };
+        // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        if let (THROW, Role::Trainer(side)) = (playback.current, root.role) {
+            if let (Some(t), Some(active)) = (director.player.throw_t[side], player.animation_mut(playback.clips[THROW])) {
+                active.seek_to(t);
+            }
+        }
         if let Some(t) = root.hold {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(t); }
             player.pause_all();
             continue;
         }
-        let pause = !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer));
+        let pause = !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
         if pause { player.pause_all(); } else { player.resume_all(); }
         if !p.character_animation {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
@@ -1270,10 +1418,62 @@ pub(super) fn update(
             // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
             // back to the idle; a faint stays down.
             root.acting = false;
-            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6)) {
+            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW)) {
                 root.action = None;
             }
+            // A trainer's defeat goes on from its start into its loop.
+            if root.action.is_some_and(|(clip, _)| clip == LOSE_START) {
+                root.action = Some((LOSE, f32::MAX));
+            }
         }
+    }
+}
+/// A model's head joint by its name, whatever its case or prefix: ends with "head", not an effect locator (loc_eff_head). The
+/// look report and the battle's shots both find the head by this one function.
+pub(super) fn is_head_joint(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with("head") && !n.contains("eff")
+}
+/// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
+/// where a pack has none), every frame (the stage's ball leaves from it).
+pub(super) fn hands(
+    mut hands: ResMut<battle_stage::Hands>,
+    mut heads: ResMut<battle_stage::Heads>,
+    roots: Query<(Entity, &Character)>,
+    children: Query<&Children>,
+    bones: Query<(&Name, &GlobalTransform)>,
+) {
+    let mut found = [None; 2];
+    let mut tall = [None; 2];
+    for (entity, root) in &roots {
+        let Role::Trainer(side) = root.role else { continue };
+        if !root.ready {
+            continue;
+        }
+        let mut hand = None;
+        let mut located = false;
+        for bone in children.iter_descendants(entity) {
+            let Ok((name, at)) = bones.get(bone) else { continue };
+            match name.as_str() {
+                "loc_ob_ball" => {
+                    hand = Some(at.translation());
+                    located = true;
+                }
+                "RHand" if !located => hand = Some(at.translation()),
+                // The head's height above the trainer's feet (the stage stands at height 0), for the shots.
+                n if is_head_joint(n) => {
+                    tall[side].get_or_insert(at.translation().y - battle_stage::STAGE.y);
+                }
+                _ => {}
+            }
+        }
+        found[side] = hand;
+    }
+    if hands.0 != found {
+        hands.0 = found;
+    }
+    if heads.0 != tall {
+        heads.0 = tall;
     }
 }
 /// What the director has asked of the stage so far (W-1): the count of the last ask this module saw.
@@ -1287,7 +1487,24 @@ const HURT_SECS: f32 = 1.0;
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
 }
+/// Which kind of model of the field a Character is, for the walking pictures (walk_stills.rs).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum FieldKind {
+    Player,
+    Npc,
+    Wild,
+}
 impl Character {
+    /// A model of the field that is drawn, with the clip it plays now (0 Idle, 1 Walk, 2 Run): for the walking pictures.
+    pub(super) fn field_clip(&self) -> Option<(FieldKind, usize)> {
+        let kind = match self.role {
+            Role::Player => FieldKind::Player,
+            Role::Npc(_) => FieldKind::Npc,
+            Role::Wild(_) => FieldKind::Wild,
+            _ => return None,
+        };
+        self.ready.then_some((kind, self.motion))
+    }
     /// Holds the model's idle at `t` seconds, posed and paused every frame (the portraits draw one pose through
     /// both framing passes and the copy, BL-3106).
     pub(super) fn hold_at(&mut self, t: f32) {
@@ -1316,7 +1533,7 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{spread_bases, Heights, portrait_moment, turn_envelope};
+    use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds};
 
     /// One key rule for a kind's model (the planner's ruling after #172): for all 151 kinds of the battle data, the
     /// key from the kind's name (battle::kind_key_of, what the battle, the show, the wild warming and the roaming
@@ -1384,6 +1601,23 @@ mod tests {
         assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": null, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
     }
     use std::collections::HashMap;
+    /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and
+    /// nothing a clip could divide by: missing, short, zero, negative, null and text entries are all "none".
+    #[test]
+    fn stride_speeds_are_measured_recorded_or_zero_and_never_unusable() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let rec = [0., 1.0, 4.0];
+        assert_eq!(stride_speeds(&j(r#"{}"#), rec), rec, "an import from before it");
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0, 1.2, 4.5]}"#), rec), [0., 1.2, 4.5]);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0, 0, 4.5]}"#), rec), [0., 1.0, 4.5], "no planted foot in Walk: recorded");
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0, -1.2, null]}"#), rec), rec);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": ["x", -3, 2.5]}"#), rec), [0., 1.0, 2.5]);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": 7}"#), [0.; 3]), [0.; 3]);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0.0, 1.1]}"#), [0.; 3]), [0., 1.1, 0.]);
+        for v in stride_speeds(&j(r#"{"stride_speed": [-0.0, 1e39, 3]}"#), [0.; 3]) {
+            assert!(v.is_finite() && v >= 0.);
+        }
+    }
     /// FT-8: the portrait's moment is the importer's, kept inside the idle; an older import holds the first frame.
     #[test]
     fn the_portrait_moment_comes_from_the_import_and_stays_in_the_idle() {

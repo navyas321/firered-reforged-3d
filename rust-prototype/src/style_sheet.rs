@@ -668,7 +668,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                     parts::info_chip(r, kit, Icon::Place, "ROUTE 1", Some("3:42"));
                     parts::info_chip(r, kit, Icon::Coin, "$1,240", None);
                     for w in ["PSN", "PAR", "SLP", "BRN", "FRZ", "FNT"] {
-                        parts::small_chip(r, kit, w, parts::status_colour(w));
+                        parts::status_badge(r, kit.fonts, w, t::CARD_BADGE_H);
                     }
                     parts::gender_chip(r, kit, Gender::Male);
                     parts::gender_chip(r, kit, Gender::Female);
@@ -689,7 +689,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                         parts::dialog(d, kit, "Would you like to save the game?", true, None, Accent::Teal);
                         parts::dialog(d, kit, "Toss how many POTIONS?", false, Some(2), Accent::Sky);
                     });
-                    parts::text_box(r, kit, Some("MOM"), "...Right. All boys leave home someday. It said so on TV.", t::SHEET_TEXT_BOX_W);
+                    parts::text_box(r, kit, Some("MOM"), "...Right. All boys leave home someday. It said so on TV.", t::SHEET_TEXT_BOX_W, None);
                     parts::text_entry(r, kit, &super::name_entry::Entry::new("PIKA", super::name_entry::POKEMON_NAME_MAX), Accent::Flame, None);
                 });
                 section(col, kit, "Help line and prompt bar (controller glyphs; keyboard keys)", |r| {

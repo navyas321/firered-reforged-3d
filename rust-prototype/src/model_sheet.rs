@@ -15,6 +15,10 @@
 //!   pose held at its start, drawn as the game draws it, then its colour textures alone (unlit), then how
 //!   much each pixel faces the light (0.5 + 0.5 N.L as grey): the report compares the lit and shaded
 //!   sides with the colour texture under them.
+//! - `--face` (BL-3222) draws only the named kinds (`--only a,b`; people too), each as `<key>_face.png` (as drawn) and
+//!   `<key>_face_albedo.png` (colour texture alone), face on, the camera aimed at the kind's head centre
+//!   and a window `--face-window W` (default 0.7) times the kind's height tall, so an eye can be judged; `--face-size N` sets the
+//!   picture's side (default 640).
 //! The floor, grid and background are unlit flat colours, so tools/model_sheet.py can separate the
 //! Pokémon from them by colour. Pictures go to the given folder: never committed, never in CI.
 use super::*;
@@ -40,6 +44,14 @@ const PLAN: [&str; 17] = [
     "scale_0", "scale_1", "scale_2", "scale_3", "scale_4", "scale_5", "scale_6", "scale_7", "scale_8",
     "front_a", "front_b", "front_c", "side", "three", "look", "look_albedo", "look_light",
 ];
+
+/// The pictures of `--face`.
+const FACE_PLAN: [&str; 2] = ["face", "face_albedo"];
+
+/// A number given after a flag, if any.
+fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
@@ -69,9 +81,19 @@ pub(super) struct Sheet {
     field: bool,
     red: Option<Entity>,
     log: Vec<String>,
+    /// `--face`: only face pictures; where the camera looks (the eye materials' centre) once the model is loaded.
+    face: bool,
+    aim: Option<Vec3>,
+    /// `--face-window`: how tall the face picture's window is, in the kind's heights.
+    window: f32,
 }
 
 impl Sheet {
+    /// The pictures of each kind, in order.
+    fn plan(&self) -> &'static [&'static str] {
+        if self.face { &FACE_PLAN } else { &PLAN }
+    }
+
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self {
             dir,
@@ -85,6 +107,9 @@ impl Sheet {
             field: false,
             red: None,
             log: Vec::new(),
+            face: std::env::args().any(|a| a == "--face"),
+            window: flag_value(&std::env::args().collect::<Vec<_>>(), "--face-window").and_then(|v| v.parse::<f32>().ok()).filter(|w| (0.1..=8.0).contains(w)).unwrap_or(0.7),
+            aim: None,
         }
     }
 }
@@ -113,6 +138,13 @@ fn view(name: &str, h: f32, float: f32) -> (Transform, Projection) {
         };
         return (t, Projection::Orthographic(ortho));
     }
+    if name.starts_with("face") {
+        // `h` is the window's height (the kind's height times `--face-window`) and `float` the head centre's height above the floor
+        // tall: the 45 degree view's height at distance d is 0.828 d.
+        let d = h / 0.828;
+        let at = ORIGIN + Vec3::Y * float;
+        return (Transform::from_translation(at + Vec3::Z * d).looking_at(at, Vec3::Y), Projection::Perspective(PerspectiveProjection::default()));
+    }
     // Distance in proportion to the size, so a Caterpie fills the picture as a Snorlax does (D-34).
     let h = h.max(0.3);
     let d = h * 3.2;
@@ -138,6 +170,7 @@ pub(super) fn run(
     mut cameras: Query<(&mut Transform, &mut Projection), With<SheetCamera>>,
     mut exit: MessageWriter<AppExit>,
     mut look: ResMut<letsgo_material::LookPass>,
+    (joints, parents): (Query<(Entity, &Name, &GlobalTransform)>, Query<&ChildOf>),
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -148,9 +181,15 @@ pub(super) fn run(
         let args: Vec<String> = std::env::args().collect();
         if let Some(only) = args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)) {
             let only: Vec<&str> = only.split(',').collect();
-            sheet.keys.retain(|k| only.contains(&k.as_str()));
+            if sheet.face {
+                // Face pictures also take people, in the order named.
+                sheet.keys = only.iter().filter(|k| catalog.has(k)).map(|k| k.to_string()).collect();
+            } else {
+                sheet.keys.retain(|k| only.contains(&k.as_str()));
+            }
         }
-        sheet.image = images.add(Image::new_target_texture(SIZE, SIZE, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb));
+        let side = flag_value(&args, "--face-size").and_then(|v| v.parse::<u32>().ok()).filter(|s| (64..=4096).contains(s)).unwrap_or(SIZE);
+        sheet.image = images.add(Image::new_target_texture(side, side, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb));
         let layers = RenderLayers::layer(LAYER);
         sheet.camera = Some(
             c.spawn((
@@ -241,8 +280,33 @@ pub(super) fn run(
             }
             let key = sheet.keys[sheet.index].clone();
             if ready(&roots, sheet.model) && sheet.since > 0.6 {
+                let mut first = "scale_0";
+                if sheet.face {
+                    // Where the face is, in the pose the pictures hold (a skinned mesh's own box is its bind pose, far
+                    // from the pose): Let's Go's own marker of the head's centre (EffHeadCenter01, in every Pokemon pack),
+                    // else the head joint 0.18 of the height up, else 0.6 of the height.
+                    let mine = |mut e: Entity| {
+                        for _ in 0..64 {
+                            if Some(e) == sheet.model { return true; }
+                            match parents.get(e) { Ok(p) => e = p.parent(), Err(_) => return false }
+                        }
+                        false
+                    };
+                    let h = catalog.height(&key);
+                    let find = |end: &str| joints.iter().find(|(e, n, _)| n.as_str().to_ascii_lowercase().ends_with(end) && mine(*e)).map(|(_, _, g)| g.translation());
+                    let (at, how) = if let Some(c) = find("effheadcenter01") {
+                        (c, "head-centre marker")
+                    } else if let Some(j) = joints.iter().find(|(e, n, _)| { super::models::is_head_joint(n.as_str()) && mine(*e) }).map(|(_, _, g)| g.translation()) {
+                        (j + Vec3::Y * h * 0.18, "head joint")
+                    } else {
+                        (ORIGIN + Vec3::Y * (catalog.float_height(&key) + h * 0.6), "no head")
+                    };
+                    sheet.log.push(format!("{key}: face aimed at {:.3} m above its floor ({how})", at.y - ORIGIN.y));
+                    sheet.aim = Some(at);
+                    first = "face";
+                }
                 if let Ok((mut t, mut p)) = cameras.single_mut() {
-                    (*t, *p) = view("scale_0", 1., 0.);
+                    (*t, *p) = view(first, catalog.height(&key) * sheet.window, sheet.aim.map_or(0., |a| a.y - ORIGIN.y));
                 }
                 sheet.log.push(format!("{key}: loaded in {:.2} s", sheet.since - 0.6));
                 sheet.step = Step::Shots(0);
@@ -261,13 +325,13 @@ pub(super) fn run(
             // Idle clip, counting the render wait after each).
             let key = sheet.keys[sheet.index].clone();
             let idle = catalog.idle_seconds(&key);
-            let name = PLAN[n as usize];
+            let name = sheet.plan()[n as usize];
             // The scale pictures hold the Idle pose at n/8 of the clip; the front ones play it; the look
             // pictures hold its start, so the three are the same pose.
             let hold = name.strip_prefix("scale_").and_then(|n| n.parse::<f32>().ok()).map(|n| n * idle / 8.)
-                .or_else(|| name.starts_with("look").then_some(0.));
+                .or_else(|| (name.starts_with("look") || name.starts_with("face")).then_some(0.));
             look.mode = match name {
-                "look_albedo" => letsgo_material::F_LOOK_ALBEDO,
+                "look_albedo" | "face_albedo" => letsgo_material::F_LOOK_ALBEDO,
                 "look_light" => letsgo_material::F_LOOK_LIGHT,
                 _ => 0,
             };
@@ -297,7 +361,7 @@ pub(super) fn run(
             let h = catalog.height(&key);
             let float = catalog.float_height(&key);
             sheet.since = 0.;
-            if let (None, Some(field_float), false) = (PLAN.get(n as usize + 1), catalog.field_idle(&key), sheet.field) {
+            if let (None, Some(field_float), false, false) = (sheet.plan().get(n as usize + 1), catalog.field_idle(&key), sheet.field, sheet.face) {
                 // One more picture idling as it roams (D-37): the same kind with the field idle.
                 if let Some(m) = sheet.model.take() {
                     c.entity(m).despawn();
@@ -311,9 +375,9 @@ pub(super) fn run(
                 sheet.since = 0.;
                 return;
             }
-            if let Some(next) = PLAN.get(n as usize + 1) {
+            if let Some(next) = sheet.plan().get(n as usize + 1) {
                 if let Ok((mut t, mut p)) = cameras.single_mut() {
-                    (*t, *p) = view(next, h, float);
+                    (*t, *p) = view(next, if sheet.face { h * sheet.window } else { h }, sheet.aim.filter(|_| sheet.face).map_or(float, |a| a.y - ORIGIN.y));
                 }
                 sheet.step = Step::Shots(n + 1);
             } else {
@@ -321,6 +385,7 @@ pub(super) fn run(
                     c.entity(m).despawn();
                 }
                 sheet.field = false;
+                sheet.aim = None;
                 sheet.index += 1;
                 sheet.step = Step::Load;
                 sheet.since = -0.3;

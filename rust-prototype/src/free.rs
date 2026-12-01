@@ -431,6 +431,9 @@ pub struct Controller {
     pub yaw: f32,
     pub height: f32,
     pub moving: bool,
+    /// How fast he went over the ground in the last tick, in tiles a second (0 while he stands): what his feet are
+    /// played at (gait.rs).
+    pub pace: f32,
     warp_ready: bool,
     jump_from: [f32; 2],
 }
@@ -441,6 +444,7 @@ impl Controller {
             yaw: (game.facing.0 as f32).atan2(game.facing.1 as f32),
             height: 0.,
             moving: false,
+            pace: 0.,
             warp_ready: false,
             jump_from: [0., 0.],
         }
@@ -531,6 +535,7 @@ impl Controller {
         interact: bool,
     ) {
         self.moving = false;
+        self.pace = 0.;
         if game.motion.is_some() {
             game.tick(world, Input::default());
             if let Some(m) = &game.motion {
@@ -683,6 +688,10 @@ impl Controller {
             {
                 self.warp_ready = true;
             }
+        }
+        // His intended ground speed (the stick's tilt times his step), not what this tick got past a wall.
+        if self.moving {
+            self.pace = length.min(1.) * stride * crate::gait::TICKS_HZ;
         }
     }
 }

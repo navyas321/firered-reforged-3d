@@ -98,6 +98,66 @@ def test_real_rows_clips_exist_and_stay_on_their_files():
     assert idx['ev9999_sleep01_loop'] == 0
 
 
+def test_a_pack_keeps_its_battle_clips_by_their_names_and_a_pack_without_has_none():
+    full = pack([(config([('ba0001_wait01_loop', 'tr9997_00_ba0001_wait01_loop.gfbanm'),
+                          ('ba0002_wait02', 'tr9997_00_ba0002_wait02.gfbanm'),
+                          ('ba0030_ball01', 'tr9997_00_ba0030_ball01.gfbanm'),
+                          ('ba0060_lose01_start', 'tr9997_00_ba0060_lose01_start.gfbanm'),
+                          ('fi0001_wait01_loop', 'tr9997_00_fi0001_wait01_loop.gfbanm')]), None),
+                 (anim(81), 'tr9997_00_ba0001_wait01_loop.gfbanm'), (anim(149), 'tr9997_00_ba0030_ball01.gfbanm'),
+                 (anim(151), 'tr9997_00_ba0002_wait02.gfbanm'),
+                 (anim(57), 'tr9997_00_ba0060_lose01_start.gfbanm'), (anim(81), 'tr9997_00_fi0001_wait01_loop.gfbanm')])
+    got = people.battle_clips(full)
+    assert {k: v['frames'] for k, v in got.items()} == {'BattleIdle': 81, 'BattlePose': 151, 'Throw': 149, 'LoseStart': 57}
+    bare = pack([(config([('fi0001_wait01_loop', 'tr9996_00_fi0001_wait01_loop.gfbanm')]), None),
+                 (anim(81), 'tr9996_00_fi0001_wait01_loop.gfbanm')])
+    assert people.battle_clips(bare) == {}
+
+
+def test_a_throw_is_let_go_where_the_extended_hand_moves_fastest_forward():
+    import char2glb
+    def bone(name, parent, trans):
+        return dict(name=name, parent=parent, trans=trans, rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0), rigid=False)
+    bones = [bone('Origin', -1, (0, 0, 0)), bone('RShoulder', 0, (0, 100, 0)), bone('RHand', 1, (0, 0, -50))]
+    def z(f):   # still, then one smooth swing forward over frames 8 to 16, then still: fastest at frame 12
+        k = min(1.0, max(0.0, (f - 8) / 8.0))
+        return -50 + 120 * k * k * (3 - 2 * k)
+    keys = [(f, (0.0, -90.0, z(f))) for f in range(30)]   # the hand hangs 90 below the shoulder
+    anim = dict(frames=30, fps=60, visible={}, bones={'RHand': dict(trans=keys, rot=None, scale=None)})
+    release = char2glb.throw_release(bones, anim)
+    assert release == round(12 / 60.0, 4)
+    assert 0 < release < (anim['frames'] - 1) / anim['fps']
+    # No hand to read: no release, never a made-up one.
+    assert char2glb.throw_release([bone('Origin', -1, (0, 0, 0))], anim) is None
+
+
+def glb_clip_lengths(path):
+    """{clip name: length in seconds} of a made .glb, from the largest key time of its samplers."""
+    d = open(path, 'rb').read()
+    j = json.loads(d[20:20 + struct.unpack_from('<I', d, 12)[0]])
+    return {a['name']: max(j['accessors'][s['input']]['max'][0] for s in a['samplers']) for a in j.get('animations', [])}
+
+
+def test_a_made_model_with_a_throw_clip_lets_the_ball_go_inside_it():
+    manifest = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'models', 'slice-models.json')
+    if not os.path.exists(manifest):
+        return
+    root = os.path.dirname(manifest)
+    seen = 0
+    for e in json.load(open(manifest, encoding='utf8')):
+        path = os.path.join(root, e['file'].split('/', 1)[-1])
+        if not (e['key'].startswith('tr') or e['key'] == 'red') or not os.path.exists(path):
+            continue
+        clips = glb_clip_lengths(path)
+        if 'Throw' not in clips:
+            assert 'throw_release' not in e, e['key']
+            continue
+        seen += 1
+        assert 0 < e['throw_release'] < clips['Throw'], (e['key'], e['throw_release'], clips['Throw'])
+    # An older import (before the battle clips) has none to look at.
+    assert seen or not any('throw_release' in e for e in json.load(open(manifest, encoding='utf8')))
+
+
 if __name__ == '__main__':
     for k, v in list(globals().items()):
         if k.startswith('test_'):

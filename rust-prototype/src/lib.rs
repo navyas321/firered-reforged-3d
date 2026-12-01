@@ -14,6 +14,7 @@ pub mod core;
 pub mod encounter;
 pub mod field;
 pub mod free;
+pub mod gait;
 pub mod game_flags;
 pub mod intro;
 pub mod item_use;
@@ -575,6 +576,10 @@ fn directional_block(b: u16, d: Cell) -> bool {
         SOUTH => [0x33, 0x36, 0x37].contains(&b),
         _ => true,
     }
+}
+/// Whether a tile of this behaviour is a ledge that is jumped in direction `d` (the jump lands two cells on).
+pub fn ledge_jump(b: u16, d: Cell) -> bool {
+    ledge(b, d)
 }
 fn ledge(b: u16, d: Cell) -> bool {
     matches!(

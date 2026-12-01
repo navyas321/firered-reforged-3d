@@ -62,6 +62,7 @@ struct LgParams {
     scroll_a: vec4<f32>,
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
+    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
@@ -80,6 +81,7 @@ const F_LOOK_ALBEDO: u32 = 8192u;
 const F_LOOK_LIGHT: u32 = 16384u;
 const F_CLASSIC_COLOUR: u32 = 32768u;
 const F_FOLIAGE: u32 = 65536u;
+const F_EYE: u32 = 131072u;
 const KIND_TREE: u32 = 3u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
@@ -192,6 +194,12 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     return (col * lit + sdw * (1.0 - lit)) * level;
 }
 
+// An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
+// so an eye material has none (and no specular, set where the material is made).
+fn eye_rim(flags: u32) -> f32 {
+    return select(1.0, 0.0, (flags & F_EYE) != 0u);
+}
+
 // Let's Go character shading (BL-2946): see the top of this file.
 fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
@@ -224,7 +232,7 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // Rim: the surface's own colour times the material's rim colour, at the edge facing away from the
     // camera; tune.y keeps it only as strong as the outline against grass needs.
     let ndv = saturate(dot(pbr_input.N, pbr_input.V));
-    let rim = col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y;
+    let rim = col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags);
     return (albedo + rim) * level * lg.tune.z;
 }
 #endif
@@ -268,7 +276,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if (lg.kind != KIND_SKY && on && !toon) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y;
+        let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags);
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         var lit = out.color.rgb;
         var edge = rim;
@@ -283,6 +291,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
+    }
+    // The evolution scene's white: the lit colour drawn all white (alpha kept).
+    if (lg.white.x > 0.0) {
+        out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0), clamp(lg.white.x, 0.0, 1.0)), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif

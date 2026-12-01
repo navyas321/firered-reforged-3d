@@ -20,6 +20,16 @@ pub const PAPER_SOFT: Color = Color::srgba_u8(0xFF, 0xFD, 0xF8, 245);
 pub const FLAME: Color = Color::srgb_u8(0xF0, 0x52, 0x2B);
 pub const FLAME_2: Color = Color::srgb_u8(0xFF, 0x7A, 0x3D);
 pub const FLAME_DARK: Color = Color::srgb_u8(0xC4, 0x3A, 0x17);
+
+// A battle's start (BL-3233) is drawn in FireRed's fire colours, one set for the rings, the smear and the versus shot's
+// speed lines (owner, 2026-12-01: "red and orange or firered colors").
+/// The deepest of them: the band behind the trainers' heads in the versus shot.
+pub const START_DEEP_RED: Color = Color::srgb(0.78, 0.13, 0.10);
+pub const START_FIRE_RED: Color = Color::srgb(0.92, 0.25, 0.14);
+/// FireRed's fire-type orange (F08030).
+pub const START_ORANGE: Color = Color::srgb(0.94, 0.50, 0.19);
+/// The hottest part, toward the white.
+pub const START_WARM_LIGHT: Color = Color::srgb(1.00, 0.86, 0.55);
 /// Bag; the experience bar.
 pub const SKY: Color = Color::srgb_u8(0x2F, 0x8F, 0xE0);
 pub const SKY_2: Color = Color::srgb_u8(0x56, 0xB0, 0xF5);
@@ -82,13 +92,48 @@ pub const PILL: Color = Color::srgba_u8(255, 255, 255, 56);
 /// (design 18%).
 pub const SHADOW_DARK: Color = Color::srgba_u8(0, 0, 0, 131);
 pub const SHADOW_WARM: Color = Color::srgba_u8(60, 40, 10, 90);
-/// Status chips (FireRed's battle box words).
-pub const STATUS_PSN: Color = Color::srgb_u8(0x8E, 0x4B, 0xBD);
-pub const STATUS_PAR: Color = Color::srgb_u8(0xB8, 0x8A, 0x00);
-pub const STATUS_SLP: Color = Color::srgb_u8(0x5A, 0x67, 0x7C);
-pub const STATUS_BRN: Color = Color::srgb_u8(0xB2, 0x3A, 0x12);
-pub const STATUS_FRZ: Color = Color::srgb_u8(0x1F, 0x6C, 0xA0);
-pub const STATUS_FNT: Color = Color::srgb_u8(0x6E, 0x77, 0x87);
+/// The status badge (BL-3224): FireRed's own status icons, read from the pret decompilation's
+/// graphics/interface/status_icons.png (the party menu's) and graphics/summary_screen/status_ailment_icons.png (the
+/// summary's): the two sheets hold the same sixteen colours, and each icon is 32 by 8 pixels with its fill, its lighter
+/// edge (the highlight row) and white letters. The battle box's own palette (src/battle_interface.c, sStatusIconColors)
+/// holds the same five fills. Bad poison is the PSN icon in FireRed (STATUS1_PSN_ANY), and a fainted one is the FNT icon
+/// (the summary sheet's seventh row).
+/// PSN: fill palette index 4, edge index 5.
+pub const STATUS_PSN: Color = Color::srgb_u8(0xC5, 0x62, 0xC5);
+pub const STATUS_PSN_EDGE: Color = Color::srgb_u8(0xCD, 0x83, 0xCD);
+/// PAR: fill index 6, edge index 7.
+pub const STATUS_PAR: Color = Color::srgb_u8(0xBD, 0xBD, 0x18);
+pub const STATUS_PAR_EDGE: Color = Color::srgb_u8(0xCD, 0xCD, 0x83);
+/// SLP: fill index 8, edge index 9.
+pub const STATUS_SLP: Color = Color::srgb_u8(0xA4, 0xA4, 0x8B);
+pub const STATUS_SLP_EDGE: Color = Color::srgb_u8(0xB4, 0xB4, 0x94);
+/// FRZ: fill index 10, edge index 11.
+pub const STATUS_FRZ: Color = Color::srgb_u8(0x8B, 0xB4, 0xE6);
+pub const STATUS_FRZ_EDGE: Color = Color::srgb_u8(0x9C, 0xC5, 0xF6);
+/// BRN: fill index 12, edge index 13.
+pub const STATUS_BRN: Color = Color::srgb_u8(0xE6, 0x73, 0x52);
+pub const STATUS_BRN_EDGE: Color = Color::srgb_u8(0xFF, 0x8B, 0x6A);
+/// FNT: fill index 14, edge index 15.
+pub const STATUS_FNT: Color = Color::srgb_u8(0xB4, 0x20, 0x20);
+pub const STATUS_FNT_EDGE: Color = Color::srgb_u8(0xC5, 0x4A, 0x31);
+/// The letters of every FireRed status icon (palette index 2).
+pub const STATUS_LETTERS: Color = Color::srgb_u8(0xFF, 0xFF, 0xFF);
+/// A soft dark shadow under the letters, as Let's Go's marks have, so white stays readable on the yellow and grey fills.
+pub const STATUS_LETTERS_SHADOW: Color = Color::srgba_u8(0, 0, 0, 110);
+/// The badge's shape is Let's Go's (read from bin/app/sick_icon: each mark is a 96 by 36 rounded tag, corners about 0.3
+/// of the height, an edge about 0.08 of the height); its colours are FireRed's, above.
+pub const BADGE_ASPECT: f32 = 96. / 36.;
+pub const BADGE_RADIUS: f32 = 0.3;
+pub const BADGE_EDGE: f32 = 0.08;
+/// The letters' size in the badge, as a share of its height.
+pub const BADGE_TEXT: f32 = 0.58;
+/// The badge's height on a party card and in a battle box (its width is `BADGE_ASPECT` times that, whatever the word).
+pub const CARD_BADGE_H: f32 = 22.;
+pub const BATTLE_BADGE_H: f32 = 28.;
+/// One line of the battle box's 22 px text: the badge is centred on it.
+pub const BATTLE_BADGE_LINE: f32 = 26.4;
+/// The team chooser's badge (a battle button's row).
+pub const CHOOSER_BADGE_H: f32 = 22.;
 /// Gender chips.
 pub const MALE: Color = Color::srgb_u8(0x2F, 0x7F, 0xD6);
 pub const FEMALE: Color = Color::srgb_u8(0xE0, 0x4F, 0x8A);
@@ -240,6 +285,16 @@ pub const TEXT_BOX_W: f32 = 552.;
 pub const KEY_W: f32 = 54.;
 /// A question panel's least height (the shop's and the BAG's own text box).
 pub const QUESTION_BOX_H: f32 = 132.;
+/// The button cue of a line that waits for it (BL-3226), as Let's Go's message window shows its cursor: its
+/// message_cursor_00 is 40 by 40 in the window's 160 high (read from bin/app/message_window), at the right end below the
+/// middle; here that share of the dialogue box's height, in the corner, bobbing a few pixels up and down.
+pub const CUE_SHARE: f32 = 40. / 160.;
+pub const CUE_H: f32 = TEXT_BOX_H * CUE_SHARE;
+pub const CUE_RIGHT: f32 = PANEL_PAD * 0.25;
+pub const CUE_BOTTOM: f32 = TEXT_BOX_H * 0.1;
+/// How far the cue travels and how long a cycle takes (seconds).
+pub const CUE_BOB: f32 = 4.;
+pub const CUE_BOB_SECS: f32 = 0.6;
 /// Space inside capsules: left (beside the disc), right.
 pub const PAD_DISC: f32 = 8.;
 pub const PAD_END: f32 = 22.;
@@ -573,9 +628,6 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         v.push((format!("unselected tab on {a:?}"), a.text(), deep, TAB));
     }
     // The gender chips carry a drawn sign, not text.
-    for (c, name) in [(STATUS_PSN, "PSN"), (STATUS_PAR, "PAR"), (STATUS_SLP, "SLP"), (STATUS_BRN, "BRN"), (STATUS_FRZ, "FRZ"), (STATUS_FNT, "FNT")] {
-        v.push((format!("chip {name}"), on_colour(c), c, SMALL_CHIP));
-    }
     for (c, name) in TYPE_COLOURS.iter().zip(TYPE_NAMES) {
         v.push((format!("type {name}"), on_colour(*c), *c, TYPE_CHIP));
     }
@@ -614,6 +666,15 @@ mod tests {
             .map(|(what, fg, bg, style)| format!("{what}: {:.2} at {}", contrast(fg, bg), style.size))
             .collect();
         assert!(bad.is_empty(), "too little contrast: {bad:#?}");
+    }
+
+    /// FireRed's badge letters are white on each fill; a floor of 2.0 so a later colour change cannot quietly make a badge
+    /// unreadable (the letters carry a soft shadow besides).
+    #[test]
+    fn white_letters_stay_readable_on_every_status_badge() {
+        for (name, fill) in [("PSN", STATUS_PSN), ("PAR", STATUS_PAR), ("SLP", STATUS_SLP), ("FRZ", STATUS_FRZ), ("BRN", STATUS_BRN), ("FNT", STATUS_FNT)] {
+            assert!(contrast(STATUS_LETTERS, fill) >= 2.0, "{name}: {:.2}", contrast(STATUS_LETTERS, fill));
+        }
     }
 
     #[test]

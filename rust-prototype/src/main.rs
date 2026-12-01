@@ -45,6 +45,8 @@ mod prompt_keys;
 mod palette;
 mod dex_model;
 mod fade;
+mod mosaic;
+mod battle_start;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -56,6 +58,7 @@ mod motion_probe;
 mod grass_smoke;
 mod roaming;
 mod roam_smoke;
+mod walk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -1132,6 +1135,16 @@ fn main() {
         .add_systems(Startup, battle_director::setup)
         .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
+        // The field poison's mosaic pulse (BL-3217).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
+        .add_systems(Startup, mosaic::setup)
+        .add_systems(Update, mosaic::update.after(roaming::update))
+        .init_resource::<mosaic::Mosaic>()
+        // A battle's start over the field's picture (BL-3233).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
+        .add_systems(Startup, battle_start::setup)
+        .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
+        .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
@@ -1153,9 +1166,12 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<evolution_screen::Evolution>()
+        .init_resource::<evolution_screen::Stage>()
+        .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1173,6 +1189,11 @@ fn main() {
         .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
         .insert_resource(roaming::Roamers::new(if roam_smoke { 1234 } else { roam_seed }))
         .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
+        .insert_resource(walk_stills::WalkStills::new((roam_mode == roam_smoke::Mode::Stills).then(|| {
+            args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("walk-stills"), PathBuf::from)
+        }), base.join("roam-smoke-result.json")))
+        .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
+        .add_systems(Update, walk_stills::capture.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
@@ -1241,7 +1262,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::camera, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::camera, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -1357,7 +1378,8 @@ fn input(
         s.free_vector = [0., 0.];
         return;
     }
-    if keys.just_pressed(KeyCode::Tab) {
+    // No panel opens from a battle's start until its buttons are up (BL-3233: the opening never freezes over one).
+    if keys.just_pressed(KeyCode::Tab) && !director.opening() {
         p.menu = !p.menu;
         p.reset_pending = false;
     }
@@ -1536,6 +1558,12 @@ fn input(
         if pick == Some(KeyCode::F26) {
             let mut r = session.state.rules();
             r.abilities = Some(!r.abilities());
+            session.state.rules = Some(r);
+        }
+        // POISON IN THE FIELD (BL-3217): FireRed's step poison, or none.
+        if pick == Some(KeyCode::F28) {
+            let mut r = session.state.rules();
+            r.poison_field = Some(!r.poison_in_field());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
@@ -1924,6 +1952,52 @@ fn hud(
             color.0 = c;
         }
     }
+}
+/// The button's cue in the text panel's corner while a line waits for it (BL-3226): a battle line the director holds for the
+/// button, or a field line of a person (no list under it; the prompt bar says Continue). One part draws it
+/// (`ui_parts::wait_cue`, as for every box where a line waits); it is drawn again only when what it shows changes.
+fn panel_cue(
+    mut c: Commands,
+    panel: Single<Entity, With<TextPanel>>,
+    (s, p, pad, field, battle, director, shown): (
+        Res<Simulation>,
+        Res<Preferences>,
+        Res<gamepad::Pad>,
+        Res<field_screen::Field>,
+        Res<battle_screen::Screen>,
+        Res<battle_director::Director>,
+        Res<TextBoxShown>,
+    ),
+    (fonts, icons): (Option<Res<ui_tokens::Fonts>>, Option<Res<ui_icons::Icons>>),
+    log_box: Query<Entity, With<battle_screen::LogBox>>,
+    cues: Query<(Entity, &ChildOf), With<ui_parts::WaitCue>>,
+    mut drawn: Local<Option<(String, Entity)>>,
+) {
+    // The battle's own text box while a battle shows (the field's panel is hidden then), else the field's panel.
+    let target = if battle.active { log_box.single().ok() } else { Some(*panel) };
+    let pad_ui = pad.shows_pad();
+    let want = if battle.active {
+        (battle.integrated && director.waiting_for_button()).then(|| field_hud::confirm_key(pad_ui, &pad))
+    } else if shown.0 && !p.menu && !p.title {
+        s.game.dialogue.as_ref().filter(|_| field.choice().is_none()).map(|_| field_hud::confirm_key(pad_ui, &pad))
+    } else {
+        None
+    };
+    let want = want.zip(target);
+    if *drawn == want {
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    for (cue, parent) in &cues {
+        if parent.parent() == *panel || log_box.get(parent.parent()).is_ok() {
+            c.entity(cue).despawn();
+        }
+    }
+    if let Some((label, to)) = &want {
+        let kit = ui_parts::Kit { fonts: &fonts, icons: &icons, mock: false };
+        c.entity(*to).with_children(|b| ui_parts::wait_cue(b, &kit, label));
+    }
+    *drawn = want;
 }
 /// Shows the speed badge in the top-right corner while the field runs faster than 1x (D-24).
 fn speed_badge(

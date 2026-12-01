@@ -14,7 +14,7 @@ world. Each stands its usual lowest point in its standing clip on its origin, wh
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import char2glb, gfpak, anim_names
+import char2glb, gfpak, anim_names, stride_speed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TABLE = os.path.join(ROOT, 'people-models.json')
@@ -41,6 +41,11 @@ def wanted(table):
     out = {}
     player = table['player']
     for _, row in sorted(table['kinds'].items()):
+        key = model_key(row, player)
+        if key and key not in out:
+            out[key] = row
+    # A trainer with no person on the map is drawn by its own picture (trainerPic): the pics table's packs are made too.
+    for _, row in sorted(table.get('pics', {}).items()):
         key = model_key(row, player)
         if key and key not in out:
             out[key] = row
@@ -75,6 +80,18 @@ def clips_for(pack_path, row, by_name=False):
     return {'Idle': idle, 'Walk': anim_names.pick(named, 'walk01'), 'Run': anim_names.pick(named, 'run01')}
 
 
+# A person's battle clips by Let's Go's own names (the pack config's), and the names the model file gives them.
+BATTLE_CLIPS = (('BattleIdle', 'ba0001_wait01_loop'), ('Throw', 'ba0030_ball01'), ('LoseStart', 'ba0060_lose01_start'),
+                ('Lose', 'ba0061_lose01_loop'), ('BattlePose', 'ba0002_wait02'))
+
+
+def battle_clips(pack_path):
+    """{model clip name: clip} of the battle clips the pack has: the wait in a battle, the throw of a ball, the start of
+    a defeat and its loop, and the pose the trainer first shows as a battle's picture comes in. A pack without one has none."""
+    named = named_clips(pack_path)
+    return {name: named[label] for name, label in BATTLE_CLIPS if label in named}
+
+
 def main(romfs):
     table = json.load(open(TABLE, encoding='utf8'))
     models = os.path.join(ROOT, 'assets', 'models')
@@ -105,12 +122,13 @@ def main(romfs):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.new'
         try:
+            battle = {} if folder == 'ob' else battle_clips(src)
             try:
-                info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True)
+                info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True, battle_clips=battle)
             except ValueError as e:
                 if 'no walk/run loops' not in str(e):
                     raise
-                info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True), stand=True)
+                info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True), stand=True, battle_clips=battle)
                 print(key, 'clips by name:', info['clips'])
         except Exception as e:
             failed.append((key, e))
@@ -129,7 +147,16 @@ def main(romfs):
         entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']),
                      clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+        # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts, measured
+        # from the made clips (stride_speed.py); the game plays a walk at its pace over this.
+        entry.pop('stride_speed', None)
+        entry.pop('plant_start_s', None)
+        entry.update(stride_speed.import_fields(dst, key))
         entry.pop('height', None)
+        # Where the throw lets the ball go (seconds into the Throw clip): the model file's own data, one rule for every pack.
+        entry.pop('throw_release', None)
+        if info.get('throw_release') is not None:
+            entry['throw_release'] = info['throw_release']
         # The row's size (PM-9): the game draws the model at that factor (models.rs spawn); its floor lift, made at
         # the file's own size, scales with it, so it still stands on the floor.
         entry.pop('scale', None)

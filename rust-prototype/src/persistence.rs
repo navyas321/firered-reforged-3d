@@ -99,6 +99,8 @@ pub(super) const RULES_LINE: &str = "This game now uses the Modern rules. OPTION
 pub(super) const AUTOSAVE_LINE: &str = "AUTOSAVE is on. OPTION, RULES changes it.";
 /// ES-6's line, once, for a save on the old Modern set.
 pub(super) const CATCH_FORMULA_LINE: &str = "CATCH FORMULA is MODERN now under Modern. OPTION, RULES turns it off.";
+/// BL-3217's line, once, for a save on the old Modern set.
+pub(super) const POISON_FIELD_LINE: &str = "POISON IN THE FIELD is OFF under Modern now: walking no longer hurts. OPTION, RULES turns it on.";
 pub(super) const EXP_SHARE_LINE: &str = "EXP. SHARE is ON under Modern now. OPTION, RULES turns it off.";
 
 /// When something happened, as the start question says it (BL-2950): "today at 03:40", "yesterday at
@@ -457,7 +459,9 @@ impl Session {
             let exp_share = rules.fill_exp_share();
             // A save from before 0.10.1 has no CATCH FORMULA row: MODERN for the old Modern set, said once (CT-6a).
             let catch_formula = rules.fill_catch_formula();
-            let lines: Vec<&str> = [(autosave, AUTOSAVE_LINE), (exp_share, EXP_SHARE_LINE), (catch_formula, CATCH_FORMULA_LINE)].iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
+            // A save from before the row has no POISON IN THE FIELD: OFF for the old Modern set, said once (BL-3217).
+            let poison_field = rules.fill_poison_field();
+            let lines: Vec<&str> = [(autosave, AUTOSAVE_LINE), (exp_share, EXP_SHARE_LINE), (catch_formula, CATCH_FORMULA_LINE), (poison_field, POISON_FIELD_LINE)].iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
             if !lines.is_empty() {
                 self.notice = Some((lines.join(" "), 8.));
             }

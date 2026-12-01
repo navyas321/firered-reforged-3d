@@ -137,15 +137,44 @@ pub struct CardInfo {
     pub tag: Option<&'static str>,
 }
 
-pub fn status_colour(word: &str) -> Color {
+/// A status's badge colours: the fill and the edge of FireRed's icon for it (FNT for anything else).
+pub fn status_colours(word: &str) -> (Color, Color) {
     match word {
-        "PSN" => t::STATUS_PSN,
-        "PAR" => t::STATUS_PAR,
-        "SLP" => t::STATUS_SLP,
-        "BRN" => t::STATUS_BRN,
-        "FRZ" => t::STATUS_FRZ,
-        _ => t::STATUS_FNT,
+        "PSN" => (t::STATUS_PSN, t::STATUS_PSN_EDGE),
+        "PAR" => (t::STATUS_PAR, t::STATUS_PAR_EDGE),
+        "SLP" => (t::STATUS_SLP, t::STATUS_SLP_EDGE),
+        "BRN" => (t::STATUS_BRN, t::STATUS_BRN_EDGE),
+        "FRZ" => (t::STATUS_FRZ, t::STATUS_FRZ_EDGE),
+        _ => (t::STATUS_FNT, t::STATUS_FNT_EDGE),
     }
+}
+
+/// A status as FireRed's icon draws it (BL-3224): a rounded tag, Let's Go's shape, with FireRed's word in white on
+/// FireRed's fill for that status and its lighter edge. It is the one part every place a status shows goes
+/// through (the party cards of the POKeMON screen, the start menu and the boxes, the battle boxes). `height` sets
+/// its size; its width is the same for every word, so a status coming or going moves nothing beside it.
+pub fn status_badge(p: &mut ChildSpawnerCommands, fonts: &Fonts, word: &str, height: f32) {
+    let (fill, edge) = status_colours(word);
+    p.spawn((
+        Node {
+            width: px(height * t::BADGE_ASPECT),
+            height: px(height),
+            flex_shrink: 0.,
+            border: UiRect::all(px(height * t::BADGE_EDGE)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(fill),
+        BorderColor::all(edge),
+        round(height * t::BADGE_RADIUS),
+    ))
+    .with_child((
+        Text::new(word),
+        fonts.font(t::Type { bold: true, size: height * t::BADGE_TEXT }),
+        TextColor(t::STATUS_LETTERS),
+        TextShadow { offset: Vec2::splat(height * t::BADGE_EDGE), color: t::STATUS_LETTERS_SHADOW },
+    ));
 }
 
 /// HP bar colour by FireRed's thresholds: above half, half to a fifth, below a fifth.
@@ -275,7 +304,7 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                         gender_chip(n, kit, g);
                     }
                     if let Some(s) = info.status {
-                        small_chip(n, kit, s, status_colour(s));
+                        status_badge(n, kit.fonts, s, t::CARD_BADGE_H);
                     }
                     if let Some(tag) = info.tag {
                         small_chip(n, kit, tag, accent.main());
@@ -399,8 +428,13 @@ pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: 
 
 /// A device glyph: round for A B X Y, a pill for LB RB and keyboard keys.
 pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
+    glyph_look(p, kit, label, None);
+}
+
+/// A glyph in the prompt bar's light (None) or on an accent's fill: the cue (`wait_cue`) stands on a light box and on a dark one.
+fn glyph_look(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, accent: Option<Accent>) {
     let round_glyph = label.chars().count() == 1;
-    p.spawn((
+    let mut g = p.spawn((
         Node {
             min_width: px(t::GLYPH),
             height: px(t::GLYPH),
@@ -409,10 +443,55 @@ pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
             justify_content: JustifyContent::Center,
             ..default()
         },
-        BackgroundColor(t::ON_ACCENT),
         round(t::GLYPH / 2.),
+    ));
+    match accent {
+        None => g.insert(BackgroundColor(t::ON_ACCENT)),
+        Some(a) => g.insert(kit.fill(a)),
+    };
+    let ink = accent.map_or(t::INK, |a| kit.on_fill(a));
+    g.with_child(kit.text(if round_glyph { t::GLYPH_TEXT } else { t::GLYPH_WIDE_TEXT }, label, ink));
+}
+
+/// Marks a button cue (`wait_cue`) so `bob_wait_cues` moves it.
+#[derive(Component)]
+pub struct WaitCue;
+
+/// The button a waiting line asks for, in the corner of its box, as Let's Go's message window shows its cursor
+/// (BL-3226): the prompt bar's own glyph for `label` (on the flame fill, which stands on the paper box and the dark one
+/// alike), at the cursor's share of the box, bobbing (`bob_wait_cues`). One part
+/// for every box where a line waits for the button: the battle's and the field's text panel, `text_box`, `question_box`.
+/// The box must be a container (every node is one); the cue takes no room in its layout.
+pub fn wait_cue(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
+    p.spawn((
+        WaitCue,
+        UiTransform::default(),
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(t::CUE_RIGHT),
+            bottom: px(t::CUE_BOTTOM),
+            height: px(t::CUE_H),
+            align_items: AlignItems::Center,
+            ..default()
+        },
     ))
-    .with_child(kit.text(if round_glyph { t::GLYPH_TEXT } else { t::GLYPH_WIDE_TEXT }, label, t::INK));
+    .with_children(|c| glyph_look(c, kit, label, Some(Accent::Flame)));
+}
+
+/// The cue's bob: a transform only (the box's layout never moves), `CUE_BOB` pixels over `CUE_BOB_SECS`.
+pub fn bob_wait_cues(time: Res<Time<Real>>, mut cues: Query<&mut UiTransform, With<WaitCue>>) {
+    let y = bob_offset(time.elapsed_secs());
+    for mut tf in &mut cues {
+        let want = Val2::px(0., y);
+        if tf.translation != want {
+            tf.translation = want;
+        }
+    }
+}
+
+/// The cue's offset (pixels, down is positive) at `secs`: an even swing of `CUE_BOB` pixels in all.
+pub fn bob_offset(secs: f32) -> f32 {
+    t::CUE_BOB / 2. * (secs / t::CUE_BOB_SECS * std::f32::consts::TAU).sin()
 }
 
 /// Tabs in a header: LB, the pills, RB. Selected: paper with ink; the others the accent's deep shade.
@@ -814,7 +893,8 @@ pub fn choice_panel<H: Bundle>(p: &mut ChildSpawnerCommands, kit: &Kit, view: &L
 
 /// The dialogue text box with the speaker's name as a chip: the one part for every box that speaks FireRed's lines
 /// (Y-16, Y-17). Its type is `DIALOGUE` and its height two lines of it with the padding, whatever the text.
-pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, text: &str, width: f32) {
+/// `cue`: the button's label while the line waits for it (`wait_cue`), None while it does not.
+pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, text: &str, width: f32, cue: Option<&str>) {
     panel(
         p,
         Node { width: px(width), min_height: px(t::TEXT_BOX_H), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() },
@@ -828,17 +908,24 @@ pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, 
                 .with_child(kit.text(t::PANEL_BUTTON, s, kit.on_fill(Accent::Flame)));
             }
             b.spawn((Text::new(text), kit.fonts.font(t::DIALOGUE).with_line_height(bevy::text::LineHeight::RelativeToFont(t::DIALOGUE_LINE)), TextColor(t::INK)));
+            if let Some(label) = cue {
+                wait_cue(b, kit, label);
+            }
         },
     );
 }
 
 /// A question panel's text (the shop's, the BAG's): its own part and size, beside buttons; not FireRed's dialogue box.
-pub fn question_box(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str, width: f32) {
+/// `cue` as in `text_box`: given where the line waits for the button and not for a choice.
+pub fn question_box(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str, width: f32, cue: Option<&str>) {
     panel(
         p,
         Node { width: px(width), min_height: px(t::QUESTION_BOX_H), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() },
         |b| {
             b.spawn(kit.text(t::BODY, text, t::INK));
+            if let Some(label) = cue {
+                wait_cue(b, kit, label);
+            }
         },
     );
 }
@@ -897,4 +984,37 @@ pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, entry: &super::name_e
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::world::CommandQueue;
+
+    /// Every status1 the game can hold, through the one labeller the cards and the battle boxes both use, drawn by the one
+    /// badge part: each status gets its own fill, bad poison is the PSN badge (FireRed shows no other), and every badge
+    /// is the same size whatever its word (a status coming or going moves nothing beside it).
+    #[test]
+    fn every_status_is_one_badge_of_one_size_in_its_own_colour() {
+        let fonts = Fonts { bold: Handle::default(), medium: Handle::default() };
+        let mut seen = Vec::new();
+        for (status, want) in [(0u32, None), (3, Some("SLP")), (1 << 3, Some("PSN")), (1 << 7, Some("PSN")), (1 << 4, Some("BRN")), (1 << 5, Some("FRZ")), (1 << 6, Some("PAR"))] {
+            let word = firered_native_prototype::battle::status_label_of(status);
+            assert_eq!(word, want, "status {status:#x}");
+            let Some(word) = word else { continue };
+            let mut world = World::new();
+            let mut queue = CommandQueue::default();
+            Commands::new(&mut queue, &world).spawn_empty().with_children(|c| status_badge(c, &fonts, word, t::CARD_BADGE_H));
+            queue.apply(&mut world);
+            let mut nodes = world.query::<(&Node, &BackgroundColor)>();
+            let (node, fill) = nodes.iter(&world).next().expect("a badge");
+            assert_eq!(node.width, px(t::CARD_BADGE_H * t::BADGE_ASPECT));
+            assert_eq!(node.height, px(t::CARD_BADGE_H));
+            if !seen.contains(&fill.0) {
+                seen.push(fill.0);
+            }
+        }
+        assert_eq!(seen.len(), 5, "SLP, PSN, BRN, FRZ and PAR each have their own fill");
+        assert_ne!(status_colours("FNT").0, status_colours("PSN").0);
+    }
 }

@@ -1832,7 +1832,13 @@ mod tests {
         let mut row = 0;
         assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
-        // BL-3151: ABILITIES is RULES' last row now (F26), EXP. SHARE the one above it.
+        // BL-3217: POISON IN THE FIELD is RULES' last row now (F28), ABILITIES (F26) the one above it, EXP. SHARE the next.
+        keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
+        assert_eq!(at(row).label, "POISON IN THE FIELD");
+        for button in [B::DPadRight, B::DPadLeft, B::South] {
+            let mut r = row;
+            assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [KeyCode::F28], "{button:?}");
+        }
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
         assert_eq!(at(row).label, "ABILITIES");
         for button in [B::DPadRight, B::DPadLeft, B::South] {

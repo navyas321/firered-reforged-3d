@@ -32,6 +32,10 @@ const F_CLASSIC_COLOUR: u32 = 32768;
 /// Foliage (Let's Go's tree and tall-grass shaders, BL-3047 LS-14a): shaded as one soft mass the Let's Go
 /// way, the shaded side in the material's own shadow colour, rather than leaf card by leaf card.
 const F_FOLIAGE: u32 = 65536;
+/// An eye material (BL-3222): Let's Go paints the pupil and the lid line near-black into the eye's own picture, so the
+/// lighting's additions that do not scale with the colour (the specular highlight, the rim) must not grey them: such a
+/// material has no specular and no rim, and is lit by the same sun, ambient light and shadow as the body.
+const F_EYE: u32 = 131072;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -89,6 +93,12 @@ impl CharShading {
 #[derive(Resource, Default)]
 pub(super) struct LookOnly(pub Option<String>);
 
+/// An eye material, told by its own name in the model: every Let's Go eye material of a Pokemon (Eye, EyeL, EyeR, EyeA,
+/// LEye...) and of a person (eye) has "eye" in its name.
+fn is_eye_material(name: Option<&str>) -> bool {
+    name.is_some_and(|n| n.to_ascii_lowercase().contains("eye"))
+}
+
 /// Which glTF file each character material came from (for LookOnly).
 #[derive(Resource, Default)]
 pub(super) struct LgOwners(HashMap<AssetId<FieldMaterial>, String>);
@@ -113,6 +123,8 @@ pub(super) struct LgParams {
     scroll_a: Vec4,
     scroll_b: Vec4,
     tune: Vec4,
+    /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
+    white: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -167,7 +179,7 @@ fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
 
 pub(super) fn swap(
     mut c: Commands,
-    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras), Without<LgSeen>>,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<LgSeen>>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     standard: Res<Assets<StandardMaterial>>,
@@ -178,7 +190,7 @@ pub(super) fn swap(
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
 ) {
-    for (entity, material, extras) in &meshes {
+    for (entity, material, extras, material_name) in &meshes {
         if let Some((handle, kind)) = cache.get(&material.0.id()) {
             c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
             if *kind == KIND_SKY {
@@ -230,6 +242,8 @@ pub(super) fn swap(
         if kind == KIND_CHAR && shading.letsgo { flags |= F_LETSGO_CHAR; }
         if kind == KIND_CHAR && shading.classic_colour { flags |= F_CLASSIC_COLOUR; }
         if kind == KIND_CHAR { flags |= look.mode; }
+        let eye = kind == KIND_CHAR && is_eye_material(material_name.map(|n| n.0.as_str()));
+        if eye { flags |= F_EYE; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
@@ -237,6 +251,9 @@ pub(super) fn swap(
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
+        if eye {
+            std.reflectance = 0.;
+        }
         if blend5 {
             std.alpha_mode = AlphaMode::Blend;
         }
@@ -261,6 +278,7 @@ pub(super) fn swap(
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
+                    white: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -280,6 +298,11 @@ pub(super) fn swap(
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
+}
+
+/// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
+pub(super) fn set_white(m: &mut FieldMaterial, amount: f32) {
+    m.extension.p.white.x = amount.clamp(0., 1.);
 }
 
 /// Settings toggle: flip the shading flag on every field material.
@@ -455,7 +478,18 @@ pub(super) fn sky(
 
 #[cfg(test)]
 mod tests {
-    use super::CharShading;
+    use super::{CharShading, is_eye_material};
+
+    #[test]
+    fn eye_materials_are_told_by_their_name() {
+        for n in ["Eye", "EyeL", "EyeR", "EyeA", "LEye", "REye", "eye"] {
+            assert!(is_eye_material(Some(n)), "{n}");
+        }
+        for n in ["Body", "FireCore", "mouth", "hair"] {
+            assert!(!is_eye_material(Some(n)), "{n}");
+        }
+        assert!(!is_eye_material(None));
+    }
 
     #[test]
     fn classic_colour_is_the_default_and_classic_and_letsgo_are_switches() {

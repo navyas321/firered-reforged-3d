@@ -34,6 +34,8 @@ pub(super) enum Mode {
     MtMoonBaseline,
     /// The felt-hitch walk, Route 1 to Route 22 (D-34).
     Hitch,
+    /// Moving pictures of a walk (walk_stills.rs): its own driver and result.
+    Stills,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -50,6 +52,7 @@ impl Mode {
             Some("mtmoon") => Self::MtMoon,
             Some("mtmoon-baseline") => Self::MtMoonBaseline,
             Some("hitch") => Self::Hitch,
+            Some("stills") => Self::Stills,
             _ => Self::Route1,
         }
     }
@@ -156,19 +159,28 @@ pub(super) fn drive(
     mut s: ResMut<Simulation>,
     session: Res<persistence::Session>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
 ) {
-    if sm.result.is_none() || sm.done.is_some() {
+    if sm.result.is_none() || sm.done.is_some() || sm.mode == Mode::Stills {
         return;
     }
     sm.frame += 1;
     sm.stage_frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown] {
+    for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Escape, KeyCode::Space, KeyCode::ArrowUp, KeyCode::ArrowDown] {
         keys.release(k);
     }
     // In any battle: run away, then leave the battle screen.
     if battle.active {
+        // The opening's and the ending's lines wait for the button as a player gives it (A, Space): pressed
+        // the way the battle-flow smoke does, whenever the buttons are not up.
+        if director.directing() && !director.choosing() {
+            if sm.stage_frames % 8 == 0 {
+                keys.press(KeyCode::Space);
+            }
+            return;
+        }
         if battle.battle.fled || battle.battle.winner.is_some() {
             if sm.stage_frames % 6 == 0 {
                 keys.press(KeyCode::Escape);
@@ -271,7 +283,7 @@ pub(super) fn check(
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
-    if sm.done.is_some() {
+    if sm.done.is_some() || sm.mode == Mode::Stills {
         return;
     }
     let map = s.world.map(&s.game.map);
@@ -327,7 +339,8 @@ pub(super) fn check(
             {
                 sm.wandered_unready += 1;
             }
-            if !roam::eligible(map, r.cell) || !roam::eligible(map, r.from) {
+            let ok = |c| roamers.state.outside_ok(map, r, c); // grass, or plain ground within 2 steps of its patch (BL-3216)
+            if !ok(r.cell) || !ok(r.from) {
                 sm.bad_ground.push(format!("{} at {:?}", r.species, r.cell));
             }
             if r.moving() {
