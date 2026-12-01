@@ -6,10 +6,15 @@
 //! - Let's Go scenery: the maps the Let's Go field importer fits (tools/letsgo/import_letsgo_field.py);
 //! - wild battles: the game's own readiness check for wild Pokémon (roam::roamable with battle_ready);
 //! - buildings: the area's indoor maps, and whether they can be walked into;
-//! - story: how far the story runs (one line; the quick start is the only story the game plays today).
+//! - story: how far the story runs (one line; the quick start is the only story the game plays today);
+//! - rooms: how many of the area's indoor maps the room builder makes from Let's Go's furniture (rooms::built);
+//! - state (the owner, 2026-12-01, BL-3201): an area is Done only with all three (the story plays there, every
+//!   outdoor map wears Let's Go's scenery, every room is built), Partly done with some of them, Not done with none.
+//!   The README's table shows the state, the story, the scenery, the rooms and the wild battles; walking and
+//!   entering buildings stay in the facts file.
 //! The facts go to docs/how-far-you-can-go.json; the test fails when that file or the README's table
 //! differs from what the game says. Run with FR3D_WRITE_FACTS=1 to write both, then read the diff.
-use firered_native_prototype::{Cell, Game, Input, World, battle, core, encounter, roam};
+use firered_native_prototype::{Cell, Game, Input, World, battle, core, encounter, roam, rooms};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -110,8 +115,42 @@ fn all_some_none(n: usize, of: usize, all: &str, some: &str, none: &str) -> Stri
     if of > 0 && n == of { all } else if n > 0 { some } else { none }.to_string()
 }
 
+/// BL-3201, one rule for every area: Done needs the story, the scenery on every outdoor map and every room built;
+/// an area with none of the three is Not done; anything between is Partly done.
+fn state(story: bool, fitted: usize, outdoors: usize, built: usize, rooms: usize) -> &'static str {
+    if story && fitted == outdoors && built == rooms {
+        "Done"
+    } else if story || fitted > 0 || built > 0 {
+        "Partly done"
+    } else {
+        "Not done"
+    }
+}
+
+#[test]
+fn an_area_is_done_only_with_its_story_its_scenery_and_every_room() {
+    assert_eq!(state(true, 1, 1, 0, 0), "Done", "a route with no buildings");
+    assert_eq!(state(true, 1, 1, 4, 4), "Done");
+    assert_eq!(state(true, 1, 1, 2, 4), "Partly done", "a room not built");
+    assert_eq!(state(true, 0, 1, 0, 0), "Partly done", "the story alone");
+    assert_eq!(state(false, 1, 1, 4, 4), "Partly done", "no story");
+    assert_eq!(state(false, 0, 1, 0, 3), "Not done");
+}
+
+/// One area's facts, in the README's words.
+struct Row {
+    area: String,
+    state: String,
+    story: String,
+    scenery: String,
+    rooms: String,
+    battles: String,
+    walk: String,
+    buildings: String,
+}
+
 /// One row per area, in the README's words.
-fn facts() -> Vec<[String; 6]> {
+fn facts() -> Vec<Row> {
     let world = World::load(&root().join("data/world.json")).expect("data/world.json (run the importers)");
     let (core, battle, wild) = (core::Data::source(), battle::Data::source(), encounter::Data::source());
     let reached = reached(&world);
@@ -124,7 +163,16 @@ fn facts() -> Vec<[String; 6]> {
             let buildings: Vec<_> = maps.iter().filter(|m| m.indoor).collect();
             let walked = outdoors.iter().filter(|m| reached.contains(&m.id)).count();
             let walk = all_some_none(walked, outdoors.len(), "Yes", "Most of it", "Not yet");
-            let scenery = all_some_none(outdoors.iter().filter(|m| fitted.contains(&m.id)).count(), outdoors.len(), "Yes", "In part", "Not yet");
+            let with_scenery = outdoors.iter().filter(|m| fitted.contains(&m.id)).count();
+            let scenery = all_some_none(with_scenery, outdoors.len(), "Yes", "In part", "Not yet");
+            let built = buildings.iter().filter(|m| rooms::built(m)).count();
+            let rooms_built = match (built, buildings.len()) {
+                (_, 0) => "No buildings".to_string(),
+                (0, _) => "Not yet".to_string(),
+                (b, n) if b == n => format!("All {n}"),
+                (b, n) => format!("{b} of {n}"),
+            };
+            let state = state(story(area) != "Not yet", with_scenery, outdoors.len(), built, buildings.len()).to_string();
             let tables: Vec<_> = outdoors.iter().filter_map(|m| wild.encounters.get(&m.id).and_then(|e| e.land.as_ref()).map(|t| (m.id.as_str(), t))).collect();
             let ready = tables.iter().filter(|(id, t)| roam::roamable(id, Some(t), |k, lo, hi| roam::battle_ready(&core, &battle, k, lo, hi))).count();
             let battles = if tables.is_empty() { "No wild Pokémon".to_string() } else { all_some_none(ready, tables.len(), "Yes", "In part", "Not yet") };
@@ -137,15 +185,15 @@ fn facts() -> Vec<[String; 6]> {
                 (_, true, false) => "Yes, with a Pokémon Center".to_string(),
                 _ => "Yes".to_string(),
             };
-            [area.to_string(), walk, scenery, battles, inside, story(area).to_string()]
+            Row { area: area.to_string(), state, story: story(area).to_string(), scenery, rooms: rooms_built, battles, walk, buildings: inside }
         })
         .collect()
 }
 
-fn table(rows: &[[String; 6]]) -> String {
-    let mut t = String::from("| Area | Walk around | Let's Go scenery | Wild battles | Buildings | Story |\n|---|---|---|---|---|---|\n");
+fn table(rows: &[Row]) -> String {
+    let mut t = String::from("| Area | State | Story | Let's Go scenery | Rooms built | Wild battles |\n|---|---|---|---|---|---|\n");
     for r in rows {
-        t += &format!("| {} |\n", r.join(" | "));
+        t += &format!("| {} | {} | {} | {} | {} | {} |\n", r.area, r.state, r.story, r.scenery, r.rooms, r.battles);
     }
     t
 }
@@ -153,11 +201,19 @@ fn table(rows: &[[String; 6]]) -> String {
 #[test]
 fn the_readme_says_how_far_you_can_go_as_the_game_does() {
     let rows = facts();
+    // The README's sentence under the table ("every place in the table is reached on foot from your bedroom") holds
+    // while this does; the walking facts themselves stay in the facts file.
+    for r in rows.iter().filter(|r| r.area != "The rest of Kanto") {
+        assert_eq!(r.walk, "Yes", "{} cannot be walked whole, and the README's sentence under the table says it can", r.area);
+    }
     let want = table(&rows);
     let json = serde_json::to_string_pretty(
         &rows
             .iter()
-            .map(|r| serde_json::json!({ "area": r[0], "walk_around": r[1], "lets_go_scenery": r[2], "wild_battles": r[3], "buildings": r[4], "story": r[5] }))
+            .map(|r| {
+                serde_json::json!({ "area": r.area, "state": r.state, "story": r.story, "lets_go_scenery": r.scenery, "rooms_built": r.rooms,
+                    "wild_battles": r.battles, "walk_around": r.walk, "buildings": r.buildings })
+            })
             .collect::<Vec<_>>(),
     )
     .unwrap()
@@ -166,7 +222,7 @@ fn the_readme_says_how_far_you_can_go_as_the_game_does() {
     let facts_file = repo.join("docs/how-far-you-can-go.json");
     let readme_file = repo.join("README.md");
     let readme = std::fs::read_to_string(&readme_file).unwrap().replace("\r\n", "\n");
-    let start = readme.find("| Area | Walk around |").expect("the README's table");
+    let start = readme.find("| Area | State |").expect("the README's table");
     let end = start + readme[start..].find("\n\n").expect("a blank line after the table") + 1;
     if std::env::var("FR3D_WRITE_FACTS").is_ok() {
         std::fs::write(&facts_file, &json).unwrap();
@@ -178,15 +234,16 @@ fn the_readme_says_how_far_you_can_go_as_the_game_does() {
     assert_eq!(&readme[start..end], want, "the README's table differs from the game: run with FR3D_WRITE_FACTS=1 and read the diff");
 }
 
-/// The README's box at the top names how far a player can walk and where wild battles work. Both come
-/// from the game, as the table does, so the box cannot go stale either (it said "Pallet Town, Route 1 and
-/// Viridian City" from 0.2.0 to 0.5.0).
+/// The README's box at the top says how far the game is BUILT: to the last town the story plays in (the owner,
+/// 2026-12-01, BL-3201: "only says the game is built up until pewter city (or wherever else the story ends)
+/// instead of all the way to fuchsia"). It comes from the same facts as the table, and the town must be one a
+/// player walks to, so the box cannot go stale (it said "Pallet Town, Route 1 and Viridian City" from 0.2.0 to
+/// 0.5.0, and "to Fuchsia City" while the story ended in Pewter City).
 #[test]
-fn the_readme_box_names_the_reach_the_game_has() {
+fn the_readme_box_names_how_far_the_game_is_built() {
     let world = World::load(&root().join("data/world.json")).expect("data/world.json (run the importers)");
-    let (core, battle, wild) = (core::Data::source(), battle::Data::source(), encounter::Data::source());
     let reached = reached(&world);
-    // The towns in the order the road reaches them: the box names the last one a player can walk to.
+    // The towns in the order the road reaches them: the box names the last one the story plays in.
     let towns = [
         ("pallet", "Pallet Town"),
         ("viridian", "Viridian City"),
@@ -197,15 +254,15 @@ fn the_readme_box_names_the_reach_the_game_has() {
         ("celadon", "Celadon City"),
         ("fuchsia", "Fuchsia City"),
     ];
-    let town = towns.iter().rev().find(|(id, _)| reached.contains(*id)).map(|(_, name)| *name).expect("Pallet Town can be walked");
-    // The routes by number from Route 1: the box names the last of the unbroken run whose wild Pokemon can be battled.
-    let ready = |id: &str| {
-        wild.encounters.get(id).and_then(|e| e.land.as_ref()).is_some_and(|t| roam::roamable(id, Some(t), |k, lo, hi| roam::battle_ready(&core, &battle, k, lo, hi)))
-    };
-    let last = (1..=25).take_while(|n| ready(&format!("route{n}"))).last().expect("Route 1 has wild battles");
-    let want = format!("You can walk from Pallet Town to {town}, with wild battles from Route 1 to Route {last}");
+    let (id, town) = towns.iter().rev().find(|(_, name)| story(name) != "Not yet").expect("the story plays in Pallet Town");
+    assert!(reached.contains(*id), "{town} has a story and cannot be walked to");
+    let want = format!("The game is built from Pallet Town to {town}");
     let readme = std::fs::read_to_string(root().join("../README.md")).unwrap();
     assert!(readme.contains(&want), "the README's box at the top should say: {want}");
+    for (_, later) in towns.iter().skip_while(|(_, name)| name != town).skip(1) {
+        let line = readme.lines().find(|l| l.contains("work in progress")).expect("the box");
+        assert!(!line.contains(later), "the README's box names {later}, where the story does not play yet");
+    }
 }
 
 /// The owner's wording (2026-11-29, D-110): the README, the release notes and Setup's welcome each say that
