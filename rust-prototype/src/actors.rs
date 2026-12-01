@@ -735,6 +735,7 @@ impl Actors {
     }
     /// One frame of everyone's own movement type (PA-5). A person a script is moving waits.
     fn walk(&mut self, game: &Game, around: &Around) {
+        let body = game.body_pos();
         let player: Vec<Cell> = std::iter::once(game.position).chain(game.motion.iter().flat_map(|m| [m.from, m.to])).collect();
         for i in 0..self.actors.len() {
             let a = &self.actors[i];
@@ -746,7 +747,7 @@ impl Actors {
             }
             let (mut walk, mut at, mut face) = (a.walk.clone(), a.at, a.facing);
             let (home, object, others) = (a.home, &a.object, &self.actors);
-            let taken = |c: Cell| player.contains(&c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
+            let taken = |c: Cell| player.contains(&c) || crate::free::body_claims(body, c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
             let look = |at: Cell, d: Cell| meets(around.world, &self.map, object, home, at, d, &taken);
             let mut rng = self.rng;
             let mut rand = || {
