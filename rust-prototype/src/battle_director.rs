@@ -299,14 +299,12 @@ const ACT_NO_STAGE_SECS: f32 = 0.3;
 /// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`). The smokes read the
 /// lines they saw with it; the stage does not.
 pub(super) fn catch_shakes(line: &str) -> Option<u8> {
-    match line {
-        "Oh no! The Pokémon broke free!" => Some(0),
-        "Aww! It appeared to be caught!" => Some(1),
-        "Aargh! Almost had it!" => Some(2),
-        "Shoot! It was so close too!" => Some(3),
-        l if l.starts_with("Gotcha! ") => Some(4),
-        _ => None,
+    if line.starts_with("Gotcha! ") {
+        return Some(4);
     }
+    // FireRed's four break-out lines, from its own table (gBallEscapeStringIds), not copied here.
+    let data = firered_native_prototype::engine::active()?;
+    (0..4).find(|&n| firered_native_prototype::battle::Battle::break_out_line(data, n).is_some_and(|(text, _)| text == line))
 }
 
 /// How long a flash, a line and each half of the return take (seconds at 1x).

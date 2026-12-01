@@ -1172,6 +1172,18 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
         .to_string()
 }
 
+/// A FireRed battle line by its STRINGID, read as `line` reads one (its breaks and page ends as spaces), with each
+/// placeholder of `fills` filled: the lines the ball's throw says (CH-3). None for an id the table lacks, or a line with
+/// a placeholder left over.
+pub fn text_of(data: &BattleData, id: &str, fills: &[(&str, &str)]) -> Option<String> {
+    let mut text = data.strings.get(id).filter(|t| !t.is_empty())?.clone();
+    for (from, to) in fills {
+        text = text.replace(from, to);
+    }
+    let text = text.replace("\\n", " ").replace("\\l", " ").replace("\\p", " ").trim_end().to_string();
+    (!text.contains('{')).then_some(text)
+}
+
 /// Shows a FireRed line. One with a placeholder the engine does not fill yet stops the move, named.
 fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), String> {
     if let Some(text) = data.strings.get(id).filter(|t| !t.is_empty()) {
