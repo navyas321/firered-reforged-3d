@@ -781,11 +781,11 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                         // "Lv. N" in a slot with no height of its own, so the box is exactly as tall as with the text alone.
                         info.spawn(Node{flex_direction:FlexDirection::Column,..default()}).with_children(|lines| {
                             lines.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
-                                line.spawn((MonLabel(index,false),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                                line.spawn((MonLabel(index,false),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
                                 line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(0),margin:UiRect::top(px(super::ui_tokens::BATTLE_BADGE_LINE/2.)),flex_shrink:0.,align_items:AlignItems::Center,..default()}));
                             });
                             if index == 0 {
-                                lines.spawn((MonLabel(index,true),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                                lines.spawn((MonLabel(index,true),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
                             }
                         });
                         info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {

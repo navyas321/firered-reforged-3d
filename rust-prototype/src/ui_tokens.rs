@@ -121,7 +121,7 @@ pub const BADGE_TEXT: f32 = 0.58;
 pub const CARD_BADGE_H: f32 = 22.;
 pub const BATTLE_BADGE_H: f32 = 28.;
 /// One line of the battle box's 22 px text: the badge is centred on it.
-pub const BATTLE_BADGE_LINE: f32 = 26.;
+pub const BATTLE_BADGE_LINE: f32 = 26.4;
 /// The team chooser's badge (a battle button's row).
 pub const CHOOSER_BADGE_H: f32 = 22.;
 /// Gender chips.
