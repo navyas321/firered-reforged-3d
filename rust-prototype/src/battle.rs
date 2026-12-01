@@ -3586,10 +3586,16 @@ impl Battle {
     /// After a fainted Pokemon's replacement has come in (the field's send-in): the rest of the turn a faint ended
     /// (BL-3144), HandleWishPerishSongOnTurnEnd and the turn's number (engine::turn_end_wishes), so a FUTURE SIGHT due
     /// at that place hits the newcomer, as in FireRed; a faint it causes is resolved here. Nothing owed, nothing done.
+    ///
+    /// It waits for the replacement of the Pokemon that FAINTED: while either place still holds a fainted Pokemon
+    /// nothing is done and the rest stays owed. (BL-3225: a trainer's Pokemon fainted, the player changed Pokemon at
+    /// BATTLE STYLE SHIFT's question, and this ran with the fainted foe still in its place: its faint was resolved a
+    /// second time and the newcomer was given the experience again.) And it resolves only a faint it causes itself.
     pub fn after_replacement(&mut self, data: &Data) -> Result<(), String> {
-        if !std::mem::take(&mut self.end_turn_owed) {
+        if !self.end_turn_owed || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             return Ok(());
         }
+        self.end_turn_owed = false;
         // An engine error is the caller's to show (#92 read): never swallowed.
         if let Some(all) = crate::engine::active() {
             crate::engine::turn_end_wishes(self, all)?;

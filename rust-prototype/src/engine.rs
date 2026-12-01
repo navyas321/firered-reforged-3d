@@ -6803,6 +6803,16 @@ mod tests {
         let max = b.mons[0].stats[0];
         assert_eq!((b.winner, b.mons[0].hp, b.end_turn_owed), (Some(0), max - max / 8, true), "{:?}", b.log);
         assert_eq!(b.future_counter[1], 1, "FUTURE SIGHT waits for the replacement");
+        // BL-3225: the player changes Pokemon at BATTLE STYLE SHIFT's question while the fainted foe is still in its
+        // place. Nothing of the turn's rest runs yet: the foe's faint is not resolved a second time, the newcomer gets
+        // no experience and no line, FUTURE SIGHT still waits, and the rest stays owed for the foe's replacement.
+        {
+            let mut shifted = b.clone();
+            shifted.mons[0] = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &all);
+            let (lines, exp) = (shifted.log.len(), shifted.mons[0].experience);
+            shifted.after_replacement(&d).unwrap();
+            assert_eq!((shifted.end_turn_owed, shifted.log.len(), shifted.mons[0].experience, shifted.future_counter[1]), (true, lines, exp, 1), "{:?}", shifted.log);
+        }
         let mut b = b;
         let mut next = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
         (next.stats[0], next.hp) = (999, 999);
