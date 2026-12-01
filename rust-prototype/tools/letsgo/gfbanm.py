@@ -66,6 +66,23 @@ def _rot_track(kind, tt):
     m, vb = tt._vec(1)
     return [(frames[i] if i < len(frames) else i, packed_quat(*struct.unpack_from('<HHH', tt.d, vb + 6 * i))) for i in range(m)]
 
+def _events(root):
+    """The clip's timed marks, [(name, first frame, last frame)]: table 4 of a clip file holds one table per mark, field 0
+    its name ('Pokemon/ButuriStart' where a physical attack lands, 'Pokemon/EffectStart' where its effect starts,
+    'Pokemon/SEStart' a sound), fields 1 and 2 the frames it spans (checked over the 151 kinds' attack clips: inside the
+    clip, first <= last)."""
+    out = []
+    try:
+        t = root.table(4)
+        for e in (t.tables(0) if t else []):
+            name = e.string(0)
+            if name:
+                out.append((name, e.scalar(1, 'I'), e.scalar(2, 'I')))
+    except Exception:
+        return []
+    return out
+
+
 def load(d):
     root = T(d, struct.unpack_from('<I', d, 0)[0])
     cfg = root.table(0)
@@ -91,7 +108,7 @@ def load(d):
             kind = e.scalar(1, 'B')
             inner = e.table(2)
             visible[name] = bool(inner.scalar(0, 'B')) if kind == 1 and inner else True
-    return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible)
+    return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible, events=_events(root))
 
 def is_gfbanm(d):
     try:
