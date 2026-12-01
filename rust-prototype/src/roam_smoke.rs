@@ -18,7 +18,38 @@
 use super::{Simulation, battle_screen, music, persistence, roaming};
 use bevy::prelude::*;
 use firered_native_prototype::{Cell, roam};
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::path::PathBuf;
+
+/// `--roam-smoke count <map> <big|small> <dir>` (BL-3252): what a player sees. The player stands in the middle of the
+/// map's largest grass (big) or a few cells from its smallest patch of 6 or more cells (small); after COUNT_SETTLE_S
+/// the run counts, for COUNT_S seconds, how many wild Pokemon are out and how many stand outside the grass, the frame
+/// times, and takes one picture (`<dir>/count.png`). A measurement: it passes when the run completes.
+const COUNT_SETTLE_S: f32 = 4.;
+const COUNT_S: f32 = 60.;
+static COUNT_ARGS: std::sync::OnceLock<(String, bool, Option<PathBuf>)> = std::sync::OnceLock::new();
+fn count_args() -> &'static (String, bool, Option<PathBuf>) {
+    COUNT_ARGS.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        let i = a.iter().position(|x| x == "--roam-smoke").unwrap_or(0);
+        let at = |n: usize| a.get(i + n).cloned();
+        (at(2).unwrap_or_else(|| "route1".into()), at(3).as_deref() != Some("small"), at(4).map(PathBuf::from))
+    })
+}
+
+#[derive(Default)]
+struct CountStats {
+    frames: u32,
+    sum: u64,
+    peak: usize,
+    out_sum: u64,
+    out_peak: usize,
+    out_frames: u32,
+    ms: Vec<f32>,
+    shot: bool,
+    patch_size: usize,
+    stand: Option<Cell>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum Mode {
@@ -36,6 +67,8 @@ pub(super) enum Mode {
     Hitch,
     /// Moving pictures of a walk (walk_stills.rs): its own driver and result.
     Stills,
+    /// What a player sees: the counts of a minute in one place (BL-3252).
+    Count,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -53,6 +86,7 @@ impl Mode {
             Some("mtmoon-baseline") => Self::MtMoonBaseline,
             Some("hitch") => Self::Hitch,
             Some("stills") => Self::Stills,
+            Some("count") => Self::Count,
             _ => Self::Route1,
         }
     }
@@ -60,6 +94,7 @@ impl Mode {
         match self {
             Self::Route22 => "route22",
             Self::MtMoon | Self::MtMoonBaseline => "mt_moon_1f",
+            Self::Count => count_args().0.as_str(),
             _ => "route1",
         }
     }
@@ -78,6 +113,7 @@ enum Stage {
     Battle,
     After,
     Walk,
+    Count,
 }
 
 #[derive(Resource, Default)]
@@ -125,6 +161,7 @@ pub(super) struct RoamSmoke {
     hitch_worst: f32,
     all_over: u32,
     was_battle: bool,
+    count: CountStats,
 }
 
 /// Two grass tiles one above the other on the map, for walking up and down.
@@ -199,6 +236,37 @@ pub(super) fn drive(
                 return;
             }
             let map = sm.mode.map();
+            if sm.mode == Mode::Count {
+                let m = s.world.map(map);
+                let g = roam::grounds(m);
+                let big = count_args().1;
+                let pick = if big {
+                    g.sizes.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i)))
+                } else {
+                    g.sizes.iter().enumerate().filter(|(_, n)| **n >= roam::MIN_PATCH).min_by_key(|(i, n)| (**n, *i))
+                };
+                let Some((patch, &size)) = pick else { return };
+                let mut cells: Vec<Cell> = g.patch_of.iter().filter(|(_, p)| **p == patch).map(|(c, _)| *c).collect();
+                cells.sort_unstable_by_key(|c| (c.1, c.0));
+                let n = cells.len() as i32;
+                let (mx, my) = (cells.iter().map(|c| c.0).sum::<i32>() / n, cells.iter().map(|c| c.1).sum::<i32>() / n);
+                let middle = *cells.iter().min_by_key(|c| (c.0 - mx).abs() + (c.1 - my).abs()).unwrap_or(&cells[0]);
+                // A small patch grows nothing within 4 cells of the player: stand 6 to 9 cells off, on plain ground.
+                let stand = if big {
+                    middle
+                } else {
+                    (6..=9)
+                        .flat_map(|r| (-r..=r).flat_map(move |dx| (-r..=r).map(move |dy| (r, dx, dy))))
+                        .map(|(r, dx, dy)| (r, Cell(middle.0 + dx, middle.1 + dy)))
+                        .find(|(r, c)| (c.0 - middle.0).abs().max((c.1 - middle.1).abs()) == *r && m.walkable(*c) && !roam::eligible(m, *c))
+                        .map_or(middle, |(_, c)| c)
+                };
+                sm.count.patch_size = size;
+                sm.count.stand = Some(stand);
+                s.place(map, stand, None);
+                set_stage(&mut sm, Stage::Count);
+                return;
+            }
             let strip = {
                 let m = s.world.map(map);
                 let mut found = None;
@@ -263,6 +331,7 @@ pub(super) fn drive(
                 keys.press(if here == top { KeyCode::ArrowDown } else { KeyCode::ArrowUp });
             }
         }
+        Stage::Count => sm.seconds += time.delta_secs(),
         Stage::Battle | Stage::After => {}
     }
 }
@@ -281,6 +350,7 @@ pub(super) fn check(
     time: Res<Time>,
     warmer: Res<super::models::Warmer>,
     mut exit: MessageWriter<AppExit>,
+    mut commands: Commands,
 ) {
     let Some(path) = sm.result.clone() else { return };
     if sm.done.is_some() || sm.mode == Mode::Stills {
@@ -347,6 +417,31 @@ pub(super) fn check(
                 sm.moved = true;
             }
         }
+        if sm.mode == Mode::Count && sm.stage == Stage::Count && sm.seconds >= COUNT_SETTLE_S && !battle.active {
+            let n = roamers.state.roamers.len();
+            let out = roamers
+                .state
+                .roamers
+                .iter()
+                .filter(|r| !matches!(r.phase, roam::Phase::Emerging | roam::Phase::Leaving) && !roam::eligible(map, r.cell))
+                .count();
+            let secs = sm.seconds;
+            let c = &mut sm.count;
+            c.frames += 1;
+            c.sum += n as u64;
+            c.peak = c.peak.max(n);
+            c.out_sum += out as u64;
+            c.out_peak = c.out_peak.max(out);
+            c.out_frames += u32::from(out > 0);
+            c.ms.push(time.delta_secs() * 1000.);
+            if !c.shot && secs >= COUNT_SETTLE_S + COUNT_S / 2. {
+                sm.count.shot = true;
+                if let Some(dir) = count_args().2.clone() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join("count.png")));
+                }
+            }
+        }
         if !roamers.state.roamers.is_empty() && sm.first_seen.is_none() && sm.stage != Stage::Starter {
             sm.first_seen = Some(sm.seconds);
         }
@@ -381,6 +476,11 @@ pub(super) fn check(
         Mode::Baseline | Mode::MtMoonBaseline => {
             if sm.stage == Stage::Touch {
                 finish = Some(roamers.state.roamers.is_empty() && error.is_none());
+            }
+        }
+        Mode::Count => {
+            if sm.seconds >= COUNT_SETTLE_S + COUNT_S || sm.frame > 60_000 || error.is_some() {
+                finish = Some(error.is_none() && sm.count.frames > 0 && sm.bad_ground.is_empty());
             }
         }
         Mode::Hitch => {
@@ -432,7 +532,25 @@ pub(super) fn check(
     }
     let Some(passed) = finish else { return };
     sm.done = Some(passed);
+    let count = (sm.mode == Mode::Count).then(|| {
+        let c = &sm.count;
+        let mut ms = c.ms.clone();
+        ms.sort_by(|a, b| a.total_cmp(b));
+        let f = c.frames.max(1) as f32;
+        serde_json::json!({
+            "map": count_args().0, "spot": if count_args().1 { "big" } else { "small" },
+            "patch_cells": c.patch_size, "stand": c.stand.map(|s| [s.0, s.1]), "frames": c.frames,
+            "out_mean": c.sum as f32 / f, "out_peak": c.peak,
+            "outside_mean": c.out_sum as f32 / f, "outside_peak": c.out_peak,
+            "outside_share_of_time": c.out_frames as f32 / f,
+            "frame_ms_mean": ms.iter().sum::<f32>() / ms.len().max(1) as f32,
+            "frame_ms_p99": ms.get((ms.len() as f32 * 0.99) as usize).copied(),
+            "frame_ms_worst": ms.last().copied(), "frames_over_25ms": ms.iter().filter(|m| **m > HITCH_MS).count(),
+            "battles": roamers.battles,
+        })
+    });
     let json = serde_json::json!({
+        "count": count,
         "passed": passed,
         "mode": format!("{:?}", sm.mode),
         "first_seen_s": sm.first_seen,
