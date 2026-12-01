@@ -10,6 +10,7 @@ pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
 mod engine_sweep;
+pub mod controls_guide;
 pub mod core;
 pub mod encounter;
 pub mod field;
