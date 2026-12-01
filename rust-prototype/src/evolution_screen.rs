@@ -1,9 +1,9 @@
 //! Evolution, plain (BL-3010; design 0.6.0-growing-team section 3). After a battle in which a team member
 //! levelled up, each one at or past its kind's evolution level evolves, in team order: the field dimmed,
 //! the big disc with its picture, FireRed's lines in the text box. "What? CATERPIE is evolving!" holds for
-//! 1.5 s, in which HOLDING B (Shift, Backspace or Esc) for half a second stops it ("Huh? CATERPIE stopped
-//! evolving!"; it is offered again at its next level-up). A tap never stops it (BL-3229: on a controller B passes
-//! a battle's lines, and the tap meant for the next line stopped the owner's WEEDLE from evolving). Otherwise the picture changes over 0.6 s to the new kind and "Congratulations!
+//! 1.5 s, in which a tap of B (Shift, Backspace or Esc) stops it ("Huh? CATERPIE stopped evolving!"; it is
+//! offered again at its next level-up). The tap must be a NEW press made while the scene is on screen (stop_tap,
+//! BL-3229: the owner's WEEDLE was stopped from evolving with no press of B). Otherwise the picture changes over 0.6 s to the new kind and "Congratulations!
 //! Your CATERPIE evolved into METAPOD!"; A (Space or Enter) goes on. Only the level method acts in 0.6.0, and
 //! only into a kind the battles can run (N-11: otherwise it waits for a later level-up).
 use super::persistence::Session;
@@ -17,24 +17,19 @@ use std::collections::VecDeque;
 /// The hold in which B stops it, and the change of picture.
 pub(super) const HOLD_SECS: f32 = 1.5;
 pub(super) const CHANGE_SECS: f32 = 0.6;
-/// How long the stop button is held to stop an evolution.
-pub(super) const STOP_HOLD_SECS: f32 = 0.5;
+/// The line stands this long before the stop button counts.
+pub(super) const STOP_ARM_SECS: f32 = 0.3;
 
-/// STOP is a hold, never a tap: FireRed stops an evolution while B is HELD through its long animation
-/// (evolution_scene.c: gMain.heldKeys == B_BUTTON); this scene is short, so the hold has a length of its own. Only a
-/// press that BEGAN in the scene counts (`armed`): a button still down from the battle or from running does not.
-/// Returns whether such a hold is going on; `held` is its length so far.
-pub(super) fn stop_hold(armed: &mut bool, held: &mut f32, new_press: bool, down: bool, dt: f32) -> bool {
-    if !down {
-        *armed = false;
-        *held = 0.;
-    } else if new_press && !*armed {
-        *armed = true;
-        *held = 0.;
-    } else if *armed {
-        *held += dt;
+/// STOP is a tap of B, as in FireRed, and only a tap MEANT for this scene: the button counts once the line has
+/// stood for STOP_ARM_SECS and every stop key has been seen up since (`armed`); from then a new press stops it.
+/// A key that is down as the scene opens, or that the controller's layer presses again as the battle's buttons
+/// become the field's (A leaves an ended battle as Esc, B runs as Shift), is no tap and stops nothing.
+pub(super) fn stop_tap(armed: &mut bool, scene_secs: f32, new_press: bool, down: bool) -> bool {
+    if !*armed {
+        *armed = scene_secs >= STOP_ARM_SECS && !down;
+        return false;
     }
-    *armed && down
+    new_press
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,9 +69,8 @@ pub(super) struct Evolution {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
-    /// The stop button's hold in the scene on screen (stop_hold).
+    /// The stop button may stop the scene on screen (stop_tap).
     stop_armed: bool,
-    stop_held: f32,
 }
 
 impl Evolution {
@@ -143,19 +137,21 @@ pub(super) fn update(
             kinds.iter().any(|s| s.name.eq_ignore_ascii_case(&key))
         };
         evo.run = next_run(&mut evo.queue, &session, runnable);
-        (evo.stop_armed, evo.stop_held) = (false, 0.);
+        evo.stop_armed = false;
         return;
     }
     let ok = [KeyCode::Space, KeyCode::Enter].iter().any(|k| keys.just_pressed(*k));
     let dt = time.delta_secs();
     const STOP_KEYS: [KeyCode; 3] = [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape];
-    let holding = stop_hold(&mut evo.stop_armed, &mut evo.stop_held, STOP_KEYS.iter().any(|k| keys.just_pressed(*k)), STOP_KEYS.iter().any(|k| keys.pressed(*k)), dt);
-    let stop = holding && evo.stop_held >= STOP_HOLD_SECS;
+    let scene_secs = match evo.run.as_ref().map(|r| r.phase) {
+        Some(Phase::Hold(s)) => s,
+        _ => 0.,
+    };
+    let stop = stop_tap(&mut evo.stop_armed, scene_secs, STOP_KEYS.iter().any(|k| keys.just_pressed(*k)), STOP_KEYS.iter().any(|k| keys.pressed(*k)));
     let Some(run) = evo.run.as_mut() else { return };
     match run.phase {
         Phase::Hold(_) if stop => run.phase = Phase::Stopped,
-        // A hold of the stop button begun in time is let run to its end.
-        Phase::Hold(s) if s + dt >= HOLD_SECS && !holding => run.phase = Phase::Change(0.),
+        Phase::Hold(s) if s + dt >= HOLD_SECS => run.phase = Phase::Change(0.),
         Phase::Hold(s) => run.phase = Phase::Hold(s + dt),
         Phase::Change(s) if s + dt >= CHANGE_SECS => {
             let Session { data, state, .. } = &mut *session;
@@ -205,7 +201,7 @@ pub(super) fn draw(
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let pad_ui = pad.shows_pad();
     let prompts = match run.phase {
-        Phase::Hold(_) => vec![if pad_ui { p(pad.name(Gb::East), "HOLD TO STOP") } else { p(super::prompt_keys::BACK, "HOLD TO STOP") }],
+        Phase::Hold(_) => vec![if pad_ui { p(pad.name(Gb::East), "STOP") } else { p(super::prompt_keys::BACK, "STOP") }],
         Phase::Change(_) => Vec::new(),
         Phase::Done | Phase::Stopped => vec![if pad_ui { p(pad.name(Gb::South), "OK") } else { p(super::prompt_keys::OK, "OK") }],
     };
@@ -263,33 +259,26 @@ mod tests {
         assert_eq!(line(&run, "METAPOD"), "Huh? CATERPIE\nstopped evolving!");
     }
 
-    /// BL-3229: taps never stop an evolution, a button down from before the scene never does, a hold begun in the
-    /// scene does after half a second.
+    /// BL-3229: a key down as the scene opens never stops an evolution, however it is reported; a tap made once
+    /// the line has stood does.
     #[test]
-    fn an_evolution_is_stopped_by_a_hold_never_by_a_tap() {
+    fn an_evolution_is_stopped_by_a_tap_meant_for_it() {
         let dt = 1. / 60.;
-        // Taps: six frames down, six up, for the whole hold of the line.
-        let (mut armed, mut held, mut longest) = (false, 0.0_f32, 0.0_f32);
+        // Down since before the scene, and reported as a new press every frame: never.
+        let mut armed = false;
         for frame in 0..90 {
-            let down = frame % 12 < 6;
-            stop_hold(&mut armed, &mut held, frame % 12 == 0, down, dt);
-            longest = longest.max(held);
+            assert!(!stop_tap(&mut armed, frame as f32 * dt, true, true));
         }
-        assert!(longest < STOP_HOLD_SECS, "{longest}");
-        // Down since before the scene: never counted.
-        let (mut armed, mut held) = (false, 0.0_f32);
-        for _ in 0..90 {
-            assert!(!stop_hold(&mut armed, &mut held, false, true, dt));
-        }
-        assert_eq!(held, 0.);
-        // A hold begun in the scene: stops after half a second, also when every frame reports the press anew.
-        for every_frame_new in [false, true] {
-            let (mut armed, mut held, mut frames) = (false, 0.0_f32, 0);
-            while held < STOP_HOLD_SECS && frames < 90 {
-                assert!(stop_hold(&mut armed, &mut held, frames == 0 || every_frame_new, true, dt));
-                frames += 1;
+        // Down as the scene opens, let go at once, pressed again before the line has stood: not yet; then a tap: stopped.
+        let mut armed = false;
+        let mut stopped_at = None;
+        for frame in 0..90 {
+            let down = frame < 3 || (8..11).contains(&frame) || (40..43).contains(&frame);
+            let new_press = frame == 8 || frame == 40;
+            if stop_tap(&mut armed, frame as f32 * dt, new_press, down) && stopped_at.is_none() {
+                stopped_at = Some(frame);
             }
-            assert!((30..=32).contains(&frames), "{frames}");
         }
+        assert_eq!(stopped_at, Some(40));
     }
 }

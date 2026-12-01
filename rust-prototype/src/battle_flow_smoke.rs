@@ -969,7 +969,7 @@ pub(super) fn drive(
             // A level-up past the kind's evolution level evolves it after the battle (BL-3010; the owed case's
             // Bulbasaur reaches 25): B stops it in the hold, A closes FireRed's "stopped evolving" line.
             if let Some(run) = &evo.run {
-                // STOP is a hold (BL-3229): the button is kept down through the line, then let go.
+                // STOP is a tap made in the scene (BL-3229): the button goes down and up until it has stopped.
                 match run.phase {
                     super::evolution_screen::Phase::Stopped | super::evolution_screen::Phase::Done => {
                         keys.release(KeyCode::ShiftLeft);
@@ -977,7 +977,9 @@ pub(super) fn drive(
                             keys.press(KeyCode::Space);
                         }
                     }
-                    _ => keys.press(KeyCode::ShiftLeft),
+                    _ if sm.stage_frames % 20 == 0 => keys.press(KeyCode::ShiftLeft),
+                    _ if sm.stage_frames % 20 == 10 => keys.release(KeyCode::ShiftLeft),
+                    _ => {}
                 }
                 return;
             }
