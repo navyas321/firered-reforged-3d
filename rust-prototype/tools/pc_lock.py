@@ -16,6 +16,7 @@ deadlock its Python child. Standard library only.
 import contextlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -29,7 +30,7 @@ def slot_count(slot, text=None):
         return 1
     t = (os.environ.get('FR3D_BUILD_SLOTS') if text is None else text) or ''
     t = t.strip()
-    if t.isdigit() and len(t) <= 3 and 1 <= int(t) <= 8:
+    if re.fullmatch('[0-9]{1,3}', t) and 1 <= int(t) <= 8:
         return int(t)
     return 2
 
