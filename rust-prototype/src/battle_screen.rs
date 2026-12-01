@@ -200,12 +200,12 @@ pub(super) fn party_name_of(data: &firered_native_prototype::core::Data, m: &fir
     })
 }
 
-/// The team slots the player can switch to now: healthy and not the one in battle.
 /// Whether the POKéMON button switches: in a battle that uses the player's team (wild or a trainer's alike), not yet
 /// over, with someone able to come in. One rule for the button's look and for what it does.
 pub(super) fn can_switch(integrated: bool, undecided: bool, someone: bool) -> bool {
     integrated && undecided && someone
 }
+/// The team slots the player can switch to now: healthy and not the one in battle.
 pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Session) -> Vec<usize> {
     session
         .state

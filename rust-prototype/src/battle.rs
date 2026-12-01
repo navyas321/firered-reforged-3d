@@ -3783,6 +3783,9 @@ impl Battle {
         out
     }
     fn enemy_turn_with(&mut self, data: &Data) -> Result<(), String> {
+        // A move decided before the player's switch belongs to THIS foe turn alone: taken here, before any way out,
+        // so a turn that does not happen (the newcomer fainted as it came in) leaves nothing for a later one.
+        let decided = self.foe_decided.take();
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             return Ok(());
         }
@@ -3797,7 +3800,7 @@ impl Battle {
                     slot
                 }
                 // A move decided before the player's switch (`foe_decides`) is the one it makes.
-                None => match self.foe_decided.take().filter(|s| *s < self.mons[1].moves.len()) {
+                None => match decided.filter(|s| *s < self.mons[1].moves.len()) {
                     Some(slot) => slot,
                     None => self.foe_choice(data)?,
                 },
@@ -3833,6 +3836,8 @@ impl Battle {
         if self.winner.is_some() {
             return Err("Battle has ended; reset to play again".into());
         }
+        // A turn of moves decides the foe's move itself.
+        self.foe_decided = None;
         let player_locked = self.locked_slot(0);
         // AreAllMovesUnusable (battle_util.c 405-424): with no move it can use, the player is told so and STRUGGLES
         // (HandleAction_UseMove, battle_main.c 3983-3988), whatever was chosen. Else ENCORE chooses its move
