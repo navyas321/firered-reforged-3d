@@ -208,6 +208,14 @@ const BALL_SCALE: f32 = 3.0;
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
 const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
+/// A line of a hidden close-up run's ball log (`--battle-flow-ball-close`): the file `ball-clip.log` in the run's folder.
+fn ball_log(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("ball-clip.log") {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 /// A ball model standing in the stage's ball, for one ball key.
 #[derive(Component)]
 pub(super) struct BallModel {
@@ -271,6 +279,7 @@ pub(super) fn ball_model(
                 if players.get(e).is_ok() {
                     c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None }));
                     model.ready = true;
+                    ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
             }
             continue;
@@ -313,7 +322,7 @@ pub(super) fn ball_model(
         // a stopped clip's last pose on the bones, so a ball used before came back open (BL-3236 point 6).
         let want = want.or(Some((1, 0.)));
         if std::env::args().any(|a| a == "--battle-flow-ball-close") {
-            eprintln!("ball clip: want {want:?} current {:?} key {}", clips.current, clips.key);
+            ball_log(&format!("clip want {want:?} current {:?} key {} seek {:?}", clips.current, clips.key, clips.current.and_then(|i| player.animation(clips.nodes[i]).map(|a| (a.seek_time(), a.is_paused())))));
         }
         match want {
             Some((i, t)) => {
