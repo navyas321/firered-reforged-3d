@@ -661,6 +661,23 @@ mod tests {
         assert_eq!(shop.mode, Mode::Menu);
     }
 
+    /// CH-8 withdrawn (FireRed's code decides): BuyMenuTryMakePurchase (pokefirered src/shop.c 978-993) adds what was
+    /// bought (AddBagItem(tItemId, tItemCount)) and nothing else, and BuyMenuSubtractMoney (995-1002) takes the price
+    /// of that alone. The PREMIER BALL bonus is Emerald's; FireRed's `gText_ThrowInPremierBall` (strings.c 232) is a
+    /// Japanese line that no code uses. So ten POKe BALLS are ten POKe BALLS, at ten times the price.
+    #[test]
+    fn ten_poke_balls_are_ten_poke_balls_and_nothing_else() {
+        let data = Data::source();
+        let mut st = state(&data);
+        st.money = 10_000;
+        let (ball, premier) = (data.ids["ITEM_POKE_BALL"], data.ids["ITEM_PREMIER_BALL"]);
+        let before: Vec<_> = st.bag.pockets.iter().map(|p| p.iter().filter(|s| s.item != 0).count()).collect();
+        assert_eq!(buy(&data, &mut st, ball, 10), Ok(2000));
+        assert_eq!((in_bag(&data, &st, ball), in_bag(&data, &st, premier), st.money), (10, 0, 8000));
+        let after: Vec<_> = st.bag.pockets.iter().map(|p| p.iter().filter(|s| s.item != 0).count()).collect();
+        assert_eq!(after.iter().sum::<usize>(), before.iter().sum::<usize>() + 1, "one stack more, no other item");
+    }
+
     /// A full pocket or a stack that would pass 999 refuses with FireRed's line, and nothing is paid.
     #[test]
     fn a_full_bag_refuses_and_nothing_is_paid() {
