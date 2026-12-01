@@ -781,6 +781,56 @@ def turn_envelope(shapes, scale, lift):
                 high_m=round(float(pts[:, 1].max()) * scale + lift, 4))
 
 
+# The bones a throw is read from: the locator the ball sits at in the hand (Let's Go's own place for a held ball), else
+# the hand; and the shoulder of the same arm, for how far the arm reaches.
+THROW_HAND = ('loc_ob_ball', 'RHand')
+THROW_SHOULDER = ('RShoulder', 'RArm')
+# The arm counts as extended when the hand is at least this fraction of its furthest reach from the shoulder.
+THROW_REACH = 0.7
+
+
+def throw_release(bones, anim):
+    """The moment (seconds into the clip) a trainer's hand lets the ball go, from the throw clip's own data and by
+    one rule for every pack: of the frames where the arm is extended (the hand at least THROW_REACH of its furthest
+    reach from the shoulder), the one where the hand moves fastest forward (+Z, the way a model faces). None when the
+    pack has no hand bone, the clip is shorter than three frames or its hand never moves forward."""
+    index = {b['name']: i for i, b in enumerate(bones)}
+    hand = next((index[n] for n in THROW_HAND if n in index), None)
+    shoulder = next((index[n] for n in THROW_SHOULDER if n in index), None)
+    frames = int(anim['frames'])
+    if hand is None or frames < 3:
+        return None
+    def world(f):
+        cache = {}
+        def w(i):
+            if i not in cache:
+                b = bones[i]
+                t, q, s = tuple(b['trans']), quat_xyz(*b['rot']), tuple(b['scale'])
+                tr = anim['bones'].get(b['name'])
+                if tr:
+                    tt, qq, ss = sample(tr['trans'], f), sample(tr['rot'], f), sample(tr['scale'], f)
+                    t, q, s = tt or t, qq or q, ss or s
+                    if b['name'] == 'Origin' and tt:
+                        t = (0.0, tt[1], 0.0)   # in-place, as the model file plays it
+                loc = trs_matrix(t, q, s)
+                p = b['parent']
+                cache[i] = (w(p) @ loc) if 0 <= p < len(bones) and p != i else loc
+            return cache[i]
+        return w(hand)[:3, 3].copy(), (w(shoulder)[:3, 3].copy() if shoulder is not None else None)
+    marks = [world(f) for f in range(frames)]
+    pos = np.array([h for h, _ in marks])
+    forward = np.gradient(pos[:, 2])
+    if shoulder is not None:
+        reach = np.array([np.linalg.norm(h - s) for h, s in marks])
+        candidates = np.where(reach >= THROW_REACH * reach.max())[0]
+    else:
+        candidates = np.arange(frames)
+    best = int(candidates[np.argmax(forward[candidates])])
+    if forward[best] <= 0:
+        return None
+    return round(best / float(anim['fps']), 4)
+
+
 def travel_speed(a):
     tr = (a['bones'].get('Origin') or {}).get('trans')
     if not tr or len(tr) < 2: return 0.0
@@ -810,7 +860,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False):
+            stand=False, battle_clips=None):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -838,6 +888,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         clips = find_clips(anims)
     else:
         clips = {k: (a, travel_speed(a)) for k, a in clips.items() if a is not None}
+    # A person's battle clips (BattleIdle, Throw, LoseStart, Lose), kept beside the field clips for every pack that has them.
+    clips.update({k: (a, 0.0) for k, a in (battle_clips or {}).items() if a is not None})
     g = GLB()
     bones = m['bones']
     bind = []
@@ -1120,7 +1172,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     g.save(out)
     speeds = {k: round(v[1] * scale, 3) for k, v in clips.items()}
     info_scale = scale
-    return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
+    release = throw_release(bones, clips['Throw'][0]) if 'Throw' in clips else None
+    return dict(throw_release=release, bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
                 walk_touch_m=walk_touch, field_low_m=field_low, portrait=portrait, envelope=envelope, eye_pairs=pair_report)

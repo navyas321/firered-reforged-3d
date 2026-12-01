@@ -16,8 +16,9 @@ pub(super) enum Role {
     Battle(usize),
     /// A wild Pokémon roaming the grass (roaming.rs).
     Wild(u32),
-    /// The player's trainer standing behind their Pokemon on the 3D battle stage.
-    Trainer,
+    /// A side's trainer (0 the player's RED, 1 the person the battle is with) standing behind its Pokemon on the 3D
+    /// battle stage.
+    Trainer(usize),
     /// Drawn alone for the look report (`--model-sheet`), on its own render layer.
     Sheet,
     /// The same, idling with the idle it roams with (the look report's field picture, D-37).
@@ -60,6 +61,9 @@ pub(super) struct Character {
     animated: bool,
     /// Idle held still at this many seconds (the look report's measured pictures), else None.
     hold: Option<f32>,
+    /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
+    throw_seen: u32,
+    beaten_shown: bool,
 }
 struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -93,6 +97,8 @@ struct Model {
     /// FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX page, from the importer:
     /// distance from its turn axis, lowest and highest point, metres (None for an import from before it).
     turn: Option<(f32, f32, f32)>,
+    /// A person with a Throw clip: the moment of it (seconds) at which the hand lets the ball go, from the importer.
+    throw_release: Option<f32>,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -174,6 +180,10 @@ impl Catalog {
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
         self.0.contains_key(key)
+    }
+    /// Where the model's Throw clip lets the ball go (seconds into it); None for a model with no Throw clip.
+    pub(super) fn throw_release(&self, key: &str) -> Option<f32> {
+        self.0.get(key).and_then(|m| m.throw_release)
     }
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
@@ -786,12 +796,17 @@ pub(super) struct Previews {
 #[derive(Component)]
 pub(super) struct Playback {
     owner: Entity,
-    /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip). A pack that lacks
-    /// one uses the other attack clip, then its Idle (W-1, WS-3).
-    clips: [AnimationNodeIndex; 7],
+    /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
+    /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
+    /// trainer's Idle is its BattleIdle where the model has it.
+    clips: [AnimationNodeIndex; 10],
     current: usize,
 }
-const MOTIONS: [&str; 7] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special"];
+const MOTIONS: [&str; 10] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose"];
+/// The motions of a trainer's own clips (MOTIONS' places).
+const THROW: usize = 7;
+const LOSE_START: usize = 8;
+const LOSE: usize = 9;
 #[derive(Resource)]
 pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
@@ -808,7 +823,7 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 static HELD_KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None },
+        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -857,6 +872,7 @@ pub(super) fn setup(
             scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
             portrait_s: portrait_moment(&entry),
             turn: turn_envelope(&entry),
+            throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
@@ -946,13 +962,22 @@ fn scene_ready(
             c.entity(child).insert(Visibility::Hidden);
         }
     }
-    let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
-    root.animated = attach_clips(&mut c, event.entity, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+    let mode = idle_mode(root.role, &root.key, &catalog);
+    root.animated = attach_clips(&mut c, event.entity, &root.key, mode, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
 }
 
-/// One animation graph per kind and idle (battle or field), shared by every model of it.
+/// Which idle a model stands with: its battle one (0), a roaming Pokemon's field one (1, D-36), or a trainer's BattleIdle (2).
+fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
+    if matches!(role, Role::Trainer(_)) {
+        2
+    } else {
+        u8::from(matches!(role, Role::Wild(_) | Role::SheetField) && catalog.0.get(key).is_some_and(|m| m.field_idle))
+    }
+}
+
+/// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, bool), (Handle<AnimationGraph>, [AnimationNodeIndex; 7])>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 10])>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -966,7 +991,7 @@ fn attach_clips(
     c: &mut Commands,
     owner: Entity,
     key: &str,
-    field: bool,
+    mode: u8,
     children: &Query<&Children>,
     catalog: &Catalog,
     gltfs: &Assets<bevy::gltf::Gltf>,
@@ -975,11 +1000,15 @@ fn attach_clips(
     kinds: &mut KindGraphs,
 ) -> bool {
     let Some(gltf) = gltfs.get(&catalog.gltf(key)) else { return false };
-    let wanted = (key.to_owned(), field);
+    let wanted = (key.to_owned(), mode);
     let shared = match kinds.0.get(&wanted).filter(|(h, _)| graphs.contains(h.id())) {
         Some(found) => Some(found.clone()),
         None => gltf.named_animations.get("Idle").cloned().map(|battle_idle| {
-            let idle = if field { gltf.named_animations.get("FieldIdle").cloned().unwrap_or(battle_idle) } else { battle_idle };
+            let idle = match mode {
+                1 => gltf.named_animations.get("FieldIdle").cloned().unwrap_or(battle_idle),
+                2 => gltf.named_animations.get("BattleIdle").cloned().unwrap_or(battle_idle),
+                _ => battle_idle,
+            };
             // A model without a walking clip (moves "hop") uses its idle clip for walking and running.
             let walk = gltf.named_animations.get("Walk").cloned().unwrap_or_else(|| idle.clone());
             let run = gltf.named_animations.get("Run").cloned().unwrap_or_else(|| walk.clone());
@@ -993,6 +1022,10 @@ fn attach_clips(
                 named("Hurt").unwrap_or_else(|| base[0].clone()),
                 named("Faint").unwrap_or_else(|| base[0].clone()),
                 special,
+                // A person's throw and defeat (a pack without them stands in its idle).
+                named("Throw").unwrap_or_else(|| base[0].clone()),
+                named("LoseStart").unwrap_or_else(|| base[0].clone()),
+                named("Lose").or_else(|| named("LoseStart")).unwrap_or_else(|| base[0].clone()),
             ];
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
             let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
@@ -1024,8 +1057,8 @@ pub(super) fn late_clips(
 ) {
     for (e, mut root) in &mut roots {
         if root.ready && !root.animated {
-            let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
-            root.animated = attach_clips(&mut c, e, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+            let mode = idle_mode(root.role, &root.key, &catalog);
+            root.animated = attach_clips(&mut c, e, &root.key, mode, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
         }
     }
 }
@@ -1062,8 +1095,10 @@ pub(super) fn update(
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
-    let mut trainer = false;
+    let mut trainers = [false; 2];
     let mut previews = [false; 2];
+    // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
+    let foe_trainer: Option<&str> = battle.trainer_graphics.as_deref().and_then(npc_key).filter(|k| catalog.has(k));
     for (entity, mut root, mut transform, mut visibility) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -1176,14 +1211,33 @@ pub(super) fn update(
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => true,
-            Role::Trainer => {
-                if !(battle.active && stage && p.red_model) {
+            Role::Trainer(side) => {
+                // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
+                // opening to its end (a wild battle has none: no key).
+                let wanted = if side == 0 { Some("red").filter(|_| p.red_model) } else { foe_trainer.filter(|_| p.trainer_models) };
+                if !(battle.active && stage) || wanted != Some(root.key.as_str()) {
                     c.entity(entity).despawn();
                     continue;
                 }
-                trainer = true;
-                transform.translation = battle_stage::spot(2);
-                transform.rotation = battle_stage::facing(2);
+                trainers[side] = true;
+                let at = battle_stage::trainer_spot(side);
+                transform.translation = battle_stage::spot(at);
+                transform.rotation = battle_stage::facing(at);
+                if directed {
+                    // Each send-out is a throw: the Throw clip plays once (a model without one stands as it is). The
+                    // foe's trainer slumps when its defeat line is reached.
+                    let serial = director.player.throw_serial[side];
+                    if serial != root.throw_seen {
+                        root.throw_seen = serial;
+                        if root.ready && catalog.throw_release(&root.key).is_some() {
+                            root.action = Some((THROW, f32::MAX));
+                        }
+                    }
+                    if side == 1 && director.player.beaten && !root.beaten_shown {
+                        root.beaten_shown = true;
+                        root.action = Some((LOSE_START, f32::MAX));
+                    }
+                }
                 true
             }
         };
@@ -1205,7 +1259,7 @@ pub(super) fn update(
             Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
                 && !still
                 && !battle.active,
-            Role::Battle(_) | Role::Trainer | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => false,
+            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => false,
         };
         let grid_run = matches!(root.role, Role::Player) && !s.free_active
             && s.game.motion.as_ref().is_some_and(|m| m.duration <= 11 && !m.jump);
@@ -1221,9 +1275,11 @@ pub(super) fn update(
             if let Some(motion) = preview.0 { root.motion = motion; }
         }
     }
-    let want_trainer = battle.active && stage && p.red_model;
-    if want_trainer && !trainer && catalog.0.contains_key("red") {
-        spawn(&mut c, &catalog, "red", Role::Trainer, battle_stage::spot(2));
+    if battle.active && stage && p.red_model && !trainers[0] && catalog.0.contains_key("red") {
+        spawn(&mut c, &catalog, "red", Role::Trainer(0), battle_stage::spot(2));
+    }
+    if let Some(key) = foe_trainer.filter(|_| battle.active && stage && p.trainer_models && !trainers[1]) {
+        spawn(&mut c, &catalog, key, Role::Trainer(1), battle_stage::spot(3));
     }
     if battle.active && p.pokemon_models {
         for (i, present) in previews.into_iter().enumerate() {
@@ -1241,25 +1297,36 @@ pub(super) fn update(
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _)) = roots.get(playback.owner) else { continue };
         // An attack clip that has played to its end hands back to the idle.
-        if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished()) {
+        let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
+        if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
+            finished.push(playback.owner);
+        }
+        // A trainer's throw and the start of its defeat play once; the throw is posed at the director's own moment of the
+        // send-out while it plays, so the hand and the ball agree at any speed, and plays on by itself after it.
+        if matches!(playback.current, THROW | LOSE_START) && root.motion == playback.current && over() {
             finished.push(playback.owner);
         }
         if root.motion != playback.current {
             let duration = if p.character_animation { Duration::from_millis(140) } else { Duration::ZERO };
             let active = transitions.play(&mut player, playback.clips[root.motion], duration);
-            if root.motion < 3 { active.repeat(); }
+            if root.motion < 3 || root.motion == LOSE { active.repeat(); }
             playback.current = root.motion;
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[root.motion]);
         }
         let native = if playback.current < 3 { catalog.0.get(&root.key).map_or(0., |m| m.speeds[playback.current]) } else { 0. };
         let rate = if native > 0. && root.speed > 0.05 { (root.speed / native).clamp(0.6, 2.5) } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        if let (THROW, Role::Trainer(side)) = (playback.current, root.role) {
+            if let (Some(t), Some(active)) = (director.player.throw_t[side], player.animation_mut(playback.clips[THROW])) {
+                active.seek_to(t);
+            }
+        }
         if let Some(t) = root.hold {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(t); }
             player.pause_all();
             continue;
         }
-        let pause = !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer));
+        let pause = !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
         if pause { player.pause_all(); } else { player.resume_all(); }
         if !p.character_animation {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
@@ -1270,10 +1337,46 @@ pub(super) fn update(
             // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
             // back to the idle; a faint stays down.
             root.acting = false;
-            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6)) {
+            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW)) {
                 root.action = None;
             }
+            // A trainer's defeat goes on from its start into its loop.
+            if root.action.is_some_and(|(clip, _)| clip == LOSE_START) {
+                root.action = Some((LOSE, f32::MAX));
+            }
         }
+    }
+}
+/// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
+/// where a pack has none), every frame (the stage's ball leaves from it).
+pub(super) fn hands(
+    mut hands: ResMut<battle_stage::Hands>,
+    roots: Query<(Entity, &Character)>,
+    children: Query<&Children>,
+    bones: Query<(&Name, &GlobalTransform)>,
+) {
+    let mut found = [None; 2];
+    for (entity, root) in &roots {
+        let Role::Trainer(side) = root.role else { continue };
+        if !root.ready {
+            continue;
+        }
+        let mut hand = None;
+        for bone in children.iter_descendants(entity) {
+            let Ok((name, at)) = bones.get(bone) else { continue };
+            match name.as_str() {
+                "loc_ob_ball" => {
+                    hand = Some(at.translation());
+                    break;
+                }
+                "RHand" => hand = Some(at.translation()),
+                _ => {}
+            }
+        }
+        found[side] = hand;
+    }
+    if hands.0 != found {
+        hands.0 = found;
     }
 }
 /// What the director has asked of the stage so far (W-1): the count of the last ask this module saw.

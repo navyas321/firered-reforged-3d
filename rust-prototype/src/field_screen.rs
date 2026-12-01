@@ -630,6 +630,15 @@ fn start_trainer_battle(
     field.trainer_bench = foes;
     field.trainer_label = t.label(session.state.rival_name());
     battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
+    // The person the battle is with is drawn behind its Pokemon: the one the script belongs to (the field's selected
+    // object, the one drawn on the map), else the trainer class's own picture (BUG CATCHER is OBJ_EVENT_GFX_BUG_CATCHER).
+    battle.trainer_graphics = field
+        .actors
+        .actors
+        .iter()
+        .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
+        .map(|a| a.object.graphics.clone())
+        .or_else(|| Some(format!("OBJ_EVENT_GFX_{}", t.cls.replace(' ', "_"))));
     battle.learn.clear();
     Ok(())
 }
@@ -1314,6 +1323,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_badges(badge_bits(state));
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
+    battle.trainer_graphics = None;
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
