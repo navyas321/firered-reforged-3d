@@ -1549,6 +1549,10 @@ impl Character {
     pub(super) fn hold_at(&mut self, t: f32) {
         self.hold = Some(t);
     }
+    /// The model sheet's `--motion walk|run` (BL-3241): plays the field clip `motion` (1 Walk, 2 Run) for good.
+    pub(super) fn play_motion(&mut self, motion: usize) {
+        self.action = Some((motion, f32::INFINITY));
+    }
     /// Holds the Idle pose at `t` seconds (None plays it again).
     pub(super) fn hold(&mut self, t: Option<f32>) {
         self.hold = t;
