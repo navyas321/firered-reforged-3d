@@ -18,6 +18,7 @@ pub mod game_flags;
 pub mod intro;
 pub mod item_use;
 pub mod learn;
+pub mod own_words;
 pub mod people_models;
 pub mod ma0;
 pub mod roam;
