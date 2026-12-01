@@ -1337,7 +1337,8 @@ pub(super) fn draw(
             let shown = &director.player.shown;
             let mut text = shown.last().cloned().unwrap_or_default();
             if director.waiting_for_button() {
-                text.push_str(&format!("\n{}", if ui { format!("{}: Continue", n(Gb::South)) } else { "Space: Continue".to_string() }));
+                // On the message's last line, so the box keeps its two lines.
+                text.push_str(&format!("   {}", if ui { format!("{}: Continue", n(Gb::South)) } else { "Space: Continue".to_string() }));
             }
             text
         } else {
