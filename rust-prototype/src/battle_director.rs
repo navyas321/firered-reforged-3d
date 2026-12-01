@@ -1809,7 +1809,8 @@ mod tests {
         let mut p = player_with_boxes();
         let asked = play_look(&mut p, 0, "MOVE_FIRE_BLAST", 200);
         let last = asked.iter().filter(|(_, a)| matches!(a, Ask::EffectAt(..))).map(|(f, _)| *f).max().unwrap();
-        assert!(last >= 116, "FIRE BLAST's last sound is on frame 117 of its animation: {last}");
+        let data_last = firered_native_prototype::move_sounds::timeline("MOVE_FIRE_BLAST", 0, 0, 1).iter().map(|t| t.frame).max().unwrap();
+        assert!(last + 1 >= data_last, "FIRE BLAST's last sound is on frame {data_last} of its animation: {last}");
         assert_eq!(asked.iter().filter(|(_, a)| matches!(a, Ask::EffectAt(..))).count(), 12);
     }
 

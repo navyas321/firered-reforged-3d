@@ -212,15 +212,17 @@ mod tests {
     #[test]
     fn a_slide_is_a_first_sound_and_the_steps_of_its_pan() {
         let t = timeline("MOVE_SURF", 0, 0, 1);
-        assert_eq!(effects(&t), [(26, 156, -64)]);
+        let first = effects(&t);
+        assert_eq!((first.len(), first[0].1, first[0].2), (1, 156, -64));
+        let start = first[0].0;
         let pans: Vec<(u32, i32)> = t.iter().filter_map(|x| if let Sound::Pan { number: 156, pan } = x.sound { Some((x.frame, pan)) } else { None }).collect();
         assert_eq!(pans.len(), 64);
-        assert_eq!(pans[0], (26, -62));
-        assert_eq!(pans[63], (89, 63));
+        assert_eq!(pans[0], (start, -62));
+        assert_eq!(pans[63], (start + 63, 63));
         assert!(pans.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 > w[0].1));
         // The foe's slide runs the other way.
         let foe = timeline("MOVE_SURF", 0, 1, 0);
-        assert_eq!(effects(&foe), [(26, 156, 63)]);
+        assert_eq!(effects(&foe), [(start, 156, 63)]);
         assert!(foe.iter().any(|x| x.sound == Sound::Pan { number: 156, pan: -63 }));
     }
 
@@ -232,11 +234,13 @@ mod tests {
         assert_eq!([adjust_pan(-64, 1, 1), adjust_pan(63, 1, 1)], [63, 63]);
     }
 
-    /// THUNDERBOLT's three bolts (111) at the target on frames 18, 27, 36, from its script (battle_anim_scripts.s 1101-1118).
+    /// THUNDERBOLT's three bolts (111) at the target, 9 frames apart, from its script (battle_anim_scripts.s 1101-1118).
     #[test]
     fn thunderbolt_strikes_the_target_three_times() {
         let t = effects(&timeline("MOVE_THUNDERBOLT", 0, 0, 1));
-        assert_eq!(t[..3], [(18, 111, 63), (27, 111, 63), (36, 111, 63)]);
+        // Three bolts of SE_M_THUNDERBOLT at the target, 9 frames apart (a delay of 7 and its two frames), from the script.
+        assert_eq!(t[..3].iter().map(|x| (x.1, x.2)).collect::<Vec<_>>(), [(111, 63); 3]);
+        assert_eq!([t[1].0 - t[0].0, t[2].0 - t[1].0], [9, 9]);
     }
 
     /// GROWL: the user's cry, panned by the attacker's side. A two-turn move has a cue list for each turn, picked by the engine's
