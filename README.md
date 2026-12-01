@@ -127,11 +127,9 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Hide or show the text box | F1 | Tap View |
 | Choose a starter | 1 / 2 / 3 | X / Y / B |
 | Yes / No | 1 / 2 | A / B |
-| Rival battle | B | Y |
 | Battle moves | 1 to 4 | A / B / X / Y |
 | Throw a Poké Ball / Run away | C / 5 | RB / LB |
 | Switch Pokémon | 6 | RT |
-| Leave the rival battle | Esc | View, or A once it's over |
 
 Wild battles go back to the map by themselves once they end.
 

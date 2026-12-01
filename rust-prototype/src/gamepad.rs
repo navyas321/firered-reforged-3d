@@ -1814,6 +1814,13 @@ mod tests {
         let mut row = 0;
         assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
+        // BL-3151: ABILITIES is RULES' last row now (F26), EXP. SHARE the one above it.
+        keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
+        assert_eq!(at(row).label, "ABILITIES");
+        for button in [B::DPadRight, B::DPadLeft, B::South] {
+            let mut r = row;
+            assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [KeyCode::F26], "{button:?}");
+        }
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
         assert_eq!(at(row).label, "EXP. SHARE");
         for button in [B::DPadRight, B::DPadLeft, B::South] {

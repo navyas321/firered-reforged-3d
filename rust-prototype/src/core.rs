@@ -999,6 +999,21 @@ impl Default for Events {
     }
 }
 impl Events {
+    /// ClearTempFieldEventData (event_data.c 49-58), exactly: the temporary flags (0x00 to 0x1F, TEMP_FLAGS_SIZE bytes from
+    /// TEMP_FLAGS_START), the temporary variables (0x4000 to 0x400F) and the five system flags it names: the white and black
+    /// flutes, STRENGTH in use, the special wild battle and the informed-of-a-local-wireless-player mark. FireRed calls it at every
+    /// map load (overworld.c 762 and 797); this game at every map change and when a save is loaded (`State::map_loaded`).
+    pub fn clear_temp(&mut self) {
+        for byte in self.flags.iter_mut().take(TEMP_FLAGS / 8) {
+            *byte = 0;
+        }
+        for var in self.vars.iter_mut().take(TEMP_VARS) {
+            *var = 0;
+        }
+        for flag in [0x803, 0x804, 0x805, 0x807, 0x842] {
+            self.flag_clear(flag);
+        }
+    }
     /// wild_encounter.c:UpdateRepelCounter. Return true requests RepelWoreOff.
     /// Union Room and quest-log playback suppress both decrement and script.
     pub fn update_repel_counter(
@@ -1076,6 +1091,9 @@ impl Events {
         Ok(true)
     }
 }
+/// NUM_TEMP_FLAGS and NUM_TEMP_VARS (event_data.c 11-14; constants/flags.h 10-, vars.h 7-): flags 0x00 to 0x1F, vars 0x4000 to 0x400F.
+const TEMP_FLAGS: usize = 0x20;
+const TEMP_VARS: usize = 0x10;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct State {
     pub version: u32,
@@ -1167,6 +1185,16 @@ pub struct Rules {
     /// (fill_exp_share).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exp_share: Option<bool>,
+    /// ABILITIES (BL-3151, AB-1): MODERN (true) gives each ability the form it has in today's games (Showdown's
+    /// data/abilities.ts), FIRERED (false) FireRed's own code line for line. On in Modern, off in FireRed original.
+    /// Missing from a save made before it: it follows MODERN BATTLES' row (`abilities`), so nothing changes for an
+    /// older save until the row is set by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abilities: Option<bool>,
+    /// CATCH FORMULA (D-253, CT-6a): ON is MODERN, the newest generation's way of working out a catch; OFF is FIRERED,
+    /// FireRed's own. On in Modern, off in FireRed original. Missing from a save made before 0.10.1 (fill_catch_formula).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catch_formula: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1183,10 +1211,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false) }
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
@@ -1196,6 +1224,28 @@ impl Rules {
     pub fn exp_share(self) -> bool {
         self.exp_share.unwrap_or(false)
     }
+    /// ABILITIES' value (AB-1): the row's own, else what MODERN BATTLES says (a save from before the row).
+    pub fn abilities(self) -> bool {
+        self.abilities.unwrap_or(self.split)
+    }
+    /// The rules with ABILITIES written out, for comparing with a preset.
+    fn settled(self) -> Self {
+        Self { abilities: Some(self.abilities()), ..self }
+    }
+    /// CATCH FORMULA's value: true is MODERN's (off until a save says otherwise: FireRed's catch).
+    pub fn catch_formula(self) -> bool {
+        self.catch_formula.unwrap_or(false)
+    }
+    /// CT-6a: a save from before the row gets it as ES-6 gives EXP. SHARE: ON when its other rows are exactly Modern's
+    /// (and the game says so once; the older rows are filled first), else OFF (FireRed original and Custom catch as they did).
+    pub fn fill_catch_formula(&mut self) -> bool {
+        if self.catch_formula.is_some() {
+            return false;
+        }
+        let modern = Self { catch_formula: None, ..self.settled() } == Self { catch_formula: None, ..Self::modern() };
+        self.catch_formula = Some(modern);
+        modern
+    }
     /// ES-6: a save from before the row gets it on its first load: ON when its other rows are exactly Modern's (the
     /// preset follows its new meaning, and the game says so once), else OFF (FireRed original and Custom are not
     /// touched: OFF is how they shared). True when it was set ON.
@@ -1203,7 +1253,7 @@ impl Rules {
         if self.exp_share.is_some() {
             return false;
         }
-        let modern = *self == Self { exp_share: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, ..self.settled() } == Self { exp_share: None, catch_formula: None, ..Self::modern() };
         self.exp_share = Some(modern);
         modern
     }
@@ -1213,15 +1263,16 @@ impl Rules {
         if self.autosave.is_some() {
             return false;
         }
-        let firered = Self { autosave: None, exp_share: self.exp_share, ..Self::firered() };
-        self.autosave = Some(*self != firered);
+        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, ..Self::firered() };
+        self.autosave = Some(self.settled() != firered);
         true
     }
     /// The preset row's value: a preset's name when every row matches it, else Custom.
     pub fn preset(self) -> Preset {
-        if self == Self::modern() {
+        let me = self.settled();
+        if me == Self::modern() {
             Preset::Modern
-        } else if self == Self::firered() {
+        } else if me == Self::firered() {
             Preset::FireRed
         } else {
             Preset::Custom
@@ -1243,6 +1294,11 @@ pub const DEFAULT_PLAYER_NAME: &str = "RED"; // name-source: FireRed's default p
 pub const DEFAULT_RIVAL_NAME: &str = "BLUE"; // name-source: FireRed's default rival name
 
 impl State {
+    /// A map has been loaded (a warp, a door, a crossing from one area to the next) or a save has: FireRed's
+    /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
+    pub fn map_loaded(&mut self) {
+        self.events.clear_temp();
+    }
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
     pub fn enable_national_pokedex(&mut self) -> Result<(), String> {
@@ -1849,6 +1905,61 @@ mod repel_tests {
         let mut v060 = Rules { autosave: None, exp_share: None, ..Rules::modern() };
         assert!(v060.fill_missing() && v060.autosave());
         assert!(v060.fill_exp_share() && v060 == Rules::modern());
+    }
+    /// AB-1 (BL-3151): ABILITIES is MODERN in Modern and FIRERED in FireRed original, one change shows Custom, and a save
+    /// from before the row follows MODERN BATTLES' row (so no older save changes until the row is set by hand, and an old
+    /// Modern or FireRed original game still reads as its preset).
+    #[test]
+    fn the_abilities_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(Rules::modern().abilities() && !Rules::firered().abilities());
+        assert_eq!(Rules { abilities: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { abilities: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        // A save without the row: follows the MODERN BATTLES row and still matches its preset.
+        let old_modern = Rules { abilities: None, ..Rules::modern() };
+        let old_firered = Rules { abilities: None, ..Rules::firered() };
+        assert!(old_modern.abilities() && !old_firered.abilities());
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        // Its other rows' fill-ins read through the same: the 0.7 and 0.8 saves' (AUTOSAVE, EXP. SHARE) are as before.
+        let mut v060 = Rules { autosave: None, exp_share: None, abilities: None, ..Rules::modern() };
+        assert!(v060.fill_missing() && v060.fill_exp_share() && v060.preset() == Preset::Modern && v060.exp_share());
+        let mut v060_firered = Rules { autosave: None, exp_share: None, abilities: None, ..Rules::firered() };
+        assert!(v060_firered.fill_missing() && !v060_firered.fill_exp_share() && !v060_firered.autosave() && !v060_firered.exp_share() && v060_firered.preset() == Preset::FireRed);
+        // Written out, the row survives a save and a load; absent, it is not written.
+        let text = serde_json::to_string(&Rules { abilities: Some(false), ..Rules::modern() }).unwrap();
+        let back: Rules = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.abilities, Some(false));
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.abilities, None);
+        // The whole of a 0.10.0 save's rules (no ABILITIES, no CATCH FORMULA) loads.
+        let text = r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#;
+        let mut loaded: Rules = serde_json::from_str(text).unwrap();
+        // Its CATCH FORMULA row is filled on load as the row's own test says; ABILITIES stays absent.
+        assert!(loaded.fill_catch_formula());
+        assert_eq!((loaded.abilities, loaded.abilities(), loaded.preset()), (None, true, Preset::Modern));
+    }
+    /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
+    /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.
+    #[test]
+    fn the_catch_formula_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(Rules::modern().catch_formula() && !Rules::firered().catch_formula());
+        assert_eq!(Rules { catch_formula: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { catch_formula: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        let mut old_modern = Rules { catch_formula: None, ..Rules::modern() };
+        assert!(old_modern.fill_catch_formula() && old_modern == Rules::modern(), "the old Modern set: MODERN, said once");
+        assert!(!old_modern.fill_catch_formula(), "once");
+        let mut old_firered = Rules { catch_formula: None, ..Rules::firered() };
+        assert!(!old_firered.fill_catch_formula() && old_firered == Rules::firered());
+        let mut old_custom = Rules { split: false, catch_formula: None, ..Rules::modern() };
+        assert!(!old_custom.fill_catch_formula() && !old_custom.catch_formula(), "Custom: not touched");
+        // A save from before 0.8.0 on Modern's rows: every missing row filled, the whole set Modern's.
+        let mut v060 = Rules { autosave: None, exp_share: None, catch_formula: None, ..Rules::modern() };
+        assert!(v060.fill_missing() && v060.fill_exp_share() && v060.fill_catch_formula() && v060 == Rules::modern());
+        let saved = serde_json::to_value(Rules { catch_formula: None, ..Rules::modern() }).unwrap();
+        assert!(saved.get("catch_formula").is_none(), "a missing row is not written");
+        let loaded: Rules = serde_json::from_value(saved).unwrap();
+        assert_eq!(loaded.catch_formula, None);
     }
     #[test]
     fn whiteout_uses_badges_top_level_money_cap_and_heals() {

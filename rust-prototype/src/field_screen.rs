@@ -254,6 +254,13 @@ impl Field {
             return Ok(());
         }
         if !enabled {
+            let map = simulation.game.map.clone();
+            // FireRed clears the temporary flags and variables first, then makes the map's people (overworld.c 762 and 797:
+            // ClearTempFieldEventData in LoadMapFromWarp and LoadMapFromCameraTransition): at the one place this game loads a
+            // map, before its people are made and before its entry scripts are queued (BL-3199).
+            if self.actors.map != map || !self.actors.fixture {
+                session.state.map_loaded();
+            }
             if let Some(fixture) = self.fixture.take() {
                 simulation.world = fixture;
                 simulation.dirty = true;
@@ -282,6 +289,10 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture {
+            // FireRed clears the temporary flags and variables first, then makes the map's people and runs its entry scripts
+            // (overworld.c 762 and 797): so the people are made from clean temporaries and what the map's own entry script
+            // sets stays set (BL-3199).
+            session.state.map_loaded();
             // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
             self.actors.send_home(&mut simulation.world);
             // Leaving a map forgets what scripts set on its people's templates (FireRed loads them from the header again).
@@ -535,6 +546,7 @@ pub(super) fn practice_rival(
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
+    battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
     battle.set_badges(badge_bits(state));
     battle.flags = 0;
     battle.first_battle = true;
@@ -568,6 +580,7 @@ fn start_trainer_battle(
         session.state.rng.state,
     );
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
@@ -1196,6 +1209,36 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
+/// What a throw at this wild kind needs of the game (CT-1, CT-6d, CT-6i): its types, whether it was caught before, and
+/// the kinds caught, from the POKeDEX.
+fn wild_catch_context(
+    data: &firered_native_prototype::core::Data,
+    state: &firered_native_prototype::core::State,
+    species: u16,
+) -> Result<firered_native_prototype::battle::CatchContext, String> {
+    Ok(firered_native_prototype::battle::CatchContext {
+        target_is_water_or_bug: data.species_has_type(species, 11)? || data.species_has_type(species, 6)?,
+        // FireRed has no underwater map type, so Dive Ball remains x1.
+        underwater: false,
+        target_previously_caught: state.pokedex.caught(species),
+        // CT-6i: "on the water" is false until the game has water to meet a Pokemon on (no surfing or fishing
+        // encounter exists yet); the DIVE BALL's Modern condition waits for it.
+        on_water: false,
+        // CT-6d: the kinds caught, from the POKeDEX (the National list), for the critical capture's chance.
+        kinds_caught: state.pokedex.count(true, true),
+    })
+}
+
+/// CT-6a: the CATCH FORMULA row picks the battle's catch: MODERN's (the newest generation's way) or FireRed's own.
+pub(super) fn set_catch_rules(
+    battle: &mut firered_native_prototype::battle::Battle,
+    context: firered_native_prototype::battle::CatchContext,
+    state: &firered_native_prototype::core::State,
+) {
+    battle.set_catch_context(context);
+    battle.modern_catch = state.rules().catch_formula();
+}
+
 pub(super) fn begin_wild_battle(
     species_name: &str,
     level: u8,
@@ -1235,14 +1278,7 @@ pub(super) fn begin_wild_battle(
         .ok_or("Missing source catch rate")?
         .parse::<u16>()
         .map_err(|_| "Invalid source catch rate")?;
-    let catch_context = firered_native_prototype::battle::CatchContext {
-        target_is_water_or_bug: data.species_has_type(wild.species, 11)?
-            || data.species_has_type(wild.species, 6)?,
-        // FireRed has no underwater map type, so Dive Ball remains x1.
-        underwater: false,
-        target_previously_caught: state.pokedex.caught(wild.species),
-        ..firered_native_prototype::battle::CatchContext::default()
-    };
+    let catch_context = wild_catch_context(data, state, wild.species)?;
     state.pokedex.set_seen(wild.species, wild.personality)?;
     state.meet_here(&simulation.game.map, wild.species);
     battle.battle = firered_native_prototype::battle::Battle::wild(
@@ -1252,9 +1288,10 @@ pub(super) fn begin_wild_battle(
         catch_rate,
         state.rng.state,
     );
-    battle.battle.set_catch_context(catch_context);
+    set_catch_rules(&mut battle.battle, catch_context, state);
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(state));
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
@@ -3242,6 +3279,51 @@ mod text_tests {
 }
 
 #[cfg(test)]
+mod map_load_tests {
+    use super::*;
+
+    /// BL-3199: the field's map load clears the temporary flags and variables FIRST, before the map's people are made and its entry
+    /// scripts queued: a temporary value left behind on the map before is gone after the scene's load, in both modes.
+    #[test]
+    fn the_field_clears_the_temporaries_as_the_first_thing_of_a_map_load() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for scripts in [true, false] {
+            let mut game = firered_native_prototype::Game::new(&world, "pallet");
+            let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let mut field = Field::new(0);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            // A temporary flag and variable left on the map behind; the player walks into the next.
+            session.state.events.flag_set(2);
+            session.state.events.var_set(0x4002, 7).unwrap();
+            let at = simulation.world.map("route1").spawn;
+            simulation.place("route1", at, None);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(!session.state.events.flag_get(2) && session.state.events.var_get(0x4002).unwrap() == 0, "scripts {scripts}: cleared by the load");
+            // Standing on the map is not a map load: a value a script sets now lives on.
+            session.state.events.flag_set(2);
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(session.state.events.flag_get(2), "scripts {scripts}: only a load clears");
+        }
+    }
+}
+
+#[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
 
@@ -3737,5 +3819,49 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, true);
         assert!(screen.team.is_none() && field.trainer_bench.is_empty());
+    }
+
+    /// CT-6a, CH-9, CH-11 (f): the CATCH FORMULA row sets the battle's formula (MODERN in the Modern preset, FIRERED in
+    /// FireRed original); the kinds caught come from the POKeDEX; and a throw under each row uses its own formula: a
+    /// critical capture (Modern's) is met with 300 kinds caught or more under MODERN and never under FIRERED, over the same
+    /// seeds and the same foe.
+    #[test]
+    fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
+        use firered_native_prototype::battle::{Battle, Mon};
+        use firered_native_prototype::core::Rules;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let data = firered_native_prototype::battle::Data::source();
+        let pidgey = session.data.ids["SPECIES_PIDGEY"];
+        assert_eq!(wild_catch_context(&session.data, &session.state, pidgey).unwrap().kinds_caught, 0, "none caught yet");
+        for species in 1..=session.data.ids.values().copied().max().unwrap_or(0) {
+            let _ = session.state.pokedex.set_caught(species, 0);
+        }
+        let kinds = session.state.pokedex.count(true, true);
+        assert!(kinds > 300, "{kinds} kinds caught");
+        let context = wild_catch_context(&session.data, &session.state, pidgey).unwrap();
+        assert_eq!((context.kinds_caught, context.on_water), (kinds, false));
+        let me = Mon::create_at_level(&data, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let mut near = Mon::create_at_level(&data, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        (near.hp, near.status) = (1, 2);
+        let criticals = |session: &mut Session, rules: Rules| {
+            session.state.rules = Some(rules);
+            (0..200u32)
+                .filter(|seed| {
+                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, *seed);
+                    set_catch_rules(&mut b, context, &session.state);
+                    assert_eq!(b.modern_catch, rules.catch_formula());
+                    let _ = b.catch(4).unwrap();
+                    b.log.iter().any(|l| l == "A critical capture!")
+                })
+                .count()
+        };
+        assert!(criticals(&mut session, Rules::modern()) > 0, "MODERN: critical captures");
+        assert_eq!(criticals(&mut session, Rules::firered()), 0, "FIRERED: none");
+        // The row alone: a Modern preset with FIRERED's catch is Custom.
+        let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
+        assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
+        assert_eq!(criticals(&mut session, custom), 0);
     }
 }
