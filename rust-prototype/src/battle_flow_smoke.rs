@@ -361,7 +361,7 @@ pub(super) fn drive(
             None => None,
             Some(Ball::Held) => Some("hand".to_string()),
             Some(Ball::Flying(k)) => Some(format!("flight{}", (k * 4.) as u32)),
-            Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 4.) as u32)),
+            Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 8.) as u32)),
             Some(Ball::Resting(_)) => Some("rest".to_string()),
             Some(Ball::Returning(k)) => Some(format!("return{}", (k * 2.) as u32)),
         };

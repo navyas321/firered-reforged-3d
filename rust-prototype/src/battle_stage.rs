@@ -312,6 +312,9 @@ pub(super) fn ball_model(
         // With no clip asked (in the hand, in flight) the ball is CLOSED: the Open clip at its first frame. Bevy leaves
         // a stopped clip's last pose on the bones, so a ball used before came back open (BL-3236 point 6).
         let want = want.or(Some((1, 0.)));
+        if std::env::args().any(|a| a == "--battle-flow-ball-close") {
+            eprintln!("ball clip: want {want:?} current {:?} key {}", clips.current, clips.key);
+        }
         match want {
             Some((i, t)) => {
                 if clips.current != Some(i) {
@@ -684,7 +687,8 @@ pub(super) fn camera(
     // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
         if let Ok(b) = ball.single() {
-            let eye = b.translation + Vec3::new(0.35, 0.2, 0.7) * (BALL_RADIUS / 0.127);
+            // From above and a little in front: the Pokemon beside the ball does not stand between it and the camera.
+            let eye = b.translation + Vec3::new(0.15, 0.85, 0.45) * (BALL_RADIUS / 0.127);
             *camera.0 = Transform::from_translation(eye).looking_at(b.translation, Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 30_f32.to_radians(), near: 0.02, far: 600., ..default() });
             return;
