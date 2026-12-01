@@ -433,7 +433,9 @@ pub const SKILLS_COLUMN_GAP: f32 = 32.;
 pub const INFO_LABEL_W: f32 = 170.;
 /// The MOVES page: a move row's padding (across, down) and MOVE MEMORY's small menu's row width.
 pub const MOVE_ROW_PAD: (f32, f32) = (12., 5.);
-pub const MOVES_MENU_W: f32 = 300.;
+pub const MOVES_MENU_LEFT: f32 = 55.;
+/// The mark beside a stat the nature raises or lowers: its size.
+pub const NATURE_MARK: f32 = 14.;
 /// SKILLS: the stat a nature raises in red and the one it lowers in blue, as the main games and Let's Go show them (SU-6).
 pub const NATURE_UP: Color = Color::srgb_u8(0xC8, 0x32, 0x1E);
 pub const NATURE_DOWN: Color = Color::srgb_u8(0x2A, 0x60, 0xC8);

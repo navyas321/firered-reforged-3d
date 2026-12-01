@@ -108,11 +108,23 @@ fn skill_pairs(hp: u16, max_hp: u16, lines: &[String]) -> Vec<(String, String)> 
     out
 }
 
-/// One label (soft ink) and its value (bold ink, the same size) at either end of a row `width` wide. `tint`: both in
-/// that colour (a stat the nature raises or lowers, SU-6).
-fn pair_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String, width: Val, tint: Option<Color>) {
+/// One label (soft ink) and its value (bold ink, the same size) at either end of a row `width` wide. `change`: what the
+/// nature does to the stat (SU-6): both in red with a small up mark after the label when it raises it, in blue with a down
+/// mark when it lowers it, so the colour is not the only sign.
+fn pair_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String, width: Val, change: i16) {
+    let tint = nature_tint(change);
     p.spawn(Node { width, padding: UiRect::right(px(t::PANEL_PAD)), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
-        r.spawn(kit.text(t::BODY, label, tint.unwrap_or(t::INK_SOFT)));
+        r.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|l| {
+            l.spawn(kit.text(t::BODY, label, tint.unwrap_or(t::INK_SOFT)));
+            if let Some(colour) = tint {
+                // The game's own pointer glyph (Icon::Pointer), turned up or down.
+                l.spawn((
+                    ImageNode::new(kit.icons.get(Icon::Pointer)).with_color(colour),
+                    Node { width: px(t::NATURE_MARK), height: px(t::NATURE_MARK), ..default() },
+                    UiTransform { rotation: bevy::math::Rot2::degrees(if change > 0 { -90. } else { 90. }), ..default() },
+                ));
+            }
+        });
         r.spawn(kit.text(t::ROW_NAME, value, tint.unwrap_or(t::INK)));
     });
 }
@@ -226,6 +238,8 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
         Mode::List if team.picked.is_some() => "Move to where?".into(),
         Mode::List => "Choose a POKéMON.".into(),
         Mode::Actions(_) => format!("Do what with {name}?"),
+        // Up and down move the highlighted move here, so the way to the other Pokemon is said (SU-1).
+        Mode::Summary(2) => format!("{name}'s moves. INFO or SKILLS: Up / Down change POKéMON."),
         Mode::Summary(_) => format!("{name}'s summary."),
         Mode::Name(_) => format!("{name}'s nickname?"),
         Mode::Remember(_) => format!("Which move should {name} remember?"),
@@ -505,15 +519,10 @@ pub(super) fn draw(
                                         low.spawn(kit.text(t::BODY_SMALL, line.clone(), t::INK_SOFT));
                                     }
                                     if let Mode::MovesMenu(cursor) = team.mode {
-                                        parts::panel(
-                                            low,
-                                            Node { position_type: PositionType::Absolute, right: px(0.), top: px(0.), padding: UiRect::all(px(t::MOVE_ROW_PAD.0)), flex_direction: FlexDirection::Column, row_gap: px(t::MOVE_ROW_PAD.1), ..default() },
-                                            |menu| {
-                                                for (i, label) in team_screen::MOVES_MENU.iter().enumerate() {
-                                                    parts::list_row(menu, &kit, super::ui_icons::Icon::Tm, label, "", i == cursor, accent, t::MOVES_MENU_W);
-                                                }
-                                            },
-                                        );
+                                        // The shared list part's own look (ui_parts::choice_panel), over the right of the rows.
+                                        let rows: Vec<(String, String)> = team_screen::MOVES_MENU.iter().map(|l| (l.to_string(), String::new())).collect();
+                                        let view = parts::ListView { rows: &rows, columns: 1, first: 0, shown: rows.len(), cursor, arrows: (false, false) };
+                                        parts::choice_panel(low, &kit, &view, accent, (percent(t::MOVES_MENU_LEFT), px(0.)), (), |_| ());
                                     }
                                 }
                                 // REMEMBER MOVES: the list as rows, the highlighted move's line under it.
@@ -552,8 +561,8 @@ pub(super) fn draw(
                                     // The two columns have a gap between them, so a value is never read as the next label's.
                                     low.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), column_gap: px(t::SKILLS_COLUMN_GAP), ..default() }).with_children(|grid| {
                                         for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
-                                            let tint = nature_tint(nature_change(data, m, &label));
-                                            pair_row(grid, &kit, label, value, percent(47.), tint);
+                                            let change = nature_change(data, m, &label);
+                                            pair_row(grid, &kit, label, value, percent(47.), change);
                                         }
                                     });
                                     if let Some(line) = lines.get(7) {

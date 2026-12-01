@@ -515,6 +515,14 @@ fn item_presses() -> [(KeyCode, Press); 12] {
     ]
 }
 
+/// The small menu as the shared list part holds it (choice_list.rs): one column of `MOVES_MENU`, the cursor on `cursor`,
+/// B answering CANCEL. The screen's keys go through its `press`, and ui_parts::choice_panel draws it.
+pub(super) fn moves_menu_list(cursor: usize) -> firered_native_prototype::choice_list::ChoiceList {
+    use firered_native_prototype::choice_list::{ChoiceList, Row};
+    let rows = MOVES_MENU.iter().map(|l| Row { left: (*l).into(), right: String::new() }).collect();
+    ChoiceList::from_rows(rows, cursor, Some(MOVES_MENU.len() as u16 - 1), (0, 0))
+}
+
 /// The slots of the Pokemon's known moves, in order: the choices of FORGET A MOVE.
 pub(super) fn known_slots(m: &Pokemon) -> Vec<usize> {
     (0..4).filter(|s| m.moves[*s] != 0).collect()
@@ -530,18 +538,30 @@ pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &
     let slots = known_slots(m);
     let step = |c: usize, n: usize, back: bool| if n == 0 { 0 } else if back { (c + n - 1) % n } else { (c + 1) % n };
     match (team.mode.clone(), press) {
-        (Mode::MovesMenu(c), Press::Up) => team.mode = Mode::MovesMenu(step(c, MOVES_MENU.len(), true)),
-        (Mode::MovesMenu(c), Press::Down) => team.mode = Mode::MovesMenu(step(c, MOVES_MENU.len(), false)),
-        (Mode::MovesMenu(0), Press::Confirm) => team.mode = Mode::Remember(0),
-        (Mode::MovesMenu(1), Press::Confirm) => {
-            if slots.len() <= 1 {
-                super::sound_device::ask("menu.refuse");
-                team.note = Some(format!("{name} seems to know only one move…"));
-            } else {
-                team.mode = Mode::Forget(0);
+        // The small menu is the shared choice-list part (choice_list.rs): its cursor, its wrap rule and its B answer.
+        (Mode::MovesMenu(c), Press::Up | Press::Down | Press::Left | Press::Right | Press::Confirm | Press::Back) => {
+            use firered_native_prototype::choice_list::{Outcome, Press as Key};
+            let key = match press {
+                Press::Up => Key::Up,
+                Press::Down => Key::Down,
+                Press::Left => Key::Left,
+                Press::Right => Key::Right,
+                Press::Confirm => Key::Confirm,
+                _ => Key::Back,
+            };
+            let mut list = moves_menu_list(c);
+            match list.press(key, false) {
+                Outcome::Nothing => team.mode = Mode::MovesMenu(list.cursor()),
+                Outcome::Answer { value: 0, .. } => team.mode = Mode::Remember(0),
+                Outcome::Answer { value: 1, .. } if slots.len() <= 1 => {
+                    super::sound_device::ask("menu.refuse");
+                    team.note = Some(format!("{name} seems to know only one move…"));
+                    team.mode = Mode::MovesMenu(1);
+                }
+                Outcome::Answer { value: 1, .. } => team.mode = Mode::Forget(0),
+                Outcome::Answer { .. } => team.mode = Mode::Summary(2),
             }
         }
-        (Mode::MovesMenu(_), Press::Confirm | Press::Back) => team.mode = Mode::Summary(2),
         (Mode::Forget(c), Press::Up) => team.mode = Mode::Forget(step(c, slots.len(), true)),
         (Mode::Forget(c), Press::Down) => team.mode = Mode::Forget(step(c, slots.len(), false)),
         (Mode::Forget(c), Press::Confirm) if c < slots.len() => team.mode = Mode::ForgetAsk(c, true),

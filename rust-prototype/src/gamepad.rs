@@ -886,7 +886,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 67;
+const EXPECTED_CHECKS: usize = 74;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -971,7 +971,7 @@ fn same_button_twice(out: &[RawGamepadEvent]) -> Option<GamepadButton> {
 }
 
 /// The controller's way through the summary (SU-1, SU-3): the button, the state of the screen after it, the check's name.
-const SUMMARY_WALK: [(GamepadButton, &str, &str); 11] = [
+const SUMMARY_WALK: [(GamepadButton, &str, &str); 18] = [
     (GamepadButton::South, "Actions(0)", "A on a card opens its actions"),
     (GamepadButton::South, "Summary(0)", "A on SUMMARY opens INFO"),
     (GamepadButton::RightTrigger, "Summary(1)", "RB turns to the next tab: SKILLS"),
@@ -980,7 +980,14 @@ const SUMMARY_WALK: [(GamepadButton, &str, &str); 11] = [
     (GamepadButton::RightTrigger, "Summary(2)", "RB once more: MOVES"),
     (GamepadButton::South, "MovesMenu(0)", "A on MOVES opens the small menu (MOVE MEMORY is on)"),
     (GamepadButton::East, "Summary(2)", "B closes the small menu"),
-    (GamepadButton::DPadDown, "Summary(2)", "down on MOVES moves the highlighted move, not the Pokemon"),
+    (GamepadButton::DPadDown, "Summary(2)", "down on MOVES moves the highlighted move (its cursor moved), not the Pokemon"),
+    (GamepadButton::South, "MovesMenu(0)", "A opens the small menu again"),
+    (GamepadButton::DPadDown, "MovesMenu(1)", "down in the menu: FORGET A MOVE"),
+    (GamepadButton::South, "Forget(0)", "A on FORGET A MOVE asks which move"),
+    (GamepadButton::South, "ForgetAsk(0, true)", "A on the first move asks FireRed's question, YES highlighted"),
+    (GamepadButton::South, "Summary(2)", "A on YES forgets the move (one move fewer, on the forgotten list)"),
+    (GamepadButton::South, "Summary(2)", "A dismisses the line that says it is forgotten"),
+    (GamepadButton::South, "Summary(2)", "with MOVE MEMORY off, A does nothing on MOVES and shows no A prompt"),
     (GamepadButton::East, "Actions(0)", "B leaves the summary"),
     (GamepadButton::East, "List", "B leaves the actions"),
 ];
@@ -990,7 +997,7 @@ pub(super) fn pad_smoke(
     pad: Res<Pad>,
     pads: Query<(), With<Gamepad>>,
     keys: Res<ButtonInput<KeyCode>>,
-    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>, Res<super::start_menu::StartMenu>),
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, ResMut<persistence::Session>, Res<super::start_menu::StartMenu>),
     texts: (
         Query<&Text, With<super::Hud>>,
         Query<&battle_screen::ButtonSpoken>,
@@ -1033,7 +1040,7 @@ pub(super) fn pad_smoke(
         t.wait -= 1;
         return;
     }
-    let (p, s, battle, session, menu) = state;
+    let (p, s, battle, mut session, menu) = state;
     let hud = texts.0.iter().next().map(|x| x.0.clone()).unwrap_or_default();
     let labels: Vec<String> = texts.1.iter().map(|x| x.0.clone()).collect();
     // The field text box is the Hud text's parent node.
@@ -1676,6 +1683,20 @@ pub(super) fn pad_smoke(
             t.step = 64;
             match t.mark.as_str() {
                 "" => {
+                    // The rule goes off just before the A that must do nothing (the rows of RULES are checked above).
+                    if t.mark_n == 15 {
+                        let mut r = session.state.rules();
+                        r.remember_moves = false;
+                        session.state.rules = Some(r);
+                        t.wait = 12;
+                        t.mark = "off".into();
+                    } else {
+                        out.push(b(button, 1.0));
+                        t.mark = "held".into();
+                        t.wait = 3;
+                    }
+                }
+                "off" => {
                     out.push(b(button, 1.0));
                     t.mark = "held".into();
                     t.wait = 3;
@@ -1687,7 +1708,25 @@ pub(super) fn pad_smoke(
                 }
                 _ => {
                     let now = format!("{:?}", team.mode);
-                    t.check(name, now == expect && team.open, format!("{button:?}: expected {expect}, the screen is on {now}"));
+                    let known = session.state.party.get(team.cursor).map_or(0, |m| m.moves.iter().filter(|x| **x != 0).count());
+                    let bar_has_a = team_shown.shown.prompts.iter().any(|(_, a)| a == "MOVE MEMORY");
+                    // What each step must also show: the highlight moved, the move is gone, no A prompt with the rule off.
+                    let more = match t.mark_n {
+                        8 => team.move_cursor == 1,
+                        12 => {
+                            t.mark_f = known as f32;
+                            known >= 2
+                        }
+                        13 => known as f32 + 1. == t.mark_f && session.state.party.get(team.cursor).is_some_and(|m| !m.forgotten.is_empty()),
+                        15 => !bar_has_a,
+                        _ => true,
+                    };
+                    t.check(name, now == expect && team.open && more, format!("{button:?}: expected {expect}, the screen is on {now}; {known} moves, highlight {}, A prompt shown {bar_has_a}", team.move_cursor));
+                    if t.mark_n == 15 {
+                        let mut r = session.state.rules();
+                        r.remember_moves = true;
+                        session.state.rules = Some(r);
+                    }
                     if t.mark_n == 5 {
                         let bar: Vec<String> = team_shown.shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect();
                         t.check("the controller's summary bar names LB / RB and the A prompt, no keyboard key", bar.iter().any(|p| p.starts_with("LB / RB")) && bar.iter().any(|p| p.ends_with("MOVE MEMORY")) && !bar.iter().any(|p| !keyboard_keys_named(p).is_empty()), format!("{bar:?}"));
