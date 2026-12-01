@@ -304,6 +304,14 @@ pub(super) const OPEN_SECS: f32 = 21. / 60.;
 pub(super) const FALL_SECS: f32 = 85. / 60.;
 pub(super) const ROCK_SECS: [f32; 3] = [65. / 60., 71. / 60., 79. / 60.];
 pub(super) const CLICK_SECS: f32 = 25. / 60.;
+/// The click as FireRed times it (SpriteCB_ThrowBall_DoClick, battle_anim_special.c 1175-1205, in frames from its
+/// start): the click sounds on frame 40; on frame 95 every song stops and the catch's fanfare begins
+/// (m4aMPlayAllStop, PlaySE(MUS_CAUGHT_INTRO)); on frame 315 the click is over and "Gotcha!" follows (the fanfare is
+/// 230 frames long: FireRed waits for it). Here the click sounds as the ball's own clip ends; the fanfare and the end
+/// keep FireRed's distance from the click's sound.
+const CLICK_AT_SECS: f32 = CLICK_SECS * 0.99;
+const CATCH_FANFARE_SECS: f32 = CLICK_AT_SECS + (95. - 40.) / 60.;
+const CLICK_DONE_SECS: f32 = CLICK_AT_SECS + (315. - 40.) / 60.;
 /// A Pokemon goes into its ball (the lid opens on it, then the ball is gone), or comes out of one: the ball flies from
 /// its trainer for the first half, and its lid opens in the second.
 const RECALL_SECS: f32 = 0.45;
@@ -559,6 +567,9 @@ pub(super) struct Player {
     /// The victory music has been asked for (`Beat::WinMusic`, at FireRed's own place in the script); the battle's win
     /// does not start it by itself.
     pub win_music: bool,
+    /// A catch's click has stopped every song (FireRed's m4aMPlayAllStop on the click's 95th frame): the battle's song
+    /// is over; the catch's own song starts once the ball is done (music.rs).
+    pub songs_stopped: bool,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
@@ -853,12 +864,15 @@ impl Player {
                 }
             }
             Beat::Click => {
-                // SpriteCB_ThrowBall_DoClick: SE_BALL_CLICK on its 40th frame, or as the click ends if that is sooner.
-                self.at(before, (40.0_f32 / 60.0).min(CLICK_SECS * 0.99), Ask::Hook("ball.click"));
+                // SpriteCB_ThrowBall_DoClick: SE_BALL_CLICK as the ball's clip ends; then every song stops and the
+                // catch's fanfare plays; the ball rests shut until FireRed's click is over (BL-3203).
+                self.at(before, CLICK_AT_SECS, Ask::Hook("ball.click"));
+                self.at(before, CATCH_FANFARE_SECS, Ask::Hook("catch.fanfare"));
+                self.songs_stopped |= self.t >= CATCH_FANFARE_SECS;
                 self.ball = Some(Ball::Resting(0.));
                 self.ball_clip = Some((BallClip::Click, self.t.min(CLICK_SECS)));
                 self.inside[1] = 1.;
-                self.t >= CLICK_SECS
+                self.t >= CLICK_DONE_SECS
             }
             // The stage was asked to play something; it says when it is done. With no stage to ask (no model on it),
             // the wait is short.
@@ -1461,7 +1475,9 @@ mod tests {
     #[test]
     fn the_catch_s_ball_sounds_at_its_moments() {
         let caught = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick], [None, None]);
-        assert_eq!(hooks(&caught), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.rock", "ball.rock", "ball.click"]);
+        // BL-3203: after the click the catch's fanfare (FireRed's MUS_CAUGHT_INTRO, 55 frames later), before "Gotcha!".
+        assert_eq!(hooks(&caught), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.rock", "ball.rock", "ball.click", "catch.fanfare"]);
+        assert_eq!(firered_native_prototype::sound_hooks::lookup("catch.fanfare"), Some(firered_native_prototype::sound_hooks::Sound::Effect("MUS_CAUGHT_INTRO")));
         let free = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut], [None, None]);
         assert_eq!(hooks(&free), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.open"]);
         assert_eq!(hooks(&sounds_of(vec![ShowEvent::ReturnToBall { side: 0, ball: 4 }], [None, None])), ["recall"]);
@@ -1851,6 +1867,38 @@ mod tests {
         }
         p.step(0.01, false, false);
         assert!(p.showing_line() && !p.ball_in_play(), "the line after the click is on screen and the ball is done ({steps} steps)");
+    }
+
+    /// BL-3203: the click as FireRed times it. Every song stops with the catch's fanfare, 55 frames after the click's
+    /// sound, and "Gotcha!" comes 275 frames after it, when the fanfare has played.
+    #[test]
+    fn the_click_stops_the_songs_and_waits_for_the_fanfare() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into())]);
+        let (mut t, mut clicked, mut fanfare, mut stopped, mut line) = (0.0_f32, None, None, None, None);
+        while line.is_none() && t < 20. {
+            p.step(1. / 60., false, false);
+            t += 1. / 60.;
+            for ask in p.sounds.drain(..) {
+                match ask {
+                    Ask::Hook("ball.click") => clicked = Some(t),
+                    Ask::Hook("catch.fanfare") => fanfare = Some(t),
+                    _ => {}
+                }
+            }
+            if p.songs_stopped && stopped.is_none() {
+                stopped = Some(t);
+            }
+            if p.showing_line() {
+                line = Some(t);
+            }
+        }
+        let (clicked, fanfare, stopped, line) = (clicked.unwrap(), fanfare.unwrap(), stopped.unwrap(), line.unwrap());
+        let frames = |a: f32, b: f32| ((b - a) * 60.).round() as i32;
+        assert_eq!(frames(clicked, fanfare), 55, "the fanfare after the click's sound");
+        assert_eq!(stopped, fanfare, "the songs stop as the fanfare begins");
+        assert!((274..=277).contains(&frames(clicked, line)), "\"Gotcha!\" after the click's sound: {} frames", frames(clicked, line));
+        assert!(!p.ball_in_play() && p.songs_stopped, "the catch's own song may start: the ball is done");
     }
 
     #[test]

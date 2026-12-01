@@ -164,6 +164,9 @@ pub(super) struct BattleFlowSmoke {
     /// The rules' log of the last turn, when the battle ended.
     last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
+    /// Every theme the music wanted while the case's battle lasted, in order, each change once (BL-3203: a hidden run
+    /// plays no sound, so what the music would play is read here).
+    music_seen: Vec<&'static str>,
     /// D-42 cases: the step within the case, what the chooser showed, and the team's experience before.
     sub: u32,
     chooser_seen: bool,
@@ -511,6 +514,7 @@ pub(super) fn drive(
             sm.start_pos = Some((s.game.map.clone(), s.game.position, s.free.position));
             sm.then_run = false;
             sm.music_in_battle = None;
+            sm.music_seen.clear();
             let slot = 0;
             if case == Case::Trainer || case == Case::Oak {
                 {
@@ -601,6 +605,9 @@ pub(super) fn drive(
         Stage::Fight => {
             if music.wanted.is_some() && sm.music_in_battle.is_none() {
                 sm.music_in_battle = music.wanted;
+            }
+            if let Some(theme) = music.wanted.filter(|t| battle.active && sm.music_seen.last() != Some(t)) {
+                sm.music_seen.push(theme);
             }
             if sm.film && battle.active && !director.choosing() && director.player.white == 0. {
                 sm.film_clock += time.delta_secs();
@@ -1098,9 +1105,13 @@ pub(super) fn drive(
                 let ids = &session.data.ids;
                 let proof = super::sound_proof::check(&sm.timeline, |name| ids.get(&format!("SPECIES_{}", name.replace([' ', '-'], "_"))).copied());
                 let sounds_ok = proof.faults.is_empty();
-                let ok = moved && lines_ok && opening && sounds_ok;
+                // BL-3203: a catch's music in FireRed's order: the battle's song, silence from the click's fanfare on,
+                // then the catch's own song (the wild victory theme where the import has no caught.wav yet).
+                let after_catch = if music.base.join("music").join("caught.wav").exists() { "caught" } else { "victory_wild" };
+                let music_ok = !matches!(case, Case::Catch | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
+                let ok = moved && lines_ok && opening && sounds_ok && music_ok;
                 if !ok {
-                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, sounds {:?}: {:?}", proof.faults, sm.lines));
+                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));
                 }
                 let timeline: Vec<String> = sm
                     .timeline
@@ -1115,7 +1126,7 @@ pub(super) fn drive(
                     "sounds_ok": sounds_ok, "sound_faults": proof.faults,
                     "sound_rules_checked": proof.checked.iter().map(|(r, n)| serde_json::json!({ "rule": r, "times": n })).collect::<Vec<_>>(),
                     "timeline": timeline,
-                    "lines": sm.lines, "battle_music": sm.music_in_battle, "chooser_seen": sm.chooser_seen,
+                    "lines": sm.lines, "battle_music": sm.music_in_battle, "music_in_order": sm.music_seen, "music_ok": music_ok, "chooser_seen": sm.chooser_seen,
                     "forced_chooser": sm.forced_seen, "forced_cursor": sm.forced_cursor, "notes": sm.notes, "asked": sm.asked, "back_on": [s.game.map, s.game.position.0, s.game.position.1],
                 }));
                 sm.case += 1;
