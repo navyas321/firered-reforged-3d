@@ -241,6 +241,8 @@ pub(super) struct StorySmoke {
     /// the way has taken him.
     center: Option<&'static str>,
     weak: bool,
+    /// Take: the map the person is on, kept from where the act began (the way to them may go by ladders over other maps).
+    take_map: Option<String>,
     frames: u32,
     /// The beat being played, the act in it, and frames spent on each.
     beat: usize,
@@ -601,7 +603,7 @@ pub(super) fn drive(
             }
         }
         sm.beat += 1;
-        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level) = (0, 0, 0, None, None);
+        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map) = (0, 0, 0, None, None, None);
         if sm.beat == sm.beats.len() {
             finish(sm, &path, &session, &mut exit);
         }
@@ -683,6 +685,7 @@ pub(super) fn drive(
         sm.act_t = 0;
         sm.talk_spot = None;
         sm.goal_level = None;
+        sm.take_map = None;
     };
     match act {
         Act::Heal(c) | Act::Train(_, _, c) => sm.center = Some(c),
@@ -724,7 +727,7 @@ pub(super) fn drive(
             }
         }
         Act::Take(script) => {
-            let map = s.game.map.clone();
+            let map = sm.take_map.get_or_insert_with(|| s.game.map.clone()).clone();
             if talk(sm, &s, &at, &map, script, &mut keys, &p) {
                 next(sm);
             }
