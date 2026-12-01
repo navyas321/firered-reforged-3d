@@ -49,6 +49,8 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 |---|---|---|
 | ![Your bedroom](docs/screenshots/reforged-bedroom.jpg) | ![Home](docs/screenshots/reforged-home.jpg) | ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) |
 | *Your bedroom, where a new game starts.* | *The ground floor of your house, with Mom.* | *Viridian City's Pokémon Center, with the nurse behind the counter.* |
+| ![Your rival's house](docs/screenshots/reforged-rivals-house.jpg) | ![Viridian City's school](docs/screenshots/reforged-school.jpg) | ![Route 22's gate](docs/screenshots/reforged-gate.jpg) |
+| *Your rival's house, next door.* | *Viridian City's school, with its blackboard.* | *The gate on Route 22.* |
 
 | | |
 |---|---|
@@ -104,7 +106,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 ## What's coming
 
-- **A real world:** the other rooms built like the first four, and Let's Go's scenery from Viridian City to Route 4.
+- **A real world:** the other rooms built like the first ten, and Let's Go's scenery from Viridian City to Route 4.
 - **The story goes on** after the BOULDERBADGE.
 - **Battles worth watching:** move animations and each move's own sound, Mega Evolution and Alolan forms.
 

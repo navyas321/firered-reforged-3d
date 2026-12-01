@@ -22,7 +22,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Poison in the field shows:** the screen pulses as a poisoned Pokémon loses HP while you walk. A new rule on the RULES page turns the HP loss off if you want.
 - **The "!" above a trainer is red with a white edge.**
 - **CHARMANDER's eyes have their dark iris again,** and so have the eyes of many other Pokémon.
-- **Seven more real rooms,** built from Let's Go's furniture on FireRed's floor plans: your rival's house, Viridian City's school, Pewter City's Gym and its two houses, the house on Route 2 and Route 22's gate. With the first four that makes eleven. In the Pokémon Center the table is a table now.
+- **Six more real rooms,** built from Let's Go's furniture on FireRed's floor plans: your rival's house, Viridian City's school, Pewter City's two houses, the house on Route 2 and Route 22's gate. With the first four that makes ten. In the Pokémon Center the table is a table now.
 - **An evolution is a scene now,** in Let's Go's order and with FireRed's music: lights gather round your Pokémon, it turns white, becomes a ball of light and bursts, and the new Pokémon's colours come back. A tap of B still stops it, until the burst.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes again only what this version makes differently: the people (their battle moves), the Pokémon (their measured steps) and the rooms. That takes a few minutes.
@@ -33,7 +33,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - A few Pokémon whose eyes are painted on the body still lack their dark iris.
 - A few things are drawn as a person: the TOWN MAP on a wall, the fossils, the starter balls on Oak's table.
 - In Pallet Town you can step onto the pond's edge and onto one building.
-- Fourteen rooms from Pallet Town to Route 4 are still FireRed's plain blocks, among them OAK's lab, the Marts, the Museum and two Pokémon Centers. The stairs in your house and the way up in Viridian City's Pokémon Center are squeezed.
+- Fifteen rooms from Pallet Town to Route 4 are still FireRed's plain blocks, among them OAK's lab, Brock's Gym, the Marts, the Museum and two Pokémon Centers. The stairs in your house and the way up in Viridian City's Pokémon Center are squeezed.
 
 **Not yet:**
 - The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
