@@ -721,7 +721,7 @@ pub(super) fn drive(
                 return;
             }
             // WS-11c: the red cases and the status case, one key every ten frames.
-            if matches!(case, Case::Red | Case::RedEnd | Case::Status) {
+            if matches!(case, Case::Red | Case::RedEnd | Case::Status | Case::BagBall) {
                 if sm.stage_frames % 10 != 0 {
                     return;
                 }
@@ -755,6 +755,27 @@ pub(super) fn drive(
                     (Case::Red, 3) => {
                         battle.battle.mons[1].hp = 1;
                         KeyCode::Digit1
+                    }
+                    (Case::BagBall, 0) => {
+                        sm.sub = 1;
+                        KeyCode::Digit7
+                    }
+                    (Case::BagBall, 1) if battle.bag.as_ref().is_some_and(|b| b.pocket != battle_screen::BALL_POCKET) => KeyCode::ArrowRight,
+                    (Case::BagBall, 1) if battle.bag.is_some() => {
+                        shot(&mut c, sm, format!("{tag}-pocket"));
+                        sm.sub = 2;
+                        return;
+                    }
+                    (Case::BagBall, 2) if battle.bag.is_some() => {
+                        sm.sub = 3;
+                        let great = session.data.ids["ITEM_GREAT_BALL"];
+                        match battle_screen::battle_items(&session, battle_screen::BALL_POCKET).iter().position(|(id, _)| *id == great) {
+                            Some(r) if r < ROWS.len() => ROWS[r],
+                            _ => {
+                                sm.failures.push(format!("{tag}: no GREAT BALL on the POKe BALLS pocket's first page"));
+                                KeyCode::Escape
+                            }
+                        }
                     }
                     (Case::RedEnd, _) => KeyCode::Digit1,
                     // POISON POWDER, then GROWL, then TACKLE on a foe left 1 HP.
@@ -829,7 +850,7 @@ pub(super) fn drive(
                 return;
             }
             // CH-12: the two ball cases, one key every ten frames the buttons are up.
-            if matches!(case, Case::Ball | Case::BagBall) {
+            if case == Case::Ball {
                 if sm.stage_frames % 10 != 0 {
                     return;
                 }
@@ -841,33 +862,18 @@ pub(super) fn drive(
                         sm.sub = 1;
                         KeyCode::ArrowRight
                     }
+                    // The picture is taken a step before the throw, so it shows the row with the GREAT BALL selected.
                     (Case::Ball, 1) => {
                         shot(&mut c, sm, format!("{tag}-two-kinds"));
                         sm.sub = 2;
                         if session.state.selected_ball != great || battle.battle.turn != 0 {
                             sm.failures.push(format!("{tag}: the D-pad did not step to the GREAT BALL without a turn passing"));
                         }
-                        KeyCode::KeyC
-                    }
-                    (Case::BagBall, 0) => {
-                        sm.sub = 1;
-                        KeyCode::Digit7
-                    }
-                    (Case::BagBall, 1) if battle.bag.as_ref().is_some_and(|b| b.pocket != battle_screen::BALL_POCKET) => KeyCode::ArrowRight,
-                    (Case::BagBall, 1) if battle.bag.is_some() => {
-                        shot(&mut c, sm, format!("{tag}-pocket"));
-                        sm.sub = 2;
                         return;
                     }
-                    (Case::BagBall, 2) if battle.bag.is_some() => {
+                    (Case::Ball, 2) => {
                         sm.sub = 3;
-                        match battle_screen::battle_items(&session, battle_screen::BALL_POCKET).iter().position(|(id, _)| *id == great) {
-                            Some(r) if r < ROWS.len() => ROWS[r],
-                            _ => {
-                                sm.failures.push(format!("{tag}: no GREAT BALL on the POKe BALLS pocket's first page"));
-                                KeyCode::Escape
-                            }
-                        }
+                        KeyCode::KeyC
                     }
                     _ => return,
                 };
