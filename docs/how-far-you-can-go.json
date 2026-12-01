@@ -3,6 +3,8 @@
     "area": "Pallet Town",
     "buildings": "Yes",
     "lets_go_scenery": "Yes",
+    "rooms_built": "2 of 4",
+    "state": "Partly done",
     "story": "Oak's welcome, your first Pokémon and your rival",
     "walk_around": "Yes",
     "wild_battles": "No wild Pokémon"
@@ -11,6 +13,8 @@
     "area": "Route 1",
     "buildings": "None",
     "lets_go_scenery": "Yes",
+    "rooms_built": "No buildings",
+    "state": "Done",
     "story": "Yes",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -19,6 +23,8 @@
     "area": "Viridian City",
     "buildings": "Yes, with a Pokémon Center and Mart",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "2 of 6",
+    "state": "Partly done",
     "story": "OAK's PARCEL",
     "walk_around": "Yes",
     "wild_battles": "No wild Pokémon"
@@ -27,6 +33,8 @@
     "area": "Route 22",
     "buildings": "Yes",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "Not yet",
+    "state": "Partly done",
     "story": "Your rival",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -35,6 +43,8 @@
     "area": "Route 2",
     "buildings": "Yes",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "Not yet",
+    "state": "Partly done",
     "story": "Yes",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -43,6 +53,8 @@
     "area": "Viridian Forest",
     "buildings": "None",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "No buildings",
+    "state": "Partly done",
     "story": "Its trainers",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -51,6 +63,8 @@
     "area": "Pewter City",
     "buildings": "Yes, with a Pokémon Center and Mart",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "Not yet",
+    "state": "Partly done",
     "story": "Brock and the BOULDERBADGE",
     "walk_around": "Yes",
     "wild_battles": "No wild Pokémon"
@@ -59,6 +73,8 @@
     "area": "Route 3",
     "buildings": "None",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "No buildings",
+    "state": "Not done",
     "story": "Not yet",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -67,6 +83,8 @@
     "area": "Mt. Moon",
     "buildings": "None",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "No buildings",
+    "state": "Not done",
     "story": "Not yet",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -75,6 +93,8 @@
     "area": "Route 4",
     "buildings": "Yes, with a Pokémon Center",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "Not yet",
+    "state": "Not done",
     "story": "Not yet",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -83,6 +103,8 @@
     "area": "The rest of Kanto",
     "buildings": "Yes, with a Pokémon Center and Mart",
     "lets_go_scenery": "Not yet",
+    "rooms_built": "Not yet",
+    "state": "Not done",
     "story": "Not yet",
     "walk_around": "Most of it",
     "wild_battles": "In part"

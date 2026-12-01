@@ -10,7 +10,7 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
 
 > [!IMPORTANT]
-> **This is a work in progress.** You can walk from Pallet Town to Fuchsia City, with wild battles from Route 1 to Route 18, and the story runs from Professor Oak's welcome to Brock's BOULDERBADGE. See [how far you can go today](#how-far-you-can-go-today).
+> **This is a work in progress.** The game is built from Pallet Town to Pewter City: the story runs from Professor Oak's welcome to Brock's BOULDERBADGE, and Let's Go's scenery and rooms are being fitted area by area. See [how far you can go today](#how-far-you-can-go-today).
 >
 > **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
@@ -80,23 +80,25 @@ Every screen works with the keyboard, the mouse or a controller alone, and shows
 
 ## How far you can go today
 
-Every place below can be walked to from your bedroom, through FireRed's own doors, caves and routes.
+An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go's scenery and every room in it is built from Let's Go's furniture. **Partly done** means some of that is there, today mostly the story. **Not done** means none of it yet.
 
-| Area | Walk around | Let's Go scenery | Wild battles | Buildings | Story |
+| Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
 |---|---|---|---|---|---|
-| Pallet Town | Yes | Yes | No wild Pokémon | Yes | Oak's welcome, your first Pokémon and your rival |
-| Route 1 | Yes | Yes | Yes | None | Yes |
-| Viridian City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | OAK's PARCEL |
-| Route 22 | Yes | Not yet | Yes | Yes | Your rival |
-| Route 2 | Yes | Not yet | Yes | Yes | Yes |
-| Viridian Forest | Yes | Not yet | Yes | None | Its trainers |
-| Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Brock and the BOULDERBADGE |
-| Route 3 | Yes | Not yet | Yes | None | Not yet |
-| Mt. Moon | Yes | Not yet | Yes | None | Not yet |
-| Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
-| The rest of Kanto | Most of it | Not yet | In part | Yes, with a Pokémon Center and Mart | Not yet |
+| Pallet Town | Partly done | Oak's welcome, your first Pokémon and your rival | Yes | 2 of 4 | No wild Pokémon |
+| Route 1 | Done | Yes | Yes | No buildings | Yes |
+| Viridian City | Partly done | OAK's PARCEL | Not yet | 2 of 6 | No wild Pokémon |
+| Route 22 | Partly done | Your rival | Not yet | Not yet | Yes |
+| Route 2 | Partly done | Yes | Not yet | Not yet | Yes |
+| Viridian Forest | Partly done | Its trainers | Not yet | No buildings | Yes |
+| Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | Not yet | No wild Pokémon |
+| Route 3 | Not done | Not yet | Not yet | No buildings | Yes |
+| Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
+| Route 4 | Not done | Not yet | Not yet | Not yet | Yes |
+| The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |
 
-"Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere: four rooms are built from Let's Go's own furniture (your bedroom, your house's ground floor, a house in Viridian City and Viridian City's Pokémon Center), the rest have simple stand-in furniture for now, and their doors, stairs and exits are marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes, and Mart clerks give you Poké Balls. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
+Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are your bedroom, your house's ground floor, a house in Viridian City and Viridian City's Pokémon Center; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
+
+The areas that are not done can still be walked: every place in the table is reached on foot from your bedroom, through FireRed's own doors, caves and routes, and so is most of the rest of Kanto (not Saffron City, the Power Plant or the north and west of the Safari Zone). Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
 
 ## What's coming
 
@@ -194,7 +196,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after Brock's BOULDERBADGE; a line on Route 3 tells you so. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Apart from four rooms, buildings use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after Brock's BOULDERBADGE; a line on Route 3 tells you so. Past that the game is not built yet: you can walk on, but FireRed's Cut trees and the two sleeping Snorlax aren't there to block the way, and Rock Tunnel isn't dark. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Apart from four rooms, buildings use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 
