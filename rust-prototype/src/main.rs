@@ -770,6 +770,11 @@ fn main() {
         prefs.free_move = false;
         prefs.menu = false;
     }
+    if roam_mode == roam_smoke::Mode::ScriptWalk {
+        // The way the game is played: the third-person camera and free movement.
+        prefs.third_person = true;
+        prefs.free_move = true;
+    }
     if team_smoke {
         // Grid movement, nothing to start a battle meanwhile.
         prefs.path = base.join("team-smoke-config.ini");
