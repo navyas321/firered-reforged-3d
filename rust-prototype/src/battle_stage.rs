@@ -9,15 +9,35 @@ use std::collections::HashMap;
 pub(super) const STAGE: Vec3 = Vec3::new(4000., 0., 4000.);
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
-/// Player side, foe side, trainer (stage-local).
-pub(super) const SPOTS: [Vec3; 3] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), Vec3::new(-0.3, 0., 3.9)];
+/// Player side, foe side, the player's trainer, the foe's trainer (stage-local). A trainer stands behind its Pokemon and a
+/// little to its side as Let's Go places it: RED 2.3 behind his and 0.3 to the side, the foe's trainer the same behind the
+/// foe's, on the far side (to the right as the player sees it), facing the player's side.
+pub(super) const SPOTS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
 
 pub(super) fn spot(i: usize) -> Vec3 {
     STAGE + SPOTS[i]
 }
 pub(super) fn facing(i: usize) -> Quat {
-    // models face +Z; the player's side looks towards the foe (-Z)
-    if i == 1 { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) }
+    // models face +Z; the player's side (and its trainer) looks towards the foe (-Z), the foe's towards the player
+    if i == 1 || i == 3 { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) }
+}
+/// The spot of the trainer that stands behind the Pokemon of `side`.
+pub(super) fn trainer_spot(side: usize) -> usize {
+    if side == 0 { 2 } else { 3 }
+}
+
+/// Where each side's trainer holds the ball, in the world: the model's own hand (the locator its ball sits at, read from
+/// the model by `models::hands` every frame); None while the trainer is not on the stage.
+#[derive(Resource, Default)]
+pub(super) struct Hands(pub [Option<Vec3>; 2]);
+
+/// The hand's place; with no trainer model to read it from, a point at shoulder height and an arm's reach in front of its
+/// spot, towards its Pokemon.
+fn hand_or_reach(hands: &Hands, side: usize) -> Vec3 {
+    hands.0[side].unwrap_or_else(|| {
+        let at = trainer_spot(side);
+        spot(at) + facing(at) * Vec3::new(0., 1.2, 0.45)
+    })
 }
 
 #[derive(Resource, Default)]
@@ -67,6 +87,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     }
     c.insert_resource(stages);
     c.insert_resource(StageState::default());
+    c.insert_resource(Hands::default());
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
@@ -227,14 +248,20 @@ pub(super) fn ball_model(
 pub(super) fn ball(
     director: Res<super::battle_director::Director>,
     state: Res<StageState>,
+    hands: Res<Hands>,
+    mut origin: Local<Option<Vec3>>,
     mut balls: Query<(&mut Transform, &mut Visibility), With<BallPart>>,
 ) {
     use super::battle_director::Ball;
     let Ok((mut t, mut v)) = balls.single_mut() else { return };
     let Some(b) = director.player.ball.filter(|_| state.spawned) else {
         *v = Visibility::Hidden;
+        *origin = None;
         return;
     };
+    if !matches!(b, Ball::Flying(_)) {
+        *origin = None;
+    }
     *v = Visibility::Inherited;
     // The ball is thrown from the side that owns it and lands in front of the Pokemon it holds (a catch: the player's
     // ball, the foe's Pokemon; a send-out: the trainer's ball, its own Pokemon).
@@ -245,7 +272,24 @@ pub(super) fn ball(
     let side = director.player.ball_side.min(1);
     let rest = spot(side) + Vec3::new(0., 0.13, if side == 1 { 0.35 } else { -0.35 });
     match b {
+        // A trainer's ball: in its hand until the throw lets it go, from the hand's place at that moment to the Pokemon's
+        // spot, and back to the hand when the Pokemon is recalled.
+        Ball::Held => {
+            t.translation = hand_or_reach(&hands, side);
+            t.rotation = Quat::IDENTITY;
+            t.scale = Vec3::ONE;
+        }
+        Ball::Returning(k) => {
+            let arc = (k * std::f32::consts::PI).sin() * 0.4;
+            t.translation = rest.lerp(hand_or_reach(&hands, side), k) + Vec3::Y * arc;
+            t.rotation = Quat::from_rotation_x(k * 9.);
+            t.scale = Vec3::ONE;
+        }
         Ball::Flying(k) => {
+            let from = match director.player.ball_hand {
+                Some(thrower) => *origin.get_or_insert_with(|| hand_or_reach(&hands, thrower)),
+                None => from,
+            };
             let arc = (k * std::f32::consts::PI).sin() * 1.2;
             t.translation = from.lerp(rest, k) + Vec3::Y * arc;
             t.rotation = Quat::from_rotation_x(k * 9.);
