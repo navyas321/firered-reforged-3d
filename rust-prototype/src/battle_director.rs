@@ -420,10 +420,6 @@ pub(super) fn line_secs(line: &str) -> f32 {
     (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
 }
 const RETURN_FADE_SECS: f32 = 0.3;
-/// Holding confirm runs through the lines, each shown at least this long.
-const HELD_LINE_SECS: f32 = 0.12;
-/// A button hurries a beat only once it has been held this long inside that beat.
-const HOLD_IN_BEAT_SECS: f32 = 0.5;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
 /// 626-700): FireRed's own strings gText_ForPetesSake, gText_TheTrainerThat and gText_TryBattling (battle_message.c
@@ -645,13 +641,8 @@ pub(super) struct Player {
     /// send-out while it plays (the stage poses the clip at them, so the hand and the ball agree).
     pub throw_serial: [u32; 2],
     pub throw_t: [Option<f32>; 2],
-    /// How long the button has been held inside the beat now, whether it was already down when the battle began (it hurries
-    /// nothing until released once), and whether a step has run yet.
-    held_secs: f32,
-    /// The last step's input time and the speed factor the beat took (for the hidden runs' beat log).
+    /// The last step's input time and the speed factor the beat took (for the hidden runs' beat log): always 1 for the factor.
     pub last_step: (f32, f32),
-    stale_hold: bool,
-    stepped: bool,
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
     pub beaten: bool,
     /// The opening's piece being played and how far into it (0 to 1): what the full-window effect draws.
@@ -930,23 +921,9 @@ impl Player {
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
         let mut cue = None;
-        // ONE rule for every hurry (BL-3236): a button hurries a beat only once it has been held half a second INSIDE that beat,
-        // and a button that was already down when the battle began (the run button held in the field) hurries nothing
-        // until it has been released once.
-        if !self.stepped {
-            self.stepped = true;
-            self.stale_hold = held && !confirm;
-        }
-        if held {
-            self.held_secs += dt;
-        } else {
-            self.held_secs = 0.;
-            self.stale_hold = false;
-        }
-        if confirm {
-            self.held_secs = 0.;
-        }
-        let held = held && !self.stale_hold && self.held_secs >= HOLD_IN_BEAT_SECS;
+        // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
+        // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
+        let _ = held;
         for (left, ask) in std::mem::take(&mut self.later) {
             if left - dt <= 0. {
                 self.sounds.push(ask);
@@ -966,7 +943,6 @@ impl Player {
                 }
             }
             self.t = 0.;
-            self.held_secs = 0.;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
             }
@@ -1001,8 +977,7 @@ impl Player {
             return None;
         };
         self.fx = None;
-        // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
+        let speedup = 1.;
         let before = self.t;
         self.last_step = (dt, speedup);
         self.t += dt * speedup;
@@ -1027,7 +1002,7 @@ impl Player {
                         self.view = Some(self.send_out_view(1, self.t));
                     }
                 }
-                confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
+                confirm || self.t >= stay
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
@@ -1969,10 +1944,9 @@ mod tests {
         assert!(own_held && !foe_ball);
     }
 
-    /// Holding the button hurries a switch's or a replacement's send-out the way it hurries the bars; a new press does not
-    /// skip it (the Pokemon stands when the ball has opened).
+    /// A held button changes no beat's length (D-462): a send-out, and a press does not skip it.
     #[test]
-    fn holding_hurries_a_send_out_and_a_press_does_not_skip_it() {
+    fn holding_changes_no_beat_and_a_press_does_not_skip_a_send_out() {
         let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
         let steps = |held: bool, press: bool| {
             let mut p = Player::default();
@@ -1980,37 +1954,39 @@ mod tests {
             p.release = [1.27, 1.27];
             let mut n = 0;
             while !p.idle() && n < 10_000 {
-                p.step(1. / 60., press && n == 30, held && n > 0);
+                p.step(1. / 60., press && n == 30, held);
                 n += 1;
             }
             n
         };
         let (plain, held, pressed) = (steps(false, false), steps(true, false), steps(false, true));
         assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
-        assert!(held * 2 < plain, "held {held} against {plain}");
+        assert_eq!(held, plain, "held changes no beat's length");
         assert_eq!(pressed, plain, "a press does not skip it");
     }
 
-    /// BL-3236 (wild battle timing): a press that passes a line hurries nothing after it unless the button is still held half a
-    /// second later; a button held from the start hurries at once. One rule for every hurry.
+    /// The experience bar, the wait and a line run at their own pace whatever is held (the run button from the field, A or B).
     #[test]
-    fn a_tap_that_passes_a_line_does_not_hurry_the_beats_after_it() {
-        let secs_of_wait = |press: bool, hold_frames: u32| {
+    fn a_held_button_changes_no_beat_s_length_in_a_whole_wild_turn() {
+        let beats = || vec![
+            Beat::Line("Wild PIDGEY fainted!".into()),
+            Beat::ExpFill { side: 0, from: 10, to: 60, max: 100, level_up: false },
+            Beat::Wait(1.),
+            Beat::Choose,
+        ];
+        let secs = |held: bool, press_first: bool| {
             let mut p = Player::default();
-            p.begin(vec![Beat::Page("A page".into()), Beat::Wait(3.), Beat::Choose]);
+            p.begin(beats());
             let mut n = 0;
-            while !p.choosing() && n < 10_000 {
-                // The page is up on frame 0, the press is on frame 1; the button stays down for `hold_frames` frames from there.
-                let down = n >= 1 && n < 1 + hold_frames;
-                p.step(1. / 60., press && n == 1, down);
+            while !p.choosing() && n < 20_000 {
+                p.step(1. / 60., press_first && n == 3, held);
                 n += 1;
             }
-            n as f32 / 60.
+            n
         };
-        let tapped = secs_of_wait(true, 6);
-        assert!(tapped > 3., "a tap passed the page and the wait ran its own 3 s: {tapped:.2}");
-        let held_long = secs_of_wait(true, 100_000);
-        assert!(held_long < 0.5 + 2.6 / 4. + 0.2, "held on, it hurries after half a second: {held_long:.2}");
+        let plain = secs(false, false);
+        assert_eq!(secs(true, false), plain, "the run button held from the start");
+        assert_eq!(secs(true, true), secs(false, true), "a press passes the line, the rest runs as it does");
     }
 
     /// A catch's throw is RED's own throw: the ball stays closed in his hand until the Throw clip's release frame, then flies.
@@ -2193,15 +2169,15 @@ mod tests {
         p.step(0.01, false, false); // B starts
         assert_eq!(p.shown, vec!["A", "B"]);
         assert!(!p.choosing());
-        // Holding confirm: each line still shows briefly, then the buttons.
+        // Holding confirm passes nothing: each line stays its own time, then the buttons.
         let mut frames = 0;
         while !p.choosing() {
             p.step(1. / 60., false, true);
             frames += 1;
-            assert!(frames < 120);
+            assert!(frames < 2000);
         }
         assert_eq!(p.shown, vec!["A", "B", "C"]);
-        // The start with confirm held (BL-3233: the opening's effects are hurried, 2.1 s to half of it, not passed).
+        // The start with confirm held: the opening runs its own time (D-462: a held button hurries no beat).
         let mut s = Player::default();
         s.begin(start_beats("Rattata", "Bulbasaur"));
         let mut secs = 0.;

@@ -288,6 +288,8 @@ pub(super) fn drive(
     // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
     // field enters a battle (the beat log below shows what it does to the battle's pace).
     let hold_shift = std::env::args().any(|a| a == "--battle-flow-hold-shift");
+    // `--battle-flow-hold-a`: the confirm button (the pad's South and East in a battle page, Space) held from the start to the end.
+    let hold_a = std::env::args().any(|a| a == "--battle-flow-hold-a");
     if battle.active {
         let case_name = sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default();
         sm.beat_log.push((case_name, director.player.beat_name(), clocks.0.delta_secs(), clocks.1.relative_speed(), director.player.last_step.0, director.player.last_step.1));
@@ -318,10 +320,17 @@ pub(super) fn drive(
         KeyCode::ShiftLeft,
         KeyCode::Escape,
     ] {
+        // A held key stays down: it is pressed once and never released (a press every frame would be a new press every frame).
+        if (hold_shift && k == KeyCode::ShiftLeft) || (hold_a && k == KeyCode::Space) {
+            continue;
+        }
         keys.release(k);
     }
     if hold_shift {
         keys.press(KeyCode::ShiftLeft);
+    }
+    if hold_a {
+        keys.press(KeyCode::Space);
     }
     // The keys a controller's direct buttons stand for (the Jump case).
     for k in super::gamepad::FORGET_JUMP {
@@ -352,6 +361,8 @@ pub(super) fn drive(
             "pictures": sm.shots,
             "frames": sm.frames,
             "hold_shift": std::env::args().any(|a| a == "--battle-flow-hold-shift"),
+            "hold_a": std::env::args().any(|a| a == "--battle-flow-hold-a"),
+            "game_speed": director.player.speed,
             "beat_log": beat_table(&sm.beat_log),
             "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
