@@ -596,10 +596,14 @@ impl Sounds {
     }
     /// An effect by its number in FireRed's song table.
     pub fn effect_number(&mut self, number: u16) {
+        self.effect_number_at(number, 0);
+    }
+    /// An effect at a pan (-64 left to 63 right): PlaySE12WithPanning, a battle sound on its side.
+    pub fn effect_number_at(&mut self, number: u16, pan: i32) {
         self.note(Request::Effect(number));
         if let Some(clip) = self.bank.effect(number) {
             let gain = volume_gain(self.sound_volume);
-            self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
+            self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
         }
     }
     /// An effect by FireRed's name (`SE_SELECT`); a name FireRed does not have is ignored (a test finds those).
