@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names
+import gfpak, char2glb, anim_names, stride_speed
 
 LAST_DEX = 151
 def drawn_height(native_m):
@@ -138,6 +138,11 @@ def main(romfs, only=None):
                          weight_kg=k['weight_kg'], clips=info['clips'],
                          clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                          sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+            # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts,
+            # measured from the made clips (stride_speed.py); a flier or a crawler has none and keeps clip_speed.
+            entry.pop('stride_speed', None)
+            entry.pop('plant_start_s', None)
+            entry.update(stride_speed.import_fields(dst, key))
             sizes += os.path.getsize(dst)
             print('pokemon %d/%d %s: imported (%s, %.2f m)' % (n, len(todo), key, moves, height), flush=True)
         except Exception as e:  # one bad pack must not stop the other 150

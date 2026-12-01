@@ -14,6 +14,7 @@ pub mod core;
 pub mod encounter;
 pub mod field;
 pub mod free;
+pub mod gait;
 pub mod game_flags;
 pub mod intro;
 pub mod item_use;
