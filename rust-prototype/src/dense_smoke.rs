@@ -8,7 +8,7 @@
 //! The result (`dense-smoke-result.json`, next to the exe, with the build's stamp): mean, 95th percentile and worst frame
 //! time of each segment in milliseconds, the difference, and the default the counts allow (on only if no frame costs more
 //! than 8 ms over the plain run). Pictures stay local: never committed.
-use super::dense::{self, Dense, DenseKind, DenseSettings, DenseSpec};
+use super::dense::{self, Dense, DenseKind, DenseSpec};
 use super::{Simulation, battle_director, battle_screen, display, field_screen, models, persistence};
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
@@ -92,7 +92,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (director, target, time, mut prefs, mut settings): (Res<battle_director::Director>, Res<display::SceneTarget>, Res<Time<Real>>, ResMut<super::Preferences>, ResMut<DenseSettings>),
+    (director, target, time, mut prefs): (Res<battle_director::Director>, Res<display::SceneTarget>, Res<Time<Real>>, ResMut<super::Preferences>),
     mut dense: Dense,
     models_q: Query<(Entity, &models::Character)>,
     (mut exit, effects, info): (MessageWriter<AppExit>, Query<Entity, With<ParticleEffect>>, Option<Res<RenderAdapterInfo>>),
@@ -111,7 +111,7 @@ pub(super) fn drive(
     if time.elapsed_secs() > RUN_LIMIT && smoke.stage != Stage::Done {
         smoke.notes.push(format!("ran out of time at {:?} {}", smoke.stage, smoke.sub));
         smoke.next(Stage::Done);
-        finish(smoke, &settings, info.as_deref(), &mut exit);
+        finish(smoke, dense.usable(), info.as_deref(), &mut exit);
         return;
     }
     match smoke.stage {
@@ -133,7 +133,7 @@ pub(super) fn drive(
                 if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 5, 0, &mut field, &mut s, &mut session, &mut battle) {
                     smoke.notes.push(format!("the battle did not start: {e}"));
                     smoke.next(Stage::Done);
-                    finish(smoke, &settings, info.as_deref(), &mut exit);
+                    finish(smoke, dense.usable(), info.as_deref(), &mut exit);
                     return;
                 }
                 smoke.sub = 1;
@@ -157,7 +157,7 @@ pub(super) fn drive(
                 let (j, m) = stats(&smoke.ms);
                 smoke.off = Some(j);
                 smoke.plain = m;
-                if !settings.usable {
+                if !dense.usable() {
                     smoke.notes.push("this GPU cannot run the library: spawn_dense answers None, the dense segments are skipped".into());
                     smoke.next(Stage::Stills);
                 } else {
@@ -168,8 +168,8 @@ pub(super) fn drive(
         // Row on; four emitters of each kind, alternately on the two models.
         Stage::EnableOn => match smoke.sub {
             0 => {
+                // dense::follow_option (Update) carries the row to the setting before the next PreUpdate.
                 prefs.dense_particles = true;
-                settings.enabled = true;
                 smoke.sub = 1;
             }
             _ => {
@@ -222,12 +222,12 @@ pub(super) fn drive(
         Stage::Stills => {
             let Some((kind, name)) = KINDS.get(smoke.index).copied() else {
                 smoke.next(Stage::Done);
-                finish(smoke, &settings, info.as_deref(), &mut exit);
+                finish(smoke, dense.usable(), info.as_deref(), &mut exit);
                 return;
             };
             match smoke.sub {
                 0 => {
-                    if !settings.usable {
+                    if !dense.usable() {
                         smoke.index = KINDS.len();
                         return;
                     }
@@ -269,18 +269,18 @@ pub(super) fn drive(
 }
 
 /// Writes the result and ends the run (after a moment for the last picture to be saved).
-fn finish(smoke: &mut DenseSmoke, settings: &DenseSettings, info: Option<&RenderAdapterInfo>, exit: &mut MessageWriter<AppExit>) {
-    let measured = smoke.off.is_some() && (smoke.on.is_some() || !settings.usable);
+fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>, exit: &mut MessageWriter<AppExit>) {
+    let measured = smoke.off.is_some() && (smoke.on.is_some() || !usable);
     let (pm, pw) = smoke.plain;
     let (dm, dw) = smoke.dense;
     // On by default only if no frame costs more than the budget over the plain run: the dense run's worst frame against the
     // plain run's worst and against its mean.
     let over_worst = dw - pw;
     let over_mean = dw - pm;
-    let allows = settings.usable && smoke.on.is_some() && over_worst <= BUDGET_MS && over_mean <= BUDGET_MS;
+    let allows = usable && smoke.on.is_some() && over_worst <= BUDGET_MS && over_mean <= BUDGET_MS;
     let json = serde_json::json!({
         "passed": measured && smoke.notes.iter().all(|n| !n.contains("answered None") && !n.contains("never came up")),
-        "usable": settings.usable,
+        "usable": usable,
         "gpu": info.map(|i| i.name.clone()),
         "emitters": 16,
         "off": smoke.off,

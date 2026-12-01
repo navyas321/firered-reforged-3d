@@ -220,6 +220,10 @@ pub struct Dense<'w> {
 }
 
 impl Dense<'_> {
+    /// This GPU can run the library (whatever the row says).
+    pub fn usable(&self) -> bool {
+        self.settings.usable
+    }
     /// `spawn_dense` with this parameter's own pieces.
     pub fn spawn(&mut self, commands: &mut Commands, spec: &DenseSpec, on: Entity) -> Option<Entity> {
         spawn_dense(commands, &mut self.effects, &self.settings, &self.dot, spec, on)
