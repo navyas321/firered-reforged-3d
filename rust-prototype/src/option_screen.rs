@@ -36,6 +36,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
         row(KeyCode::F16, "MODERN BATTLES", "ON: battles as in today's games: moves physical or special by themselves; today's stats, numbers and types. OFF: FireRed's."),
         row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
+        // D-253 (CT-6a): the newest generation's catch, or FireRed's own.
+        row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // D-297 (RULES ES-1).
         row(KeyCode::F25, "EXP. SHARE", "ON: Pokémon in your team that did not battle get half the EXP. OFF: as in FireRed, only a Pokémon holding the EXP. SHARE."),
     ]),
@@ -265,6 +267,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
         "MODERN BATTLES" => Some(on_off(rules.split)),
         "AUTOSAVE" => Some(on_off(rules.autosave())),
+        "CATCH FORMULA" => Some(if rules.catch_formula() { "MODERN" } else { "FIRERED" }.into()),
         "EXP. SHARE" => Some(on_off(rules.exp_share())),
         _ => None,
     }
@@ -435,10 +438,10 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 8, EXP. SHARE the last: D-297): up from its first row wraps to its last; it shows the
+        // RULES (rows 3 to 9, EXP. SHARE the last: D-297): up from its first row wraps to its last; it shows the
         // preset's name.
-        assert_eq!(step(3, -1), 8);
-        assert_eq!(step(8, 1), 3);
+        assert_eq!(step(3, -1), 9);
+        assert_eq!(step(9, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EXP. SHARE"));
         let r = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));

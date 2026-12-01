@@ -98,6 +98,7 @@ pub(super) const RULES_LINE: &str = "This game now uses the Modern rules. OPTION
 /// The one-time line when a save from 0.6.0 gets AUTOSAVE from its preset and it is on (H-16).
 pub(super) const AUTOSAVE_LINE: &str = "AUTOSAVE is on. OPTION, RULES changes it.";
 /// ES-6's line, once, for a save on the old Modern set.
+pub(super) const CATCH_FORMULA_LINE: &str = "CATCH FORMULA is MODERN now under Modern. OPTION, RULES turns it off.";
 pub(super) const EXP_SHARE_LINE: &str = "EXP. SHARE is ON under Modern now. OPTION, RULES turns it off.";
 
 /// When something happened, as the start question says it (BL-2950): "today at 03:40", "yesterday at
@@ -454,7 +455,9 @@ impl Session {
             let autosave = rules.fill_missing() && rules.autosave();
             // A save from before 0.8.0 has no EXP. SHARE row: ON for the old Modern set, said once (ES-6).
             let exp_share = rules.fill_exp_share();
-            let lines: Vec<&str> = [(autosave, AUTOSAVE_LINE), (exp_share, EXP_SHARE_LINE)].iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
+            // A save from before 0.10.1 has no CATCH FORMULA row: MODERN for the old Modern set, said once (CT-6a).
+            let catch_formula = rules.fill_catch_formula();
+            let lines: Vec<&str> = [(autosave, AUTOSAVE_LINE), (exp_share, EXP_SHARE_LINE), (catch_formula, CATCH_FORMULA_LINE)].iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
             if !lines.is_empty() {
                 self.notice = Some((lines.join(" "), 8.));
             }
