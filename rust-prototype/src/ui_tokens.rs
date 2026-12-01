@@ -20,6 +20,16 @@ pub const PAPER_SOFT: Color = Color::srgba_u8(0xFF, 0xFD, 0xF8, 245);
 pub const FLAME: Color = Color::srgb_u8(0xF0, 0x52, 0x2B);
 pub const FLAME_2: Color = Color::srgb_u8(0xFF, 0x7A, 0x3D);
 pub const FLAME_DARK: Color = Color::srgb_u8(0xC4, 0x3A, 0x17);
+
+// A battle's start (BL-3233) is drawn in FireRed's fire colours, one set for the rings, the smear and the versus shot's
+// speed lines (owner, 2026-12-01: "red and orange or firered colors").
+/// The deepest of them: the band behind the trainers' heads in the versus shot.
+pub const START_DEEP_RED: Color = Color::srgb(0.78, 0.13, 0.10);
+pub const START_FIRE_RED: Color = Color::srgb(0.92, 0.25, 0.14);
+/// FireRed's fire-type orange (F08030).
+pub const START_ORANGE: Color = Color::srgb(0.94, 0.50, 0.19);
+/// The hottest part, toward the white.
+pub const START_WARM_LIGHT: Color = Color::srgb(1.00, 0.86, 0.55);
 /// Bag; the experience bar.
 pub const SKY: Color = Color::srgb_u8(0x2F, 0x8F, 0xE0);
 pub const SKY_2: Color = Color::srgb_u8(0x56, 0xB0, 0xF5);

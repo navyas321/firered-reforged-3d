@@ -46,6 +46,7 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+mod battle_start;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -1138,6 +1139,11 @@ fn main() {
         .add_systems(Startup, mosaic::setup)
         .add_systems(Update, mosaic::update.after(roaming::update))
         .init_resource::<mosaic::Mosaic>()
+        // A battle's start over the field's picture (BL-3233).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
+        .add_systems(Startup, battle_start::setup)
+        .add_systems(Update, battle_start::update.after(battle_director::run))
+        .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()

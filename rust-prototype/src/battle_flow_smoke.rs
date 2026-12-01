@@ -642,8 +642,30 @@ pub(super) fn drive(
                     shot(&mut c, sm, format!("film-{tag}-{scene}-{:03}", sm.film_n));
                 }
             }
-            if director.player.white > 0.5 {
-                shot(&mut c, sm, format!("{tag}-flash"));
+            // BL-3233: the opening's stills (a picture changes nothing a case checks): in the trainer's battle the rings, the
+            // smear, the white, the wipe, the versus shot, the close shot, the mid shot at the throw and the main view; in
+            // the first wild battle the rings and the arrival.
+            if matches!(case, Case::Trainer | Case::Win) {
+                use battle_director::{Fx, View};
+                let at = |f: Fx, k: f32| director.player.fx.is_some_and(|(g, p)| g == f && p >= k);
+                let (view, line) = (director.player.view, director.player.showing_line());
+                let sent = director.player.shown.len() >= 2;
+                let stills = [
+                    ("rings", at(Fx::Rings, 0.6)),
+                    ("smear", at(Fx::Smear, 0.5)),
+                    ("white", at(Fx::White, 0.95)),
+                    ("wipe", at(Fx::Wipe, 0.5)),
+                    ("versus", view == Some(View::Versus) && line && director.player.fx.is_none()),
+                    ("close", view == Some(View::Close) && director.player.throw_t[1].is_some_and(|t| t >= 0.3)),
+                    ("mid", view == Some(View::Mid) && director.player.throw_t[1].is_some_and(|t| t >= director.player.release[1] + 0.1)),
+                    ("main", case == Case::Trainer && view == Some(View::Main) && sent && director.player.inside[1] == 0. && line),
+                    ("arrival", case == Case::Win && director.player.shown.len() == 1 && line && director.player.fx.is_none()),
+                ];
+                for (name, now) in stills {
+                    if now && (case == Case::Trainer || matches!(name, "rings" | "arrival")) {
+                        shot(&mut c, sm, format!("{tag}-start-{name}"));
+                    }
+                }
             }
             if director.player.showing_line() && director.player.shown.len() == 1 {
                 shot(&mut c, sm, format!("{tag}-opening"));

@@ -1,0 +1,200 @@
+//! A battle's start over the field's picture (BL-3233), as Let's Go starts one (the owner's reference video, 1:18 to 1:22):
+//! three POKe BALL rings stand over the picture, the picture is pulled sideways into streaks, the screen goes to white, and the
+//! white is drawn off to the right (or fades). The director (`battle_director::Fx`) says which piece is playing and how far
+//! into it; this is one full-window node over the whole screen, drawn by a small shader that reads the scene's picture the way
+//! the field poison's mosaic does (mosaic.rs), spawned only while a piece plays. It is the game's own drawing, no picture
+//! file, and its colours are FireRed's fire colours from ui_tokens.rs, the same ones as the versus shot's speed lines.
+use super::battle_director::{Director, FxParams};
+use super::display::SceneTarget;
+use super::ui_tokens;
+use bevy::asset::uuid_handle;
+use bevy::prelude::*;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::{Shader, ShaderRef};
+use bevy::window::PrimaryWindow;
+
+const SHADER: Handle<Shader> = uuid_handle!("2b7e5a91-4c3d-4e08-8f16-d95a0c7b3e24");
+
+const WGSL: &str = r#"
+#import bevy_ui::ui_vertex_output::UiVertexOutput
+
+// grow, smear, white, wipe
+@group(1) @binding(0) var<uniform> p: vec4<f32>;
+// on the field's picture (1) or not, the window's aspect, seconds
+@group(1) @binding(1) var<uniform> f: vec4<f32>;
+@group(1) @binding(2) var<uniform> deep: vec4<f32>;
+@group(1) @binding(3) var<uniform> fire: vec4<f32>;
+@group(1) @binding(4) var<uniform> orange: vec4<f32>;
+@group(1) @binding(5) var<uniform> warm: vec4<f32>;
+@group(1) @binding(6) var scene: texture_2d<f32>;
+@group(1) @binding(7) var scene_sampler: sampler;
+
+fn hash(n: f32) -> f32 {
+    return fract(sin(n * 127.1) * 43758.5453);
+}
+
+// One POKe BALL drawn as lines: the ring, the band across its middle and the button on the band. `at` is in units of the
+// window's height, so a ring is round at any shape of window.
+fn ball(q: vec2<f32>, at: vec2<f32>, r: f32) -> f32 {
+    let d = q - at;
+    let dist = length(d);
+    let w = max(r * 0.07, 0.004);
+    let edge = w * 0.5;
+    var a = 1.0 - smoothstep(edge, w, abs(dist - r));
+    a = max(a, (1.0 - smoothstep(edge, w, abs(d.y))) * (1.0 - smoothstep(r - w, r, dist)));
+    a = max(a, 1.0 - smoothstep(edge, w, abs(dist - r * 0.27)));
+    return a;
+}
+
+// The three rings: one large at the left edge, one smaller above the middle, one smaller still below it; each grows a little.
+fn rings(uv: vec2<f32>) -> f32 {
+    let q = vec2<f32>(uv.x * f.y, uv.y);
+    let g = 0.9 + 0.2 * p.x;
+    var a = ball(q, vec2<f32>(0.03 * f.y, 0.52), 0.42 * g);
+    a = max(a, ball(q, vec2<f32>(0.52 * f.y, 0.27), 0.21 * g));
+    a = max(a, ball(q, vec2<f32>(0.60 * f.y, 0.74), 0.14 * g));
+    return a * smoothstep(0.0, 0.1, p.x);
+}
+
+fn field_with_rings(uv: vec2<f32>) -> vec3<f32> {
+    let base = textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb;
+    // Pale warm white with an orange cast, about 55 per cent opaque.
+    let ring = mix(warm.rgb, orange.rgb, 0.25);
+    return mix(base, ring, rings(uv) * 0.55);
+}
+
+@fragment
+fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    if (f.x < 0.5) {
+        // The stage is under it: white, drawn off to the right from its left edge when a wipe plays.
+        var a = p.z;
+        if (p.w >= 0.0) {
+            let e = mix(-0.1, 1.1, p.w);
+            a = smoothstep(e - 0.1, e + 0.1, uv.x);
+        }
+        return vec4<f32>(1.0, 1.0, 1.0, a);
+    }
+    // The smear: each row of the picture is averaged along its own stretch, so the field turns to horizontal streaks.
+    let row = floor(uv.y * 64.0);
+    let span = (p.y * p.y * 0.85 + p.y * 0.08) * (0.35 + 0.65 * hash(row));
+    var sum = vec3<f32>(0.0);
+    let taps = 28;
+    for (var i = 0; i < taps; i = i + 1) {
+        let k = f32(i) / f32(taps - 1) - 0.5;
+        sum = sum + field_with_rings(vec2<f32>(uv.x + k * 2.0 * span, uv.y));
+    }
+    let avg = sum / f32(taps);
+    // Pulled toward fire red and orange as it streaks, brightening to the warm light before the white.
+    let lum = dot(avg, vec3<f32>(0.30, 0.59, 0.11));
+    var heat = mix(deep.rgb, fire.rgb, smoothstep(0.0, 0.45, lum));
+    heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
+    heat = heat * (0.55 + 0.75 * lum);
+    let streak = hash(row + floor(f.z * 24.0));
+    let hot = mix(heat, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 3.0) * (0.35 + 0.65 * streak));
+    let fired = mix(avg, hot, clamp(p.y * 1.1, 0.0, 1.0));
+    return vec4<f32>(mix(fired, vec3<f32>(1.0), p.z), 1.0);
+}
+"#;
+
+/// The opening's picture: the field's scene with the rings and the smear, or the white over the stage.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(super) struct StartMaterial {
+    #[uniform(0)]
+    params: Vec4,
+    #[uniform(1)]
+    flags: Vec4,
+    #[uniform(2)]
+    deep: Vec4,
+    #[uniform(3)]
+    fire: Vec4,
+    #[uniform(4)]
+    orange: Vec4,
+    #[uniform(5)]
+    warm: Vec4,
+    #[texture(6)]
+    #[sampler(7)]
+    scene: Handle<Image>,
+}
+
+impl UiMaterial for StartMaterial {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+}
+
+/// A fire colour as the shader takes it (linear, the way the scene's picture is read).
+fn linear(c: Color) -> Vec4 {
+    let l = LinearRgba::from(c);
+    Vec4::new(l.red, l.green, l.blue, 1.)
+}
+
+impl StartMaterial {
+    fn new(scene: Handle<Image>) -> Self {
+        Self {
+            params: Vec4::ZERO,
+            flags: Vec4::ZERO,
+            deep: linear(ui_tokens::START_DEEP_RED),
+            fire: linear(ui_tokens::START_FIRE_RED),
+            orange: linear(ui_tokens::START_ORANGE),
+            warm: linear(ui_tokens::START_WARM_LIGHT),
+            scene,
+        }
+    }
+    fn show(&mut self, p: FxParams, aspect: f32, secs: f32) {
+        self.params = Vec4::new(p.grow, p.smear, p.white, p.wipe);
+        self.flags = Vec4::new(if p.field { 1. } else { 0. }, aspect, secs, 0.);
+    }
+}
+
+/// The node showing the opening, while a piece plays.
+#[derive(Resource, Default)]
+pub(super) struct StartFx {
+    running: Option<(Entity, Handle<StartMaterial>)>,
+    /// Pieces of the opening seen so far (for the smokes' reports).
+    pub seen: u32,
+}
+
+pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
+    let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "battle_start.wgsl"));
+}
+
+pub(super) fn update(
+    mut c: Commands,
+    mut fx: ResMut<StartFx>,
+    director: Res<Director>,
+    scene: Res<SceneTarget>,
+    time: Res<Time<Real>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    mut materials: ResMut<Assets<StartMaterial>>,
+) {
+    let want = if director.directing() { director.player.fx_params() } else { None };
+    let Some(params) = want else {
+        if let Some((node, _)) = fx.running.take() {
+            c.entity(node).despawn();
+        }
+        return;
+    };
+    let aspect = window.map_or(16. / 9., |w| w.width() / w.height().max(1.));
+    let secs = time.elapsed_secs() % 1000.;
+    if let Some((_, material)) = &fx.running {
+        if let Some(m) = materials.get_mut(material) {
+            m.show(params, aspect, secs);
+        }
+        return;
+    }
+    fx.seen += 1;
+    let mut m = StartMaterial::new(scene.0.clone());
+    m.show(params, aspect, secs);
+    let material = materials.add(m);
+    let node = c
+        .spawn((
+            MaterialNode(material.clone()),
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+            // Over the battle's text and boxes (the panel is at 200), under the black of a battle's end (250).
+            GlobalZIndex(249),
+            bevy::ui::FocusPolicy::Pass,
+        ))
+        .id();
+    fx.running = Some((node, material));
+}

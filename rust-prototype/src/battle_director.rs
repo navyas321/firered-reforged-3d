@@ -43,10 +43,11 @@ pub(super) enum Act {
 /// One step of a battle's presentation.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Beat {
-    /// A white flash over the screen.
-    Flash,
-    /// The screen fades to black (true) or back from black (false) over the given seconds.
-    Fade(bool, f32),
+    /// One piece of the opening's effect over the whole screen (battle_start.rs draws it): the rings, the smear, the white,
+    /// the wipe that draws it off, or the short fade of a battle with nobody to face.
+    Fx(Fx),
+    /// The stage's camera goes to this view (a cut), between events.
+    View(View),
     /// A line of battle text, shown until confirm or for `line_secs` of its length.
     Line(String),
     /// A line that stays at least this many seconds (FireRed's waitmessage after it).
@@ -95,6 +96,44 @@ pub(super) enum Beat {
     Cry(usize, CryMode),
     /// The Pokemon that fainted is gone from the stage.
     Gone(usize),
+}
+
+/// The pieces of a battle's opening, in the order a battle from the field plays them (BL-3233, Let's Go's own start).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Fx {
+    /// Three POKe BALL rings stand over the field's picture.
+    Rings,
+    /// The field's picture is pulled sideways into streaks, the rings with it.
+    Smear,
+    /// The screen goes to white.
+    White,
+    /// The white is drawn off to the right, showing the stage (a trainer's battle).
+    Wipe,
+    /// The white fades away, showing the stage (a battle with nobody to face).
+    WhiteFade,
+}
+impl Fx {
+    /// Seconds at 1x: the owner's reference video, second by second (1:18.0, 1:18.7, 1:19.4, 1:22.0).
+    pub(super) fn secs(self) -> f32 {
+        match self {
+            Fx::Rings | Fx::Smear => 0.7,
+            Fx::White => 0.4,
+            Fx::Wipe => 0.5,
+            Fx::WhiteFade => 0.3,
+        }
+    }
+}
+/// What the full-window effect shows now (the shader's inputs, all 0 to 1 but `wipe`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FxParams {
+    /// The field's picture is under it (rings, smear, white); else the stage is under it and only white is drawn.
+    pub field: bool,
+    /// How far the rings have grown (0 to 1 over the rings and the smear together).
+    pub grow: f32,
+    pub smear: f32,
+    pub white: f32,
+    /// The wipe's progress (its soft edge goes left to right); -1 when none.
+    pub wipe: f32,
 }
 
 /// What the director asks the sound player for (W-3): a hook of sound_hooks.rs's table, or a Pokemon's cry by its
@@ -250,7 +289,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -297,6 +336,20 @@ pub(super) enum Ball {
 pub(super) enum View {
     Main,
     Side(usize),
+    /// A trainer's battle, as the white draws off: the foe's trainer alone, in its pose (BL-3233).
+    Pose,
+    /// Behind the player's trainer, the foe's trainer across from him, speed lines behind them.
+    Versus,
+    /// The foe's trainer's head and the hand with the ball, as the throw winds up.
+    Close,
+    /// The foe's trainer whole, as the ball leaves its hand.
+    Mid,
+}
+impl View {
+    /// One of the shots of a trainer's opening, which the camera cuts to (the main and the side views ease).
+    pub(super) fn is_cut(self) -> bool {
+        matches!(self, View::Pose | View::Versus | View::Close | View::Mid)
+    }
 }
 
 /// The ball's flight; then the ball's own fall clip (85 frames of 60 a second) settles it on the ground.
@@ -353,8 +406,7 @@ pub(super) fn catch_shakes(line: &str) -> Option<u8> {
     (0..4).find(|&n| firered_native_prototype::battle::Battle::break_out_line(data, n).is_some_and(|(text, _)| text == line))
 }
 
-/// How long a flash, a line and each half of the return take (seconds at 1x).
-const FLASH_SECS: f32 = 0.1;
+/// How long a line and each half of the return take (seconds at 1x).
 /// A line stays long enough to be read (owner, 2026-11-29: "Battles are still a bit too fast maybe add a
 /// delay between each action"): a base time plus a little per letter, up to a limit. Confirm still moves
 /// on at once. It was 0.85 s for every line.
@@ -394,8 +446,21 @@ pub(super) fn opening_lines(trainer: Option<&str>, foe: &str) -> Vec<String> {
 /// `after` (OAK in the first battle), then the buttons. A trainer's last opening line has its Pokemon come out of its
 /// ball too.
 pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) -> Vec<Beat> {
-    let mut beats = vec![Beat::Flash, Beat::Flash, Beat::Fade(true, 0.2), Beat::Fade(false, 0.3)];
+    start_beats_staged(opening, own, after, opening.len() > 1)
+}
+
+/// The opening as Let's Go starts a battle from the field (BL-3233): the rings, the smear and the white over the field's
+/// picture; then a trainer's battle (`staged`: its trainer is on the stage) is drawn in by the wipe with the foe's trainer alone
+/// in its pose, the versus shot while "would like to battle!" is up, and the close and the mid shots of its throw; a wild
+/// battle (or a trainer's with none on the stage) fades the white off to the battle's main view.
+pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String], staged: bool) -> Vec<Beat> {
+    let mut beats = vec![Beat::Fx(Fx::Rings), Beat::Fx(Fx::Smear), Beat::Fx(Fx::White)];
     let trainer = opening.len() > 1;
+    if staged && trainer {
+        beats.extend([Beat::View(View::Pose), Beat::Fx(Fx::Wipe), Beat::View(View::Versus)]);
+    } else {
+        beats.extend([Beat::View(View::Main), Beat::Fx(Fx::WhiteFade)]);
+    }
     if !trainer {
         // SpriteCB_MoveWildMonToRight: PlayCry_Normal(species, 25) as the wild Pokemon slides into place.
         beats.push(Beat::Cry(1, CryMode::Normal));
@@ -403,6 +468,7 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
     for (i, l) in opening.iter().enumerate() {
         beats.push(if trainer && i + 1 == opening.len() { Beat::LineOut(l.clone(), 1) } else { Beat::Line(l.clone()) });
     }
+    beats.push(Beat::View(View::Main));
     beats.push(Beat::LineOut(format!("Go! {}!", own.to_uppercase()), 0));
     beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
     beats.push(Beat::Choose);
@@ -534,7 +600,7 @@ pub(super) struct Player {
     t: f32,
     /// Lines shown so far this battle, oldest first.
     pub shown: Vec<String>,
-    /// Black over the screen (0-1) and the flash (0-1).
+    /// Black over the screen (0-1), and the opening's white (0-1; battle_start.rs draws it).
     pub black: f32,
     pub white: f32,
     /// The return's second half is playing (on the field: movement waits for it).
@@ -561,6 +627,14 @@ pub(super) struct Player {
     pub throw_t: [Option<f32>; 2],
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
     pub beaten: bool,
+    /// The opening's piece being played and how far into it (0 to 1): what the full-window effect draws.
+    pub fx: Option<(Fx, f32)>,
+    /// The camera still shows the field (the rings, the smear and the white's first half): the stage's camera waits.
+    pub over_field: bool,
+    /// The foe's trainer stands in its pose (the wipe and the versus shot, until its throw begins).
+    pub pose: bool,
+    /// A trainer's opening with its shots: the send-out's line cuts from the close shot to the mid shot to the main view.
+    staged: bool,
     /// Shakes of the ball seen in this catch.
     rocks: u8,
     /// How far each side's Pokemon is inside its ball (0 out, 1 in).
@@ -604,7 +678,31 @@ pub(super) struct Player {
 impl Player {
     pub fn begin(&mut self, beats: Vec<Beat>) {
         *self = Self::default();
+        self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
+    }
+    /// What the full-window effect draws now, if anything.
+    pub fn fx_params(&self) -> Option<FxParams> {
+        let (fx, k) = self.fx?;
+        Some(match fx {
+            Fx::Rings => FxParams { field: true, grow: k * 0.5, smear: 0., white: 0., wipe: -1. },
+            Fx::Smear => FxParams { field: true, grow: 0.5 + k * 0.5, smear: k, white: 0., wipe: -1. },
+            Fx::White => FxParams { field: true, grow: 1., smear: 1., white: k, wipe: -1. },
+            Fx::Wipe => FxParams { field: false, grow: 1., smear: 1., white: 1., wipe: k },
+            Fx::WhiteFade => FxParams { field: false, grow: 1., smear: 1., white: 1. - k, wipe: -1. },
+        })
+    }
+    /// The shot of a staged send-out `t` seconds in: the close one while the hand winds up, the mid one as the ball
+    /// leaves it, the main view as the Pokemon lands (Let's Go: 1:26.5, 1:28, 1:30).
+    fn send_out_view(&self, side: usize, t: f32) -> View {
+        let release = self.release[side];
+        if t < release {
+            View::Close
+        } else if t < release + FLIGHT_SECS {
+            View::Mid
+        } else {
+            View::Main
+        }
     }
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
@@ -747,6 +845,11 @@ impl Player {
                 }
             }
             Beat::Gone(side) => self.gone[side] = true,
+            Beat::View(view) => {
+                self.view = Some(view);
+                self.pose = matches!(view, View::Pose | View::Versus);
+                self.staged |= view == View::Versus;
+            }
             // A wild battle's victory music starts only while the player's own Pokemon stands (Cmd_getexp, battle_script_commands.c
             // 3216-3220: gBattleMons[0].hp != 0); a trainer's defeat line always starts the trainer's.
             Beat::WinMusic { wild } => {
@@ -816,7 +919,13 @@ impl Player {
             }
             match self.current.clone() {
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
-                Some(Beat::LineOut(_, side)) => self.throw_serial[side] = self.throw_serial[side].wrapping_add(1),
+                Some(Beat::LineOut(_, side)) => {
+                    self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
+                    // The foe's trainer lets go of its pose to throw.
+                    if side == 1 {
+                        self.pose = false;
+                    }
+                }
                 Some(Beat::SendOut(b, ball)) => {
                     let side = b.side;
                     self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
@@ -831,23 +940,22 @@ impl Player {
         let Some(beat) = self.current.clone() else {
             self.black = 0.;
             self.white = 0.;
+            self.fx = None;
             return None;
         };
+        self.fx = None;
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Flash | Beat::Fade(..) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
-            Beat::Flash => {
-                // Up at once, then down over the flash; a short dark gap before the next.
-                self.white = (1. - self.t / FLASH_SECS).max(0.);
-                self.t >= FLASH_SECS * 1.5
+            Beat::Fx(fx) => {
+                let k = (self.t / fx.secs()).min(1.);
+                self.fx = Some((*fx, k));
+                self.white = self.fx_params().map_or(0., |p| p.white);
+                self.t >= fx.secs()
             }
-            Beat::Fade(out, secs) => {
-                let k = (self.t / secs).min(1.);
-                self.black = if *out { k } else { 1. - k };
-                self.t >= *secs
-            }
+            Beat::View(_) => true,
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
                 let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
@@ -857,6 +965,9 @@ impl Player {
                 if let Beat::LineOut(_, side) = &beat {
                     self.send_out_sounds(*side, before, self.t);
                     self.come_out(*side, self.t);
+                    if *side == 1 && self.staged {
+                        self.view = Some(self.send_out_view(1, self.t));
+                    }
                 }
                 confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
@@ -1045,7 +1156,12 @@ impl Player {
         };
         if done {
             match &beat {
-                Beat::LineOut(_, side) => self.finish_send_out(*side),
+                Beat::LineOut(_, side) => {
+                    self.finish_send_out(*side);
+                    if *side == 1 && self.staged {
+                        self.view = Some(View::Main);
+                    }
+                }
                 Beat::SendOut(b, _) => self.finish_send_out(b.side),
                 _ => {}
             }
@@ -1070,9 +1186,7 @@ impl Player {
                 self.fading_in = false;
                 self.black = 0.;
             }
-            if matches!(beat, Beat::Flash) {
-                self.white = 0.;
-            }
+            self.over_field &= !matches!(beat, Beat::Fx(Fx::White));
             // A bar ends where it was going, whatever the frame count said.
             if let Beat::Bar { side, to, .. } = &beat {
                 if let Some(b) = self.boxes[*side].as_mut() {
@@ -1128,24 +1242,16 @@ impl Director {
 
 #[derive(Component)]
 pub(super) struct Black;
-#[derive(Component)]
-pub(super) struct White;
 
 pub(super) fn setup(mut c: Commands) {
-    for (white, z) in [(false, 250), (true, 251)] {
-        let mut e = c.spawn((
-            Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
-            BackgroundColor(Color::NONE),
-            GlobalZIndex(z),
-            // Never takes a click meant for the battle buttons under it.
-            bevy::ui::FocusPolicy::Pass,
-        ));
-        if white {
-            e.insert(White);
-        } else {
-            e.insert(Black);
-        }
-    }
+    c.spawn((
+        Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
+        BackgroundColor(Color::NONE),
+        GlobalZIndex(250),
+        // Never takes a click meant for the battle buttons under it.
+        bevy::ui::FocusPolicy::Pass,
+        Black,
+    ));
 }
 
 /// Runs after the battle screen's controls: starts directing a world battle, plays the beats, queues a
@@ -1160,8 +1266,7 @@ pub(super) fn run(
     time: Res<Time>,
     (catalog, stages): (Res<super::models::Catalog>, Res<super::battle_stage::Stages>),
     sound: Option<ResMut<super::sound_device::SoundPlayer>>,
-    mut black: Query<&mut BackgroundColor, (With<Black>, Without<White>)>,
-    mut white: Query<&mut BackgroundColor, (With<White>, Without<Black>)>,
+    mut black: Query<&mut BackgroundColor, With<Black>>,
 ) {
     let d = &mut *d;
     let world = screen.active && screen.integrated;
@@ -1179,8 +1284,9 @@ pub(super) fn run(
             Vec::new()
         };
         let trainer = opening.len() > 1;
-        d.player.begin(start_beats_from(&opening, &own, &after));
-        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref()));
+        let on = trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref());
+        d.player.begin(start_beats_staged(&opening, &own, &after, on[1]));
+        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), on);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
@@ -1232,9 +1338,6 @@ pub(super) fn run(
     }
     for mut bg in &mut black {
         bg.0 = Color::srgba(0., 0., 0., d.player.black);
-    }
-    for mut bg in &mut white {
-        bg.0 = Color::srgba(1., 1., 1., d.player.white * 0.85);
     }
 }
 
@@ -1807,25 +1910,100 @@ mod tests {
         assert_eq!(opening_lines(None, "pidgey"), vec!["Wild PIDGEY appeared!".to_string()]);
     }
 
+    /// BL-3233 changes this test (it counted two flashes and a fade to black, 2.6 s untouched): the start is the rings, the
+    /// smear and the white over the field, then the white fades off (0.7 + 0.7 + 0.4 + 0.3 s) and the lines follow.
     #[test]
-    fn the_start_plays_flashes_fade_and_lines_then_waits_for_a_choice() {
+    fn the_start_plays_its_effects_and_lines_then_waits_for_a_choice() {
         let mut p = Player::default();
         p.begin(start_beats("Pidgey", "Charmander"));
         let mut saw_white = false;
-        let mut saw_black = false;
         let mut secs = 0.;
         while !p.choosing() {
             p.step(1. / 60., false, false);
-            saw_white |= p.white > 0.5;
-            saw_black |= p.black > 0.99;
+            saw_white |= p.white > 0.99;
             secs += 1. / 60.;
-            assert!(secs < 5., "the start never reached the buttons");
+            assert!(secs < 6., "the start never reached the buttons");
         }
-        assert!(saw_white && saw_black);
+        assert!(saw_white);
         assert_eq!(p.shown, vec!["Wild PIDGEY appeared!".to_string(), "Go! CHARMANDER!".to_string()]);
-        // Design A5 test 4: about 2.5 s untouched (under 2.6 s).
-        assert!(secs < 2.6, "start took {secs:.2} s");
-        assert_eq!(p.black, 0.);
+        assert!(secs < 4.2, "start took {secs:.2} s");
+        assert_eq!((p.black, p.white, p.fx), (0., 0., None));
+    }
+
+    /// BL-3233, through the director's real path: a trainer's battle plays the rings, the smear and the white over the field
+    /// (the stage's camera waits), the wipe with the foe's trainer in its pose, the versus shot with the first line, the close
+    /// shot as the second begins, the mid shot as the ball leaves the hand, then the main view as the Pokemon lands. A wild
+    /// battle fades the white off to the main view with no versus shot. Holding hurries the opening and passes no waiting page.
+    #[test]
+    fn a_battle_starts_as_let_s_go_starts_it() {
+        let dt = 1. / 60.;
+        let release = [1.27_f32, 1.0];
+        let run = |opening: Vec<String>, held: bool| {
+            let mut p = Player::default();
+            p.begin(start_beats_from(&opening, "Charmander", &[]));
+            p.release = release;
+            p.inside = [1., 1.];
+            let (mut fx, mut views, mut secs, mut first_line) = (Vec::<Fx>::new(), Vec::<(View, Option<String>, f32)>::new(), 0., None);
+            let (mut field_until_white, mut stage_camera_early, mut posed_with_wipe) = (true, false, false);
+            while !p.choosing() && secs < 20. {
+                p.step(dt, false, held);
+                secs += dt;
+                if let Some((f, _)) = p.fx {
+                    if fx.last() != Some(&f) {
+                        fx.push(f);
+                    }
+                    // The camera is on the field until the white is whole.
+                    if matches!(f, Fx::Rings | Fx::Smear) && !p.over_field {
+                        stage_camera_early = true;
+                    }
+                    if f == Fx::Wipe {
+                        field_until_white = field_until_white && !p.over_field;
+                        posed_with_wipe |= p.pose && p.view == Some(View::Pose);
+                    }
+                }
+                if first_line.is_none() && p.showing_line() {
+                    first_line = Some(secs);
+                }
+                if let Some(v) = p.view {
+                    if views.last().map(|(l, ..)| *l) != Some(v) {
+                        views.push((v, p.line().map(str::to_owned), p.throw_t[1].unwrap_or(0.)));
+                    }
+                }
+            }
+            assert!(p.choosing(), "the opening reached its buttons");
+            assert!(!stage_camera_early && field_until_white && !p.over_field, "the stage's camera waits for the white");
+            (fx, views, first_line.expect("a line"), posed_with_wipe)
+        };
+        let rick = opening_lines(Some("BUG CATCHER RICK"), "Weedle");
+        let (fx, views, first, posed) = run(rick.clone(), false);
+        assert_eq!(fx, [Fx::Rings, Fx::Smear, Fx::White, Fx::Wipe]);
+        assert!(posed, "the foe's trainer is in its pose as the white is drawn off");
+        let order: Vec<View> = views.iter().map(|(v, ..)| *v).collect();
+        assert_eq!(order, [View::Pose, View::Versus, View::Close, View::Mid, View::Main]);
+        assert_eq!(views[1].1.as_deref(), Some(rick[0].as_str()), "the versus shot is up with 'would like to battle!'");
+        assert_eq!(views[2].1.as_deref(), Some(rick[1].as_str()), "the close shot begins with 'sent out'");
+        assert!((views[3].2 - release[1]).abs() < 0.05, "the mid shot cuts at the throw's release: {}", views[3].2);
+        // Rings 0.7, smear 0.7, white 0.4, wipe 0.5 before the first line.
+        assert!((2.3..2.4).contains(&first), "a trainer's opening effects took {first:.2} s");
+        let (_, held_views, held_first, _) = run(rick.clone(), true);
+        assert!(held_first * 1.8 < first, "held {held_first:.2} s against {first:.2} s");
+        // A held button hurries the send-out's line as it does today (the Pokemon stands at once), so the close and the mid shots
+        // may go by; the wipe's pose and the versus shot are still shown, and the main view ends it.
+        let held_order: Vec<View> = held_views.iter().map(|(v, ..)| *v).collect();
+        assert!(held_order.starts_with(&[View::Pose, View::Versus]) && held_order.last() == Some(&View::Main), "{held_order:?}");
+
+        let (fx, views, first, _) = run(opening_lines(None, "Pidgey"), false);
+        assert_eq!(fx, [Fx::Rings, Fx::Smear, Fx::White, Fx::WhiteFade]);
+        assert_eq!(views.iter().map(|(v, ..)| *v).collect::<Vec<_>>(), [View::Main], "nobody to face: no versus shot");
+        assert!((2.1..2.2).contains(&first), "a wild opening's effects took {first:.2} s");
+
+        // A page that waits for its button is not passed by a held one, in the opening's own beats.
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &["a page".to_string()]));
+        for _ in 0..600 {
+            p.step(dt, false, true);
+        }
+        assert!(p.waiting_for_button(), "held does not pass a waiting page");
     }
 
     #[test]
@@ -1846,7 +2024,7 @@ mod tests {
             assert!(frames < 120);
         }
         assert_eq!(p.shown, vec!["A", "B", "C"]);
-        // The start with confirm held: under 0.7 s once the screen is dark (A5 test 4).
+        // The start with confirm held (BL-3233: the opening's effects are hurried, 2.1 s to half of it, not passed).
         let mut s = Player::default();
         s.begin(start_beats("Rattata", "Bulbasaur"));
         let mut secs = 0.;
@@ -1854,7 +2032,7 @@ mod tests {
             s.step(1. / 60., true, true);
             secs += 1. / 60.;
         }
-        assert!(secs < 0.7, "held start took {secs:.2} s");
+        assert!(secs < 1.5, "held start took {secs:.2} s");
     }
 
     #[test]
