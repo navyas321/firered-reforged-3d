@@ -1921,6 +1921,11 @@ pub(super) fn update(
         }
     }
     if !field.active() {
+        // With the map's scenes on, a person who walked is where the world's data says only once this puts them there: the
+        // cell the player talks to is the one the person stands on (as the fixture's people have it, every frame).
+        if !field.actors.fixture && !field.actors.map.is_empty() {
+            field.actors.sync_fixture(&mut simulation.world);
+        }
         if let Err(e) = tick_result {
             session.error = format!("Actor update failed: {e}");
         }
