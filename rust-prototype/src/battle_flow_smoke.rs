@@ -123,6 +123,9 @@ const CASES: [Case; 24] = [
 ];
 
 /// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
+fn case_name_of(sm: &BattleFlowSmoke) -> String {
+    sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default()
+}
 fn case_name(case: Case) -> String {
     format!("{case:?}").to_lowercase()
 }
@@ -234,6 +237,9 @@ pub(super) struct BattleFlowSmoke {
     /// Per frame while a battle is on: the case, the beat's name, the real frame time, the virtual clock's relative speed, the
     /// director's input time and the speed factor its beat took.
     beat_log: Vec<(String, String, f32, f32, f32, f32)>,
+    /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
+    ball_key: String,
+    ball_shots: u32,
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
@@ -347,6 +353,30 @@ pub(super) fn drive(
             sm.shots.push(name);
         }
     };
+    // `--battle-flow-ball-shots`: a picture each time the ball enters a new phase (in the hand, in flight, opening, at rest), by
+    // quarters of the flight and of the opening, at normal pace with nothing held.
+    if std::env::args().any(|a| a == "--battle-flow-ball-shots") && battle.active {
+        use battle_director::Ball;
+        let phase = match director.player.ball {
+            None => None,
+            Some(Ball::Held) => Some("hand".to_string()),
+            Some(Ball::Flying(k)) => Some(format!("flight{}", (k * 4.) as u32)),
+            Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 4.) as u32)),
+            Some(Ball::Resting(_)) => Some("rest".to_string()),
+            Some(Ball::Returning(k)) => Some(format!("return{}", (k * 2.) as u32)),
+        };
+        if let Some(phase) = phase {
+            let at = format!("{}-{}", director.player.ball_hand.map_or("x".into(), |h| h.to_string()), phase);
+            if sm.ball_key != at && sm.ball_shots < 40 {
+                sm.ball_key = at.clone();
+                sm.ball_shots += 1;
+                let name = format!("ball-{}-{:02}-{at}", case_name_of(sm), sm.ball_shots);
+                let file = path.with_file_name(format!("battle-flow-{name}.png"));
+                c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+                sm.shots.push(name);
+            }
+        }
+    }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
