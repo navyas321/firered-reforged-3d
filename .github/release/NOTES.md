@@ -33,7 +33,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - The MAGIKARP seller in Route 4's Pokémon Center; boxes are named BOX1 to BOX14 as in FireRed.
 - The four real rooms of 0.9.1, and its fix for the trainer battles that closed the game.
 
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists two things your install can gain, FireRed's sound effects, fanfares and every Pokémon's cry, and the real Poké Ball, and makes them from your own files, which takes a few minutes.
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists two things your install can gain, FireRed's sound effects, fanfares and every Pokémon's cry, and the real Poké Ball, and makes them from your own files; for the Poké Ball it builds Let's Go's models again, which takes a quarter of an hour or more.
 
 **Not yet:**
 - The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
