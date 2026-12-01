@@ -4,7 +4,7 @@
 use super::ui_icons::{Icon, Icons};
 use super::ui_tokens::{self as t, Accent, Fonts, Type};
 use bevy::prelude::*;
-use bevy::ui::{UiTransform, Val2};
+use bevy::ui::{RepeatedGridTrack, UiTransform, Val2};
 
 /// What every part needs to draw itself.
 pub struct Kit<'a> {
@@ -701,6 +701,115 @@ pub fn dialog(p: &mut ChildSpawnerCommands, kit: &Kit, question: &str, yes_selec
             });
         },
     );
+}
+
+// ---- The lists a script asks (choice_list.rs, LP-3) -----------------------------------------------------
+
+/// What a script's list shows: its rows as (left, right) texts, the columns, the window of rows shown, the row under the
+/// cursor and whether arrows show that the list goes on above and below.
+pub struct ListView<'a> {
+    pub rows: &'a [(String, String)],
+    pub columns: usize,
+    pub first: usize,
+    pub shown: usize,
+    pub cursor: usize,
+    pub arrows: (bool, bool),
+}
+
+/// One row of a script's list: its left text and, when it has one, its right text on the right edge (a price, the coins);
+/// the row under the cursor in the accent with the pointer, as the shop's BUY list shows its row.
+fn choice_row(p: &mut ChildSpawnerCommands, kit: &Kit, left: &str, right: &str, selected: bool, accent: Accent, extra: impl Bundle) {
+    let mut e = p.spawn((
+        Node {
+            height: px(t::CHOICE_ROW_H),
+            padding: UiRect::new(px(t::CHOICE_ROW_PAD_L), px(t::CHOICE_ROW_PAD_R), px(0.), px(0.)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            column_gap: px(t::CHOICE_TEXT_GAP),
+            ..default()
+        },
+        round(t::CHOICE_ROW_H / 2.),
+    ));
+    e.insert(extra);
+    if selected {
+        e.insert((kit.fill(accent), BoxShadow(vec![ShadowStyle { color: accent.glow(), x_offset: px(0.), y_offset: px(t::GLOW_SMALL.0), spread_radius: px(0.), blur_radius: px(t::GLOW_SMALL.1) }])));
+    }
+    let ink = if selected { kit.on_fill(accent) } else { t::INK };
+    e.with_children(|r| {
+        if selected {
+            r.spawn((
+                ImageNode::new(kit.icons.get(Icon::Pointer)),
+                Node { position_type: PositionType::Absolute, left: px(t::CHOICE_POINTER_LEFT), width: px(t::CHOICE_POINTER), height: px(t::CHOICE_POINTER), ..default() },
+            ));
+        }
+        r.spawn(kit.text(t::ROW_NAME, left, ink));
+        if !right.is_empty() {
+            r.spawn(kit.text(t::ROW_COUNT, right, if selected { ink } else { t::INK_SOFT }));
+        }
+    });
+}
+
+/// A scroll arrow: a small accent disc on the panel's edge with the pointer turned up or down (field_specials.c 1485-1505).
+fn choice_arrow(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, up: bool) {
+    let edge = if up { Node { top: px(-t::CHOICE_ARROW_OUT), ..default() } } else { Node { bottom: px(-t::CHOICE_ARROW_OUT), ..default() } };
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: percent(50.),
+            margin: UiRect::left(px(-t::CHOICE_ARROW / 2.)),
+            width: px(t::CHOICE_ARROW),
+            height: px(t::CHOICE_ARROW),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            top: edge.top,
+            bottom: edge.bottom,
+            ..default()
+        },
+        BackgroundColor(accent.main()),
+        round(t::CHOICE_ARROW / 2.),
+    ))
+    .with_children(|d| {
+        d.spawn((
+            ImageNode::new(kit.icons.get(Icon::Pointer)),
+            Node { width: px(t::CHOICE_ARROW_ART), height: px(t::CHOICE_ARROW_ART), ..default() },
+            UiTransform { rotation: bevy::math::Rot2::degrees(if up { -90. } else { 90. }), ..default() },
+        ));
+    });
+}
+
+/// A script's list: the game's own panel with its rows in columns, the window of rows shown and the arrows (LP-3, LP-5).
+/// `place` is where the panel stands, `extra` goes on the panel and `hit(i)` on row `i` (the mouse's targets).
+pub fn choice_panel<H: Bundle>(p: &mut ChildSpawnerCommands, kit: &Kit, view: &ListView, accent: Accent, place: (Val, Val), extra: impl Bundle, hit: impl Fn(usize) -> H) {
+    let end = (view.first + view.shown).min(view.rows.len());
+    let mut e = p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: place.0,
+            top: place.1,
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::flex(view.columns.max(1) as u16, 1.),
+            padding: UiRect::all(px(t::CHOICE_PAD)),
+            row_gap: px(t::CHOICE_ROW_GAP),
+            column_gap: px(t::CHOICE_COLUMN_GAP),
+            ..default()
+        },
+        BackgroundColor(t::PAPER),
+        round(t::PANEL_RADIUS),
+        shadow(t::SHADOW_ON_GAME),
+    ));
+    e.insert(extra);
+    e.with_children(|c| {
+        for i in view.first..end {
+            let (left, right) = &view.rows[i];
+            choice_row(c, kit, left, right, i == view.cursor, accent, hit(i));
+        }
+        if view.arrows.0 {
+            choice_arrow(c, kit, accent, true);
+        }
+        if view.arrows.1 {
+            choice_arrow(c, kit, accent, false);
+        }
+    });
 }
 
 /// The dialogue text box with the speaker's name as a chip.

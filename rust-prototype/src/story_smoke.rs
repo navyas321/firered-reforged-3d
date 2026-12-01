@@ -411,8 +411,9 @@ pub(super) fn drive(
     }
     if field.active() && field.wants_choice() {
         if sm.frames % 20 == 0 {
-            // YES, except to a nickname (the name stays the kind's).
-            keys.press(if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
+            // YES, except to a nickname (the name stays the kind's); a list of more rows is chosen where its cursor is.
+            let two_rows = field.choice().is_some_and(|l| l.direct_keys());
+            keys.press(if !two_rows { KeyCode::Space } else if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
         }
         return;
     }
