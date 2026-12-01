@@ -367,6 +367,8 @@ mod tests {
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::Actions(0));
         b.press(Press::Down, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::Actions(0), "USE, TOSS and CANCEL are side by side: down does nothing");
+        b.press(Press::Right, 1, potion, "RED");
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::TossCount(1));
         // Up to 2; up twice more wraps past 3 to 1; down from 1 wraps to 3; right by ten stops at 3.

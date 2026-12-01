@@ -747,7 +747,7 @@ pub(super) fn drive(
         // SAVE asks FireRed's question first: NO goes back to the menu, YES saves (test runs never save:
         // the game says so) and closes the menu.
         23 => {
-            keys.press(KeyCode::ArrowRight);
+            keys.press(KeyCode::ArrowDown);
             sm.step = 60;
             sm.wait = 6;
         }

@@ -1209,10 +1209,18 @@ pub(super) fn pad_smoke(
             t.mark = "down-released".into();
             t.wait = 3;
             // BL-3244: first the POKeMON screen's row of choices (steps 170 to 180), then back to the walk down to SAVE.
-            t.step = 170;
+            t.step = 168;
         }
         // The team screen's SUMMARY, SWITCH, NICKNAME, CANCEL are drawn in one row: the d-pad's right and left walk it, up and
         // down do nothing there. Each press is a release in one frame and a press in a later one (BL-3139).
+        168 => {
+            out.push(b(B::DPadDown, 1.0));
+            t.wait = 4;
+        }
+        169 => {
+            out.push(b(B::DPadDown, 0.0));
+            t.wait = 12;
+        }
         170 => {
             t.check("the start menu stands on POKeMON for the team row", entry == Some(super::start_menu::Entry::Pokemon), format!("{entry:?}"));
             out.push(b(B::South, 1.0));
