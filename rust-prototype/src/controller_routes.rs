@@ -102,9 +102,12 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "Forget which move?: a move's own button", &[K::F21, K::F22, K::F23, K::F24], Key(Ctx::BattleLearn, b(B::West))),
     // The field: scripts, the start question, walking, the camera.
     ("field_screen.rs", "continue the text", &[K::Enter, K::Space], Key(Ctx::Dialogue, b(B::South))),
-    ("field_screen.rs", "Yes / No", &[K::Digit1, K::Digit2], Key(Ctx::Choice, b(B::South))),
-    ("field_screen.rs", "cancel a script's multiple choice (where B may)", &[K::Escape, K::Backspace], Key(Ctx::MultiChoice { b_cancels: true }, b(B::East))),
-    ("field_screen.rs", "a multiple choice's answers", &[K::Digit1, K::Digit2], Key(Ctx::MultiChoice { b_cancels: true }, b(B::West))),
+    // The lists a script asks (choice_screen.rs, LP-6): the cursor, A chooses, B backs out where the list lets B answer, and a
+    // two-row list keeps its direct keys (key 2 is X; key 1 is the cursor's own first row, A).
+    ("choice_screen.rs", "move the cursor", &MOVE, Key(Ctx::List { back: true, direct: false }, b(B::DPadUp))),
+    ("choice_screen.rs", "choose", &[K::Space, K::Enter], Key(Ctx::List { back: true, direct: false }, b(B::South))),
+    ("choice_screen.rs", "back (where B answers)", &[K::Escape, K::Backspace, K::ShiftLeft], Key(Ctx::List { back: true, direct: false }, b(B::East))),
+    ("choice_screen.rs", "a two-row list's direct keys", &[K::Digit1, K::Digit2], Key(Ctx::List { back: true, direct: true }, b(B::West))),
     ("main.rs", "open and close OPTION", &[K::Tab], Key(Ctx::Menu, b(B::East))),
     ("main.rs", "the volume rows of OPTION, SOUND", &[K::F21, K::F22], Option(b(B::South))),
     ("main.rs", "hide or show the text box", &[K::F1], Gesture("tap View")),
@@ -135,6 +138,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("launcher.rs", include_str!("launcher.rs")),
     ("battle_screen.rs", include_str!("battle_screen.rs")),
     ("field_screen.rs", include_str!("field_screen.rs")),
+    ("choice_screen.rs", include_str!("choice_screen.rs")),
     ("main.rs", include_str!("main.rs")),
     ("display.rs", include_str!("display.rs")),
     ("slice_start.rs", include_str!("slice_start.rs")),

@@ -27,8 +27,6 @@ const fn row(key: KeyCode, label: &'static str, help: &'static str) -> Row {
 pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ("GAME", &[
         row(KeyCode::KeyO, "BATTLE STYLE", "SHIFT: when a trainer's POKéMON faints, you may change POKéMON before the next. SET: you may not."),
-        // BL-3046 (D-161): today's terms; what the two rows do is unchanged (both on by default).
-        row(KeyCode::KeyN, "WILD ENCOUNTERS", "Off: no wild battles at all."),
         row(KeyCode::KeyJ, "ENCOUNTER STYLE", "OVERWORLD: wild POKéMON are seen walking, and touching one starts a battle. RANDOM: FireRed's encounters as you walk."),
         row(KeyCode::KeyZ, "GAME SPEED", "How fast the game runs: 1x, 2x or 4x. Each time the game starts it is 1x."),
     ]),
@@ -429,27 +427,27 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), keys.len(), "a key on two rows");
         // Up from a group's first row wraps to its last; down from its last to its first.
-        let (_, first) = group_of(4);
-        assert_eq!(first, 4);
+        let (_, first) = group_of(3);
+        assert_eq!(first, 3);
         // BATTLE STYLE shows SHIFT or SET, not ON or OFF.
         let s = shown(0, |_| false, |l| special_value(l, false, 2, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
         // GAME SPEED shows the speed (D-24, BL-3025 point 10).
-        assert_eq!(s.rows[3], ("GAME SPEED".to_string(), "2x".to_string(), false));
-        // BL-3046 (D-161): WILD ENCOUNTERS above ENCOUNTER STYLE, whose values are OVERWORLD and RANDOM.
-        assert_eq!(s.rows[1].0, "WILD ENCOUNTERS");
-        assert_eq!(s.rows[2], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
+        assert_eq!(s.rows[2], ("GAME SPEED".to_string(), "2x".to_string(), false));
+        // ENCOUNTER STYLE is the one row about wild Pokemon (no WILD ENCOUNTERS switch): OVERWORLD or RANDOM.
+        assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
+        assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 4 to 10, EXP. SHARE the last: D-297): up from its first row wraps to its last; it shows the
+        // RULES (rows 3 to 9, EXP. SHARE the last: D-297): up from its first row wraps to its last; it shows the
         // preset's name.
-        assert_eq!(step(4, -1), 10);
-        assert_eq!(step(10, 1), 4);
+        assert_eq!(step(3, -1), 9);
+        assert_eq!(step(9, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EXP. SHARE"));
-        let r = shown(4, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let r = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
-        assert_eq!(change_group(1, 1), 4);
+        assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
         // The ADVANCED group scrolls and keeps the cursor on screen.
         let last = count() - 1;

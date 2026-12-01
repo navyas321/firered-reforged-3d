@@ -12,6 +12,8 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod bag_screen;
+mod choice_screen;
+mod choice_smoke;
 mod battle_director;
 mod battle_flow_smoke;
 mod sound_proof;
@@ -69,6 +71,7 @@ mod name_entry;
 mod mon_pic;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
 mod welcome;
+mod stage_scale;
 mod welcome_screen;
 mod option_screen;
 mod pokedex_screen;
@@ -119,7 +122,7 @@ struct Preferences {
     /// Story or a Free play game, Y-8) sets the values used while playing, below, and never these: only these are saved.
     own: Own,
     field_scripts: bool,
-    /// Wild Pokémon appear in tall grass (on unless config.ini says wild_encounters=0).
+    /// Wild Pokémon appear in tall grass: always on in a player's game; the test runs switch it off (no OPTION row).
     wild_encounters: bool,
     /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
     game_speed: u8,
@@ -234,7 +237,8 @@ impl Preferences {
         Self {
             own,
             field_scripts: own.scripts,
-            wild_encounters: !ini.contains("wild_encounters=0"),
+            // Wild Pokémon are part of the game: no row switches them off, and a stored wild_encounters=0 is read as on (0.10.1).
+            wild_encounters: true,
             // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
             // (D-24). An old game_speed= line is ignored, and dropped on the next save.
             game_speed: 1,
@@ -417,11 +421,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 22] = [
+const TEST_FLAGS: [&str; 23] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -565,6 +569,8 @@ fn main() {
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
     // S-6: a Story game's clerk across her counter, the shop's BUY and SELL, a full bag and the five-ball net.
     let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
+    // 0.10.1 (LP-14): FireRed's own scripts ask for lists, the one part draws and the keys answer them.
+    let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
@@ -713,7 +719,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -778,9 +784,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke {
+    if shop_smoke || choice_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join("shop-smoke-config.ini");
+        prefs.path = base.join(if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -1065,6 +1071,7 @@ fn main() {
                                 && !team_smoke
                                 && !service_smoke
                                 && !shop_smoke
+                                && !choice_smoke
                                 && !launcher_smoke),
                         ..default()
                     }),
@@ -1131,9 +1138,10 @@ fn main() {
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
+        .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
@@ -1178,6 +1186,8 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
+        .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
+        .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1211,7 +1221,7 @@ fn main() {
                 (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
-                (advance, sound_device::advance).chain(),
+                (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
                 persistence::update,
@@ -1517,10 +1527,6 @@ fn input(
             p.roaming = !p.roaming;
             p.save();
         }
-        if pick == Some(KeyCode::KeyN) {
-            p.wild_encounters = !p.wild_encounters;
-            p.save();
-        }
         // MAP SCENES, the player's own switch: a Free play game follows it at once (the scenes need FireRed's scripts).
         // A Story game does not show the row and does not obey it (#110's read, point 2).
         if pick == Some(KeyCode::KeyM) && session.state.play() == firered_native_prototype::core::Play::Free {
@@ -1750,7 +1756,6 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::Digit8 => p.battle_slice,
         KeyCode::Digit9 => p.native_state,
         KeyCode::Digit0 => p.field_scripts,
-        KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
@@ -1776,10 +1781,11 @@ fn add_line(body: &mut String, line: &str) {
     body.push_str(line);
 }
 fn hud(
-    s: Res<Simulation>,
+    mut s: ResMut<Simulation>,
     p: Res<Preferences>,
     session: Res<persistence::Session>,
-    mut text: Single<&mut Text, With<Hud>>,
+    mut hud_text: Single<(&mut Text, &mut TextFont), With<Hud>>,
+    fonts: Option<Res<ui_tokens::Fonts>>,
     pad: Res<gamepad::Pad>,
     (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
@@ -1787,6 +1793,15 @@ fn hud(
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
+    // Every text shown in FireRed's dialogue box goes through the one paging, whatever made it (Y-17): two lines at a time.
+    if let Some((_, pages, _)) = &s.game.dialogue {
+        let scrolled = firered_native_prototype::intro::scroll_all(pages);
+        if scrolled != *pages {
+            if let Some((_, pages, _)) = s.game.dialogue.as_mut() {
+                *pages = scrolled;
+            }
+        }
+    }
     let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu && !p.title;
     if shown.0 != show {
         shown.0 = show;
@@ -1809,7 +1824,7 @@ fn hud(
         )
     } else if let Some((_, lines, i)) = &s.game.dialogue {
         // The answers and Continue are in the prompt bar under the box (field_hud::reading).
-        field_hud::reading(&lines[*i], pad_ui, &pad).0
+        field_hud::reading(&lines[*i], pad_ui, &pad, field.choice()).0
     } else {
         String::new()
     };
@@ -1822,6 +1837,16 @@ fn hud(
     }
     if !session.error.is_empty() {
         add_line(&mut body, &session.error);
+    }
+    // FireRed's lines are set in the dialogue type (Y-17); the hints and notices keep the small one.
+    let (text, font) = &mut *hud_text;
+    if let (Some(fonts), true) = (&fonts, s.game.dialogue.is_some() && !p.menu) {
+        let want = fonts.font(ui_tokens::DIALOGUE).with_line_height(bevy::text::LineHeight::RelativeToFont(ui_tokens::DIALOGUE_LINE));
+        if font.font_size != want.font_size || font.font != want.font {
+            **font = want;
+        }
+    } else if font.font_size != 19. || font.font != Handle::default() {
+        **font = TextFont { font_size: 19., ..default() };
     }
     if text.0 != body {
         text.0 = body;

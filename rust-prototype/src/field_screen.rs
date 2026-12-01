@@ -3,6 +3,7 @@ use super::{persistence::Session, Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     actors::{Actors, Data as ActorData},
+    choice_list::{ChoiceList, Opened, Request},
     core::State,
     field::{Data, Host, Step, Vm},
 };
@@ -53,6 +54,12 @@ pub(super) struct Field {
     before: Option<State>,
     name: String,
     waiting: Option<Host>,
+    /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
+    choice: Option<ChoiceList>,
+    /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
+    choice_answer: Option<(u16, bool)>,
+    /// The real buttons of the device in use, by the Game Boy name a table line's {BUTTON:X} mark uses (own_words.rs, OW-3).
+    buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
@@ -121,6 +128,9 @@ impl Field {
             before: None,
             name: String::new(),
             waiting: None,
+            choice: None,
+            choice_answer: None,
+            buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
             last_page: String::new(),
@@ -180,16 +190,20 @@ impl Field {
     pub fn sighting_focus(&self) -> Option<(u16, bool)> {
         self.sighting.as_ref().map(|s| (s.id, s.walking))
     }
-    /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
-    /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
-    pub fn multichoice_b_cancels(&self) -> Option<bool> {
-        match self.waiting {
-            Some(Host::Multichoice { ignore_b, .. }) => Some(!ignore_b),
-            _ => None,
-        }
-    }
+    /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
+        matches!(self.waiting, Some(Host::Choice(_))) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+    }
+    /// The script's list, open or suspended, for the part that draws it and the prompt bar.
+    pub fn choice(&self) -> Option<&ChoiceList> {
+        self.choice.as_ref()
+    }
+    pub(super) fn choice_mut(&mut self) -> Option<&mut ChoiceList> {
+        self.choice.as_mut()
+    }
+    /// The player answered the open list: the value to write into VAR_RESULT and whether the list closes.
+    pub(super) fn answer_choice(&mut self, value: u16, closes: bool) {
+        self.choice_answer = Some((value, closes));
     }
     pub fn reset_world(&mut self, simulation: &mut Simulation) {
         if let Some(world) = self.fixture.take() {
@@ -203,6 +217,8 @@ impl Field {
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
+        self.choice = None;
+        self.choice_answer = None;
         self.before = None;
         self.before_game = None;
         self.before_actors = None;
@@ -357,7 +373,23 @@ impl Field {
             let _ = at;
             return decode_pages(raw, &vm.strings, &self.names);
         }
+        // The game's own line in place of FireRed's, with the device's real button names filled in (OW-1, OW-3).
+        if let Some(line) = self.data.own_line(address) {
+            let line = firered_native_prototype::own_words::fill(line, &|name| self.buttons.get(name).cloned())?;
+            return decode_pages(&line, &vm.strings, &self.names);
+        }
         decode_pages(self.data.text(address)?, &vm.strings, &self.names)
+    }
+}
+
+/// Before the field's update: the names of the device's buttons for a text's {BUTTON:X} mark. X is an action of the field's own
+/// prompt bar (MOVE, RUN, TALK, MENU, TEAM) and the name is the one the bar shows for it on the device in use, so a text and the
+/// bar never disagree (OW-3).
+pub(super) fn note_device(mut field: ResMut<Field>, pad: Res<super::gamepad::Pad>) {
+    let named: std::collections::HashMap<String, String> =
+        super::field_hud::prompts(pad.shows_pad(), &pad, false).into_iter().map(|(glyph, action)| (action, glyph)).collect();
+    if field.buttons != named {
+        field.buttons = named;
     }
 }
 
@@ -375,10 +407,11 @@ pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -
     // Existing native dialogue presents instant pages; print/fanfare timing is deferred.
     Ok(text
         .split("\\p")
-        .map(|page| {
-            page.replace("\\n", "\n")
-                .replace("\\l", "\n")
-                .replace("\\\"", "\"")
+        .flat_map(|page| {
+            let page = page.replace("\\n", "\n").replace("\\l", "\n").replace("\\\"", "\"");
+            // FireRed's box shows two lines: a longer page scrolls on, two lines at a time (Y-16).
+            let pages = firered_native_prototype::intro::scroll_pages(&page);
+            if pages.is_empty() { vec![page] } else { pages }
         })
         .collect())
 }
@@ -733,10 +766,10 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     if let Some(kind) = kind {
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
-    b.say(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_SWITCHINMON"));
     // The faint before is resolved; a newcomer that faints on SPIKES as it comes in is a faint again (E-1b).
     b.winner = None;
-    if let Err(e) = b.send_in(&battle.data, 1, next) {
+    let line = format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase());
+    if let Err(e) = b.send_in_saying(&battle.data, 1, next, line, "STRINGID_SWITCHINMON") {
         battle.error = e;
     }
     // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
@@ -881,14 +914,16 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             }
             // A switch by choice that costs the turn comes before this turn's countdown of isFirstTurn
             // (Battle::switch_in); a forced one or BATTLE STYLE SHIFT's is between turns.
-            if !forced && !field.shift_pending {
-                if let Err(e) = screen.battle.switch_in(&screen.data, 0, incoming) {
-                    screen.error = e;
-                }
-            } else if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+            // WS-13: the line first, then the send-out (battle_scripts_1.s 2868-2870, 2879-2881).
+            let line = format!("Go! {name}!");
+            let sent = if !forced && !field.shift_pending {
+                screen.battle.switch_in_saying(&screen.data, 0, incoming, line, "STRINGID_SWITCHINMON")
+            } else {
+                screen.battle.send_in_saying(&screen.data, 0, incoming, line, "STRINGID_SWITCHINMON")
+            };
+            if let Err(e) = sent {
                 screen.error = e;
             }
-            screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
             // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
             if let Err(e) = screen.battle.after_replacement(&screen.data) {
                 screen.error = e;
@@ -1085,10 +1120,9 @@ fn send_now(
         return;
     };
     let name = incoming.name.to_uppercase();
-    if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+    if let Err(e) = screen.battle.send_in_saying(&screen.data, 0, incoming, format!("Go! {name}!"), "STRINGID_SWITCHINMON") {
         screen.error = e;
     }
-    screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
     if let Err(e) = screen.battle.after_replacement(&screen.data) {
         screen.error = e;
     }
@@ -1130,9 +1164,6 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
         vec!["Your BAG has no room for POKé BALLS.".into()]
     }
 }
-
-/// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
-pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
 
 /// What a throw at this wild kind needs of the game (CT-1, CT-6d, CT-6i): its types, whether it was caught before, and
 /// the kinds caught, from the POKeDEX.
@@ -1793,37 +1824,17 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
-                Host::YesNo(_, _) => {
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(1)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(0)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
+                // A list a script asked for (LP-12): choice_screen::controls takes the player's presses and leaves the
+                // answer; the script goes on with it in VAR_RESULT. A list that stays open (BADGES) is suspended, not closed.
+                Host::Choice(_) => {
+                    let Some((value, closes)) = field.choice_answer.take() else {
                         return Ok(());
                     };
-                    session.state.events.var_set(0x800d, choice)?;
+                    session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
                     simulation.game.dialogue = None;
-                }
-                Host::Multichoice { ignore_b, .. } => {
-                    // B cancels (MULTI_B_PRESSED) unless the choice ignores B, as in FireRed (D-103).
-                    let cancel = !ignore_b && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Backspace));
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(0)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(1)
-                    } else if cancel {
-                        Some(0x7f)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
-                        return Ok(());
-                    };
-                    session.state.events.var_set(0x800d, choice)?;
-                    simulation.game.dialogue = None;
+                    if closes {
+                        field.choice = None;
+                    }
                 }
                 Host::TrainerBattle {
                     mode,
@@ -2122,38 +2133,40 @@ pub(super) fn update(
                         field.waiting = Some(Host::Delay(frames));
                         return Ok(());
                     }
-                    Host::YesNo(x, y) => {
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { "1: Yes    2: No".to_string() } else { format!("{}\n\n1: Yes    2: No", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    // The lists a script asks (LP-12): one part for all of them. The page that is open stays shown under it,
+                    // unchanged (the last page a script's message left, when the box was closed to wait for a key).
+                    Host::Choice(Request::ReturnToListMenu) => {
+                        // Task_SuspendListMenu gives the list its input back at the same row and scroll; with no list
+                        // suspended the script just goes on (ReturnToListMenu, field_specials.c 1469-1482).
+                        if field.choice.as_mut().is_some_and(ChoiceList::resume) {
+                            field.choice_answer = None;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.waiting = Some(Host::Choice(Request::ReturnToListMenu));
+                            return Ok(());
                         }
-                        field.waiting = Some(Host::YesNo(x, y));
-                        return Ok(());
                     }
-                    Host::Multichoice {
-                        left,
-                        top,
-                        multichoice_id,
-                        ignore_b,
-                    } => {
-                        let answers = format!("1: Yes    2: No{}", if ignore_b { "" } else { MULTI_CANCEL });
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n{answers}", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { answers } else { format!("{}\n\n{answers}", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    Host::Choice(request) => {
+                        if !matches!(request, Request::ListMenu { .. }) {
+                            // gSpecialVar_Result = SCR_MENU_UNSET (script_menu.c 700, 727).
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                         }
-                        field.waiting = Some(Host::Multichoice {
-                            left,
-                            top,
-                            multichoice_id,
-                            ignore_b,
-                        });
-                        return Ok(());
+                        match ChoiceList::open(&request, &session.data.choice_lists)? {
+                            // A list FireRed does not know answers 127 at once (Task_CreateScriptListMenu's default).
+                            Opened::Answer(value) => {
+                                session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
+                            }
+                            Opened::List(list) => {
+                                if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                    simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                }
+                                field.choice = Some(list);
+                                field.choice_answer = None;
+                                field.waiting = Some(Host::Choice(request));
+                                return Ok(());
+                            }
+                        }
                     }
                     Host::Door { .. } => {}
                     Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),

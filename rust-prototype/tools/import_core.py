@@ -309,11 +309,53 @@ tm_text = read('src/data/party_menu.h')
 tm_block = tm_text[tm_text.index('sTMHMMoves[] ='):]
 tm_moves = [ids[m] for m in re.findall(r'\b(MOVE_\w+)', tm_block[:tm_block.index('};')])]
 assert len(tm_moves) == 58 and tm_moves[0] == ids['MOVE_FOCUS_PUNCH'] and ids['ITEM_HM08'] - ids['ITEM_TM01'] == 57
+# The script choice lists (LP-1, LP-2: choice_list.rs): every multichoice set (script_menu.c sMultichoiceLists, 497-567)
+# and every ListMenu list (field_specials.c ListMenu 1164-1255, sListMenuLabels 1257-), their rows as FireRed's build
+# shows them. The FireRed build is the decompilation's default (GAME_REVISION 0, config.mk 4): the LEAFGREEN prizes and
+# the rev A order of the link rooms' choice are not in it. The two readings (#if and a row's two texts) are in
+# tools/choice_rows.py, with their test.
+from choice_rows import active_lines, split_row
+choice_words ={k: v for k, v in re.findall(r'const u8 (g\w+)\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', read('src/strings.c'))}
+def choice_rows(names, where):
+    for n in names:
+        assert n in choice_words, f'{where}: no text {n}'
+    return [split_row(choice_words[n], f'{where} {n}') for n in names]
+
+menu_defines = defines('include/constants/menu.h', 'MULTICHOICE_')
+menu_list_defines = defines('include/constants/menu.h', 'LISTMENU_')
+sets_text = re.sub(r'//[^\n]*', '', menu_text[menu_text.index('static const struct MenuAction sMultichoiceList_YesNo[]'):menu_text.index('// From Cool to Berries goes unused')])
+sets_text = active_lines(sets_text, {'FIRERED': 1, 'REVISION': 0})
+set_arrays = {name: re.findall(r'\{\s*(g\w+)\s*\}', body) for name, body in
+    re.findall(r'static const struct MenuAction (sMultichoiceList_\w+)\[\]\s*=\s*\{(.*?)\};', sets_text, re.S)}
+set_table = re.findall(r'\[(MULTICHOICE_\w+)\]\s*=\s*MULTICHOICE\((sMultichoiceList_\w+)\)', sets_text)
+multichoice = [dict(id=menu_defines[const], name=const[len('MULTICHOICE_'):], rows=choice_rows(set_arrays[array], const)) for const, array in set_table]
+multichoice.sort(key=lambda x: x['id'])
+assert [m['id'] for m in multichoice] == list(range(65)), 'the sets are not 0 to 64'
+assert {f'MULTICHOICE_{m["name"]}' for m in multichoice} | {'MULTICHOICE_NONE'} == set(menu_defines), 'a constant in constants/menu.h has no list'
+specials_text = read('src/field_specials.c')
+list_body = specials_text[specials_text.index('void ListMenu(void)'):specials_text.index('static const u8 *const sListMenuLabels')]
+list_data = {}
+for const, body in re.findall(r'case (LISTMENU_\w+):[^\n]*\n((?:\s+task->data\[\d+\] = [^;]+;\n)+)', list_body):
+    list_data[const] = {int(i): v.strip() for i, v in re.findall(r'task->data\[(\d+)\] = ([^;]+);', body)}
+labels_block = specials_text[specials_text.index('sListMenuLabels[][12]'):]
+labels_block = labels_block[:labels_block.index('\n};')]
+list_labels = {const: re.findall(r'\bg\w*Text_\w+', body) for const, body in re.findall(r'\[(LISTMENU_\w+)\]\s*=\s*(?://[^\n]*)?\s*\{(.*?)\}', labels_block, re.S)}
+list_menu = []
+for const, d in list_data.items():
+    rows = choice_rows(list_labels[const], const)
+    shown, total, left, top, stays = (int(d[0]), int(d[1]), int(d[2]), int(d[3]), int(d[6]) == 1)
+    assert len(rows) == total and 0 < shown <= total, const
+    list_menu.append(dict(id=menu_list_defines[const], name=const[len('LISTMENU_'):], shown=shown, total=total, left=left, top=top, stays_open=stays, rows=rows))
+list_menu.sort(key=lambda x: x['id'])
+assert [m['id'] for m in list_menu] == list(range(7)) and set(list_data) == set(menu_list_defines), 'a LISTMENU constant has no list'
+choice_row_count = sum(len(m['rows']) for m in multichoice)
+assert len(multichoice) == 65 and choice_row_count == 210 and len(list_menu) == 7, (len(multichoice), choice_row_count, len(list_menu))
+choice_lists = dict(multichoice=multichoice, list_menu=list_menu)
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers,
-    natures=natures, experience=experience, text=text, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets)
+    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
-    counts=dict(species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects))), indent=2)+'\n')
+    counts=dict(species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu))), indent=2)+'\n')
 print(f'Imported {len(species)} species entries, {len(moves)} moves, {len(item_data)} items and six growth tables.')
 print(f'Imported {len(trainers)} trainers; left out {len(dropped)} with no Pokemon (Ruby and Sapphire leftovers)')
