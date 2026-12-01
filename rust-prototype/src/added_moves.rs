@@ -101,7 +101,8 @@ pub fn add_to(data: &mut crate::core::Data) -> Result<(), String> {
         }
     }
     for (kind, row) in table["species"].as_object().ok_or("no kinds in Modern's table")? {
-        let Some(list) = row.get("letsgo_level_up").and_then(|l| l.as_array()) else { continue };
+        // D-457 (ST-1): a kind with the newest games' list (the three Kanto starter lines) learns by it, else Let's Go's.
+        let Some(list) = row.get("newest_level_up").or_else(|| row.get("letsgo_level_up")).and_then(|l| l.as_array()) else { continue };
         let Some(&species) = data.ids.get(kind) else { continue };
         let mut out = Vec::with_capacity(list.len());
         for entry in list {
@@ -267,6 +268,54 @@ mod tests {
         assert!(list.contains(&air), "{list:?}");
         learn::remember(&d, &mut q, air, None).unwrap();
         assert_eq!((q.moves[1], q.pp[1]), (air, 15));
+    }
+
+    /// D-457 (ST-1, ST-2, ST-4): under MODERN BATTLES the three Kanto starter lines learn by the newest games' list with
+    /// METAL CLAW at 10 for CHARMANDER: a CHARMANDER levelling from 9 to 10 learns it through the player's own path
+    /// (the engine's gate); a level-13 one that never got it is OFFERED it, and DRAGON BREATH (12), by REMEMBER MOVES
+    /// and not given by itself. FireRed's rules keep FireRed's list (METAL CLAW at 13, FireRed's own line).
+    #[test]
+    fn starters_learn_the_newest_games_list_under_modern() {
+        engine(true);
+        let mut d = Data::source();
+        d.use_modern_numbers(true);
+        let claw = d.ids["MOVE_METAL_CLAW"];
+        let breath = d.ids["MOVE_DRAGON_BREATH"];
+        let mut c = mon(&d, "SPECIES_CHARMANDER", 9);
+        c.moves[3] = 0;
+        c.level = 10;
+        let steps = learn::level_up(&d, &mut c, 9, claimed(&d, true)).unwrap();
+        assert!(steps.contains(&Step::Learned { move_id: claw, slot: 3 }), "{steps:?}");
+        // Past both levels already: nothing taught by itself, both offered.
+        let mut old = mon(&d, "SPECIES_CHARMANDER", 13);
+        old.moves = [d.ids["MOVE_SCRATCH"], d.ids["MOVE_EMBER"], 0, 0];
+        let before = old.moves;
+        let list = learn::rememberable(&d, &old);
+        assert!(list.contains(&claw) && list.contains(&breath), "{list:?}");
+        assert_eq!(old.moves, before);
+        // FireRed's rules: FireRed's list, METAL CLAW at 13 and no DRAGON BREATH.
+        let fire = Data::source();
+        let kind = fire.ids["SPECIES_CHARMANDER"];
+        assert!(fire.level_up_moves(kind).contains(&[13, claw]) && !fire.level_up_moves(kind).iter().any(|[_, m]| *m == breath));
+        assert!(!fire.level_up_moves(kind).contains(&[10, claw]));
+    }
+
+    /// D-457 (ST-1): none of the nine kinds' Modern lists holds a move the game lacks (a move of the newest list the
+    /// game does not ship is left out by the generator), and every kind of the three lines takes the newest list.
+    #[test]
+    fn the_starter_lists_hold_only_moves_the_game_has() {
+        let mut d = Data::source();
+        d.use_modern_numbers(true);
+        for name in ["BULBASAUR", "IVYSAUR", "VENUSAUR", "CHARMANDER", "CHARMELEON", "CHARIZARD", "SQUIRTLE", "WARTORTLE", "BLASTOISE"] {
+            let kind = d.ids[&format!("SPECIES_{name}")];
+            let list = d.level_up_moves(kind);
+            assert!(!list.is_empty(), "{name}");
+            for [_, m] in list {
+                assert!(d.moves.contains_key(m) && d.text.move_name(*m).is_some(), "{name}: move {m} is not in the game");
+            }
+        }
+        let squirtle = d.level_up_moves(d.ids["SPECIES_SQUIRTLE"]);
+        assert!(squirtle.contains(&[3, d.ids["MOVE_WATER_GUN"]]), "the newest list: WATER GUN at 3, not Let's Go's 18");
     }
 
     /// MA-W point 2: wild and trainers' Pokemon without set moves take Let's Go's list under MODERN BATTLES (through

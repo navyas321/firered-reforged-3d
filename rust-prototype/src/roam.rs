@@ -12,19 +12,25 @@ const SLOT_ENDS: [u32; 12] = [20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100];
 
 /// Tiles around the player in which roaming Pokémon live (Chebyshev distance).
 pub const ACTIVE_RADIUS: i32 = 12;
-/// Never more than this many out around the player, whatever the grass (BL-3220).
-pub const MAX_OUT: usize = 10;
-/// One Pokemon per 12 tiles of grass at FireRed's land encounter rate 21 (Routes 1, 2, 3, 4, 22); a rarer
-/// map (Viridian Forest, 14) needs more grass for one. Kept as a ratio: cells for one = BASE_CELLS * BASE_RATE / rate.
-pub const BASE_CELLS: usize = 12;
+/// Never more than this many out around the player, whatever the grass (BL-3220; 10 until D-460).
+pub const MAX_OUT: usize = 16;
+/// One Pokemon per 8 tiles of grass at FireRed's land encounter rate 21 (Routes 1, 2, 3, 4, 22); a rarer
+/// map (Viridian Forest, 14) needs more grass for one. Kept as a ratio: cells for one = BASE_CELLS * BASE_RATE / rate
+/// (D-460 WG-1; it was 12 under D-436).
+pub const BASE_CELLS: usize = 8;
 pub const BASE_RATE: usize = 21;
-/// A patch of fewer cells than this holds none.
+/// Grass of this many cells or more holds at least two; any grass holds at least one; never more than one for every
+/// [`CELLS_PER_MAX`] cells (a small patch is not a crowd).
 pub const MIN_PATCH: usize = 6;
+pub const CELLS_PER_MAX: usize = 3;
 /// Spawn distance from the player, in tiles.
 pub const SPAWN_MIN: i32 = 4;
 pub const SPAWN_MAX: i32 = 10;
-/// Minimum distance between two roaming Pokémon at spawn.
-pub const SPACING: i32 = 4;
+/// Where grass has no cell 4 or more tiles from the player (the player stands in the middle of a small patch), one may
+/// grow this near (D-460: the count must be reachable wherever the player stands).
+pub const SPAWN_NEAR: i32 = 3;
+/// Minimum distance between two roaming Pokémon at spawn (4 until D-460: one for every 8 cells does not fit it).
+pub const SPACING: i32 = 2;
 /// Beyond this distance a roaming Pokémon leaves.
 pub const FAR: i32 = 16;
 /// Seconds: growing out of the grass, shrinking back, turning to notice the player.
@@ -44,11 +50,11 @@ pub const LIFETIME: (f32, f32) = (40.0, 70.0);
 pub const PAUSE: (f32, f32) = (0.5, 2.5);
 /// A step onto plain ground beside the grass is taken one time in this many (BL-3216; this design's own number:
 /// Let's Go's wandering table has no field names in the project's files).
-pub const OUT_ODDS: u32 = 8;
+pub const OUT_ODDS: u32 = 3;
 /// Never more than this many steps from the patch a Pokemon came from.
-pub const OUT_REACH: u8 = 2;
+pub const OUT_REACH: u8 = 3;
 /// At most this many pauses outside the grass, the walk back included, unless it has noticed the player.
-pub const OUT_PAUSES: u8 = 3;
+pub const OUT_PAUSES: u8 = 5;
 
 /// A small private generator (xorshift32) for spawning and wandering.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,24 +144,27 @@ fn per_grass(cells: usize, rate: u8) -> usize {
     cells * usize::from(rate.max(1)) / (BASE_CELLS * BASE_RATE)
 }
 
-/// How many one patch of eligible ground holds: 1 per (12 * 21 / rate) tiles; a patch of 6 or more holds at
-/// least 1; under 6 hold none.
+/// How many `cells` tiles of grass hold: 1 per (8 * 21 / rate) tiles, at least 2 from [`MIN_PATCH`] cells and at
+/// least 1 in any grass, never more than 1 for every [`CELLS_PER_MAX`] cells (but 1 in a patch smaller than that).
+fn held(cells: usize, rate: u8) -> usize {
+    if cells == 0 {
+        return 0;
+    }
+    let least = if cells >= MIN_PATCH { 2 } else { 1 };
+    per_grass(cells, rate).max(least).min((cells / CELLS_PER_MAX).max(1))
+}
+
+/// How many one patch of eligible ground holds (D-460).
 pub fn patch_budget(size: usize, rate: u8) -> usize {
-    if size < MIN_PATCH { 0 } else { per_grass(size, rate).max(1) }
+    held(size, rate)
 }
 
 /// How many wild Pokemon are out around the player: `patches` gives each patch's whole size and how many of its
-/// cells lie within the active area. The cells of patches of 6 or more are summed and divided by the cells one
-/// Pokemon needs, rounded down; at least 1 when such a patch has a cell in the area; never above [`MAX_OUT`].
+/// cells lie within the active area. The cells within the area are summed and held as one patch's are ([`held`]),
+/// never above [`MAX_OUT`].
 pub fn area_budget(patches: impl IntoIterator<Item = (usize, usize)>, rate: u8) -> usize {
-    let (mut cells, mut any) = (0, false);
-    for (size, within) in patches {
-        if size >= MIN_PATCH && within > 0 {
-            cells += within;
-            any = true;
-        }
-    }
-    per_grass(cells, rate).max(usize::from(any)).min(MAX_OUT)
+    let cells: usize = patches.into_iter().map(|(_, within)| within).sum();
+    held(cells, rate).min(MAX_OUT)
 }
 
 fn chebyshev(a: Cell, b: Cell) -> i32 {
@@ -676,27 +685,34 @@ impl RoamState {
         }
         let Some(table) = ctx.table else { return };
         let (w, h) = (ctx.map.width() as i32, ctx.map.height() as i32);
-        let mut candidates = Vec::new();
-        for (&c, &p) in &self.grounds.patch_of {
-            if only_patch.is_some_and(|o| o != p) {
-                continue;
+        let collect = |lo: i32, hi: i32| {
+            let mut candidates = Vec::new();
+            for (&c, &p) in &self.grounds.patch_of {
+                if only_patch.is_some_and(|o| o != p) {
+                    continue;
+                }
+                let d = chebyshev(c, ctx.player_cell);
+                let near_edge = c.0 < 2 || c.1 < 2 || c.0 >= w - 2 || c.1 >= h - 2;
+                let near_warp = ctx.map.warps.iter().any(|wp| chebyshev(wp.at, c) <= 2);
+                let spaced = self.roamers.iter().all(|r| chebyshev(r.cell, c) >= SPACING);
+                let held_off = self.no_spawn.is_some_and(|(at, _)| chebyshev(at, c) <= NO_SPAWN_TILES);
+                if (lo..=hi).contains(&d)
+                    && !near_edge
+                    && !near_warp
+                    && spaced
+                    && !held_off
+                    && !(ctx.blocked)(c)
+                    && c != ctx.player_cell
+                    && self.in_patch(p) < patch_budget(self.grounds.sizes[p], Self::rate(ctx))
+                {
+                    candidates.push(c);
+                }
             }
-            let d = chebyshev(c, ctx.player_cell);
-            let near_edge = c.0 < 2 || c.1 < 2 || c.0 >= w - 2 || c.1 >= h - 2;
-            let near_warp = ctx.map.warps.iter().any(|wp| chebyshev(wp.at, c) <= 2);
-            let spaced = self.roamers.iter().all(|r| chebyshev(r.cell, c) >= SPACING);
-            let held_off = self.no_spawn.is_some_and(|(at, _)| chebyshev(at, c) <= NO_SPAWN_TILES);
-            if (SPAWN_MIN..=SPAWN_MAX).contains(&d)
-                && !near_edge
-                && !near_warp
-                && spaced
-                && !held_off
-                && !(ctx.blocked)(c)
-                && c != ctx.player_cell
-                && self.in_patch(p) < patch_budget(self.grounds.sizes[p], Self::rate(ctx))
-            {
-                candidates.push(c);
-            }
+            candidates
+        };
+        let mut candidates = collect(SPAWN_MIN, SPAWN_MAX);
+        if candidates.is_empty() {
+            candidates = collect(SPAWN_NEAR, SPAWN_MIN - 1);
         }
         if candidates.is_empty() {
             return;
@@ -889,7 +905,7 @@ mod tests {
                         let r = st.get(id).unwrap();
                         let d = chebyshev(r.cell, player);
                         assert!(eligible(map, r.cell), "{map_id} {:?}", r.cell);
-                        assert!((SPAWN_MIN..=SPAWN_MAX).contains(&d), "{map_id} distance {d}");
+                        assert!((SPAWN_NEAR..=SPAWN_MAX).contains(&d), "{map_id} distance {d}");
                         assert!(map.warps.iter().all(|w| chebyshev(w.at, r.cell) > 2), "{map_id} near a warp");
                         let (w, h) = (map.width() as i32, map.height() as i32);
                         assert!(r.cell.0 >= 2 && r.cell.1 >= 2 && r.cell.0 < w - 2 && r.cell.1 < h - 2, "{map_id} near an edge");
@@ -948,8 +964,8 @@ mod tests {
         }
     }
 
-    // BL-3216: through the real move step, on a 6 x 6 patch with plain ground round it and a one-cell way out of the
-    // plain ground on the east side: a Pokemon is sometimes, rarely, outside the grass; never more than 2 steps
+    // BL-3216, BL-3252: through the real move step, on a 6 x 6 patch with plain ground round it and a one-cell way out of
+    // the plain ground on the east side: a Pokemon is sometimes outside the grass; never more than 3 steps
     // out, never on the way, never out for more than 3 pauses in a row, and never appears outside.
     #[test]
     fn a_wild_pokemon_now_and_then_steps_a_little_way_out_of_its_grass() {
@@ -1011,7 +1027,7 @@ mod tests {
         }
         eprintln!("BL-3216 outside {out_pauses} of {pauses} pauses, longest run {worst_run}");
         assert!(out_pauses > 0, "never went out");
-        assert!(out_pauses * 5 < pauses, "outside too often: {out_pauses} of {pauses}");
+        assert!(out_pauses * 2 < pauses, "outside too often: {out_pauses} of {pauses}");
         assert!(worst_run <= OUT_PAUSES, "out for {worst_run} pauses in a row");
         // Spawning: always on the grass, outside or not.
         let near = ctx(Cell(11, 11), true);
@@ -1521,21 +1537,24 @@ mod tests {
     #[test]
     fn the_number_out_follows_the_grass_and_the_rate() {
         // The forest's large patch filling the whole 25 x 25 box at rate 14: the plain sum is 34, the limit 10.
-        assert_eq!(area_budget([(383, 625)], 14), MAX_OUT);
-        assert_eq!(area_budget([(60, 60)], 21), 5); // Route 1's large patch, wholly in the area
-        assert_eq!(area_budget([(10, 10)], 21), 1); // a small patch holds one
-        assert_eq!(area_budget([(5, 5)], 21), 0); // under 6 cells holds none
+        assert_eq!(area_budget([(383, 625)], 14), MAX_OUT); // 52 by the cells, 16 at most
+        assert_eq!(area_budget([(60, 60)], 21), 7); // Route 1's large patch, wholly in the area: one for 8 cells
+        assert_eq!(area_budget([(10, 10)], 21), 2); // 6 cells or more hold at least two (and 3 at most)
+        assert_eq!(area_budget([(5, 5)], 21), 1); // any grass holds one
+        assert_eq!(area_budget([(4, 2)], 21), 1); // even two cells (one for every 3 cells does not shut it out)
         assert_eq!(area_budget([], 21), 0);
-        // Only the cells within the area count; a patch of 6 or more with a single cell in it gives at least 1.
-        assert_eq!(area_budget([(383, 36)], 14), 2);
+        // Only the cells within the area count; a single cell of a big patch gives one.
+        assert_eq!(area_budget([(383, 36)], 14), 3);
         assert_eq!(area_budget([(60, 1)], 21), 1);
-        assert_eq!(area_budget([(5, 5), (60, 0)], 21), 0);
+        assert_eq!(area_budget([(5, 5), (60, 0)], 21), 1);
+        // Never more than one for every 3 cells.
+        assert_eq!(area_budget([(100, 9)], 100), 3);
     }
 
     #[test]
     fn patches_and_budgets() {
-        assert_eq!([0, 5, 6, 11, 12, 30, 60].map(|n| patch_budget(n, 21)), [0, 0, 1, 1, 1, 2, 5]);
-        assert_eq!([383, 84, 30].map(|n| patch_budget(n, 14)), [21, 4, 1]);
+        assert_eq!([0, 5, 6, 11, 12, 30, 60].map(|n| patch_budget(n, 21)), [0, 1, 2, 2, 2, 3, 7]);
+        assert_eq!([383, 84, 30].map(|n| patch_budget(n, 14)), [31, 7, 2]);
         let g = grounds(&world().map("route1").clone());
         let mut sizes = g.sizes.clone();
         sizes.sort_unstable_by(|a, b| b.cmp(a));

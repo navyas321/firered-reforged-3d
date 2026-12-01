@@ -74,6 +74,8 @@ pub(super) enum Mode {
     Stills,
     /// What a player sees: the counts of a minute in one place (BL-3252).
     Count,
+    /// Pictures of a person talked to, through the game's own path (talk_stills.rs): its own driver and result.
+    Talk,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -92,6 +94,7 @@ impl Mode {
             Some("hitch") => Self::Hitch,
             Some("stills") => Self::Stills,
             Some("count") => Self::Count,
+            Some("talk") => Self::Talk,
             _ => Self::Route1,
         }
     }
@@ -205,7 +208,7 @@ pub(super) fn drive(
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
 ) {
-    if sm.result.is_none() || sm.done.is_some() || sm.mode == Mode::Stills {
+    if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::Talk) {
         return;
     }
     sm.frame += 1;
@@ -358,7 +361,7 @@ pub(super) fn check(
     mut commands: Commands,
 ) {
     let Some(path) = sm.result.clone() else { return };
-    if sm.done.is_some() || sm.mode == Mode::Stills {
+    if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::Talk) {
         return;
     }
     let map = s.world.map(&s.game.map);
