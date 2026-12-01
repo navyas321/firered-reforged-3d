@@ -3,7 +3,10 @@
 #   ./tools/test-pc-lock.ps1
 # Covered: two starters (one wins, the other waits and then enters); a holder that died is dropped; a process id
 # that now belongs to another process is dropped; heavy and build coexist; two heavy do not; two builders hold
-# the build slot at once and a third waits (FR3D_BUILD_SLOTS), one build folder is never held twice; the timeout; the
+# the build slot at once and a third waits (FR3D_BUILD_SLOTS), one build folder is never held twice; the queue (waiters
+# get a free slot in the order they came, a dead waiter's ticket is skipped, a live older ticket holds a newcomer back, a
+# copy from before the queue reads the new file and keeps the tickets), the place and the long-hold lines, FR3D_HEAVY_SLOTS;
+# the timeout; the
 # JSON never torn or with two holders of one slot while four processes hammer it; a child of a holder shares the
 # slot; the wrapper form returns the command's exit code; CI skips the lock; the preflight stops; Python and
 # PowerShell see each other's holds. ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
@@ -205,6 +208,153 @@ try {
     $env:TGT = $null
     Clear-Lock
 
+    # 3c. The queue: first come, first served.
+    Clear-Lock
+    $env:FR3D_BUILD_SLOTS = $null; $env:FR3D_HEAVY_SLOTS = $null; $env:FR3D_HEAVY_MAX_MIN = $null
+    foreach ($case in @(@('1', 1), @('2', 2), @('3', 1), @('0', 1), @('x', 1), @('', 1), @(' 2 ', 2), @('-1', 1))) {
+        Test-Check "FR3D_HEAVY_SLOTS '$($case[0])' gives $($case[1]) heavy slots" ((Get-PcSlotCount 'heavy' $case[0]) -eq $case[1])
+    }
+    Test-Check 'one heavy slot by default' ((Get-PcSlotCount 'heavy') -eq 1)
+    Test-Check 'a heavy hold is named after 20 minutes by default' ((Get-PcHeavyMaxMinutes '') -eq 20)
+    Test-Check 'FR3D_HEAVY_MAX_MIN is read as a number above 0' ((Get-PcHeavyMaxMinutes '35') -eq 35 -and (Get-PcHeavyMaxMinutes '0') -eq 20 -and (Get-PcHeavyMaxMinutes 'x') -eq 20 -and (Get-PcHeavyMaxMinutes '-3') -eq 20)
+
+    # Three waiters come in turn behind a holder; they must get the slot in that order, whoever polls first.
+    function Wait-ForTicket([string]$Tag, [int]$Seconds = 60) {
+        $end = (Get-Date).AddSeconds($Seconds)
+        while ((Get-Date) -lt $end) {
+            if ((Read-Lock) -match ('"slot":\s*"queue-heavy"[^}]*"job":\s*"' + $Tag + '"')) { return $true }
+            Start-Sleep -Milliseconds 50  # fg-wait-ok: bounded by $Seconds
+        }
+        return $false
+    }
+    $hold = Start-Holder 'heavy' 5 'q-hold'
+    if (-not (Wait-ForLog 'q-hold' 'in')) { Test-Check 'a holder took heavy for the queue test' $false } else {
+        $w1 = Start-Holder 'heavy' 0.2 'q-w1'
+        $t1 = Wait-ForTicket 'q-w1'
+        $w2 = Start-Holder 'heavy' 0.2 'q-w2'
+        $t2 = Wait-ForTicket 'q-w2'
+        $w3 = Start-Holder 'heavy' 0.2 'q-w3'
+        $t3 = Wait-ForTicket 'q-w3'
+        Test-Check 'a waiter writes its ticket into the lock file' ($t1 -and $t2 -and $t3)
+        $hold.WaitForExit(30000) | Out-Null
+        $ok = (Wait-ForLog 'q-w1' 'out' 60) -and (Wait-ForLog 'q-w2' 'out' 60) -and (Wait-ForLog 'q-w3' 'out' 60)
+        Test-Check 'all three waiters got the slot' $ok
+        if ($ok) {
+            $i1 = Get-Ticks 'q-w1' 'in'; $i2 = Get-Ticks 'q-w2' 'in'; $i3 = Get-Ticks 'q-w3' 'in'
+            Test-Check 'the waiters got the slot in the order they came' ($i1 -lt $i2 -and $i2 -lt $i3) "($i1 $i2 $i3)"
+            Test-Check 'each waited for the one before it to let go' ($i2 -ge (Get-Ticks 'q-w1' 'out') -and $i3 -ge (Get-Ticks 'q-w2' 'out'))
+        }
+    }
+    Clear-Lock
+
+    # A dead waiter's ticket is skipped and dropped.
+    $dead = Start-Process -FilePath $shell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'exit 0')
+    $deadStart = Get-PcIso $dead.StartTime
+    $dead.WaitForExit()
+    [IO.File]::WriteAllText($env:FR3D_PC_LOCK, ('{"entries":[{"slot":"queue-heavy","pid":' + $dead.Id + ',"job":"a dead waiter","started":"' + $deadStart + '","taken":"2001-01-01T00:00:00.000Z"}]}'))
+    $t0 = Get-Date
+    $h = Enter-PcLock -Slot heavy -Job 'behind a dead ticket' -TimeoutMinutes 0.2 -PollMilliseconds 30
+    Test-Check 'a dead waiter does not hold the queue' (((Get-Date) - $t0).TotalSeconds -lt 10 -and $h.Owned)
+    Test-Check 'the dead ticket is dropped from the file' ((Read-Lock) -notmatch 'a dead waiter')
+    Exit-PcLock $h
+
+    # A live older ticket holds a newcomer back although the slot is free; a waiter that gives up takes its ticket out.
+    Clear-Lock
+    $sleeper = Start-Process -FilePath $shell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
+    [void]$children.Add($sleeper)
+    $sleepStart = Get-PcProcStart $sleeper.Id
+    [IO.File]::WriteAllText($env:FR3D_PC_LOCK, ('{"entries":[{"slot":"queue-heavy","pid":' + $sleeper.Id + ',"job":"the older waiter","started":"' + $sleepStart + '","taken":"2001-01-01T00:00:00.000Z"}]}'))
+    $threw = ''
+    try { Enter-PcLock -Slot heavy -Job 'the newcomer' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 6>$null | Out-Null } catch { $threw = $_.Exception.Message }
+    Test-Check 'a live older ticket keeps a newcomer waiting although no one holds the slot' ($threw -match 'waited') "($threw)"
+    $text = Read-Lock
+    Test-Check 'a waiter that gives up removes its own ticket and leaves the other' ($text -notmatch 'the newcomer' -and $text -match 'the older waiter')
+    $sleeper.Kill()
+    $h = Enter-PcLock -Slot heavy -Job 'after the older waiter died' -TimeoutMinutes 0.2 -PollMilliseconds 30
+    Test-Check 'when the older waiter is gone the newcomer takes the slot' $h.Owned
+    Exit-PcLock $h
+    Clear-Lock
+
+    # The place in the queue and who holds the slot, said on the waiter's output; a long heavy hold is named.
+    $hold = Start-Holder 'heavy' 8 'pl-hold'
+    if (-not (Wait-ForLog 'pl-hold' 'in')) { Test-Check 'a holder took heavy for the place test' $false } else {
+        $w1 = Start-Holder 'heavy' 0.1 'pl-w1'
+        [void](Wait-ForTicket 'pl-w1')
+        $env:FR3D_HEAVY_MAX_MIN = '0.005'
+        $said = & { try { Enter-PcLock -Slot heavy -Job 'pl-me' -TimeoutMinutes 0.04 -PollMilliseconds 30 -ReportSeconds 1 } catch { Write-Output "THREW $($_.Exception.Message)" } } 6>&1 | Out-String
+        $env:FR3D_HEAVY_MAX_MIN = $null
+        Test-Check 'a waiter says its place in the queue' ($said -match 'place 2 of 2 in the queue') "($said)"
+        Test-Check 'and who holds the slot and for how long' ($said -match 'held by pid \d+ \(pl-hold\) for \d+ min') "($said)"
+        Test-Check 'a heavy hold over the limit is named loudly, nothing is killed' ($said -match 'LONG HOLD: the heavy slot has been held for' -and -not $hold.HasExited)
+        $env:FR3D_HEAVY_MAX_MIN = $null
+        $hold.WaitForExit(30000) | Out-Null
+        $w1.WaitForExit(30000) | Out-Null
+    }
+    Clear-Lock
+
+    # FR3D_HEAVY_SLOTS=2: two heavy holders at once, a third waits.
+    $env:FR3D_HEAVY_SLOTS = '2'
+    $a = Start-Holder 'heavy' 5 'hv2-a'
+    $b = Start-Holder 'heavy' 5 'hv2-b'
+    if (-not ((Wait-ForLog 'hv2-a' 'in') -and (Wait-ForLog 'hv2-b' 'in'))) { Test-Check 'two heavy holders at once with FR3D_HEAVY_SLOTS=2' $false } else {
+        Test-Check 'two heavy holders at once with FR3D_HEAVY_SLOTS=2' ([regex]::Matches((Read-Lock), '"slot":\s*"heavy"').Count -eq 2)
+        $threw = ''
+        try { Enter-PcLock -Slot heavy -Job 'third heavy' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 6>$null | Out-Null } catch { $threw = $_.Exception.Message }
+        Test-Check 'a third heavy job waits' ($threw -match 'the heavy slot, still held by pid') "($threw)"
+    }
+    $a.WaitForExit(30000) | Out-Null; $b.WaitForExit(30000) | Out-Null
+    $env:FR3D_HEAVY_SLOTS = $null
+    Clear-Lock
+
+    # A copy of the script from before the queue (its reading and taking, as they were) reads a file that holds tickets
+    # without an error, keeps them when it rewrites the file, and does not wait for them (it may jump the queue).
+    function Invoke-OldTake([string]$Slot) {
+        $fs = Open-PcLockFile $env:FR3D_PC_LOCK
+        try {
+            $fs.Position = 0
+            $r = New-Object IO.StreamReader($fs, (New-Object Text.UTF8Encoding($false)), $false, 4096, $true)
+            try { $text = $r.ReadToEnd() } finally { $r.Dispose() }
+            $last = $text.LastIndexOf('}')
+            $doc = ConvertFrom-Json $text.Substring(0, $last + 1)
+            $entries = @($doc.entries | Where-Object { $_ -and $_.slot -and $null -ne $_.pid } |
+                ForEach-Object { [pscustomobject]@{ slot = "$($_.slot)"; pid = [int]$_.pid; job = "$($_.job)"; started = (ConvertTo-PcText $_.started); taken = (ConvertTo-PcText $_.taken) } })
+            $alive = @($entries | Where-Object { Test-PcAlive $_ })
+            $same = @($alive | Where-Object { $_.slot -eq $Slot })
+            if (!$same) {
+                $alive += [pscustomobject]@{ slot = $Slot; pid = $PID; job = 'an old copy'; started = (Get-PcProcStart $PID); taken = (Get-PcIso (Get-Date)) }
+                $list = @($alive | ForEach-Object { [ordered]@{ slot = "$($_.slot)"; pid = [int]$_.pid; job = "$($_.job)"; started = "$($_.started)"; taken = "$($_.taken)" } })
+                $json = ConvertTo-Json -InputObject ([ordered]@{ entries = $list }) -Depth 4
+                $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($json)
+                $fs.Position = 0; $fs.Write($bytes, 0, $bytes.Length); $fs.SetLength($bytes.Length); $fs.Flush($true)
+                return 'took'
+            }
+            return 'held'
+        } finally { $fs.Dispose() }
+    }
+    $sleeper = Start-Process -FilePath $shell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
+    [void]$children.Add($sleeper)
+    $sleepStart = Get-PcProcStart $sleeper.Id
+    [IO.File]::WriteAllText($env:FR3D_PC_LOCK, ('{"entries":[{"slot":"queue-heavy","pid":' + $sleeper.Id + ',"job":"a waiter with a ticket","started":"' + $sleepStart + '","taken":"2001-01-01T00:00:00.000Z","folder":""}]}'))
+    $res = ''; $err = ''
+    try { $res = Invoke-OldTake 'heavy' } catch { $err = $_.Exception.Message }
+    Test-Check 'a copy from before the queue reads a file with tickets without an error' ($err -eq '') "($err)"
+    Test-Check 'it does not wait for the tickets (it may jump the queue until its tree has the new script)' ($res -eq 'took')
+    Test-Check 'and the tickets are still in the file after its rewrite' ((Read-Lock) -match 'a waiter with a ticket')
+    $res = Invoke-OldTake 'heavy'
+    Test-Check 'a copy from before the queue still waits for a holder' ($res -eq 'held')
+    $sleeper.Kill()
+    # The new script reads a file in the old format (no ticket, no folder field): a heavy holder of an old copy holds.
+    Clear-Lock
+    $env:FR3D_PC_LOCK_HELD = $null
+    $threw = ''
+    $other = Start-Process -FilePath $shell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 60')
+    [void]$children.Add($other)
+    [IO.File]::WriteAllText($env:FR3D_PC_LOCK, ('{"entries":[{"slot":"heavy","pid":' + $other.Id + ',"job":"old format","started":"' + (Get-PcProcStart $other.Id) + '","taken":"2026-01-01T00:00:00.000Z"}]}'))
+    try { Enter-PcLock -Slot heavy -Job 'new reads old' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 6>$null | Out-Null } catch { $threw = $_.Exception.Message }
+    Test-Check 'the new script reads a file in the old format and waits for its holder' ($threw -match 'still held by pid \d+ \(old format\)') "($threw)"
+    $other.Kill()
+    Clear-Lock
+
     # 5. The file stays whole and never names two holders of one slot while four processes hammer it.
     $log = 'log'
     $env:FR3D_BUILD_SLOTS = '1'   # the turns of two build holders are compared for overlap: one slot
@@ -218,7 +368,7 @@ try {
         if ($text.Trim()) {
             try {
                 $doc = $text | ConvertFrom-Json
-                $slots = @($doc.entries | ForEach-Object { $_.slot })
+                $slots = @($doc.entries | Where-Object { $_.slot -notlike 'queue-*' } | ForEach-Object { $_.slot })
                 if (@($slots | Group-Object | Where-Object { $_.Count -gt 1 }).Count) { $double++ }
             } catch { $torn++ }
         }
