@@ -2,6 +2,47 @@
 use super::*;
 
 pub const RADIUS: f32 = 0.22;
+/// How far a solid body claims around its cell's centre: a mover's centre stays this far from it (the player's radius and
+/// the width of a person's own body).
+pub const CLAIM: f32 = RADIUS + 0.32;
+
+/// What a body on the map is to the player. SOLID: a person and every FireRed object the player talks to or pushes
+/// (everything in a map's `npcs`: an item ball, a boulder, a tree, a Pokemon standing as an object); never passed through
+/// and never ended inside. MET BY TOUCH: a roaming wild Pokemon (roam.rs, not in the map's objects): it blocks nothing,
+/// touching it is the meeting (roam::TOUCH) and starts its battle from any direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Body {
+    Solid,
+    Touch,
+}
+impl Body {
+    pub fn blocks(self) -> bool {
+        self == Body::Solid
+    }
+}
+
+/// The shortest distance from `c` to the path `from` to `to`.
+fn path_distance(from: [f32; 2], to: [f32; 2], c: [f32; 2]) -> f32 {
+    let d = [to[0] - from[0], to[1] - from[1]];
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    let t = if len2 <= 1e-12 { 0. } else { (((c[0] - from[0]) * d[0] + (c[1] - from[1]) * d[1]) / len2).clamp(0., 1.) };
+    distance(c, [from[0] + d[0] * t, from[1] + d[1] * t])
+}
+
+/// The one rule of a move against solid bodies (free movement; grid movement asks `Npc::claims` of the same cells): a body
+/// moving along `from` to `to` never comes within CLAIM of a solid body's centre, at any point of its path; except that one
+/// already within CLAIM of it may move so long as it never gets closer than it is (nobody is ever boxed in).
+pub fn may_move(from: [f32; 2], to: [f32; 2], solids: &[[f32; 2]]) -> bool {
+    solids.iter().all(|&c| {
+        let (start, along) = (distance(from, c), path_distance(from, to, c));
+        if start >= CLAIM { along >= CLAIM } else { along >= start - 1e-5 }
+    })
+}
+
+/// Whether a person may step into `c` with the player's body at `body`: not into a cell the body is within CLAIM of.
+pub fn body_claims(body: [f32; 2], c: Cell) -> bool {
+    distance(body, [c.0 as f32, c.1 as f32]) < CLAIM
+}
 pub fn camera_vector(x: i32, z: i32, yaw: f32) -> [f32; 2] {
     let length = ((x * x + z * z) as f32).sqrt();
     if length == 0. {
@@ -65,7 +106,7 @@ mod tests {
         let mut c = Controller::new(&g);
         for _ in 0..50 {
             c.tick(&mut g, &w, [1., -1.], true, false);
-            assert!(clear(&w, &g.map, c.position, g.elevation));
+            assert!(clear(&w, &g.map, c.position, c.position, g.elevation));
         }
         assert!(c.position[0] <= 10.281);
         assert!(c.position[1] < 8.);
@@ -116,6 +157,109 @@ mod tests {
         assert_eq!(g.map, "bedroom");
         advance(&mut c, &mut g, &w, [0., 0.], 120);
         assert_eq!(g.map, "bedroom");
+    }
+    /// BL-3196, one rule for every body: a person (and every object the player talks to or pushes) is solid from all eight
+    /// directions, walking or running, in free movement and in grid movement, whether it stands or is mid-step (it claims the
+    /// cell it leaves too); the player is never inside one and, once overlapping, can always step away (never boxed in); and
+    /// a person never steps into a cell the player's body is within CLAIM of.
+    #[test]
+    fn people_are_solid_from_every_side_and_the_player_is_never_boxed_in() {
+        let dirs: Vec<[f32; 2]> = (-1..=1).flat_map(|x| (-1..=1).map(move |y| [x as f32, y as f32])).filter(|d| *d != [0., 0.]).collect();
+        let unit = |d: [f32; 2]| [d[0] / distance(d, [0., 0.]), d[1] / distance(d, [0., 0.])];
+        for moving in [false, true] {
+            let mut w = open();
+            let mut n = world().map("pallet").npcs[0].clone();
+            n.at = Cell(12, 11);
+            n.elevation = 3;
+            n.leaving = moving.then_some(Cell(13, 11));
+            w.maps[0].npcs.push(n);
+            let mut solids = vec![[12., 11.]];
+            if moving {
+                solids.push([13., 11.]);
+            }
+            for run in [false, true] {
+                for d in &dirs {
+                    // Free movement from three cells away straight at it: never within CLAIM of its body, at any tick.
+                    let start = [12. - 3. * d[0], 11. - 3. * d[1]];
+                    let mut g = Game::new(&w, "pallet");
+                    g.running_shoes = true;
+                    g.position = cell(start);
+                    let mut c = Controller::new(&g);
+                    c.position = start;
+                    for t in 0..100 {
+                        c.tick(&mut g, &w, *d, run, false);
+                        for s in &solids {
+                            assert!(distance(c.position, *s) >= CLAIM - 0.001, "moving {moving} run {run} {d:?} tick {t}: {:?} in {s:?}", c.position);
+                        }
+                    }
+                    // Grid movement (diagonals allowed): never onto its cells.
+                    let step = Cell(d[0] as i32, d[1] as i32);
+                    let mut g = Game::new(&w, "pallet");
+                    g.running_shoes = true;
+                    g.allow_diagonal = true;
+                    g.position = Cell(12 - 3 * step.0, 11 - 3 * step.1);
+                    for t in 0..120 {
+                        g.tick(&w, Input { direction: Some(step), run, interact: false });
+                        assert!(g.position != Cell(12, 11) && (!moving || g.position != Cell(13, 11)), "grid moving {moving} run {run} {d:?} tick {t}: {:?}", g.position);
+                    }
+                    // Overlapping it (0.45 from its centre) from this side: every step that does not bring him closer
+                    // to any body he overlaps is allowed, so some direction always moves.
+                    let u = unit(*d);
+                    let start = [12. + 0.45 * u[0], 11. + 0.45 * u[1]];
+                    let mut moved = 0;
+                    for e in &dirs {
+                        let mut g = Game::new(&w, "pallet");
+                        g.running_shoes = true;
+                        g.position = cell(start);
+                        let mut c = Controller::new(&g);
+                        c.position = start;
+                        for _ in 0..3 {
+                            c.tick(&mut g, &w, *e, run, false);
+                        }
+                        for s in &solids {
+                            assert!(distance(c.position, *s) >= distance(start, *s).min(CLAIM) - 0.001, "closer: {d:?} then {e:?}");
+                        }
+                        if distance(c.position, start) > 0.01 {
+                            moved += 1;
+                        }
+                    }
+                    assert!(moved > 0, "boxed in at {start:?} moving {moving}");
+                }
+            }
+        }
+        // A person never steps into a cell the player's body is within CLAIM of: the youngster of the Viridian Pokemon
+        // Center wanders about (2,3) while the player's body stands at every quarter cell around it.
+        let data = crate::actors::Data::source();
+        let scripts = crate::field::Data::source();
+        let base = world();
+        let (mut x, mut steps) = (1.0f32, 0);
+        while x <= 4.0 {
+            let mut y = 2.0f32;
+            while y <= 5.0 {
+                let mut world = base.clone();
+                let mut actors = crate::actors::Actors::default();
+                actors.load_fixture(&data, "viridian_center", &mut world);
+                let mut game = Game::new(&world, "viridian_center");
+                game.position = cell([x, y]);
+                game.body = Some([x, y]);
+                let mut before: Vec<Cell> = actors.actors.iter().map(|a| a.at).collect();
+                for frame in 0..500 {
+                    let around = crate::actors::Around { world: &world, frozen: false, selected: 0 };
+                    actors.tick(&scripts, &mut game, &around).unwrap();
+                    actors.sync_fixture(&mut world);
+                    for (i, a) in actors.actors.iter().enumerate() {
+                        if a.at != before[i] {
+                            steps += 1;
+                            assert!(!body_claims([x, y], a.at), "frame {frame}: {} stepped into {:?} beside the body at {x},{y}", a.object.local_id, a.at);
+                            before[i] = a.at;
+                        }
+                    }
+                }
+                y += 0.25;
+            }
+            x += 0.25;
+        }
+        assert!(steps > 100, "the people walked: {steps}");
     }
     #[test]
     fn npc_body_and_fractional_interaction_lock_movement() {
@@ -181,7 +325,7 @@ mod tests {
         assert_eq!(c.height, 0.);
     }
 }
-fn cell(p: [f32; 2]) -> Cell {
+pub fn cell(p: [f32; 2]) -> Cell {
     Cell((p[0] + 0.5).floor() as i32, (p[1] + 0.5).floor() as i32)
 }
 fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -196,8 +340,9 @@ fn facing(v: [f32; 2]) -> Cell {
 }
 
 /// Circle against original solid cells and static NPCs, including neighbouring maps.
-pub fn clear(world: &World, map: &str, p: [f32; 2], elevation: u8) -> bool {
+pub fn clear(world: &World, map: &str, from: [f32; 2], p: [f32; 2], elevation: u8) -> bool {
     let center = cell(p);
+    let mut solids: Vec<[f32; 2]> = Vec::new();
     for y in center.1 - 1..=center.1 + 1 {
         for x in center.0 - 1..=center.0 + 1 {
             let q = Cell(x, y);
@@ -219,18 +364,16 @@ pub fn clear(world: &World, map: &str, p: [f32; 2], elevation: u8) -> bool {
                 return false;
             }
             for npc in &m.npcs {
-                if npc.at == target
+                if npc.claims(target)
+                    && Body::Solid.blocks()
                     && (elevation == 0 || npc.elevation == 0 || npc.elevation == elevation)
                 {
-                    let local = [x as f32, y as f32];
-                    if distance(p, local) < RADIUS + 0.32 {
-                        return false;
-                    }
+                    solids.push([x as f32, y as f32]);
                 }
             }
         }
     }
-    true
+    may_move(from, p, &solids)
 }
 
 #[derive(Clone, Debug)]
@@ -320,6 +463,17 @@ impl Controller {
     }
     /// One fixed simulation tick. Sweep short substeps and slide along blocked axes.
     pub fn tick(
+        &mut self,
+        game: &mut Game,
+        world: &World,
+        vector: [f32; 2],
+        run: bool,
+        interact: bool,
+    ) {
+        self.step(game, world, vector, run, interact);
+        game.body = Some(self.position);
+    }
+    fn step(
         &mut self,
         game: &mut Game,
         world: &World,
@@ -444,7 +598,7 @@ impl Controller {
                 {
                     continue;
                 }
-                if !clear(world, &game.map, next, game.elevation) {
+                if !clear(world, &game.map, self.position, next, game.elevation) {
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {
