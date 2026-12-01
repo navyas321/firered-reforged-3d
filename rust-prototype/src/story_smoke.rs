@@ -129,6 +129,8 @@ const BEATS: &[Beat] = &[
 /// The beats a run plays, in order: the whole story to the CASCADEBADGE, the first half only (FR3D_STORY_HALF=first, which
 /// ends at Cerulean City and leaves its saved state), or the second half alone (FR3D_STORY_FROM names that saved state).
 const FIRST_HALF_ENDS: &str = "Cerulean City";
+/// The beats after which the run leaves its saved state beside its result, for a run from there (FR3D_STORY_FROM).
+const STATE_AFTER: [(&str, &str); 2] = [("Brock's BOULDERBADGE", "story-pewter-state.json"), (FIRST_HALF_ENDS, "story-cerulean-state.json")];
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
@@ -273,12 +275,16 @@ impl StorySmoke {
         // FR3D_STORY_FROM names the state a second-half run starts from; FR3D_STORY_HALF=first ends the run at Cerulean City.
         let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
-        let mut beats: Vec<&'static Beat> = Vec::new();
-        if from.is_none() {
-            beats.extend(BEATS.iter());
+        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).collect();
+        if first_only {
+            beats.truncate(BEATS.len());
         }
-        if !first_only {
-            beats.extend(story_smoke_cascade::BEATS.iter());
+        if from.is_some() {
+            // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
+            // default is the first half's end, Cerulean City).
+            let after = std::env::var("FR3D_STORY_AFTER").unwrap_or_else(|_| FIRST_HALF_ENDS.to_string());
+            let at = beats.iter().position(|b| b.name == after).map_or(0, |i| i + 1);
+            beats.drain(..at);
         }
         Self { result: enabled.then_some(result), saves, beats, from, ..default() }
     }
@@ -561,13 +567,13 @@ pub(super) fn drive(
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
         sm.shots.push(shot);
         // Cerulean City: the first half's end leaves its saved state, where the second half starts (story_smoke_cascade).
-        if name == FIRST_HALF_ENDS {
+        if let Some(file) = STATE_AFTER.iter().find(|(n, _)| *n == name).map(|(_, f)| f) {
             match session.snapshot(&s.game) {
                 Ok(bytes) => {
-                    let _ = std::fs::write(path.with_file_name("story-cerulean-state.json"), bytes);
-                    sm.note("the state at Cerulean City is saved (story-cerulean-state.json)".into());
+                    let _ = std::fs::write(path.with_file_name(file), bytes);
+                    sm.note(format!("the state after \"{name}\" is saved ({file})"));
                 }
-                Err(e) => sm.note(format!("the state at Cerulean City could not be saved: {e}")),
+                Err(e) => sm.note(format!("the state after \"{name}\" could not be saved: {e}")),
             }
         }
         sm.beat += 1;
