@@ -344,6 +344,8 @@ pub const BADGE_DISC: f32 = 56.;
 pub const GAP_DEX_ROWS: f32 = 6.;
 /// OPTION's rows: wide enough for the longest name with its value.
 pub const OPTION_ROW_W: f32 = 760.;
+/// The dot before a value that differs from the shown preset's (OPTION's RULES page, BL-3218).
+pub const ROW_MARK: f32 = 10.;
 pub const KEY_H: f32 = 46.;
 pub const NAME_SLOT_W: f32 = 34.;
 pub const NAME_SLOT_H: f32 = 40.;
@@ -810,5 +812,34 @@ mod tests {
         // Two lines of the type and the padding are the box, and the box is no taller than a quarter of the screen.
         assert!((TEXT_BOX_H - (2. * DIALOGUE.size * DIALOGUE_LINE + 2. * PANEL_PAD)).abs() < 1e-3);
         assert!(TEXT_BOX_H <= 720. / 4., "the box is {TEXT_BOX_H} high, a quarter of 720 is 180");
+    }
+    /// Every line the game's own scenes and own words say (own-scenes.json, own-words.json) fits the dialogue box as FireRed's
+    /// lines do: no page of more than two lines, none wider than the box's inner width at the dialogue type, with the widest
+    /// names a {PLAYER} or a {STR_VAR_n} can hold.
+    #[test]
+    fn the_games_own_lines_fit_the_dialogue_box() {
+        let face = ttf_parser::Face::parse(POPPINS_MEDIUM, 0).unwrap();
+        let inner = TEXT_BOX_W - 2. * PANEL_PAD;
+        let names = ["W".repeat(7), "W".repeat(7)];
+        let vars: Vec<String> = (0..9).map(|_| "M".repeat(10)).collect();
+        let lines: Vec<(String, String)> = firered_native_prototype::own_scenes::file()
+            .texts
+            .iter()
+            .map(|t| (t.label.clone(), t.line.clone()))
+            .chain(firered_native_prototype::own_words::table().into_iter().map(|r| (r.label, r.line)))
+            .collect();
+        assert!(lines.len() > 15, "the lines were read: {}", lines.len());
+        for (label, line) in lines {
+            // A {BUTTON:X} mark is filled with the widest name a device gives a button.
+            let line = firered_native_prototype::own_words::fill(&line, &|_| Some("Shift".to_string())).unwrap();
+            let pages = crate::field_screen::decode_pages(&format!("{line}$"), &vars, &names).unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(!pages.is_empty(), "{label}");
+            for page in pages {
+                let page = crate::font_safe(&page);
+                assert!(page.split('\n').count() <= 2, "{label}: more than two lines: {page:?}");
+                let w = widest_line(&face, &page, 1.) * DIALOGUE.size;
+                assert!(w <= inner, "{label}: {page:?} is {w} wide in a box {inner} wide");
+            }
+        }
     }
 }

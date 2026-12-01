@@ -815,10 +815,13 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 11],
+    clips: [AnimationNodeIndex; 12],
     current: usize,
 }
-const MOTIONS: [&str; 11] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose"];
+const MOTIONS: [&str; 12] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk"];
+/// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
+/// has its Idle in this place and the person just stands (talk.rs).
+const TALK: usize = 11;
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
 const LOSE_START: usize = 8;
@@ -1017,7 +1020,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 11])>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 12])>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1067,6 +1070,7 @@ fn attach_clips(
                 named("LoseStart").unwrap_or_else(|| base[0].clone()),
                 named("Lose").or_else(|| named("LoseStart")).unwrap_or_else(|| base[0].clone()),
                 named("BattlePose").unwrap_or_else(|| base[0].clone()),
+                named("Talk").unwrap_or_else(|| base[0].clone()),
             ];
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
             let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
@@ -1133,6 +1137,11 @@ pub(super) fn update(
     let mut acting = false;
     // The settings panel or the Team screen is open: the world stands still (D-40).
     let still = p.menu || team.open;
+    // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
+    let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
+    // The person a script is speaking for, while the page they say is printing (talk.rs).
+    let speaking = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|page| (field.spoken_to(), page.as_str()));
+    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking);
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
@@ -1333,13 +1342,15 @@ pub(super) fn update(
         };
         let moving = going && enabled && p.character_animation && !still && !battle.active;
         let stride = catalog.0.get(&root.key).map_or([0.; 3], |m| m.stride);
-        // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
-        let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
         let mut mover = std::mem::take(&mut root.mover);
         mover.advance(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride);
         root.motion = mover.clip;
         root.rate = mover.rate;
         root.mover = mover;
+        // A person standing while their line prints plays their talking move (a pack with none stands, attach_clips).
+        if matches!(root.role, Role::Npc(id) if talking == Some(id)) && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
+            root.motion = TALK;
+        }
         if let Some((clip, until)) = root.action {
             if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
         }
@@ -1378,21 +1389,23 @@ pub(super) fn update(
         if matches!(playback.current, THROW | LOSE_START) && root.motion == playback.current && over() {
             finished.push(playback.owner);
         }
-        if root.motion != playback.current {
+        // A pack with no talking move has its Idle in that place: it keeps standing.
+        let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
+        if want != playback.current {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
-            let field_clips = playback.current < 3 && root.motion < 3;
+            let field_clips = playback.current < 3 && want < 3;
             let duration = if !p.character_animation { Duration::ZERO }
-                else if field_clips && root.motion == 0 { Duration::from_millis(150) }
+                else if field_clips && want == 0 { Duration::from_millis(150) }
                 else if field_clips { Duration::from_millis(120) }
                 else { Duration::from_millis(140) };
-            let active = transitions.play(&mut player, playback.clips[root.motion], duration);
-            if root.motion < 3 || root.motion == LOSE || root.motion == POSE { active.repeat(); }
-            if (1..=2).contains(&root.motion) && root.action.is_none() {
-                active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[root.motion]));
+            let active = transitions.play(&mut player, playback.clips[want], duration);
+            if want < 3 || want == LOSE || want == POSE || want == TALK { active.repeat(); }
+            if (1..=2).contains(&want) && root.action.is_none() {
+                active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
             }
-            playback.current = root.motion;
-            eprintln!("[slice-model] {} {}", root.key, MOTIONS[root.motion]);
+            playback.current = want;
+            eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
         }
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
@@ -1480,6 +1493,8 @@ pub(super) fn hands(
 #[derive(Default)]
 pub(super) struct BattleCue {
     serial: u32,
+    /// Whose line is printing (talk.rs).
+    talk: firered_native_prototype::talk::Talk,
 }
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
@@ -1495,6 +1510,13 @@ pub(super) enum FieldKind {
     Wild,
 }
 impl Character {
+    /// The local id of the person this model draws, and the name of the clip it was asked for (the talking pictures).
+    pub(super) fn person_clip(&self) -> Option<(u16, &'static str)> {
+        match self.role {
+            Role::Npc(id) if self.ready => Some((id, MOTIONS[self.motion])),
+            _ => None,
+        }
+    }
     /// A model of the field that is drawn, with the clip it plays now (0 Idle, 1 Walk, 2 Run): for the walking pictures.
     pub(super) fn field_clip(&self) -> Option<(FieldKind, usize)> {
         let kind = match self.role {
@@ -1517,6 +1539,10 @@ impl Character {
     /// Ready and playing its clips.
     pub(super) fn animated(&self) -> bool {
         self.ready && self.animated
+    }
+    /// A person of the field with this local id (the healing scene turns and bows the nurse's).
+    pub(super) fn is_person(&self, id: u16) -> bool {
+        matches!(self.role, Role::Npc(i) if i == id)
     }
     /// The player's own model.
     pub(super) fn is_player(&self) -> bool {

@@ -47,6 +47,11 @@ pub(super) fn white_out(
 }
 
 
+/// Whether a script stopped at `waiting` is waiting for the player's button.
+fn button_wait(waiting: Option<&Host>) -> bool {
+    matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     data: Data,
@@ -91,6 +96,11 @@ pub(super) struct Field {
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
     selected: u16,
+    /// What the running script's lock / lockall / release did to the people (actors::Hold).
+    hold: firered_native_prototype::actors::Hold,
+    /// How many times the nurse's bow (FireRed's Movement_Bow) has been asked for: heal_screen.rs draws it (with MAP SCENES
+    /// off her movement is left out, the bow is still seen).
+    pub(super) bows: u32,
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
@@ -139,6 +149,22 @@ pub(super) struct Field {
     shift_pending: bool,
 }
 impl Field {
+    /// Whether the line in the box waits for a button press: a script's own wait for one (waitmessage, waitbutton, a list)
+    /// or no wait at all (a line of the game's own). A line held up by anything else a script waits for (an effect, a
+    /// movement, a sound) waits for no button: the wait mark and the Continue prompt are not shown (FireRed's waitmessage
+    /// is not a button wait).
+    pub(super) fn waits_for_button(&self) -> bool {
+        button_wait(self.waiting.as_ref())
+    }
+    /// A field effect plays and the script waits for it (the Pokemon Center's healing scene): the field is to be seen, with
+    /// no empty text box over it.
+    pub(super) fn effect_playing(&self) -> bool {
+        matches!(self.waiting, Some(Host::WaitFieldEffect(_)))
+    }
+    /// The local id of the person talked to (the nurse, for the healing scene).
+    pub(super) fn selected_person(&self) -> u16 {
+        self.selected
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -167,6 +193,8 @@ impl Field {
             blocked: Default::default(),
             coord_cell: None,
             selected: 0,
+            hold: Default::default(),
+            bows: 0,
             before_game: None,
             before_actors: None,
             actor_time: 0.,
@@ -209,6 +237,10 @@ impl Field {
         !self.player_walked && self.stood.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell == game.position)
     }
     /// A map is being entered: its entry scripts and its ON_FRAME table have not all been looked at yet (the player is held).
+    /// The person the running script speaks for (the one talked to), 0 when none.
+    pub(super) fn spoken_to(&self) -> u16 {
+        self.selected
+    }
     pub fn entering(&self) -> bool {
         self.entering
     }
@@ -248,6 +280,7 @@ impl Field {
     fn stop(&mut self) {
         // The object a script belongs to is the script's own: no script, no one selected.
         self.selected = 0;
+        self.hold = Default::default();
         self.transition = false;
         self.vm = None;
         self.money_box = false;
@@ -1656,10 +1689,10 @@ pub(super) fn update(
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
-            let selected = field.selected;
+            let (selected, hold) = (field.selected, field.hold);
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
-            let around = firered_native_prototype::actors::Around { world: &sim.world, frozen, selected };
+            let around = hold.around(&sim.world, frozen, selected);
             actors.tick(data, &mut sim.game, &around)?;
         }
         Ok(())
@@ -1913,6 +1946,11 @@ pub(super) fn update(
         }
     }
     if !field.active() {
+        // With the map's scenes on, a person who walked is where the world's data says only once this puts them there: the
+        // cell the player talks to is the one the person stands on (as the fixture's people have it, every frame).
+        if !field.actors.fixture && !field.actors.map.is_empty() {
+            field.actors.sync_fixture(&mut simulation.world);
+        }
         if let Err(e) = tick_result {
             session.error = format!("Actor update failed: {e}");
         }
@@ -2054,6 +2092,8 @@ pub(super) fn update(
                     if sound.sounds.heal_effect_waiting() {
                         return Ok(());
                     }
+                    // The effect is over: the line that stayed up through it goes with it (the next line is the script's).
+                    simulation.game.dialogue = None;
                 }
                 // `waitmoncry`: until the cry has sounded.
                 Host::WaitCry => {
@@ -2067,8 +2107,8 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
-                Host::Lock(_) => {
-                    if field.actors.stepping(field.selected) {
+                Host::Lock(all) => {
+                    if !all && field.actors.stepping(field.selected) {
                         return Ok(());
                     }
                 }
@@ -2122,6 +2162,9 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
+                        if field.data.label("Movement_Bow").is_ok_and(|bow| bow == address) {
+                            field.bows += 1;
+                        }
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
@@ -2173,13 +2216,16 @@ pub(super) fn update(
                         }
                     }
                     Host::Lock(all) => {
-                        // FreezeObjects_WaitForPlayerAndSelected: the person spoken to ends its step first.
-                        if field.actors.stepping(field.selected) {
+                        field.hold = firered_native_prototype::actors::Hold { all, released: false };
+                        // FreezeObjects_WaitForPlayerAndSelected: the person spoken to ends its step first; lockall
+                        // (FreezeObjects_WaitForPlayer) waits for no one and freezes everyone where they are.
+                        if !all && field.actors.stepping(field.selected) {
                             field.waiting = Some(Host::Lock(all));
                             return Ok(());
                         }
                     }
-                    Host::Release(_) => {}
+                    // UnfreezeObjectEvents: everyone moves again from this command on.
+                    Host::Release(_) => field.hold.released = true,
                     // The scripts' sounds (W-3, Z3): FireRed's own number, played by the sound player. A fanfare holds
                     // the music and is waited for by `waitfanfare`; `waitse` does not wait (Z-7).
                     Host::Sound(song, fanfare) => {
@@ -2206,7 +2252,13 @@ pub(super) fn update(
                     }
                     // The Pokemon Center's heal (FLDEFF_POKECENTER_HEAL): a ball sound for each Pokemon, then the heal
                     // fanfare; the nurse's script waits for it. Every other effect is read and left.
-                    Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => sound.sounds.heal_effect(session.state.party.len().max(1)),
+                    Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => {
+                        sound.sounds.heal_effect(session.state.party.len().max(1));
+                        // FireRed's script closes no message before the effect: the line said last stays in the box through it.
+                        if !field.last_page.is_empty() {
+                            simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                        }
+                    }
                     Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL) => {
                         if sound.sounds.heal_effect_waiting() {
                             field.waiting = Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));
@@ -4224,5 +4276,19 @@ mod trainer_battle_tests {
         let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
         assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
         assert_eq!(criticals(&mut session, custom), 0);
+    }
+}
+
+#[cfg(test)]
+mod button_wait_tests {
+    use super::*;
+
+    /// FireRed's waitmessage is not a button wait: only a script's wait for the button (or no wait) puts the wait mark and
+    /// Continue on a line; a line held up by an effect, a sound or a cry shows neither.
+    #[test]
+    fn a_line_waits_for_a_button_only_where_the_script_does() {
+        assert!(button_wait(None) && button_wait(Some(&Host::WaitMessage)) && button_wait(Some(&Host::WaitButton)));
+        assert!(!button_wait(Some(&Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL))));
+        assert!(!button_wait(Some(&Host::WaitCry)));
     }
 }

@@ -397,6 +397,14 @@ pub fn list_row(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str,
 }
 /// `list_row` with more components on its root (a mouse target, BL-3014 H-14).
 pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle) {
+    list_row_core(p, kit, icon, name, count, selected, accent, width, extra, false);
+}
+/// `list_row` with a small dot before the value: the value differs from the one it is measured against (OPTION's rules,
+/// against the shown preset, BL-3218).
+pub fn list_row_marked(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, marked: bool) {
+    list_row_core(p, kit, icon, name, count, selected, accent, width, (), marked);
+}
+fn list_row_core(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle, marked: bool) {
     let mut e = p.spawn((
         Node {
             width: px(width),
@@ -422,6 +430,13 @@ pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: 
         ))
         .with_child(icon_image(kit, icon, t::ROW_ICON_ART, t::UNTINTED));
         r.spawn((Node { flex_grow: 1., ..default() }, kit.text(t::ROW_NAME, name, ink)));
+        if marked {
+            r.spawn((
+                Node { width: px(t::ROW_MARK), height: px(t::ROW_MARK), flex_shrink: 0., ..default() },
+                BackgroundColor(if selected { t::ON_ACCENT } else { t::FLAME }),
+                round(t::ROW_MARK / 2.),
+            ));
+        }
         r.spawn(kit.text(t::ROW_COUNT, count, if selected { ink } else { t::INK_SOFT }));
     });
 }
