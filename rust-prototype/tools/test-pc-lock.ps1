@@ -2,7 +2,8 @@
 # through a temporary lock file (FR3D_PC_LOCK), and the checks are plain asserts. Exit code 1 if any fails.
 #   ./tools/test-pc-lock.ps1
 # Covered: two starters (one wins, the other waits and then enters); a holder that died is dropped; a process id
-# that now belongs to another process is dropped; heavy and build coexist; two heavy do not; the timeout; the
+# that now belongs to another process is dropped; heavy and build coexist; two heavy do not; two builders hold
+# the build slot at once and a third waits (FR3D_BUILD_SLOTS), one build folder is never held twice; the timeout; the
 # JSON never torn or with two holders of one slot while four processes hammer it; a child of a holder shares the
 # slot; the wrapper form returns the command's exit code; CI skips the lock; the preflight stops; Python and
 # PowerShell see each other's holds. ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
@@ -133,8 +134,80 @@ try {
     $a.WaitForExit(30000) | Out-Null
     Clear-Lock
 
+    # 3b. The build slot admits two builders (a third waits), the heavy slot still one; one build folder, one holder.
+    Clear-Lock
+    $env:FR3D_BUILD_SLOTS = $null; $env:CARGO_TARGET_DIR = $null; $env:TGT = $null
+    Test-Check 'the default is two build slots' ((Get-PcSlotCount 'build') -eq 2)
+    foreach ($case in @(@('1', 1), @('3', 3), @('8', 8), @('0', 2), @('9', 2), @('x', 2), @('', 2), @(' 4 ', 4), @('-1', 2), @('2.5', 2))) {
+        Test-Check "FR3D_BUILD_SLOTS '$($case[0])' gives $($case[1]) build slots" ((Get-PcSlotCount 'build' $case[0]) -eq $case[1])
+    }
+    Test-Check 'the heavy slot is always one' ((Get-PcSlotCount 'heavy' '5') -eq 1)
+    $a = Start-Holder 'build' 6 'two-a'
+    $b = Start-Holder 'build' 6 'two-b'
+    if (-not ((Wait-ForLog 'two-a' 'in') -and (Wait-ForLog 'two-b' 'in'))) { Test-Check 'two builders hold the build slot at once' $false } else {
+        $text = Read-Lock
+        Test-Check 'two builders hold the build slot at once' ([regex]::Matches($text, '"slot":\s*"build"').Count -eq 2) "($text)"
+        $threw = ''
+        try { Enter-PcLock -Slot build -Job 'third builder' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 | Out-Null } catch { $threw = $_.Exception.Message }
+        Test-Check 'a third builder waits (times out saying who holds it)' ($threw -match 'the build slot, still held by pid') "($threw)"
+        $hv = Start-Holder 'heavy' 3 'hv'
+        Test-Check 'the heavy slot is free beside two builds' (Wait-ForLog 'hv' 'in')
+        $threw = ''
+        try { Enter-PcLock -Slot heavy -Job 'second heavy' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 | Out-Null } catch { $threw = $_.Exception.Message }
+        Test-Check 'the heavy slot still admits one' ($threw -match 'the heavy slot, still held by pid') "($threw)"
+        $hv.WaitForExit(30000) | Out-Null
+    }
+    $a.WaitForExit(30000) | Out-Null; $b.WaitForExit(30000) | Out-Null
+    Clear-Lock
+    # One slot by the variable: the second builder waits.
+    $env:FR3D_BUILD_SLOTS = '1'
+    $a = Start-Holder 'build' 4 'one-a'
+    if (Wait-ForLog 'one-a' 'in') {
+        $threw = ''
+        try { Enter-PcLock -Slot build -Job 'second builder' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 | Out-Null } catch { $threw = $_.Exception.Message }
+        Test-Check 'FR3D_BUILD_SLOTS=1 gives one build slot again' ($threw -match 'the build slot, still held by pid') "($threw)"
+    }
+    $a.WaitForExit(30000) | Out-Null
+    $env:FR3D_BUILD_SLOTS = $null
+    Clear-Lock
+    # A freed slot goes to the waiter: two hold, a third waits, one leaves, the third enters.
+    $a = Start-Holder 'build' 1.5 'rel-a'
+    $b = Start-Holder 'build' 9 'rel-b'
+    if ((Wait-ForLog 'rel-a' 'in') -and (Wait-ForLog 'rel-b' 'in')) {
+        $t0 = Get-Date
+        $h3 = Enter-PcLock -Slot build -Job 'third, waits for the first to leave' -TimeoutMinutes 0.5 -PollMilliseconds 30
+        Test-Check 'a third builder enters when one of the two leaves' ($h3.Owned -and ((Get-Date) - $t0).TotalSeconds -lt 20)
+        Exit-PcLock $h3
+    }
+    $b.Kill(); $a.WaitForExit(30000) | Out-Null
+    Clear-Lock
+    # The same build folder is never held twice (a different spelling of it is the same folder).
+    $env:TGT = 'C:\x\one-target'
+    $a = Start-Holder 'build' 5 'f1'
+    if (Wait-ForLog 'f1' 'in') {
+        Test-Check 'the entry names the build folder' ((Read-Lock) -match '"folder":\s*"c:/x/one-target"')
+        $env:TGT = 'C:/X/One-Target/'
+        $threw = ''
+        try { Enter-PcLock -Slot build -Job 'same folder' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 | Out-Null } catch { $threw = $_.Exception.Message }
+        Test-Check 'a second builder for the same build folder waits although a slot is free' ($threw -match 'the build slot, still held by pid') "($threw)"
+        $env:TGT = 'C:\x\two-target'
+        $h = Enter-PcLock -Slot build -Job 'another folder' -TimeoutMinutes 0.2 -PollMilliseconds 30
+        Test-Check 'a builder in another build folder enters beside it' $h.Owned
+        Exit-PcLock $h
+        $env:TGT = $null
+        $env:CARGO_TARGET_DIR = 'C:\x\one-target'
+        $threw = ''
+        try { Enter-PcLock -Slot build -Job 'same folder by CARGO_TARGET_DIR' -TimeoutMinutes 0.03 -PollMilliseconds 30 -ReportSeconds 1 | Out-Null } catch { $threw = $_.Exception.Message }
+        Test-Check 'CARGO_TARGET_DIR names the folder too' ($threw -match 'the build slot, still held by pid') "($threw)"
+        $env:CARGO_TARGET_DIR = $null
+    }
+    $a.WaitForExit(30000) | Out-Null
+    $env:TGT = $null
+    Clear-Lock
+
     # 5. The file stays whole and never names two holders of one slot while four processes hammer it.
     $log = 'log'
+    $env:FR3D_BUILD_SLOTS = '1'   # the turns of two build holders are compared for overlap: one slot
     $kids = @(
         (Start-Holder 'heavy' 0.05 'h1' 5 20), (Start-Holder 'heavy' 0.05 'h2' 5 20),
         (Start-Holder 'build' 0.05 'b1' 5 20), (Start-Holder 'build' 0.05 'b2' 5 20))
@@ -163,6 +236,7 @@ try {
         Test-Check "no two $slot turns overlapped ($($spans.Count) turns)" ($overlap -eq 0 -and $spans.Count -eq 10)
     }
     Test-Check 'the file is whole and empty at the end' ((ConvertFrom-Json (Read-Lock)).entries.Count -eq 0)
+    $env:FR3D_BUILD_SLOTS = $null
 
     # 6. A child of a holder shares the slot (FR3D_PC_LOCK_HELD) instead of waiting for it.
     Clear-Lock
@@ -191,11 +265,13 @@ try {
     Test-Check 'words after -- that look like options go to the command' ($LASTEXITCODE -eq 0)
     Test-Check 'the wrapper form left no entry' ((Read-Lock) -notmatch '"slot"')
     $a = Start-Holder 'build' 4 'w'
+    $env:FR3D_BUILD_SLOTS = '1'
     if (Wait-ForLog 'w' 'in') {
         & $shell -NoProfile -ExecutionPolicy Bypass -File $lib -Slot build -Job 'wrapped, too late' -TimeoutMinutes 0.03 -- $shell -NoProfile -Command 'exit 0' | Out-Null
         Test-Check 'the wrapper form gives up with 124 when the slot stays taken' ($LASTEXITCODE -eq 124) "(got $LASTEXITCODE)"
     }
     $a.WaitForExit(30000) | Out-Null
+    $env:FR3D_BUILD_SLOTS = $null
     Clear-Lock
 
     # 8. On CI the lock is skipped.

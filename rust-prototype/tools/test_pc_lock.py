@@ -22,6 +22,10 @@ LOCK = os.path.join(TMP, 'pc-heavy.lock')
 os.environ['FR3D_PC_LOCK'] = LOCK
 os.environ.pop('GITHUB_ACTIONS', None)
 os.environ.pop('FR3D_PC_LOCK_HELD', None)
+# These checks were written for one build slot; the two-slot rules are tested in test-pc-lock.ps1.
+os.environ['FR3D_BUILD_SLOTS'] = '1'
+os.environ.pop('CARGO_TARGET_DIR', None)
+os.environ.pop('TGT', None)
 failed = []
 kids = []
 
@@ -135,6 +139,12 @@ def main():
     check('a live holder keeps the slot; the wait times out saying who holds it', 'still held by pid %d' % sleeper.pid in said, said)
     sleeper.kill()
     clear()
+
+    # The build slot count: 2 by default; 1 to 8 as written; anything else (a superscript two, a minus, a decimal) is 2.
+    wanted = {'1': 1, '3': 3, '8': 8, '0': 2, '9': 2, 'x': 2, '': 2, ' 4 ': 4, '-1': 2, '2.5': 2, '\u00b2': 2, '\u0662': 2}
+    bad = [t for t, n in wanted.items() if pc_lock.slot_count('build', t) != n]
+    check('FR3D_BUILD_SLOTS values give the right build slot count (a bad value is 2, never a crash)', not bad, str(bad))
+    check('the heavy slot is always one', pc_lock.slot_count('heavy', '5') == 1)
 
     # Heavy and build side by side; two heavy not; the timeout.
     a = start('heavy', 5, 'c')
