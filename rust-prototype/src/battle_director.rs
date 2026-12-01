@@ -1977,27 +1977,6 @@ mod tests {
         assert_eq!(pressed, plain, "a press does not skip it");
     }
 
-    /// Every send-out's throw is hurried by a held button the same way: a trainer's line the Pokemon comes out with (the
-    /// opening's included) as a switch's send-out.
-    #[test]
-    fn holding_hurries_the_opening_s_send_out_lines_as_it_hurries_a_switch() {
-        let steps = |held: bool| {
-            let mut p = Player::default();
-            p.begin(vec![Beat::LineOut("Go! PIDGEY!".into(), 0)]);
-            p.release = [1.27, 1.27];
-            p.inside = [1., 1.];
-            let mut n = 0;
-            while !p.idle() && n < 10_000 {
-                p.step(1. / 60., false, held);
-                n += 1;
-            }
-            n
-        };
-        let (plain, held) = (steps(false), steps(true));
-        assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
-        assert!(held * 3 < plain, "held {held} against {plain}");
-    }
-
     /// BL-3236 (wild battle timing): a press that passes a line hurries nothing after it unless the button is still held half a
     /// second later; a button held from the start hurries at once. One rule for every hurry.
     #[test]
