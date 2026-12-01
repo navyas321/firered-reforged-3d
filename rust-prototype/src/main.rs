@@ -1954,9 +1954,12 @@ fn panel_cue(
         Res<TextBoxShown>,
     ),
     (fonts, icons): (Option<Res<ui_tokens::Fonts>>, Option<Res<ui_icons::Icons>>),
+    log_box: Query<Entity, With<battle_screen::LogBox>>,
     cues: Query<(Entity, &ChildOf), With<ui_parts::WaitCue>>,
-    mut drawn: Local<Option<String>>,
+    mut drawn: Local<Option<(String, Entity)>>,
 ) {
+    // The battle's own text box while a battle shows (the field's panel is hidden then), else the field's panel.
+    let target = if battle.active { log_box.single().ok() } else { Some(*panel) };
     let pad_ui = pad.shows_pad();
     let want = if battle.active {
         (battle.integrated && director.waiting_for_button()).then(|| field_hud::confirm_key(pad_ui, &pad))
@@ -1965,18 +1968,19 @@ fn panel_cue(
     } else {
         None
     };
+    let want = want.zip(target);
     if *drawn == want {
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     for (cue, parent) in &cues {
-        if parent.parent() == *panel {
+        if parent.parent() == *panel || log_box.get(parent.parent()).is_ok() {
             c.entity(cue).despawn();
         }
     }
-    if let Some(label) = &want {
+    if let Some((label, to)) = &want {
         let kit = ui_parts::Kit { fonts: &fonts, icons: &icons, mock: false };
-        c.entity(*panel).with_children(|b| ui_parts::wait_cue(b, &kit, label));
+        c.entity(*to).with_children(|b| ui_parts::wait_cue(b, &kit, label));
     }
     *drawn = want;
 }
