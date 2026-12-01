@@ -68,6 +68,9 @@ pub(super) struct Art {
     /// The doormats on the ways out (BL-3056): a warm red weave inside a lighter border.
     mat_weave: Handle<StandardMaterial>,
     mat_border: Handle<StandardMaterial>,
+    /// The "!" over a head (BL-3219): a red unlit mark and its white unlit outline (a hull drawn from inside).
+    mat_mark: Handle<StandardMaterial>,
+    mat_mark_edge: Handle<StandardMaterial>,
 }
 const GRASS: usize = 0;
 const PATH: usize = 1;
@@ -400,6 +403,8 @@ pub(super) fn setup(
             reflectance: 0.,
             ..default()
         }),
+        mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
+        mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
@@ -971,10 +976,9 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         c.entity(shadow)
             .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
         // The same "!" the people have, over the player (shown while Actors::player_emote runs).
-        for (offset, size) in EMOTE_MARKS {
-            let mark = block(c, a, pos + offset, size, WHITE);
-            c.entity(mark).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
-        }
+        emote_marks(c, a, pos, |c, e, offset| {
+            c.entity(e).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
+        });
     } else {
         c.entity(shadow).insert(NpcPart {
             id: npc,
@@ -982,9 +986,8 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             emote: false,
             model, // the imported model casts a real shadow; hide the block plate with it
         });
-        for (offset, size) in EMOTE_MARKS {
-            let mark = block(c, a, pos + offset, size, WHITE);
-            c.entity(mark).insert((
+        emote_marks(c, a, pos, |c, e, offset| {
+            c.entity(e).insert((
                 NpcPart {
                     id: npc,
                     offset,
@@ -993,6 +996,27 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 },
                 Visibility::Hidden,
             ));
+        });
+    }
+}
+/// The parts of the "!" over a head (BL-3219), one rule for the player and for people: each of the bar and the
+/// dot is a red unlit block inside a white unlit outline (a block 0.035 larger on every side, its front faces
+/// culled so only its inside shows around the red one). Neither takes a shadow. `tag` gives each part its markers.
+fn emote_marks(c: &mut Commands, a: &Art, pos: Vec3, mut tag: impl FnMut(&mut Commands, Entity, Vec3)) {
+    const EDGE: f32 = 0.035;
+    for (offset, size) in EMOTE_MARKS {
+        for (material, grow) in [(&a.mat_mark, 0.), (&a.mat_mark_edge, 2. * EDGE)] {
+            let part = c
+                .spawn((
+                    geo(),
+                    Mesh3d(a.cube.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::from_translation(pos + offset + origin()).with_scale(size + Vec3::splat(grow)),
+                    NotShadowCaster,
+                    NotShadowReceiver,
+                ))
+                .id();
+            tag(c, part, offset);
         }
     }
 }
