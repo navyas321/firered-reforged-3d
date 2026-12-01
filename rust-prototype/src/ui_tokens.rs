@@ -428,6 +428,15 @@ pub const BOX_RING: f32 = 2.;
 pub const BOX_ACTIONS_W: f32 = 300.;
 /// REMEMBER MOVES' rows in the POKéMON screen's panel.
 pub const REMEMBER_ROW_W: f32 = 600.;
+/// The SKILLS page's two columns: the gap between them, and INFO's label column (a value stands right beside its label).
+pub const SKILLS_COLUMN_GAP: f32 = 32.;
+pub const INFO_LABEL_W: f32 = 170.;
+/// The MOVES page: a move row's padding (across, down) and MOVE MEMORY's small menu's row width.
+pub const MOVE_ROW_PAD: (f32, f32) = (12., 5.);
+pub const MOVES_MENU_W: f32 = 300.;
+/// SKILLS: the stat a nature raises in red and the one it lowers in blue, as the main games and Let's Go show them (SU-6).
+pub const NATURE_UP: Color = Color::srgb_u8(0xC8, 0x32, 0x1E);
+pub const NATURE_DOWN: Color = Color::srgb_u8(0x2A, 0x60, 0xC8);
 /// The category chips (BL-2989 G2): physical, special, status.
 pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
 pub const CATEGORY_SPECIAL: Color = Color::srgb_u8(0x2C, 0x5C, 0xB8);
@@ -620,6 +629,10 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("white on the prompt bar".into(), ON_ACCENT, BAR.with_alpha(1.), PROMPT),
         ("ink on a white glyph".into(), INK, ON_ACCENT, GLYPH_TEXT),
         ("ink on a selected tab".into(), INK, PAPER, TAB),
+        ("a stat the nature raises".into(), NATURE_UP, PAPER, ROW_NAME),
+        ("a stat the nature lowers".into(), NATURE_DOWN, PAPER, ROW_NAME),
+        ("a raised stat's label".into(), NATURE_UP, PAPER, BODY),
+        ("a lowered stat's label".into(), NATURE_DOWN, PAPER, BODY),
     ];
     for a in Accent::ALL {
         let (deep, main) = a.fill();

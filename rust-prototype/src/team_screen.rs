@@ -2,8 +2,9 @@
 //! BL-2861 4.3, 15 and 16; decisions D-40, D-13). The six cards on the left, the highlighted Pokemon's panel
 //! on the right with SUMMARY, SWITCH, NICKNAME and CANCEL. A on a card opens those actions; SWITCH picks the
 //! card up and A on another swaps the two (the order decides who fights first, D-39). Summary shows three
-//! pages (Info, Skills, Moves), left and right turn them; LB and RB (Q and E) step to the next Pokemon
-//! anywhere on the screen. NICKNAME opens the name entry (name_entry.rs). From the start menu's POKéMON;
+//! pages (Info, Skills, Moves): LB and RB (Q and E) and left and right turn them, up and down step to the team's
+//! previous and next Pokemon (on Moves, to the other moves); A on Moves, with MOVE MEMORY on, opens REMEMBER A MOVE,
+//! FORGET A MOVE and CANCEL (0.10.5, D-454). On the other screens LB and RB (Q and E) step to the next Pokemon. NICKNAME opens the name entry (name_entry.rs). From the start menu's POKéMON;
 //! X on a controller or T on the keyboard opens it straight into party order, where A picks a card up at
 //! once (D-40). Only where you can walk; the world stands still while it is open. B goes back a step (puts a
 //! picked-up card back, leaves the actions or the summary, or closes); Esc closes. Drawn by pokemon_screen.rs.
@@ -11,6 +12,7 @@ use super::name_entry::{self, Entry};
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
+use firered_native_prototype::core::Pokemon;
 
 /// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +37,9 @@ impl Action {
 /// The Summary's pages (FireRed's POKéMON INFO, POKéMON SKILLS, KNOWN MOVES).
 pub(super) const PAGES: [&str; 3] = ["INFO", "SKILLS", "MOVES"];
 
+/// The small menu on the MOVES page, in order (SU-3).
+pub(super) const MOVES_MENU: [&str; 3] = ["REMEMBER A MOVE", "FORGET A MOVE", "CANCEL"];
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) enum Mode {
     /// The cards: A opens the actions (or, in party order, picks up).
@@ -46,7 +51,14 @@ pub(super) enum Mode {
     Summary(usize),
     /// The name entry for the highlighted Pokemon.
     Name(Entry),
-    /// REMEMBER MOVES (BL-3012), from the Summary's MOVES page: the list, with the highlighted row.
+    /// MOVE MEMORY's small menu (SU-3), A on the MOVES page with the rule on: REMEMBER A MOVE, FORGET A MOVE, CANCEL
+    /// (`MOVES_MENU`), with the highlighted row.
+    MovesMenu(usize),
+    /// FORGET A MOVE (SU-4): "Which move should be forgotten?", with the highlighted move (its place among the known moves).
+    Forget(usize),
+    /// "Hm! X's Y? That move should be forgotten?" for that move (YES highlighted when true).
+    ForgetAsk(usize, bool),
+    /// REMEMBER A MOVE (BL-3012), from the small menu: the list, with the highlighted row.
     Remember(usize),
     /// "Forget which move?" for the move chosen there, with the highlighted slot.
     RememberForget(u16, usize),
@@ -69,6 +81,8 @@ pub(super) struct Team {
     /// SWITCH (or party order): the card picked up.
     pub picked: Option<usize>,
     pub mode: Mode,
+    /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
+    pub move_cursor: usize,
     /// Opened straight into party order (X / T, D-40): A on a card picks it up.
     pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
@@ -180,7 +194,10 @@ impl Team {
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
             (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
-                Action::Summary => self.mode = Mode::Summary(0),
+                Action::Summary => {
+                    self.mode = Mode::Summary(0);
+                    self.move_cursor = 0;
+                }
                 Action::Switch => {
                     self.picked = Some(self.cursor);
                     self.mode = Mode::List;
@@ -190,20 +207,34 @@ impl Team {
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
             (Mode::Actions(_), Press::Left | Press::Right) => {}
-            (Mode::Summary(p), Press::Left) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
-            (Mode::Summary(p), Press::Right) => *p = (*p + 1) % PAGES.len(),
-            (Mode::Summary(_), Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
-            (Mode::Summary(_), Press::Down | Press::Next) => self.cursor = step(self.cursor, false),
-            // A on the MOVES page: REMEMBER MOVES (BL-3012).
-            (Mode::Summary(2), Press::Confirm) => self.mode = Mode::Remember(0),
-            (Mode::Summary(_), Press::Back | Press::Confirm) => self.mode = Mode::Actions(0),
-            // The keys of REMEMBER MOVES need the Pokemon's moves: `remember_press`.
-            (Mode::Remember(_) | Mode::RememberForget(..), _) => {}
+            // SU-1: LB and RB (Q and E) and left and right turn the tabs; up and down go to the team's previous and next
+            // Pokemon (on the MOVES page they move the highlighted move instead: `step_move`).
+            (Mode::Summary(p), Press::Left | Press::Prev) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
+            (Mode::Summary(p), Press::Right | Press::Next) => *p = (*p + 1) % PAGES.len(),
+            (Mode::Summary(_), Press::Up) => {
+                self.cursor = step(self.cursor, true);
+                self.move_cursor = 0;
+            }
+            (Mode::Summary(_), Press::Down) => {
+                self.cursor = step(self.cursor, false);
+                self.move_cursor = 0;
+            }
+            // A on the MOVES page opens the small menu (SU-3; the caller leaves A out when MOVE MEMORY is off).
+            (Mode::Summary(2), Press::Confirm) => self.mode = Mode::MovesMenu(0),
+            (Mode::Summary(_), Press::Confirm) => {}
+            (Mode::Summary(_), Press::Back) => self.mode = Mode::Actions(0),
+            // The keys of the small menu, REMEMBER A MOVE and FORGET A MOVE need the Pokemon's moves: `menu_press`, `remember_press`.
+            (Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..), _) => {}
             // An item's chooser has its own keys (item_flow::press).
             (Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
+    }
+    /// Up or down on the MOVES page: the highlighted move among the `known` moves, wrapping.
+    pub fn step_move(&mut self, known: usize, back: bool) {
+        let n = known.max(1);
+        self.move_cursor = if back { (self.move_cursor.min(n - 1) + n - 1) % n } else { (self.move_cursor.min(n - 1) + 1) % n };
     }
     /// A press on the name entry; finishing renames the highlighted Pokemon and goes back to the actions.
     pub fn name_press(&mut self, press: name_entry::Press) -> Effect {
@@ -425,10 +456,31 @@ pub(super) fn controls(
         if !keys.just_pressed(key) {
             continue;
         }
-        // REMEMBER MOVES only with its rule on (BL-2989 G1): A on the MOVES page is then B.
-        let press = if team.mode == Mode::Summary(2) && press == Press::Confirm && !session.state.rules().remember_moves { Press::Back } else { press };
+        // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
+        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_)) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+            break;
+        }
+        // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
+        // off A does nothing on any page (the prompt bar shows no A either).
+        if matches!(team.mode, Mode::Summary(_)) && press == Press::Confirm && !(team.mode == Mode::Summary(2) && session.state.rules().remember_moves) {
+            break;
+        }
+        // On the MOVES page up and down move the highlighted move.
+        if team.mode == Mode::Summary(2) && matches!(press, Press::Up | Press::Down) {
+            let known = session.state.party.get(team.cursor).map_or(0, |m| m.moves.iter().filter(|&&x| x != 0).count());
+            team.step_move(known, press == Press::Up);
+            break;
+        }
         if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
             remember_press(&mut team, press, &mut session, &battle);
+            break;
+        }
+        if matches!(team.mode, Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..)) && press != Press::Close {
+            let persistence::Session { data, state, .. } = &mut *session;
+            if let Some(m) = state.party.get_mut(team.cursor) {
+                let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
+                menu_press(&mut team, press, m, &name, data);
+            }
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
@@ -463,6 +515,58 @@ fn item_presses() -> [(KeyCode, Press); 12] {
     ]
 }
 
+/// The slots of the Pokemon's known moves, in order: the choices of FORGET A MOVE.
+pub(super) fn known_slots(m: &Pokemon) -> Vec<usize> {
+    (0..4).filter(|s| m.moves[*s] != 0).collect()
+}
+
+/// The keys of MOVE MEMORY's small menu (SU-3) and of FORGET A MOVE (SU-4), on the highlighted Pokemon `m`: up and down
+/// through the rows (a YES / NO question flips), A chooses, B goes back a step. FORGET A MOVE asks which move
+/// (FuchsiaCity_House3_Text_WhichMoveShouldBeForgotten), then FireRed's question (..._MonsMoveShouldBeForgotten); YES
+/// forgets it (`learn::forget`) and says FireRed's "has forgotten ... completely"; a Pokemon with one move is refused in
+/// FireRed's words (..._MonOnlyKnowsOneMove) before it asks which.
+pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &str, data: &firered_native_prototype::core::Data) {
+    use firered_native_prototype::learn;
+    let slots = known_slots(m);
+    let step = |c: usize, n: usize, back: bool| if n == 0 { 0 } else if back { (c + n - 1) % n } else { (c + 1) % n };
+    match (team.mode.clone(), press) {
+        (Mode::MovesMenu(c), Press::Up) => team.mode = Mode::MovesMenu(step(c, MOVES_MENU.len(), true)),
+        (Mode::MovesMenu(c), Press::Down) => team.mode = Mode::MovesMenu(step(c, MOVES_MENU.len(), false)),
+        (Mode::MovesMenu(0), Press::Confirm) => team.mode = Mode::Remember(0),
+        (Mode::MovesMenu(1), Press::Confirm) => {
+            if slots.len() <= 1 {
+                super::sound_device::ask("menu.refuse");
+                team.note = Some(format!("{name} seems to know only one move…"));
+            } else {
+                team.mode = Mode::Forget(0);
+            }
+        }
+        (Mode::MovesMenu(_), Press::Confirm | Press::Back) => team.mode = Mode::Summary(2),
+        (Mode::Forget(c), Press::Up) => team.mode = Mode::Forget(step(c, slots.len(), true)),
+        (Mode::Forget(c), Press::Down) => team.mode = Mode::Forget(step(c, slots.len(), false)),
+        (Mode::Forget(c), Press::Confirm) if c < slots.len() => team.mode = Mode::ForgetAsk(c, true),
+        (Mode::Forget(_), Press::Back) => team.mode = Mode::MovesMenu(1),
+        (Mode::ForgetAsk(c, yes), Press::Up | Press::Down | Press::Left | Press::Right) => team.mode = Mode::ForgetAsk(c, !yes),
+        (Mode::ForgetAsk(c, true), Press::Confirm) => {
+            let slot = slots.get(c).copied().unwrap_or(4);
+            match learn::forget(m, slot) {
+                Ok(old) => {
+                    team.note = Some(format!("{name} has forgotten {} completely.", learn::move_label(data, old)));
+                    team.mode = Mode::Summary(2);
+                    team.move_cursor = 0;
+                }
+                Err(learn::Refusal::OnlyMove) => {
+                    team.note = Some(format!("{name} seems to know only one move…"));
+                    team.mode = Mode::MovesMenu(1);
+                }
+                Err(learn::Refusal::NoMove) => team.mode = Mode::Forget(0),
+            }
+        }
+        (Mode::ForgetAsk(c, _), Press::Confirm | Press::Back) => team.mode = Mode::Forget(c),
+        _ => {}
+    }
+}
+
 /// REMEMBER MOVES' keys (BL-3012): up and down through the list, A remembers the highlighted move (into a
 /// free slot, else "Forget which move?"), B goes back; a move the battles can't run yet says so instead.
 fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Session, battle: &battle_screen::Screen) {
@@ -472,7 +576,7 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
     let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
     let persistence::Session { data, state, .. } = session;
     let Some(m) = state.party.get_mut(team.cursor) else {
-        team.mode = Mode::Summary(2);
+        team.mode = Mode::MovesMenu(0);
         return;
     };
     let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
@@ -482,10 +586,10 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
     match (team.mode.clone(), press) {
         (Mode::Remember(c), Press::Up) => team.mode = Mode::Remember(step(c, list.len(), true)),
         (Mode::Remember(c), Press::Down) => team.mode = Mode::Remember(step(c, list.len(), false)),
-        (Mode::Remember(_), Press::Back) => team.mode = Mode::Summary(2),
+        (Mode::Remember(_), Press::Back) => team.mode = Mode::MovesMenu(0),
         (Mode::Remember(c), Press::Confirm) => {
             let Some(&mv) = list.get(c) else {
-                team.mode = Mode::Summary(2);
+                team.mode = Mode::MovesMenu(0);
                 return;
             };
             if !runnable.contains(&mv) {
@@ -552,14 +656,30 @@ mod tests {
         assert_eq!(t.mode, Mode::Actions(0));
         t.press(Press::Back, 3, "SKY");
         assert_eq!(t.mode, Mode::List);
-        // SUMMARY: three pages, left and right wrap; LB and RB step Pokemon; B back to the actions.
+        // SUMMARY (SU-1): three pages; left and right and LB and RB (Prev, Next) turn them and wrap; up and down step
+        // the team's Pokemon; B back to the actions.
         t.press(Press::Confirm, 3, "SKY");
         t.press(Press::Confirm, 3, "SKY");
         assert_eq!(t.mode, Mode::Summary(0));
         t.press(Press::Left, 3, "SKY");
         assert_eq!(t.mode, Mode::Summary(2));
+        t.press(Press::Prev, 3, "SKY");
+        assert_eq!((t.mode.clone(), t.cursor), (Mode::Summary(1), 0), "LB: the page before, the same Pokemon");
         t.press(Press::Next, 3, "SKY");
+        t.press(Press::Next, 3, "SKY");
+        assert_eq!((t.mode.clone(), t.cursor), (Mode::Summary(0), 0), "RB twice wraps round to INFO");
+        t.press(Press::Right, 3, "SKY");
+        assert_eq!(t.mode, Mode::Summary(1));
+        t.press(Press::Down, 3, "SKY");
+        assert_eq!((t.mode.clone(), t.cursor), (Mode::Summary(1), 1), "down: the next Pokemon, the same page");
+        t.press(Press::Up, 3, "SKY");
+        t.press(Press::Up, 3, "SKY");
+        assert_eq!(t.cursor, 2, "up wraps to the last Pokemon");
+        t.press(Press::Down, 3, "SKY");
+        t.press(Press::Down, 3, "SKY");
         assert_eq!(t.cursor, 1);
+        t.press(Press::Confirm, 3, "SKY");
+        assert_eq!(t.mode, Mode::Summary(1), "A does nothing on INFO and SKILLS");
         t.press(Press::Back, 3, "SKY");
         assert_eq!(t.mode, Mode::Actions(0));
         // SWITCH picks the card up; A on another swaps.
@@ -584,6 +704,60 @@ mod tests {
         t.press(Press::Down, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
+    }
+
+    /// MOVE MEMORY's small menu and FORGET A MOVE (SU-3, SU-4) through the keys: A on MOVES opens the menu, FORGET A MOVE asks
+    /// which move and then FireRed's question; NO leaves the move, YES forgets it (the rest shift up, it is on the forgotten
+    /// list); a Pokemon with one move is refused in FireRed's words.
+    #[test]
+    fn forget_a_move_asks_which_then_the_question_and_never_takes_the_last() {
+        use firered_native_prototype::core::{Data, OtId, Rng};
+        let data = Data::source();
+        let id = |k: &str| data.ids[k];
+        let (tackle, growl, cut) = (id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_CUT"));
+        let mut rng = Rng { state: 1, calls: 0 };
+        let mut m = Pokemon::create(&data, &mut rng, id("SPECIES_BULBASAUR"), 20, 31, Some(0), OtId::Player, 1).unwrap();
+        m.moves = [tackle, growl, cut, 0];
+        let mut t = Team::default();
+        t.open_at(false);
+        t.mode = Mode::Summary(2);
+        // Up and down on the MOVES page are the move highlight, here three moves round.
+        t.step_move(3, false);
+        t.step_move(3, false);
+        t.step_move(3, false);
+        assert_eq!(t.move_cursor, 0);
+        t.step_move(3, true);
+        assert_eq!(t.move_cursor, 2);
+        // A opens the menu; down to FORGET A MOVE; A asks which move.
+        t.press(Press::Confirm, 3, "BULBA");
+        assert_eq!(t.mode, Mode::MovesMenu(0));
+        menu_press(&mut t, Press::Down, &mut m, "BULBA", &data);
+        menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
+        assert_eq!(t.mode, Mode::Forget(0));
+        menu_press(&mut t, Press::Down, &mut m, "BULBA", &data);
+        menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
+        assert_eq!(t.mode, Mode::ForgetAsk(1, true), "the question about GROWL, YES highlighted");
+        // NO (flip, A): the move stays and the choice of move comes back.
+        menu_press(&mut t, Press::Left, &mut m, "BULBA", &data);
+        menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
+        assert_eq!((t.mode.clone(), m.moves), (Mode::Forget(1), [tackle, growl, cut, 0]));
+        // YES: gone, the rest shifted up, FireRed's line said, GROWL on the forgotten list.
+        menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
+        menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
+        assert_eq!((t.mode.clone(), m.moves), (Mode::Summary(2), [tackle, cut, 0, 0]));
+        assert_eq!(t.note.as_deref(), Some("BULBA has forgotten GROWL completely."));
+        assert!(firered_native_prototype::learn::rememberable(&data, &m).contains(&growl), "REMEMBER A MOVE offers it again");
+        // The last move stays: FORGET A MOVE with one move says so and asks nothing.
+        m.moves = [tackle, 0, 0, 0];
+        t.note = None;
+        t.mode = Mode::MovesMenu(1);
+        menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
+        assert_eq!((t.mode.clone(), m.moves), (Mode::MovesMenu(1), [tackle, 0, 0, 0]));
+        assert_eq!(t.note.as_deref(), Some("BULBA seems to know only one move…"));
+        // CANCEL and B go back to the page.
+        t.mode = Mode::MovesMenu(2);
+        menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
+        assert_eq!(t.mode, Mode::Summary(2));
     }
 
     /// A script's `special ChangePokemonNickname` (the starter's "Give a nickname...?" answered YES): the entry opens empty

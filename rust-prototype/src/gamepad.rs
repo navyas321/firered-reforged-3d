@@ -886,7 +886,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 52;
+const EXPECTED_CHECKS: usize = 67;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -970,6 +970,21 @@ fn same_button_twice(out: &[RawGamepadEvent]) -> Option<GamepadButton> {
     None
 }
 
+/// The controller's way through the summary (SU-1, SU-3): the button, the state of the screen after it, the check's name.
+const SUMMARY_WALK: [(GamepadButton, &str, &str); 11] = [
+    (GamepadButton::South, "Actions(0)", "A on a card opens its actions"),
+    (GamepadButton::South, "Summary(0)", "A on SUMMARY opens INFO"),
+    (GamepadButton::RightTrigger, "Summary(1)", "RB turns to the next tab: SKILLS"),
+    (GamepadButton::RightTrigger, "Summary(2)", "RB again: MOVES"),
+    (GamepadButton::LeftTrigger, "Summary(1)", "LB turns back to SKILLS"),
+    (GamepadButton::RightTrigger, "Summary(2)", "RB once more: MOVES"),
+    (GamepadButton::South, "MovesMenu(0)", "A on MOVES opens the small menu (MOVE MEMORY is on)"),
+    (GamepadButton::East, "Summary(2)", "B closes the small menu"),
+    (GamepadButton::DPadDown, "Summary(2)", "down on MOVES moves the highlighted move, not the Pokemon"),
+    (GamepadButton::East, "Actions(0)", "B leaves the summary"),
+    (GamepadButton::East, "List", "B leaves the actions"),
+];
+
 pub(super) fn pad_smoke(
     mut t: ResMut<PadSmoke>,
     pad: Res<Pad>,
@@ -985,6 +1000,7 @@ pub(super) fn pad_smoke(
     mut commands: Commands,
     mut w: Writers,
     (time, option, field_hud): (Res<Time>, Res<super::option_screen::OptionScreen>, Res<super::field_hud::FieldHud>),
+    (team, team_shown): (Res<super::team_screen::Team>, Res<super::pokemon_screen::PokemonScreen>),
     shown_texts: Query<(&Text, &InheritedVisibility, &ComputedNode)>,
     cursor: Single<&bevy::window::CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -1617,7 +1633,94 @@ pub(super) fn pad_smoke(
             let enter = trail.lines().any(|l| l.contains("dropped key Enter"));
             t.check("the input trail records the dropped copies (D-47)", dropped >= 3 && enter, format!("{dropped} dropped lines, Enter among them: {enter}"));
         }
+        // SU-1, SU-3: the POKéMON screen's summary with the controller alone. Menu opens the start menu, up to POKéMON, A;
+        // A on a card, A on SUMMARY; then RB and LB turn the tabs, A on MOVES opens MOVE MEMORY's small menu, B walks back.
         58 => {
+            t.mark.clear();
+            t.mark_n = 0;
+            out.push(b(B::Start, 1.0));
+            t.wait = 3;
+        }
+        59 => {
+            out.push(b(B::Start, 0.0));
+            t.wait = 10;
+        }
+        60 if entry != Some(super::start_menu::Entry::Pokemon) && t.mark_n < 12 => {
+            t.mark_n += 1;
+            out.push(b(B::DPadUp, 1.0));
+            t.step = 61;
+            t.wait = 3;
+        }
+        60 => {
+            t.mark_n = 0;
+            out.push(b(B::South, 1.0));
+            t.step = 62;
+            t.wait = 3;
+        }
+        61 => {
+            out.push(b(B::DPadUp, 0.0));
+            t.step = 60;
+            t.wait = 3;
+        }
+        62 => {
+            out.push(b(B::South, 0.0));
+            t.wait = 20;
+        }
+        63 => {
+            t.check("A on POKéMON in the start menu opens the POKéMON screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
+        }
+        // One button at a time: pressed, released a few frames later, then the screen's state checked (BL-3139: never two
+        // changes of one button in a frame).
+        64 if t.mark_n < SUMMARY_WALK.len() => {
+            let (button, expect, name) = SUMMARY_WALK[t.mark_n];
+            t.step = 64;
+            match t.mark.as_str() {
+                "" => {
+                    out.push(b(button, 1.0));
+                    t.mark = "held".into();
+                    t.wait = 3;
+                }
+                "held" => {
+                    out.push(b(button, 0.0));
+                    t.mark = "released".into();
+                    t.wait = 12;
+                }
+                _ => {
+                    let now = format!("{:?}", team.mode);
+                    t.check(name, now == expect && team.open, format!("{button:?}: expected {expect}, the screen is on {now}"));
+                    if t.mark_n == 5 {
+                        let bar: Vec<String> = team_shown.shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect();
+                        t.check("the controller's summary bar names LB / RB and the A prompt, no keyboard key", bar.iter().any(|p| p.starts_with("LB / RB")) && bar.iter().any(|p| p.ends_with("MOVE MEMORY")) && !bar.iter().any(|p| !keyboard_keys_named(p).is_empty()), format!("{bar:?}"));
+                    }
+                    t.mark.clear();
+                    t.mark_n += 1;
+                    t.wait = 2;
+                }
+            }
+        }
+        64 => {}
+        65 => {
+            out.push(b(B::East, 1.0));
+            t.wait = 3;
+        }
+        66 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 10;
+        }
+        67 => {
+            t.check("B closes the POKéMON screen and the start menu comes back", !team.open && menu.open, format!("team {}, start menu {}", team.open, menu.open));
+            out.push(b(B::East, 1.0));
+            t.wait = 3;
+        }
+        68 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 10;
+        }
+        69 => {
+            t.check("B closes the start menu again", !menu.open, format!("start menu open = {}", menu.open));
+            t.wait = 5;
+        }
+        70 => {
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
@@ -1834,7 +1937,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("REMEMBER MOVES", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;
