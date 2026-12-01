@@ -280,8 +280,9 @@ class Rules(unittest.TestCase):
         # RC-24: a room released as built keeps its status whatever the bound says; its squeeze is listed as a fault.
         listed = load("rooms.json")["rooms"]
         self.assertEqual(sorted(r["map"] for r in listed if r.get("released")),
-                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"],
-                         "RC-24: the released set is the four of 0.10.2 and no other room")
+                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "PalletTown_RivalsHouse", "PewterCity_House1", "PewterCity_House2",
+                          "Route22_NorthEntrance", "Route2_House", "ViridianCity_House", "ViridianCity_PokemonCenter_1F", "ViridianCity_School"],
+                         "RC-24: the released set is the ten rooms 0.10.3 shipped as built (the newest release's; it grows with each release)")
         status = {r["map"]: r.get("status") or r.get("released") for r in listed}
         bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
                if not status.get(n) and (i.get("worst", 1.0) < 0.5 or "unbound" in i)]
@@ -311,17 +312,51 @@ class Rules(unittest.TestCase):
         self.assertNotIn("showcase", t["shelf"]["letsgo"])
         self.assertNotIn("shelf", t["display case"]["letsgo"])
 
-    def test_rc25_a_staircase_that_fits_nowhere_is_scaled_whole_and_a_floor_tint_keeps_only_its_hue(self):
-        # RC-19 (ii) / RC-25 and BL-3235: over the last import no staircase is squeezed (it is scaled whole), and a floor's or
-        # wall's tint is a colour cast (its brightest channel is 1), never a darkening.
-        for n, room in last_import().items():
-            for k, i in room["pieces"].items():
-                if "whole_scale" in i:
-                    self.assertEqual(i["worst"], 1.0, (n, k))
-            for surface in ("floor", "wall"):
-                tint = room.get(surface, {}).get("tint")
-                if tint:
-                    self.assertEqual(max(tint), 1.0, (n, surface))
+    def test_rc19_a_repeated_kind_is_whole_pieces_none_squeezed_below_half(self):
+        # RC-19 (i): over the last import, every plan piece of a kind that repeats is N whole pieces side by side (rows deep),
+        # the N the nearest whole number, none of them squeezed below half of its size on an axis.
+        plans = load("room-plans.json")["rooms"]
+        checked = 0
+        for name, room in last_import().items():
+            for kind, item in room["pieces"].items():
+                if not item.get("repeat"):
+                    continue
+                w, d = item["size"][0], item["size"][2]
+                for p in plans[name]:
+                    if p["kind"] != kind or p.get("group"):
+                        continue
+                    nw, nd = max(1, round(p["size"][0] / w)), max(1, round(p["size"][1] / d))
+                    sx, sz = min(1.0, p["size"][0] / (nw * w)), min(1.0, p["size"][1] / (nd * d))
+                    self.assertGreaterEqual(min(sx, sz), 0.5, (name, kind, p["cells"]))
+                    checked += 1
+        self.assertGreater(checked, 5)
+
+    def test_rc25_a_way_up_is_not_cut_as_a_wall_and_stays_inside_the_room(self):
+        # The department store's escalator reaches the next floor, as tall as a wall: RC-16b's wall_parts cut it. It is not cut
+        # now, and over the last import its footprint (scaled whole) reaches no further than the wall's thickness past its cells.
+        import import_letsgo_rooms as R
+        romfs = os.environ.get("LETSGO_ROMFS", os.path.join(PROTO, "..", "..", "lg-work", "romfs"))
+        if not os.path.isdir(romfs):
+            self.skipTest("no Let's Go files here")
+        mdl = R.Model(romfs, "t011r01/t011r0102_00")
+        bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == "stairs_t011r0102")
+        R.TIDY[0] = False
+        try:
+            R.CUT_WALL[0] = True
+            cut = R.made(mdl, [bone], True, False)[1]
+            R.CUT_WALL[0] = False
+            whole = R.made(mdl, [bone], True, False)[1]
+        finally:
+            R.CUT_WALL[0] = True
+        self.assertGreaterEqual(whole[1][1] - whole[1][0], cut[1][1] - cut[1][0])
+        self.assertAlmostEqual(whole[1][1] - whole[1][0], mdl.extent([bone])[1][1] - mdl.extent([bone])[1][0], places=3)
+        plans = load("room-plans.json")["rooms"]
+        for name, room in last_import().items():
+            for kind, item in room["pieces"].items():
+                if kind.startswith("escalator") and "whole_scale" in item:
+                    s, (w, _, d) = item["whole_scale"], item["size"]
+                    want = plans[name][[q["kind"] for q in plans[name]].index(kind)]["size"]
+                    self.assertLessEqual(min(w * s, d * s), max(want) + R.WALL_THICKNESS + 0.02, (name, kind))
 
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]

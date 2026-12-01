@@ -46,6 +46,7 @@ MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
+WALL_THICKNESS = 0.3  # how far a way up may reach into the wall's thickness (cells)
 FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
 ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
 NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
@@ -752,6 +753,7 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+CUT_WALL = [True]   # a staircase is cut of its home room's wall parts (RC-16b); a way up that rises to the next floor is not
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
@@ -806,9 +808,9 @@ def made(mdl, bones, stairs, tris_wanted=True):
     The side it then faces in the room is the plan's (room-plans.json), never decided here. Selection, the count and
     the cut all call this, so the part is fitted in the frame it is made in. The shape is worked out once for a part
     set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
-    key = (tuple(bones), bool(stairs), TIDY[0])
+    key = (tuple(bones), bool(stairs), TIDY[0], CUT_WALL[0])
     if key not in mdl.made_cache:
-        drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
+        drop = tuple(wall_parts(mdl, bones[0])) if stairs and CUT_WALL[0] else ()
         tris = mdl.triangles(bones, drop)
         if TIDY[0]:
             tris = tidy(tris)
@@ -1286,6 +1288,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         left_why = None
         for kind, want in sorted(kinds.items()):
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
+            CUT_WALL[0] = not kind.startswith("escalator")  # RC-25: an escalator is never cut as "the home room's wall"
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
@@ -1455,7 +1458,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             # RC-25: a way up is a piece of its own kind (Let's Go's escalator, the department store's), scaled whole by
                             # the larger of its two factors, reaching into the wall's space rather than shrinking to a slab.
                             if kind.startswith("escalator"):
-                                whole_s = max(sx_, sz_)
+                                # its footprint stays inside the room: it may reach into the wall's thickness (0.3), not through it
+                                ew, ed = (e_[0][1] - e_[0][0]) / UNIT, (e_[2][1] - e_[2][0]) / UNIT
+                                if (q_ or 0) % 2:
+                                    ew, ed = ed, ew
+                                whole_s = min(1.0, (want[0] + WALL_THICKNESS) / max(ew, 0.01), (want[1] + WALL_THICKNESS) / max(ed, 0.01))
                             found = found[:-1] + (place + f", none fits: scaled as a whole to {whole_s:.2f}, proportions kept (RC-19 ii)",)
                             whole_stairs[(name, kind)] = whole_s
                         else:
@@ -1475,6 +1482,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
             lowest = e_c[1][0] if e_c else e[1][0]   # of the piece as cut (tidied), not of the part with its floating bits
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
+            if kind.startswith("escalator") and kind.endswith("up") and e_c and e_c[1][0] < 0:
+                # RC-25: the department store's escalator is made with its foot below its own floor (-1.28): it stands on this
+                # room's floor, or the floor hides all but its top.
+                lowered = e_c[1][0]
             chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
         # RC-13: the kinds drawn as one piece with another.
@@ -1505,6 +1516,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
             TIDY[0] = info["class"] == "piece" and not stairs
+            CUT_WALL[0] = not kind.startswith("escalator")
             tris, e, q, drop = made(mdl, bones, stairs)
             if drop:
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")

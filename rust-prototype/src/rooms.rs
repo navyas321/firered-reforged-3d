@@ -109,8 +109,9 @@ pub struct Room {
     /// Empty for a built room; otherwise why it is not built yet ("candidates", or "left: <fixture and reason>"),
     /// named by RC-9's count.
     pub status: String,
-    /// RC-24: a room released as built (0.10.2) is never taken back by a new rule: RC-19's bound lists its squeeze as a
-    /// fault to fix and the room stays built.
+    /// RC-24: a room the newest release shipped as built is never taken back by a new rule: RC-19's bound lists its squeeze
+    /// as a fault to fix and the room stays built. The set is "the rooms the newest release shipped as built" and grows
+    /// with every release (0.10.3 shipped these ten).
     pub released: bool,
 }
 
@@ -736,11 +737,26 @@ mod tests {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        // RC-24: the four rooms of 0.10.2 are built whatever a later rule says.
-        // The flag is on exactly these four and on no other room, so it cannot be put on one to dodge the bound.
+        // RC-24: the rooms the newest release (0.10.3) shipped as built are built whatever a later rule says.
+        // The flag is on exactly these ten and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
-        assert_eq!(flagged, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
+        assert_eq!(
+            flagged,
+            [
+                "PalletTown_PlayersHouse_1F",
+                "PalletTown_PlayersHouse_2F",
+                "PalletTown_RivalsHouse",
+                "PewterCity_House1",
+                "PewterCity_House2",
+                "Route22_NorthEntrance",
+                "Route2_House",
+                "ViridianCity_House",
+                "ViridianCity_PokemonCenter_1F",
+                "ViridianCity_School",
+            ]
+        );
         for m in &flagged {
             assert!(rooms().rooms.iter().any(|r| r.map == *m && r.status.is_empty()), "{m} was released as built");
         }
