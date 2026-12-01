@@ -80,14 +80,18 @@ def clips_for(pack_path, row, by_name=False):
     return {'Idle': idle, 'Walk': anim_names.pick(named, 'walk01'), 'Run': anim_names.pick(named, 'run01')}
 
 
-# A person's battle clips by Let's Go's own names (the pack config's), and the names the model file gives them.
+# A person's battle clips and their talking move by Let's Go's own names (the pack config's), and the names the model
+# file gives them. Talk is the pack's one speaking loop (speak01; the start and end clips beside it are not kept): the
+# game plays it while the person's line is printing (0.10.4). Bow (the Pokemon Center's nurse has it) is kept for the
+# healing scene and played nowhere yet.
 BATTLE_CLIPS = (('BattleIdle', 'ba0001_wait01_loop'), ('Throw', 'ba0030_ball01'), ('LoseStart', 'ba0060_lose01_start'),
-                ('Lose', 'ba0061_lose01_loop'), ('BattlePose', 'ba0002_wait02'))
+                ('Lose', 'ba0061_lose01_loop'), ('BattlePose', 'ba0002_wait02'), ('Talk', 'fi0025_speak01_loop'),
+                ('Bow', 'ev9999_bow01'))
 
 
 def battle_clips(pack_path):
     """{model clip name: clip} of the battle clips the pack has: the wait in a battle, the throw of a ball, the start of
-    a defeat and its loop, and the pose the trainer first shows as a battle's picture comes in. A pack without one has none."""
+    a defeat and its loop, and the pose the trainer first shows as a battle's picture comes in, and the talking loop. A pack without one has none."""
     named = named_clips(pack_path)
     return {name: named[label] for name, label in BATTLE_CLIPS if label in named}
 

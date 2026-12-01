@@ -1,0 +1,915 @@
+"""Each move's own sounds, read from FireRed's own animation scripts (design 0.11.0 "a look for every move", ML-6).
+
+Reads the decomposition's data/battle_anim_scripts.s (and include/constants, src/battle_anim_sound_tasks.c, sound/song_table.inc)
+and writes data/move-sounds.json: for each of FireRed's 354 moves its sound cues in order (sound name and number, frame at
+60 a second, pan), the frame of FireRed's first target shake or hit sprite (ML-12) and the script's length; and for each of
+the 182 moves FireRed lacks, the cues of the FireRed move nearest to it by a written rule (`pair_added`).
+
+How the frames are counted (every line below is FireRed's own code, src/battle_anim.c):
+  * The script runs from the battle controller once a frame (BattleMainCB1); tasks run after it (BattleMainCB2, RunTasks).
+  * `delay n` (Cmd_delay + WaitAnimFrameCount): n is counted down one a frame from the NEXT frame, the frame after it only
+    arms the script, the frame after that runs the next command: the next command is n + 2 frames later (DELAY_FRAMES).
+  * `playsewithpan`, `playse`: the frame the command runs. `waitplaysewithpan se, pan, w`: w frames later (Task_WaitAndPlaySE).
+  * `loopsewithpan se, pan, w, n` (Task_LoopAndPlaySE): the first play at once, then one every w frames, n plays in all.
+  * `panse se, from, to, step, d` (Task_PanFromInitialToTarget): plays at once at `from`, the pan then slides by `step` every
+    d + 1 frames until it reaches `to`.
+  * `createsoundtask` and `createvisualtask SoundTask_*`: the C task is simulated as its code runs (sound_task_* below).
+  * `waitforvisualfinish`, `waitbgfade*`, `waitsound`, `end`: the script waits for tasks and sprites whose own length is in
+    their C code. The length is read where a task's code states it by its arguments (ShakeMon, ShakeMon2, BlendBattleAnimPal,
+    the background fades: `task_frames`); every other sprite or task is counted SPRITE_FRAMES / TASK_FRAMES, the median of
+    the largest small number among the arguments of FireRed's 1,910 sprites that have one. A cue after such a wait carries
+    `exact: false`: its frame is the best estimate, never a measurement.
+Pan: the raw numbers of the script (-64 the attacker's side, 63 the target's); FireRed's BattleAnimAdjustPanning mirrors them
+when the foe is the attacker (the game applies that at play time, as the engine does).
+A branch on a runtime value (the move's power, a friendship level, the weather, the terrain) takes the first value of the
+query's domain (QUERIES); the other values are written as `variants` where their cues differ.
+"""
+import argparse, ast, collections, json, os, pathlib, re, sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+FRAME_RATE = 60
+DELAY_FRAMES = 2          # a `delay n` costs n + DELAY_FRAMES frames (see the header)
+SPRITE_FRAMES = 20        # a sprite's own length when its template is not read (median of the largest small argument)
+TASK_FRAMES = 20          # a visual task's own length when its code is not read
+FADE_FRAMES = 17          # a background fade: BeginHardwarePaletteFade(.., 16 steps, delay 0) plus the state step
+CRY_FRAMES = 45           # a Pokemon's cry, when a task waits for it to end (the species' own length is not known here)
+MAX_STEPS = 200000
+ANIM_ATTACKER, ANIM_TARGET = 0, 1
+ARG_RET = 7
+
+# What a query task answers (src/battle_anim_*.c): task -> (argument it writes, domain of values; the first is the default).
+# The default scenario is the player's Pokemon attacking the foe in a single battle outside a contest.
+QUERIES = {
+    'AnimTask_IsContest': (7, [0]),
+    'AnimTask_IsTargetPlayerSide': (7, [0]),       # foe target: FALSE
+    'AnimTask_GetAttackerSide': (7, [0]),          # GetBattlerSide(attacker): player = 0
+    'AnimTask_GetTargetSide': (7, [1]),            # foe = 1
+    'AnimTask_GetTargetIsAttackerPartner': (7, [0]),
+    'AnimTask_IsPowerOver99': (15, [0, 1]),
+    'AnimTask_IsFuryCutterHitRight': (7, [0, 1]),
+    'AnimTask_GetFuryCutterHitCount': (7, [0, 1, 2, 3]),
+    'AnimTask_GetFrustrationPowerLevel': (7, [0, 1, 2, 3]),
+    'AnimTask_GetReturnPowerLevel': (7, [0, 1, 2, 3]),
+    'AnimTask_GetSeismicTossDamageLevel': (7, [0, 1, 2]),
+    'AnimTask_GetWeather': (7, [0, 1, 2, 3, 4]),
+    'AnimTask_GetBattleTerrain': (0, [0, 1, 2, 3, 4, 5, 6, 7, 8]),
+    'AnimTask_IsHealingMove': (7, [0, 1]),
+}
+SIDE_QUERIES = {'AnimTask_IsContest', 'AnimTask_IsTargetPlayerSide', 'AnimTask_GetAttackerSide', 'AnimTask_GetTargetSide',
+                'AnimTask_GetTargetIsAttackerPartner'}
+SHAKE_TASKS = {'AnimTask_ShakeMon', 'AnimTask_ShakeMon2'}
+HIT_SPRITE = re.compile(r'(HitSplat|FistFoot|ClawSlash|SlashSlice|HornHit|Scratch|SlamHit|CrossImpact|MegaPunchKick|'
+                        r'IceCrystalHit|SludgeBombHit|Impact)')
+
+
+class ScriptError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------------------------------------- the files
+def load_defines(decomp):
+    """Every simple `#define NAME value` of the headers the scripts use (numbers and other names)."""
+    raw = {}
+    for name in ('songs.h', 'battle_anim.h', 'battle.h', 'moves.h', 'sound.h'):
+        p = decomp / 'include/constants' / name
+        if not p.exists():
+            continue
+        for line in p.read_text(encoding='utf-8', errors='replace').splitlines():
+            m = re.match(r'#define\s+(\w+)\s+(\(?[-+\w ()|<>~]+?\)?)\s*(//.*)?$', line)
+            if m:
+                raw[m.group(1)] = m.group(2).strip()
+    raw.setdefault('TRUE', '1')
+    raw.setdefault('FALSE', '0')
+    return raw
+
+
+class Env:
+    def __init__(self, defines):
+        self.raw = defines
+        self.cache = {}
+
+    def value(self, token, depth=0):
+        """The integer a script token stands for, or None."""
+        t = token.strip()
+        if not t:
+            return None
+        if t in self.cache:
+            return self.cache[t]
+        v = None
+        try:
+            v = int(t.lstrip('+') if re.fullmatch(r'\+\d+', t) else t, 0)
+        except ValueError:
+            if re.fullmatch(r'\w+', t) and t in self.raw and depth < 8:
+                v = self.value(self.raw[t], depth + 1)
+            elif depth < 8 and re.fullmatch(r'[\w ()|+\-<>~]+', t):
+                expr = re.sub(r'[A-Za-z_]\w*', lambda m: str(self.value(m.group(0), depth + 1)), t)
+                if 'None' not in expr:
+                    try:
+                        v = int(eval(compile(ast.parse(expr, mode='eval'), '<d>', 'eval'), {'__builtins__': {}}))
+                    except Exception:
+                        v = None
+        self.cache[t] = v
+        return v
+
+
+def song_names(decomp):
+    """name -> number from songs.h (`#define SE_M_EMBER 144`)."""
+    out = {}
+    for line in (decomp / 'include/constants/songs.h').read_text(encoding='utf-8', errors='replace').splitlines():
+        m = re.match(r'#define\s+((?:SE|MUS|PH)_\w+)\s+(\d+)\b', line)
+        if m:
+            out[m.group(1)] = int(m.group(2))
+    return out
+
+
+def made_sounds(decomp):
+    """The numbers Setup renders (import_sound.py): every song-table entry not on the music player (player 0)."""
+    out = set()
+    n = 0
+    for line in (decomp / 'sound/song_table.inc').read_text(encoding='utf-8', errors='replace').splitlines():
+        m = re.match(r'\s*song\s+(\w+)\s*,\s*(\d+)\s*,\s*(\d+)', line)
+        if m:
+            if int(m.group(2)) != 0:
+                out.add(n)
+            n += 1
+    return out, n
+
+
+def game_song_names(sound_names_rs):
+    """SONG_NAMES of src/sound_names.rs, in order."""
+    text = pathlib.Path(sound_names_rs).read_text(encoding='utf-8')
+    body = text[text.index('SONG_NAMES'):]
+    return re.findall(r'^\s*"([A-Z0-9_]+)",', body, re.M)
+
+
+# ---------------------------------------------------------------------------------------------------- sounds in C code
+def playing_c_names(decomp):
+    """Names of the sprite templates and functions (visual tasks) of src/battle_anim*.c whose code plays a sound
+    (PlaySE*), directly or through a function it names (a callback it sets, a helper it calls). The tool reads none of
+    these sounds: a move that creates one is flagged `sprite_sounds_unread` so a later step knows its cues are not whole."""
+    funcs, templates = {}, {}
+    for path in sorted((pathlib.Path(decomp) / 'src').glob('battle_anim*.c')):
+        lines = path.read_text(encoding='utf-8', errors='replace').split('\n')
+        i = 0
+        while i < len(lines):
+            m = re.match(r'^(?:static\s+)?[A-Za-z_][\w \*]*?\b(\w+)\([^;]*\)\s*$', lines[i])
+            if m and i + 1 < len(lines) and lines[i + 1] == '{':
+                j = i + 2
+                while j < len(lines) and lines[j] != '}':
+                    j += 1
+                funcs[m.group(1)] = '\n'.join(lines[i + 2:j])
+                i = j
+            m = re.match(r'^(?:static\s+)?(?:const\s+)?struct SpriteTemplate (\w+)\s*=', lines[i])
+            if m:
+                j = i
+                while j < len(lines) and lines[j].rstrip() != '};':
+                    cb = re.search(r'\.callback\s*=\s*(\w+)', lines[j])
+                    if cb:
+                        templates[m.group(1)] = cb.group(1)
+                    j += 1
+            i += 1
+    plays = {f for f, body in funcs.items() if re.search(r'\bPlaySE\w*\(', body)}
+    names = set(funcs)
+    refs = {f: (set(re.findall(r'\b\w+\b', body)) & names) - {f} for f, body in funcs.items()}
+    changed = True
+    while changed:
+        changed = False
+        for f, r in refs.items():
+            if f not in plays and r & plays:
+                plays.add(f)
+                changed = True
+    return {n for n in plays if not n.startswith('SoundTask_')} | {t for t, cb in templates.items() if cb in plays}
+
+
+# ---------------------------------------------------------------------------------------------------------- the script
+Op = collections.namedtuple('Op', 'cmd args line')
+
+
+class Script:
+    def __init__(self, text):
+        self.ops = []
+        self.labels = {}
+        self.moves = []          # gBattleAnims_Moves entries in order
+        table = None
+        for no, line in enumerate(text.splitlines(), 1):
+            line = line.split('@', 1)[0].rstrip()
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            m = re.match(r'^(\w+)\s*::?\s*$', line)
+            if m:
+                label = m.group(1)
+                table = label if label.startswith('gBattleAnims_') or label == 'gMovesWithQuietBGM' else None
+                self.labels[label] = len(self.ops)
+                continue
+            body = line.strip()
+            if table == 'gBattleAnims_Moves':
+                m = re.match(r'\.4byte\s+(\w+)', body)
+                if m:
+                    self.moves.append(m.group(1))
+                continue
+            if body.startswith('.') or table is not None:
+                continue
+            m = re.match(r'(\w+)\s*(.*)$', body)
+            if not m:
+                continue
+            args = [a.strip() for a in m.group(2).split(',')] if m.group(2).strip() else []
+            self.ops.append(Op(m.group(1), args, no))
+
+
+# ------------------------------------------------------------------------------------------------------------ the walk
+class Cue(dict):
+    pass
+
+
+class Walk:
+    """One run of a script: a move, a turn, a scenario. Returns cues, hit, length, the queries answered."""
+
+    def __init__(self, script, env, songs, label, turn=0, answers=None, unread=()):
+        self.s, self.env, self.songs = script, env, songs
+        self.unread = unread     # names of sprite templates and tasks whose C code plays a sound this tool does not read
+        self.users = set()       # the ones this walk created
+        self.turn = turn
+        self.answers = answers or {}
+        self.frame = 0
+        self.exact = True
+        self.cues = []
+        self.items = []          # (resume_frame, known) of live sprites and visual tasks
+        self.sound_end = 0       # the frame the last sound task finishes
+        self.bg_out = self.bg_in = 0
+        self.args = {}           # gBattleAnimArgs the script itself set or a modelled task wrote
+        self.queries = []        # (task, value, domain)
+        self.hit = None
+        self.two_turn = False
+        self.turn_values = set()
+        self.notes = []
+        self.pc = script.labels[label]
+        self.ret = None
+        self.label = label
+        self.steps = 0
+
+    # -- helpers
+    def val(self, tok):
+        v = self.env.value(tok)
+        if v is None:
+            raise ScriptError(f'line {self.op.line}: cannot read {tok!r}')
+        return v
+
+    def se(self, tok):
+        name = tok.strip()
+        if name not in self.songs:
+            raise ScriptError(f'line {self.op.line}: unknown sound {name!r}')
+        return name, self.songs[name]
+
+    def cue(self, frame, se_tok, pan, via, **extra):
+        name, number = self.se(se_tok)
+        c = Cue(frame=int(frame), exact=self.exact, kind='se', se=name, number=number, pan=int(pan), via=via)
+        c.update(extra)
+        self.cues.append(c)
+
+    def add_item(self, frames, known):
+        self.items.append((self.frame + frames, known))
+
+    def wait_items(self):
+        """waitforvisualfinish: continue when every live sprite and task is done."""
+        self.note_unread_decides(self.frame)
+        if self.items:
+            self.frame = max(self.frame, max(e for e, _ in self.items))
+        self.items = []
+
+    def note_unread_decides(self, floor):
+        """A sprite or task whose own length is not read (counted SPRITE_FRAMES) makes the time inexact only when that
+        estimate is what decides it: when every read length and the frame already reach past it, the wait was set by
+        read lengths (the unread ones are taken to be done by then, as the median says)."""
+        known = max([floor] + [e for e, k in self.items if k])
+        if any(e > known for e, k in self.items if not k):
+            self.exact = False
+
+    # -- the run
+    def run(self):
+        ops = self.s.ops
+        while True:
+            self.steps += 1
+            if self.steps > MAX_STEPS or self.pc >= len(ops):
+                raise ScriptError(f'{self.label}: runs past the end or loops')
+            self.op = op = ops[self.pc]
+            self.pc += 1
+            name, a = op.cmd, op.args
+            fn = getattr(self, 'c_' + name, None)
+            if fn is None:
+                continue           # sprites' pictures, backgrounds, palettes, blends: no sound, no time
+            if fn(a) == 'end':
+                break
+        self.finish()
+        return self
+
+    def jump(self, label):
+        if label not in self.s.labels:
+            raise ScriptError(f'line {self.op.line}: no label {label}')
+        self.pc = self.s.labels[label]
+
+    def finish(self):
+        self.note_unread_decides(max(self.frame, self.sound_end))
+        end = max([self.frame, self.sound_end] + [e for e, _ in self.items])
+        self.length = end
+        self.length_exact = self.exact
+        self.cues.sort(key=lambda c: c['frame'])
+
+    # -- time
+    def c_delay(self, a):
+        self.frame += self.val(a[0]) + DELAY_FRAMES
+
+    def c_waitforvisualfinish(self, a):
+        self.wait_items()
+
+    def c_waitbgfadeout(self, a):
+        self.exact = False
+        self.frame = max(self.frame, self.bg_out)
+
+    def c_waitbgfadein(self, a):
+        self.exact = False
+        self.frame = max(self.frame, self.bg_in)
+
+    def c_waitsound(self, a):
+        self.exact = False        # a playing sound's own length is not known here (FireRed cuts it off at 90 frames)
+        self.frame = max(self.frame, self.sound_end)
+
+    def _fade(self, a):
+        self.bg_out = self.frame + FADE_FRAMES
+        self.bg_in = self.bg_out + FADE_FRAMES
+
+    c_fadetobg = c_fadetobgfromset = c_restorebg = _fade
+
+    def c_end(self, a):
+        return 'end'
+
+    # -- flow
+    def c_call(self, a):
+        self.ret = self.pc
+        self.jump(a[0])
+
+    def c_return(self, a):
+        if self.ret is None:
+            raise ScriptError(f'line {self.op.line}: return without call')
+        self.pc = self.ret
+
+    def c_goto(self, a):
+        self.jump(a[0])
+
+    def c_choosetwoturnanim(self, a):
+        self.two_turn = True
+        self.jump(a[1] if self.turn & 1 else a[0])
+
+    def c_jumpifmoveturn(self, a):
+        v = self.val(a[0])
+        self.turn_values.add(v)
+        if v == self.turn:
+            self.jump(a[1])
+
+    def c_jumpifcontest(self, a):
+        pass                      # a battle, not a contest
+
+    def c_setarg(self, a):
+        self.args[self.val(a[0])] = self.val(a[1]) & 0xFFFF
+
+    def c_jumpargeq(self, a):
+        arg, want = self.val(a[0]), self.val(a[1])
+        if arg not in self.args:
+            raise ScriptError(f'line {self.op.line}: branch on argument {arg}, no task or setarg gave it')
+        if self.args[arg] == want:
+            self.jump(a[2])
+
+    def c_jumpreteq(self, a):
+        self.c_jumpargeq([str(ARG_RET), a[0], a[1]])
+
+    def c_jumprettrue(self, a):
+        self.c_jumpargeq([str(ARG_RET), '1', a[0]])
+
+    def c_jumpretfalse(self, a):
+        self.c_jumpargeq([str(ARG_RET), '0', a[0]])
+
+    # -- sounds
+    def pan(self, tok):
+        return self.val(tok)
+
+    def c_playsewithpan(self, a):
+        self.cue(self.frame, a[0], self.pan(a[1]), 'playsewithpan')
+
+    def c_playse(self, a):
+        self.cue(self.frame, a[0], 0, 'playse')
+
+    def c_setpan(self, a):
+        self.notes.append({'frame': self.frame, 'setpan': self.val(a[0])})
+
+    def c_stopsound(self, a):
+        self.notes.append({'frame': self.frame, 'stopsound': True})
+
+    def c_loopsewithpan(self, a):
+        gap, times = self.val(a[2]), self.val(a[3])
+        if times < 1:
+            raise ScriptError(f'line {self.op.line}: loopsewithpan with no plays')
+        self.cue(self.frame, a[0], self.pan(a[1]), 'loopsewithpan', count=times, gap=gap)
+        self.sound_end = max(self.sound_end, self.frame + (times - 1) * gap)
+
+    def c_waitplaysewithpan(self, a):
+        w = self.val(a[2])
+        self.cue(self.frame + w, a[0], self.pan(a[1]), 'waitplaysewithpan', delay=w)
+        self.sound_end = max(self.sound_end, self.frame + w)
+
+    def c_panse(self, a):
+        start, to, step, d = self.pan(a[1]), self.pan(a[2]), abs(self.val(a[3])), self.val(a[4])
+        steps = 0 if step == 0 or start == to else -(-abs(to - start) // step)
+        frames = max(steps * (d + 1) - 1, 0)
+        self.cue(self.frame, a[0], start, 'panse', pan_to=to, step=step, pan_delay=d, slide_frames=frames)
+        self.sound_end = max(self.sound_end, self.frame + frames)
+
+    c_panse_adjustnone = c_panse_adjustall = c_panse
+
+    def c_createsoundtask(self, a):
+        fn = getattr(self, 'sound_task_' + a[0], None)
+        if fn is None:
+            raise ScriptError(f'line {self.op.line}: sound task {a[0]} not read')
+        fn(a[1:], 'createsoundtask ' + a[0])
+
+    # -- the C sound tasks (src/battle_anim_sound_tasks.c), each as its code runs
+    def sound_task_SoundTask_LoopSEAdjustPanning(self, a, via):
+        se, src, dst, inc, plays, every, gap = a[0], self.pan(a[1]), self.pan(a[2]), abs(self.val(a[3])), \
+            self.val(a[4]), self.val(a[5]), self.val(a[6])
+        step = 0 if src == dst else (inc if src < dst else -inc)
+        pan, c12, c10, left, end = src, gap, 0, plays, self.frame
+        # The command calls the task once (frame F), then RunTasks calls it every frame from F: F, F, F + 1, ...
+        for k in range(8192):
+            f = self.frame + max(k - 1, 0)
+            if c12 == gap:
+                c12 = 0
+                self.cue(f, se, pan, via)
+                end = f
+                left -= 1
+                if left == 0:
+                    break
+            else:
+                c12 += 1
+            if c10 == every:
+                c10 = 0
+                pan = max(-64, min(63, pan + step))
+            else:
+                c10 += 1
+        self.sound_end = max(self.sound_end, end)
+
+    def sound_task_SoundTask_FireBlast(self, a, via):
+        se1, se2 = a[0], a[1]
+        pan, inc = -64, 2
+        d10, d11, f = 10, 0, self.frame          # RunTasks runs Step1 from the command's own frame
+        while True:
+            d11 += 1
+            if d11 == 111:
+                break
+            d10 += 1
+            if d10 == 11:
+                d10 = 0
+                self.cue(f, se1, pan, via)
+            pan = max(-64, min(63, pan + inc))
+            f += 1
+        f += 1
+        d10, d11 = 5, 0
+        while True:                                # Step2 from the next frame
+            d10 += 1
+            if d10 == 6:
+                d10 = 0
+                self.cue(f, se2, 63, via)
+                d11 += 1
+                if d11 == 2:
+                    break
+            f += 1
+        self.sound_end = max(self.sound_end, f)
+
+    def _task_se(self, a, via):
+        self.cue(self.frame, a[0], self.pan(a[1]), via)
+
+    sound_task_SoundTask_PlaySE1WithPanning = sound_task_SoundTask_PlaySE2WithPanning = _task_se
+
+    def _cry(self, who, mode, frame, via, **extra):
+        c = Cue(frame=int(frame), exact=self.exact, kind='cry', who='attacker' if who == ANIM_ATTACKER else 'target',
+                mode=mode, via=via)
+        c.update(extra)
+        self.cues.append(c)
+
+    def sound_task_SoundTask_PlayCryHighPitch(self, a, via):
+        self._cry(self.val(a[0]), 'high_pitch', self.frame, via)
+
+    def sound_task_SoundTask_PlayDoubleCry(self, a, via):
+        who, kind = self.val(a[0]), self.val(a[1])
+        names = ('growl_1', 'growl_2') if kind == self.env.value('DOUBLE_CRY_GROWL') else ('roar_1', 'roar_2')
+        self._cry(who, names[0], self.frame, via)
+        self._cry(who, names[1], self.frame + CRY_FRAMES, via, starts_when='the first cry has ended')
+        self.exact = False
+        self.add_item(2 * CRY_FRAMES, False)
+        self.sound_end = max(self.sound_end, self.frame + 2 * CRY_FRAMES)
+
+    def sound_task_SoundTask_PlayCryWithEcho(self, a, via):
+        self._cry(ANIM_ATTACKER, 'echo_start', self.frame, via)
+        self._cry(ANIM_ATTACKER, 'echo_end', self.frame + CRY_FRAMES, via, starts_when='the first cry has ended')
+        self.exact = False
+        self.add_item(2 * CRY_FRAMES, False)
+
+    def sound_task_SoundTask_WaitForCry(self, a, via):
+        self.add_item(CRY_FRAMES, False)
+
+    def sound_task_SoundTask_AdjustPanningVar(self, a, via):
+        pass                       # sets the pan a sprite's own sound reads; plays nothing itself
+
+    # -- sprites and visual tasks
+    def c_createsprite(self, a):
+        tpl, anchor = a[0], a[1] if len(a) > 1 else ''
+        if HIT_SPRITE.search(tpl) and self.env.value(anchor) == ANIM_TARGET:
+            self.mark_hit('sprite', tpl)
+        if tpl in self.unread:
+            self.users.add(tpl)
+        self.add_item(SPRITE_FRAMES, False)
+
+    def mark_hit(self, kind, what):
+        if self.hit is None:
+            self.hit = {'frame': self.frame, 'exact': self.exact, 'by': kind, 'what': what}
+
+    def c_createvisualtask(self, a):
+        name, args = a[0], a[2:]
+        if name in QUERIES:
+            idx, domain = QUERIES[name]
+            value = self.answers.get(name, domain[0])
+            self.args[idx] = value
+            self.queries.append((name, value, domain))
+            return
+        if name == 'AnimTask_GetRolloutCounter':
+            idx = self.val(args[0])
+            domain = [0, 1, 2, 3, 4]
+            value = self.answers.get(name, 0)
+            self.args[idx] = value
+            self.queries.append((name, value, domain))
+            return
+        if name.startswith('SoundTask_'):
+            fn = getattr(self, 'sound_task_' + name, None)
+            if fn is None:
+                raise ScriptError(f'line {self.op.line}: sound task {name} not read')
+            fn(args, 'createvisualtask ' + name)
+            return
+        if name in self.unread:
+            self.users.add(name)
+        if name in SHAKE_TASKS:
+            if self.env.value(args[0]) == ANIM_TARGET:
+                self.mark_hit('shake', name)
+            n, d = max(self.val(args[3]), 1), self.val(args[4])
+            self.add_item(d + (n - 1) * (d + 1), True)
+        elif name == 'AnimTask_ShakeTargetBasedOnMovePowerOrDmg':
+            self.mark_hit('shake', name)
+            self.add_item(TASK_FRAMES, False)
+        elif name == 'AnimTask_BlendBattleAnimPal':
+            d, i, t = self.val(args[1]), self.val(args[2]), self.val(args[3])
+            self.add_item(d + abs(t - i) * (d + 1), True)
+        else:
+            self.add_item(TASK_FRAMES, False)
+
+
+QUERY_NAMES = tuple(QUERIES) + ('AnimTask_GetRolloutCounter',)
+
+
+def walk_move(script, env, songs, label, unread=(), users=None):
+    """All turns of one move: [{turn, cues, hit, length, ...}]; plus its variants on the runtime queries."""
+    users = set() if users is None else users
+    probe = Walk(script, env, songs, label, unread=unread).run()
+    if probe.two_turn:
+        turns = [0, 1]
+    elif probe.turn_values:
+        default = 0
+        while default in probe.turn_values:
+            default += 1
+        turns = sorted(probe.turn_values) + [default]
+        turns = sorted(turns)
+    else:
+        turns = [None]
+    out = []
+    for t in turns:
+        w = Walk(script, env, songs, label, turn=t or 0, unread=unread).run()
+        users |= w.users
+        entry = describe(w)
+        if t is not None:
+            entry = dict(turn=t, **entry)
+        variants = {}
+        for q, value, domain in w.queries:
+            if q in SIDE_QUERIES or len(domain) < 2:
+                continue
+            for other in domain:
+                if other == value:
+                    continue
+                try:
+                    v = Walk(script, env, songs, label, turn=t or 0, answers={q: other}, unread=unread).run()
+                except ScriptError:
+                    continue
+                users |= v.users
+                if v.cues != w.cues:
+                    variants[f'{q}={other}'] = describe(v)
+        if variants:
+            entry['variants'] = variants
+        out.append(entry)
+    return out
+
+
+def first_target_sound(cues):
+    """The frame of the first cue panned at the target (pan 63): where a script puts the sound of the strike."""
+    return next((c['frame'] for c in cues if c['kind'] == 'se' and c['pan'] == 63), None)
+
+
+def describe(w):
+    d = {'cues': [dict(c) for c in w.cues], 'first_target_sound': first_target_sound(w.cues),
+         'hit': ({'frame': w.hit['frame'], 'exact': w.hit['exact'], 'by': w.hit['what']} if w.hit else None),
+         'length': {'frame': w.length, 'exact': w.length_exact}}
+    if w.notes:
+        d['notes'] = w.notes
+    return d
+
+
+# --------------------------------------------------------------------------------------------------- added-move pairing
+def target_class(t):
+    """A common word for FireRed's MOVE_TARGET_* and Showdown's target strings."""
+    t = t.upper().replace('MOVE_TARGET_', '')
+    table = {
+        'SELECTED': 'one', 'NORMAL': 'one', 'ANY': 'one', 'ADJACENTALLY': 'one', 'ADJACENTALLYORSELF': 'one',
+        'ADJACENTFOE': 'one', 'RANDOMNORMAL': 'one', 'SCRIPTED': 'one', 'DEPENDS': 'one', 'USER_OR_SELECTED': 'one',
+        'USER': 'self', 'SELF': 'self', 'ALLYTEAM': 'self', 'ALLIES': 'self',
+        'BOTH': 'foes', 'ALLADJACENTFOES': 'foes', 'FOES_AND_ALLY': 'foes', 'ALLADJACENT': 'foes', 'ALL': 'foes',
+        'OPPONENTS_FIELD': 'field', 'FOESIDE': 'field', 'ALLYSIDE': 'field',
+        'RANDOM': 'one',
+    }
+    return table.get(t, 'one')
+
+
+FR_EFFECT_STATUS = re.compile(r'(POISON|PARALYZE|SLEEP|CONFUSE|BURN|FREEZE|TOXIC|WILL_O|LEECH|CURSE|NIGHTMARE|ATTRACT|TORMENT|YAWN)')
+
+
+def effect_class_firered(effect, power):
+    e = effect.replace('EFFECT_', '')
+    if re.search(r'(RESTORE_HP|SOFTBOILED|MORNING_SUN|SYNTHESIS|MOONLIGHT|REST|HEAL|ABSORB|DREAM_EATER|LEECH_SEED|DRAIN)', e):
+        return 'heal'
+    if re.search(r'(WEATHER|RAIN_DANCE|SUNNY_DAY|SANDSTORM|HAIL|SPIKES|REFLECT|LIGHT_SCREEN|MIST|SAFEGUARD|MUD_SPORT|WATER_SPORT|'
+                 r'GRAVITY|TRICK_ROOM)', e):
+        return 'field'
+    if power == 0:
+        if re.search(r'_UP', e) or e in ('ATTACK_UP', 'DEFENSE_UP', 'SWORDS_DANCE', 'CALM_MIND', 'BULK_UP', 'DRAGON_DANCE',
+                                         'MINIMIZE', 'HARDEN', 'AGILITY', 'AMNESIA', 'COSMIC_POWER', 'CURSE'):
+            return 'stat_up'
+        if re.search(r'_DOWN', e):
+            return 'stat_down'
+        if FR_EFFECT_STATUS.search(e):
+            return 'status'
+        return 'other'
+    return 'damage'
+
+
+def effect_class_showdown(row, power):
+    keys = row['keys']
+    if keys & {'heal', 'drain'}:
+        return 'heal'
+    if keys & {'sideCondition', 'weather', 'terrain', 'pseudoWeather', 'slotCondition'}:
+        return 'field'
+    if power == 0:
+        if 'boosts' in keys:
+            return 'stat_up' if row['target'] in ('self', 'allyTeam', 'allies') else 'stat_down'
+        if keys & {'status', 'volatileStatus'}:
+            return 'status'
+        return 'other'
+    return 'damage'
+
+
+def parse_showdown(moves_ts):
+    """id -> {contact, target, keys} for each entry of Showdown's data/moves.ts (the file the data steps pin)."""
+    out = {}
+    cur = None
+    for line in pathlib.Path(moves_ts).read_text(encoding='utf-8').splitlines():
+        m = re.match(r'^\t(\w+): \{$', line)
+        if m:
+            cur = {'contact': False, 'target': 'normal', 'keys': set()}
+            out[m.group(1)] = cur
+            continue
+        if cur is None:
+            continue
+        if line == '\t},':
+            cur = None
+            continue
+        if re.search(r'\bheal\(', line):
+            cur['keys'].add('heal')
+        m = re.match(r'^\t\t(\w+)[:(]', line)
+        if m:
+            cur['keys'].add(m.group(1))
+        m = re.match(r'^\t\ttarget: "(\w+)"', line)
+        if m:
+            cur['target'] = m.group(1)
+        if re.match(r'^\t\tflags: \{.*\bcontact: 1', line):
+            cur['contact'] = True
+    return out
+
+
+def move_features(battle_all, modern, showdown):
+    """id -> features of the recipe-deciding data: category, contact, target, effect class, type, power."""
+    feats = {}
+    for mid, row in modern['moves'].items():
+        b = battle_all['moves'][mid]
+        feats[mid] = dict(id=mid, category=row['category'], contact='FLAG_MAKES_CONTACT' in (b['flags'] or []),
+                          target=target_class(b['target']), effect=effect_class_firered(b['effect'], row['power']),
+                          type=row['type_name'], power=row['power'], num=battle_all_number(battle_all, mid))
+    for mid, row in modern['added_moves'].items():
+        sd = showdown[row['showdown']]
+        feats[mid] = dict(id=mid, category=row['category'], contact=sd['contact'], target=target_class(sd['target']),
+                          effect=effect_class_showdown(sd, row['power']), type=row['type_name'], power=row['power'],
+                          num=row['num'])
+    return feats
+
+
+def battle_all_number(battle_all, mid):
+    return list(battle_all['moves']).index(mid)
+
+
+def distance(a, b, recipe_of=None):
+    """The nearest-move rule, written once: smaller is nearer, compared in this order: [the look recipe, once L1's
+    recipes exist], the effect kind (a heal pairs with a heal, a field effect with a field effect, a stat change with
+    one), category, contact, target, type, then the difference in power, then the lower move number."""
+    head = () if recipe_of is None else (recipe_of[a['id']] != recipe_of[b['id']],)
+    return head + (a['effect'] != b['effect'], a['category'] != b['category'], a['contact'] != b['contact'],
+                   a['target'] != b['target'], a['type'] != b['type'], abs(a['power'] - b['power']), b['num'])
+
+
+MISMATCH_NAMES = ('effect', 'category', 'contact', 'target', 'type')
+
+
+def pair_added(feats, firered_ids, recipe_of=None):
+    """Each move FireRed lacks -> the nearest FireRed move that has cues. PLUG IN STEP L1 HERE: when its row generator is
+    merged, pass `recipe_of` = {move id: the recipe name L1 gives that move} for all 536 moves; the recipe then decides
+    first and the rule below only breaks ties inside one recipe (nothing else changes: the file is regenerated)."""
+    out = {}
+    for mid, f in feats.items():
+        if mid in firered_ids:
+            continue
+        best = min(firered_ids, key=lambda o: distance(f, feats[o], recipe_of))
+        g = feats[best]
+        miss = [n for n, k in zip(MISMATCH_NAMES, (f['effect'] != g['effect'], f['category'] != g['category'],
+                                                   f['contact'] != g['contact'], f['target'] != g['target'],
+                                                   f['type'] != g['type'])) if k]
+        out[mid] = {'like': best, 'miss': miss, 'power_gap': abs(f['power'] - g['power']),
+                    'reason': f'nearest FireRed move by effect kind, category, contact, target, type, power: '
+                              f'{"differs in " + ", ".join(miss) if miss else "same in all five"}; '
+                              f'power {f["power"]} against {g["power"]}'}
+    return out
+
+
+def weakest(pairs, n=20):
+    """The n least close pairings: most differing keys first, then the larger power gap."""
+    return sorted(pairs.items(), key=lambda kv: (-len(kv[1]['miss']), -kv[1]['power_gap'], kv[0]))[:n]
+
+
+# ------------------------------------------------------------------------------------------------------------- the file
+def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=True):
+    decomp = pathlib.Path(decomp)
+    script = Script((decomp / 'data/battle_anim_scripts.s').read_text(encoding='utf-8', errors='replace'))
+    env = Env(load_defines(decomp))
+    songs = song_names(decomp)
+    made, _count = made_sounds(decomp)
+    names = game_song_names(sound_names_rs)
+    for n, number in songs.items():
+        if number < len(names) and names[number] != n:
+            raise ScriptError(f'songs.h {n}={number} but sound_names.rs holds {names[number]}')
+    overrides = json.loads(pathlib.Path(overrides_path).read_text(encoding='utf-8')) if overrides_path and pathlib.Path(overrides_path).exists() else {}
+    battle_all = json.loads((pathlib.Path(data_dir) / 'battle_all.json').read_text(encoding='utf-8'))
+    modern = json.loads((pathlib.Path(data_dir) / 'modern.json').read_text(encoding='utf-8'))
+    unread = playing_c_names(decomp)
+    moves, failures = {}, {}
+    for i, label in enumerate(script.moves):
+        if label in ('Move_NONE', 'Move_COUNT') or not label.startswith('Move_'):
+            continue
+        mid = 'MOVE_' + label[5:]
+        try:
+            users = set()
+            turns = walk_move(script, env, songs, label, unread, users)
+        except ScriptError as e:
+            failures[mid] = str(e)
+            continue
+        entry = {'source': 'script', 'script': label, 'sprite_sounds_unread': bool(users), 'turns': turns}
+        if users:
+            entry['unread_by'] = sorted(users)
+        classes = {c['via'].split(' ')[0] for t in turns for c in t['cues']}
+        if not classes:
+            entry['source'] = 'none'
+        elif classes <= {'createsoundtask', 'createvisualtask'}:
+            entry['source'] = 'task'
+        moves[mid] = entry
+    if failures:
+        raise ScriptError('scripts not read: ' + '; '.join(f'{k}: {v}' for k, v in sorted(failures.items())))
+    for mid, ov in overrides.items():
+        if mid not in moves:
+            raise ScriptError(f'override for {mid}, which is not a FireRed move')
+        base = moves[mid]
+        if len(ov['turns']) != len(base['turns']):
+            raise ScriptError(f'override for {mid}: {len(ov["turns"])} turns, the script has {len(base["turns"])}')
+        turns = []
+        for t, o in zip(base['turns'], ov['turns']):
+            cues = []
+            for c in o['cues']:
+                name, number = c['se'], songs.get(c['se'])
+                if number is None:
+                    raise ScriptError(f'override for {mid}: unknown sound {name}')
+                cue = {'frame': c['frame'], 'exact': False, 'kind': 'se', 'se': name, 'number': number, 'pan': c['pan'],
+                       'via': 'override'}
+                cue.update({k: v for k, v in c.items() if k not in cue})
+                cues.append(cue)
+            cues.sort(key=lambda c: c['frame'])
+            t = dict(t, cues=cues)
+            t['first_target_sound'] = first_target_sound(cues)
+            turns.append(t)
+        moves[mid] = {'source': 'override', 'script': base['script'], 'reason': ov['reason'], 'turns': turns,
+                      'sprite_sounds_unread': bool(base.get('unread_by')) and not ov.get('sprite_sounds_read')}
+    feats = move_features(battle_all, modern, parse_showdown(showdown_ts))
+    firered_ids = [m for m in moves if moves[m]['source'] != 'none']
+    pairs = pair_added(feats, firered_ids)
+    for mid, p in pairs.items():
+        like = moves[p['like']]
+        moves[mid] = {'source': 'pairing', 'like': p['like'], 'reason': p['reason'],
+                      'sprite_sounds_unread': like['sprite_sounds_unread'], 'turns': like['turns']}
+    build.pairs = pairs
+    return moves, made, songs, feats
+
+
+def check(moves, made, expected_moves):
+    """The tool's own checks: every move has a cue and every sound number is one the game makes."""
+    problems = []
+    for mid in expected_moves:
+        if mid not in moves:
+            problems.append(f'{mid}: no entry')
+            continue
+        e = moves[mid]
+        for t in e['turns']:
+            if not any(True for _ in t['cues']):
+                problems.append(f'{mid}: a turn has no cue')
+            for c in t['cues']:
+                if c['kind'] == 'se' and c['number'] not in made:
+                    problems.append(f'{mid}: sound {c["se"]} ({c["number"]}) is not one Setup makes')
+        for v in [x for t in e['turns'] for x in t.get('variants', {}).values()]:
+            for c in v['cues']:
+                if c['kind'] == 'se' and c['number'] not in made:
+                    problems.append(f'{mid}: variant sound {c["se"]} is not one Setup makes')
+    return problems
+
+
+def report(moves):
+    by = collections.Counter(e['source'] for e in moves.values())
+    taskish = sorted(m for m, e in moves.items() if e['source'] == 'script'
+                     and any(c['via'].startswith(('createsoundtask', 'createvisualtask')) for t in e['turns'] for c in t['cues']))
+    return by, taskish
+
+
+def write(moves, path, source_note):
+    doc = collections.OrderedDict()
+    doc['about'] = ('FireRed\'s own sounds per move, read by tools/move_sounds.py from data/battle_anim_scripts.s. frame: 60 a '
+                    'second from the start of the move\'s animation; exact false = a best estimate (see the tool\'s header); '
+                    'pan: raw script pan, -64 the attacker\'s side and 63 the target\'s (mirrored by the game when the foe '
+                    'attacks, FireRed\'s BattleAnimAdjustPanning); loop: count plays every gap frames; slide: pan_to by step '
+                    'every pan_delay + 1 frames; a move with two turns lists each turn. Never edit: regenerate.')
+    doc['source'] = source_note
+    doc['frame_rate'] = FRAME_RATE
+    doc['moves'] = collections.OrderedDict(sorted(moves.items(), key=lambda kv: kv[0]))
+    lines = ['{']
+    for k in ('about', 'source', 'frame_rate'):
+        lines.append(f'{json.dumps(k)}: {json.dumps(doc[k])},')
+    lines.append('"moves": {')
+    items = list(doc['moves'].items())
+    for i, (k, v) in enumerate(items):
+        lines.append(f'{json.dumps(k)}: {json.dumps(v, separators=(",", ":"))}' + (',' if i + 1 < len(items) else ''))
+    lines.append('}}')
+    pathlib.Path(path).write_bytes(('\n'.join(lines) + '\n').encode('utf-8'))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--decomp', default=str(ROOT / 'reference/pokefirered'))
+    ap.add_argument('--data', default=str(ROOT / 'data'), help='the folder with battle_all.json and modern.json (the data steps)')
+    ap.add_argument('--showdown', default=str(ROOT / 'reference/pokemon-showdown/data/moves.ts'))
+    ap.add_argument('--overrides', default=str(ROOT / 'tools/move_sounds_overrides.json'))
+    ap.add_argument('--sound-names', default=str(ROOT / 'src/sound_names.rs'))
+    ap.add_argument('--weakest', type=int, default=0, help='print the N least close pairings')
+    ap.add_argument('--out', default=str(ROOT / 'data/move-sounds.json'))
+    args = ap.parse_args()
+    moves, made, songs, feats = build(args.decomp, args.data, args.showdown, args.overrides, args.sound_names)
+    problems = check(moves, made, list(feats))
+    by, taskish = report(moves)
+    print(f'{len(moves)} moves: ' + ', '.join(f'{k} {v}' for k, v in sorted(by.items())))
+    print(f'{len(taskish)} script moves also hold cues from a C sound task')
+    print(f'{sum(1 for e in moves.values() if e["sprite_sounds_unread"])} moves create sprites or tasks whose C code plays sounds not read')
+    if args.weakest:
+        for mid, p in weakest(build.pairs, args.weakest):
+            print(f'  {mid} -> {p["like"]}: {p["reason"]}')
+    if problems:
+        print('PROBLEMS:')
+        for p in problems:
+            print('  ' + p)
+        sys.exit(1)
+    write(moves, args.out, 'data/battle_anim_scripts.s, src/battle_anim_sound_tasks.c, include/constants/songs.h, sound/song_table.inc of the pokefirered decompilation')
+    print('wrote', args.out)
+
+
+if __name__ == '__main__':
+    main()
