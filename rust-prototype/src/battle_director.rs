@@ -648,6 +648,8 @@ pub(super) struct Player {
     /// How long the button has been held inside the beat now, whether it was already down when the battle began (it hurries
     /// nothing until released once), and whether a step has run yet.
     held_secs: f32,
+    /// The last step's input time and the speed factor the beat took (for the hidden runs' beat log).
+    pub last_step: (f32, f32),
     stale_hold: bool,
     stepped: bool,
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
@@ -705,6 +707,10 @@ impl Player {
         *self = Self::default();
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
+    }
+    /// The name of the beat being played (the hidden runs' beat log).
+    pub fn beat_name(&self) -> String {
+        self.current.as_ref().map_or_else(|| "none".to_string(), |b| format!("{b:?}").split(|c| c == '(' || c == ' ' || c == '{').next().unwrap_or("").to_string())
     }
     /// What the full-window effect draws now, if anything.
     pub fn fx_params(&self) -> Option<FxParams> {
@@ -998,6 +1004,7 @@ impl Player {
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
         let speedup = if held { match beat { Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
+        self.last_step = (dt, speedup);
         self.t += dt * speedup;
         let done = match &beat {
             Beat::Fx(fx) => {
