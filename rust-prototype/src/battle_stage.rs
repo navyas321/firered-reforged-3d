@@ -393,10 +393,11 @@ pub(super) fn ball(
             t.rotation = Quat::from_rotation_z(tilt);
             t.scale = Vec3::ONE;
         }
-        Ball::Opening(k) => {
+        Ball::Opening(_) => {
             t.translation = rest;
             t.rotation = Quat::IDENTITY;
-            t.scale = Vec3::splat(1. + k * 0.6);
+            // Nothing scales a ball up "to be seen": the lid's own clip opens it.
+            t.scale = Vec3::ONE;
         }
     }
 }
