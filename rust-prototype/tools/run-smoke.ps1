@@ -13,7 +13,7 @@
 # the quick gate before a commit (tools/quick.ps1). Its runs go to runs-quick/<build>, marked as quick-gate
 # results; nothing there counts for the full gate, a milestone or a release, which need a clean stamp.
 # -Name puts the run in its own folder under the build's (runs/<build>/<name>), so runs can go in parallel.
-# Returns the result (with result_file, run_dir, quick_gate and slot_waited_s added). Examples:
+# Returns the result (with result_file, run_dir, quick_gate, slot_waited_s, slot and slots added). Examples:
 #   ./tools/run-smoke.ps1 -Mode team-smoke -Exe target/release/firered-native-prototype.exe
 #   ./tools/run-smoke.ps1 -Mode check -Arguments '--check' -NoResult
 param(
@@ -44,7 +44,9 @@ param(
     # Tests only: turn Auto HDR off for this program path, print the stored value, and stop.
     [string]$AutoHdrOffFor,
     # Tests only: forget the preference again as the end of a run does, and stop.
-    [string]$AutoHdrForget
+    [string]$AutoHdrForget,
+    # Tests only: print the game count this text would give as FR3D_GAME_SLOTS (2 when it is not 1 to 8), and stop.
+    [string]$SlotCountFor
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -75,6 +77,19 @@ function Remove-AutoHdrOff([string]$Path) {
 }
 if ($AutoHdrOffFor) { Set-AutoHdrOff $AutoHdrOffFor; return }
 if ($AutoHdrForget) { Remove-AutoHdrOff $AutoHdrForget; return }
+
+# How many games may run at once on this PC: 2, unless the environment variable FR3D_GAME_SLOTS holds a whole
+# number from 1 to 8 (an experiment that raises the count step by step; the variable is read by every run, so
+# runs that share one value share one count). Anything else, or no variable, is 2.
+function Get-GameSlotCount([string]$Text) {
+    $t = if ($null -eq $Text) { '' } else { $Text.Trim() }
+    if ($t -match '^[0-9]{1,3}$') {
+        $n = [int]$t
+        if ($n -ge 1 -and $n -le 8) { return $n }
+    }
+    return 2
+}
+if ($PSBoundParameters.ContainsKey('SlotCountFor')) { Get-GameSlotCount $SlotCountFor; return }
 
 # The commit the game is stamped with when built now: as build.rs works it out, from the same files.
 function Get-BuildCommit([string]$repo) {
@@ -237,12 +252,17 @@ if ($pictures.ContainsKey($Mode)) { Get-ChildItem $dir -Filter $pictures[$Mode] 
 
 $quoted = $Arguments | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^".*"$') { '"' + $_ + '"' } else { $_ } }
 
-# At most two games at once on this PC (LG-19; it was three before), whoever starts them (tools/smokes.ps1, a single run, a loop, two
-# sessions' gates side by side). A game reserves far more memory than it uses; on 2026-11-29 seven at once
-# from two sessions ran the PC out of it and one crashed ("memory allocation of 1048576 bytes failed").
-# A run takes one of two named slots before it starts its game. A slot is a named mutex, so it frees
-# itself if the run is killed. After ten minutes without a slot the run goes ahead and says so in its log.
-$slotCount = 2
+# At most two games at once on this PC unless FR3D_GAME_SLOTS says otherwise (LG-19; it was three before), whoever
+# starts them (tools/smokes.ps1, a single run, a loop, two sessions' gates side by side). A game reserves far
+# more memory than it uses; on 2026-11-29 seven at once from two sessions ran the PC out of it and one crashed
+# ("memory allocation of 1048576 bytes failed").
+# A run takes one of the named slots (2 by default; FR3D_GAME_SLOTS = 1 to 8 for an experiment, see
+# Get-GameSlotCount; the names fr3d-game-slot-1 and -2 are the same with or without the variable, the higher
+# ones continue the numbers) before it starts its game. A slot is a named mutex, so it frees itself if the
+# run is killed. After ten minutes without a slot the run goes ahead and says so in its log.
+# The result carries the slot taken (slot, 0 if none) and the count (slots) beside slot_waited_s.
+$slotCount = Get-GameSlotCount $env:FR3D_GAME_SLOTS
+$slotNumber = 0
 $slot = $null
 $slotWaited = 0
 $waitFrom = Get-Date
@@ -251,7 +271,7 @@ while (!$slot) {
         $m = [System.Threading.Mutex]::new($false, "Local\fr3d-game-slot-$i")
         $got = $false
         try { $got = $m.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-        if ($got) { $slot = $m } else { $m.Dispose() }
+        if ($got) { $slot = $m; $slotNumber = $i } else { $m.Dispose() }
     }
     if ($slot) { break }
     $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
@@ -354,19 +374,25 @@ if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
     $r | Add-Member -NotePropertyName run_dir -NotePropertyValue $dir
     $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
-    # How long this run waited for one of the two game slots (another set was running).
+    # How long this run waited for a game slot (another set was running), which slot it took (0: none, it went
+    # ahead after ten minutes) and how many slots there were (2, or FR3D_GAME_SLOTS): an experiment can prove
+    # from the runs how many games really ran together.
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
+    $r | Add-Member -NotePropertyName slot -NotePropertyValue $slotNumber
+    $r | Add-Member -NotePropertyName slots -NotePropertyValue $slotCount
     # 1 when the first try lost the graphics device at start and the run was started again (BL-3081).
     $r | Add-Member -NotePropertyName device_lost_retries -NotePropertyValue $deviceLostRetries
-    # The same number in the result file itself, so a later read of the file sees that a run was started
-    # again (the object above lives only as long as its caller). The game's own text is kept as it is.
+    # The same numbers in the result file itself, so a later read of the file sees that a run was started
+    # again and which slot it had (the object above lives only as long as its caller). The game's own text is kept as it is.
     try {
         $text = [IO.File]::ReadAllText($Result)
         $at = $text.LastIndexOf('}')
         if ($at -gt 0 -and $text -notmatch '"device_lost_retries"') {
             $head = $text.Substring(0, $at).TrimEnd()
             $comma = if ($head.EndsWith('{')) { '' } else { ',' }
-            [IO.File]::WriteAllText($Result, $head + $comma + '"device_lost_retries":' + $deviceLostRetries + '}' + $text.Substring($at + 1))
+            # The slot taken and the slot count go in the same way (a file that already has them keeps its own).
+            $more = if ($text -notmatch '"slots"') { ',"slot":' + $slotNumber + ',"slots":' + $slotCount } else { '' }
+            [IO.File]::WriteAllText($Result, $head + $comma + '"device_lost_retries":' + $deviceLostRetries + $more + '}' + $text.Substring($at + 1))
         }
     } catch { }
 }
