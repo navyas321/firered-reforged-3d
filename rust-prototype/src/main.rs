@@ -61,6 +61,7 @@ mod roaming;
 mod roam_smoke;
 mod walk_stills;
 mod script_stills;
+mod talk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -404,10 +405,11 @@ fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) 
     option_screen::set_story(story);
 }
 
-fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
+/// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
+/// waits for an effect has none up (FireRed's closemessage and the message box exist only while a message is printed).
+fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, _field: &field_screen::Field) -> bool {
     p.menu
         || s.game.dialogue.is_some()
-        || (field.active() && !field.effect_playing())
         || slice_start::needs_starter(p, session)
         || !session.error.is_empty()
         || p.speed_hint.left > 0.
@@ -1213,6 +1215,11 @@ fn main() {
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))
+        .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
+            args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
+        }), base.join("roam-smoke-result.json")))
+        .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
+        .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -2000,7 +2007,7 @@ fn panel_cue(
     let want = if battle.active {
         (battle.integrated && director.waiting_for_button()).then(|| field_hud::confirm_key(pad_ui, &pad))
     } else if shown.0 && !p.menu && !p.title {
-        s.game.dialogue.as_ref().filter(|_| field.choice().is_none()).map(|_| field_hud::confirm_key(pad_ui, &pad))
+        s.game.dialogue.as_ref().filter(|_| field.choice().is_none() && field.waits_for_button()).map(|_| field_hud::confirm_key(pad_ui, &pad))
     } else {
         None
     };

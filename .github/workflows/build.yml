@@ -423,6 +423,9 @@ jobs:
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
+          # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
+          python -I tools/test_move_sounds.py
+          if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
           # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
           # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
           # A red check names its cause: the files that differ, then their differing lines (capped).

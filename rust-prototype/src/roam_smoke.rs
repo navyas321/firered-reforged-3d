@@ -38,6 +38,8 @@ pub(super) enum Mode {
     Stills,
     /// Pictures of a scene that walks the player (script_stills.rs): its own driver and result.
     ScriptWalk,
+    /// Pictures of a person talked to, through the game's own path (talk_stills.rs): its own driver and result.
+    Talk,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -56,6 +58,7 @@ impl Mode {
             Some("hitch") => Self::Hitch,
             Some("stills") => Self::Stills,
             Some("script-walk") => Self::ScriptWalk,
+            Some("talk") => Self::Talk,
             _ => Self::Route1,
         }
     }
@@ -166,7 +169,7 @@ pub(super) fn drive(
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
 ) {
-    if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk) {
+    if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
         return;
     }
     sm.frame += 1;
@@ -286,7 +289,7 @@ pub(super) fn check(
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
-    if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk) {
+    if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
         return;
     }
     let map = s.world.map(&s.game.map);
