@@ -106,7 +106,7 @@ def main(argv):
         c = counts(out, mid, manifest[mid], maps)
         print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['shrunk']} | {c['standing_on_walkable']} | "
               f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | "
-              f"{'Yes' if mid in import_letsgo_field.MAPS else 'No'} | {says(readme, mid)} |")
+              f"{'Yes' if mid in import_letsgo_field.MAPS or mid in import_letsgo_field.UPCOMING else 'No'} | {says(readme, mid)} |")
         for cell, (scene, kind, node) in c['standing_cells']:
             detail.append(f'- {mid} cell {list(cell)}: {kind} {node} ({scene})')
         for at in c['no_door']:

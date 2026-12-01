@@ -1,7 +1,7 @@
 """Import Let's Go field scenery into the Rust slice.
 
 usage: python import_letsgo_field.py <Let's Go RomFS root> <out assets dir> [map id ... | --all]
-With no map named it makes the maps the game draws today (MAPS); --all makes every map of the table.
+With no map named it makes the maps the game draws today (MAPS and UPCOMING); --all makes every map of the table.
 Reads bin/archive/field/<area>.gfpak (textures) and <area>/<model>.gfpak for every model of letsgo_roots.json (or of
 the maps named), writes <out>/<map>_<n>.glb, <out>/<map>_height.json and <out>/scenery.json. Nothing about an area is
 written here: which model draws which map, its root and its band are the table made by register_areas.py (SF-2);
@@ -50,6 +50,11 @@ PAIR_REACH = 8.0  # SF-4b
 MAPS = {
     'pallet': dict(released=True),
     'route1': dict(released=True),
+}
+
+# Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
+# A map moves from here to MAPS when its scenery is checked and shipped.
+UPCOMING = {
     'viridian': dict(),
     'route22': dict(),
     'route2': dict(),
@@ -634,7 +639,7 @@ def main(romfs, out, work, only=None, log=print):
         hp = os.path.join(out, mid + '_height.json')
         if os.path.exists(hp):
             made[mid] = json.load(open(hp, encoding='utf-8'))
-    want = None if only == ['--all'] else (only or list(MAPS))
+    want = None if only == ['--all'] else (only or list(MAPS) + list(UPCOMING))
     for mid, rows in plan().items():
         if want and mid not in want:
             continue
