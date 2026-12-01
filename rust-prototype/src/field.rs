@@ -220,6 +220,9 @@ pub struct Vm {
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
+    /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
+    /// (a field move's party slot is argument 0).
+    pub field_effect_arguments: [i16; 8],
 }
 
 /// FireRed's flag for the aide's EXP. SHARE (include/constants/flags.h FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE).
@@ -275,6 +278,7 @@ impl Vm {
             battle_defeat_text: 0,
             battle_victory_text: 0,
             text_override: None,
+            field_effect_arguments: [0; 8],
         })
     }
     pub fn at(data: &Data, address: u32) -> Result<Self, String> {
@@ -581,6 +585,38 @@ impl Vm {
                 Self::result(state, pocket)?;
             }
             "getpartysize" => Self::result(state, state.party.len() as u16)?,
+            // scrcmd.c 1777: VAR_RESULT = the first party slot that knows the move (an egg never does: the game has none),
+            // PARTY_SIZE when none; VAR_0x8004 = its species. The move is the script's own number, not a variable.
+            "checkpartymove" => {
+                let mv = self.half(data)?;
+                let found = state.party.iter().take(6).position(|m| m.moves.contains(&mv) && mv != 0);
+                Self::result(state, found.map_or(6, |i| i as u16))?;
+                if let Some(i) = found {
+                    Self::write(state, 0x8004, state.party[i].species)?;
+                }
+            }
+            // scrcmd.c 2051: gFieldEffectArguments[n] = (s16)VarGet(value).
+            "setfieldeffectargument" => {
+                let n = self.byte(data)? as usize;
+                let value = self.value(data, state)? as i16;
+                *self.field_effect_arguments.get_mut(n).ok_or("Invalid field effect argument")? = value;
+            }
+            // scrcmd.c 1669: the string variable gets the move's name.
+            "buffermovename" => {
+                let i = self.byte(data)? as usize;
+                let id = self.value(data, state)?;
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = crate::learn::move_label_of(core, id);
+            }
+            // scrcmd.c 1615: the string variable gets the nickname of party slot VarGet(arg) (the kind's own name when it has none).
+            "bufferpartymonnick" => {
+                let i = self.byte(data)? as usize;
+                let slot = usize::from(self.value(data, state)?);
+                let m = state.party.get(slot).ok_or("Invalid party slot")?;
+                let name = m.nickname.clone().unwrap_or_else(|| {
+                    core.ids.iter().find(|(k, v)| **v == m.species && k.starts_with("SPECIES_")).map_or_else(String::new, |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
+                });
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
+            }
             "addmoney" | "removemoney" | "checkmoney" => {
                 let amount = self.word(data)?;
                 let ignore = self.byte(data)?;

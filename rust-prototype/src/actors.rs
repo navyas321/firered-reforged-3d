@@ -467,6 +467,8 @@ struct Task {
     /// A walk the game itself makes, not a script's movement: this many more steps the way the person faces, at
     /// walking pace (a trainer walking up to the player, trainer_see.c). None for a script's movement.
     native: Option<u8>,
+    /// MOVEMENT_ACTION_CUT_TREE is playing: the tree's cut (24 frames of its animation, then 32 of blinking, event_object_movement.c 7163-7189).
+    cut: bool,
 }
 #[derive(Clone, Default)]
 pub struct Actors {
@@ -634,6 +636,7 @@ impl Actors {
                 from: at,
                 to: at,
                 native: None,
+                cut: false,
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -650,7 +653,7 @@ impl Actors {
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps) });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -787,6 +790,12 @@ impl Actors {
             }
         }
         any
+    }
+    /// How many frames of its cut (MOVEMENT_ACTION_CUT_TREE) the object has played, None when it is not being cut.
+    pub fn cut_frames(&self, id: u16) -> Option<u16> {
+        let a = self.actors.iter().find(|a| a.object.local_id == id && a.present)?;
+        let t = a.task.as_ref().filter(|t| t.cut && t.remaining > 0)?;
+        Some(t.duration - t.remaining)
     }
     pub fn displayed(&self, id: u16) -> Option<([f32; 2], Cell)> {
         self.actors
@@ -995,6 +1004,12 @@ fn step(
             (None, 1, false)
         }
         0x5b => (Some(0), 16, false),
+        // MOVEMENT_ACTION_CUT_TREE (event_object_movement.c 7163-7189): ANIM_REMOVE_OBSTACLE's four frames of 6, then 32 frames in
+        // which the object blinks, and it is invisible.
+        0x69 => {
+            t.cut = true;
+            (None, CUT_TREE_FRAMES, false)
+        }
         0x60 | 0x61 | 0x67 => (None, 1, false),
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
@@ -1007,10 +1022,17 @@ fn step(
             }
         }
     }
+    if action != 0x69 {
+        t.cut = false;
+    }
     t.duration = frames;
     t.remaining = frames;
     Ok(false)
 }
+
+/// The tree's cut: the animation (4 frames of 6) and the 32 frames of blinking after it.
+pub const CUT_TREE_ANIMATION: u16 = 24;
+pub const CUT_TREE_FRAMES: u16 = CUT_TREE_ANIMATION + 32;
 
 /// Bounded native startup integration, not original-C parity verification.
 pub fn check(world: &World) -> Result<(), String> {
@@ -1315,7 +1337,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
