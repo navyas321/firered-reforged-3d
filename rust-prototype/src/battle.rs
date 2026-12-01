@@ -487,9 +487,13 @@ impl Mon {
         ivs: [u16; 6],
         evs: [u16; 6],
         personality: u32,
-    ) -> Self {
+    ) -> Result<Self, String> {
         Self::create_at_level(data, index, 5, ivs, evs, personality)
     }
+    /// A battler of the battle data's kind `index` at `level`, with its default moves. Never an index into a table that
+    /// may lack what is asked: each default move's PP comes from move_data (today's moves, else the engine's whole
+    /// table, 355 moves); a kind, nature, level or move in no table is an Err naming it (Brock's ONIX and SCREECH,
+    /// 0.9.1).
     pub fn create_at_level(
         data: &Data,
         index: usize,
@@ -497,8 +501,15 @@ impl Mon {
         ivs: [u16; 6],
         evs: [u16; 6],
         personality: u32,
-    ) -> Self {
-        let species = &data.species[index];
+    ) -> Result<Self, String> {
+        let species = data.species.get(index).ok_or_else(|| format!("No kind number {index} in the battle data"))?;
+        let nature = data.natures.get((personality % 25) as usize).ok_or_else(|| format!("No nature {} in the battle data", personality % 25))?;
+        let experience = *data.experience.get(level.min(100) as usize).ok_or_else(|| format!("No experience for level {level} in the battle data"))?;
+        let pp = species
+            .moves
+            .iter()
+            .map(|m| data.move_data(m).map(|mv| mv.pp).ok_or_else(|| format!("{}'s move {m} is in no move table", species.name)))
+            .collect::<Result<Vec<u8>, String>>()?;
         let ability = if species.abilities[1] != 0 {
             species.abilities[(personality & 1) as usize]
         } else {
@@ -510,11 +521,11 @@ impl Mon {
             stats[i] = if i == 0 {
                 n + level + 10
             } else {
-                let modifier = data.natures[(personality % 25) as usize][i - 1];
+                let modifier = nature[i - 1];
                 ((n + 5) as i32 * (100 + 10 * modifier as i32) / 100) as u16
             };
         }
-        Self {
+        Ok(Self {
             name: species.name.clone(),
             species: species.name.clone(),
             level,
@@ -523,11 +534,11 @@ impl Mon {
             types: species.types,
             stages: [6; 7],
             moves: species.moves.clone(),
-            pp: species.moves.iter().map(|m| data.moves[m].pp).collect(),
+            pp,
             personality,
             ivs,
             evs,
-            experience: data.experience[level.min(100) as usize],
+            experience,
             status: 0,
             status2: 0,
             status3: 0,
@@ -551,7 +562,7 @@ impl Mon {
             held_item_id: 0,
             knocked_off: false,
             flash_fire: false,
-        }
+        })
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
     /// recalculates the stats and raises HP by the gain. Returns the levels reached. No new moves or
@@ -2373,8 +2384,10 @@ impl Battle {
     pub fn new(data: &Data, seed: u32) -> Self {
         Self {
             mons: [
-                Mon::create(data, 0, [31; 6], [0; 6], 0),
-                Mon::create(data, 1, [0; 6], [0; 6], data.rival_personality),
+                // The tests' and tools' pair; the game never calls Battle::new (battle_screen's test), and every kind of
+                // the battle data is made at 5 and 50 by every_kind_is_made_at_5_and_50.
+                Mon::create(data, 0, [31; 6], [0; 6], 0).expect("the battle data's first kind"),
+                Mon::create(data, 1, [0; 6], [0; 6], data.rival_personality).expect("the battle data's second kind"),
             ],
             rng: Rng {
                 state: seed,
@@ -3709,6 +3722,33 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.9.1 (Brock's ONIX, SCREECH): every kind of the battle data is made at levels 5 and 50 under both rule sets, its
+    /// default moves each with their PP, though 81 of the 151 have a default move outside today's 52 (their PP comes
+    /// from the engine's whole table). A move in no table is an Err naming the kind and the move, never a panic.
+    #[test]
+    fn every_kind_is_made_at_5_and_50() {
+        let fire = Data::source();
+        assert_eq!(fire.species.len(), 151);
+        for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
+            let mut beyond_today = 0;
+            for (index, kind) in rules.species.iter().enumerate() {
+                beyond_today += usize::from(kind.moves.iter().any(|m| !rules.moves.contains_key(m)));
+                for level in [5, 50] {
+                    let mon = Mon::create_at_level(&rules, index, level, [31; 6], [0; 6], 0)
+                        .unwrap_or_else(|e| panic!("{} at {level}: {e}", kind.name));
+                    assert_eq!((mon.level, mon.moves.len()), (level, mon.pp.len()), "{}", kind.name);
+                    assert!(mon.pp.iter().all(|&pp| pp > 0), "{}: {:?} {:?}", kind.name, mon.moves, mon.pp);
+                }
+            }
+            assert!(beyond_today > 0, "the case the test is for: kinds whose default moves are not all in today's table");
+        }
+        let mut broken = fire.clone();
+        broken.species[0].moves.push("MOVE_NOT_IN_ANY_TABLE".into());
+        let err = Mon::create_at_level(&broken, 0, 5, [31; 6], [0; 6], 0).err().expect("a move in no table is an Err");
+        assert!(err.contains(&broken.species[0].name) && err.contains("MOVE_NOT_IN_ANY_TABLE"), "{err}");
+        assert!(Mon::create_at_level(&fire, 9999, 5, [31; 6], [0; 6], 0).is_err(), "a kind not in the data is an Err");
+    }
     #[test]
     fn the_battle_box_names_each_status_as_firered_does() {
         let mut m = Battle::new(&Data::source(), 1).mons[0].clone();
@@ -3838,7 +3878,7 @@ mod tests {
                 .iter()
                 .map(|n| n.as_u64().unwrap() as u16)
                 .collect();
-            let mut m = Mon::create(&d, v[0] as usize, [v[2]; 6], [v[3]; 6], v[4] as u32);
+            let mut m = Mon::create(&d, v[0] as usize, [v[2]; 6], [v[3]; 6], v[4] as u32).unwrap();
             m.level = v[1];
             m.recalculate(&d, v[0] as usize);
             assert_eq!(m.stats, &v[5..11], "C stat fixture {v:?}");
@@ -4000,7 +4040,7 @@ mod tests {
             assert!(!battle_mon.moves.is_empty());
 
             // Rival mon (e.g. Squirtle at index 1)
-            let rival_mon = Mon::create(&d, 1, [0; 6], [0; 6], d.rival_personality);
+            let rival_mon = Mon::create(&d, 1, [0; 6], [0; 6], d.rival_personality).unwrap();
             let mut b = Battle::from_matchup(&d, battle_mon, rival_mon, 0x5678);
             while b.winner.is_none() {
                 b.play(&d, 0).unwrap();
@@ -4114,8 +4154,8 @@ mod tests {
     #[test]
     fn wild_battle_catch_and_flee_mechanics() {
         let d = Data::source();
-        let player_mon = Mon::create(&d, 0, [31; 6], [0; 6], 0); // Charmander Lv 5
-        let wild_pidgey = Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234); // Pidgey Lv 3
+        let player_mon = Mon::create(&d, 0, [31; 6], [0; 6], 0).unwrap(); // Charmander Lv 5
+        let wild_pidgey = Mon::create_at_level(&d, 3, 3, [15; 6], [0; 6], 1234).unwrap(); // Pidgey Lv 3
 
         let mut b = Battle::wild(&d, player_mon.clone(), wild_pidgey.clone(), 255, 0x1111);
         assert!(b.is_wild);
@@ -4147,8 +4187,8 @@ mod tests {
     #[test]
     fn the_modern_catch_formula_is_the_newest_generation_s() {
         let d = Data::source();
-        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0);
-        let mut foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0);
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let mut foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
         (foe.stats[0], foe.hp) = (100, 100);
         let fresh = |foe: &Mon| {
             let mut b = Battle::wild(&d, me.clone(), foe.clone(), 45, 7);
@@ -4196,8 +4236,8 @@ mod tests {
     #[test]
     fn run_attempts_and_basic_ball_rng_follow_source_order() {
         let d = Data::source();
-        let mut slow = Mon::create_at_level(&d, 0, 3, [0; 6], [0; 6], 0);
-        let mut fast = Mon::create_at_level(&d, 3, 50, [31; 6], [0; 6], 0);
+        let mut slow = Mon::create_at_level(&d, 0, 3, [0; 6], [0; 6], 0).unwrap();
+        let mut fast = Mon::create_at_level(&d, 3, 50, [31; 6], [0; 6], 0).unwrap();
         slow.stats[3] = 1;
         fast.stats[3] = 255;
         let mut battle = Battle::wild(&d, slow.clone(), fast.clone(), 1, 0);
@@ -4229,8 +4269,8 @@ mod tests {
     #[test]
     fn special_ball_multipliers_preserve_source_context_and_u8_order() {
         let data = Data::source();
-        let player = Mon::create_at_level(&data, 0, 5, [31; 6], [0; 6], 0);
-        let target = Mon::create_at_level(&data, 1, 5, [0; 6], [0; 6], 0);
+        let player = Mon::create_at_level(&data, 0, 5, [31; 6], [0; 6], 0).unwrap();
+        let target = Mon::create_at_level(&data, 1, 5, [0; 6], [0; 6], 0).unwrap();
         let mut battle = Battle::wild(&data, player, target, 45, 0);
 
         assert_eq!(battle.ball_multiplier(6).unwrap(), 10);
@@ -4272,8 +4312,8 @@ mod tests {
         assert_eq!(data.moves["MOVE_SCRATCH"].move_type, 0);
         assert_eq!(data.moves["MOVE_EMBER"].move_type, 10);
 
-        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0);
-        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0);
+        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0).unwrap();
+        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0).unwrap();
         attacker.stats[1] = 1;
         attacker.stats[4] = 100;
         defender.stats[2] = 200;
@@ -4293,8 +4333,8 @@ mod tests {
     #[test]
     fn stab_and_generation_three_type_chart_modify_damage_in_source_order() {
         let data = Data::source();
-        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0);
-        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0);
+        let mut attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0).unwrap();
+        let mut defender = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0).unwrap();
         attacker.types = [10, 10]; // Fire
         defender.types = [12, 3]; // Grass / Poison
         let raw = base_damage(&attacker, &defender, 40, 10, false);
@@ -4349,10 +4389,10 @@ mod tests {
         let flips: Vec<&str> = data.moves.iter().filter(|(_, m)| m.power != 0 && is_physical(true, m) != is_physical(false, m)).map(|(id, _)| id.as_str()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         assert_eq!(flips, ["MOVE_GUST", "MOVE_RAZOR_LEAF", "MOVE_SWIFT", "MOVE_VINE_WHIP"]);
         // GUST with the split uses Sp. Atk: a strong special attacker hits harder than without it.
-        let mut user = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
+        let mut user = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0).unwrap();
         user.stats[1] = 10;
         user.stats[4] = 200;
-        let target = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
+        let target = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0).unwrap();
         let gust = &data.moves["MOVE_GUST"];
         let with = typed_damage_as(&user, &target, gust.power, gust.move_type, false, is_physical(true, gust)).0;
         let without = typed_damage_as(&user, &target, gust.power, gust.move_type, false, is_physical(false, gust)).0;
@@ -4392,7 +4432,7 @@ mod tests {
     #[test]
     fn the_modern_formula_gives_the_simulator_s_damage() {
         let data = Data::source().with_modern_numbers().unwrap();
-        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0);
+        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, random percent, same type, type steps, the simulator's damage)
         let cases = [
             ("Rattata", "Pidgey", "MOVE_TACKLE", 100, true, 0, 36),
@@ -4430,7 +4470,7 @@ mod tests {
     #[test]
     fn a_modern_critical_hit_is_one_and_a_half_times() {
         let data = Data::source().with_modern_numbers().unwrap();
-        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0);
+        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, same type, type steps, the simulator's damage)
         for (a, d, id, stab, steps, want) in [
             ("Oddish", "Squirtle", "MOVE_ABSORB", true, 1, 48),
@@ -4453,14 +4493,14 @@ mod tests {
     #[test]
     fn modern_paralysis_and_burn() {
         let data = Data::source();
-        let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0);
+        let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0).unwrap();
         let speed = weather_speed(&m, 0, false);
         m.status = 1 << 6;
         assert_eq!(weather_speed(&m, 0, true), speed / 2);
         assert_eq!(weather_speed(&m, 0, false), speed / 4);
         assert_eq!(modern_final(41, false, 0, true, false), 20);
         assert_eq!(modern_final(41, false, 0, false, false), 41);
-        let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0);
+        let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0).unwrap();
         m.status = 1 << 4;
         let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
         let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true, false);
@@ -4494,7 +4534,7 @@ mod tests {
     /// A kind of the released data by name, at a level, with these moves.
     fn kind(data: &Data, name: &str, level: u16, moves: &[&str]) -> Mon {
         let index = data.species.iter().position(|s| s.name == name).unwrap();
-        let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+        let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0).unwrap();
         m.moves = moves.iter().map(|s| s.to_string()).collect();
         m.pp = moves.iter().map(|s| data.moves[*s].pp).collect();
         m

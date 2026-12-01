@@ -535,7 +535,7 @@ mod tests {
     fn holder(hp: u16) -> Mon {
         let data = crate::battle::Data::source();
         let index = data.species.iter().position(|s| s.name == "Rattata").unwrap();
-        let mut m = Mon::create_at_level(&data, index, 30, [31; 6], [0; 6], 0);
+        let mut m = Mon::create_at_level(&data, index, 30, [31; 6], [0; 6], 0).unwrap();
         m.moves = vec!["MOVE_TACKLE".into(), "MOVE_TAIL_WHIP".into()];
         m.pp = vec![25, 30];
         m.hp = hp.min(m.stats[0]);
