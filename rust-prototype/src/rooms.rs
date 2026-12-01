@@ -106,8 +106,12 @@ pub struct Room {
     /// The Let's Go room of the same place, folder/model.
     pub letsgo: String,
     pub building: String,
-    /// "candidates": the Let's Go room and pieces are chosen, but the room is not built yet (RC-9 counts it).
+    /// Empty for a built room; otherwise why it is not built yet ("candidates", or "left: <fixture and reason>"),
+    /// named by RC-9's count.
     pub status: String,
+    /// RC-24: a room released as built (0.10.2) is never taken back by a new rule: RC-19's bound lists its squeeze as a
+    /// fault to fix and the room stays built.
+    pub released: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -133,7 +137,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false) })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -157,7 +161,7 @@ pub fn rooms() -> &'static Rooms {
 
 /// The room entry of a map, when it is one the builder makes (not one whose pieces are only chosen yet).
 pub fn room(map: &Map) -> Option<&'static Room> {
-    rooms().rooms.iter().find(|r| r.map == map.source && r.status != "candidates")
+    rooms().rooms.iter().find(|r| r.map == map.source && r.status.is_empty())
 }
 
 /// What stands on a cell, by the kind table.
@@ -295,6 +299,9 @@ pub struct Plan {
     pub openings: Vec<Cell>,
     /// RC-16: one mat per doorway: the cells of the room's row next to each run of opening cells.
     pub door_mats: Vec<Vec<Cell>>,
+    /// Floor cells whose behaviour the player must see (spin arrows, stop pads, warp pads): drawn with FireRed's own
+    /// picture of the cell until Let's Go has a part for them.
+    pub marked: Vec<Cell>,
     /// Fixture cells whose metatile has no row in the kind table (FA-5).
     pub missing: Vec<(Cell, u16)>,
     /// Cells of a kind not named yet (FA-11).
@@ -390,11 +397,10 @@ pub fn plan(map: &Map) -> Plan {
             .flat_map(|o| [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].map(|d| o.offset(d)))
             .filter(|c| map.in_bounds(*c) && !band(*c))
             .collect();
-        // RC-16a: the mat lies on the cells FireRed draws it on: its ways out beside the opening.
-        let warps: Vec<Cell> = beside.iter().copied().filter(|c| map.warps.iter().any(|w| w.at == *c)).collect();
-        let inside = if warps.is_empty() { beside } else { warps };
+        // RC-15: the mat covers every cell of its doorway: the cells beside the opening, as many as the opening is wide
+        // (Red's 1F has three opening cells and two warp events, and FireRed draws its mat on all three).
         let mut cells: Vec<Cell> = Vec::new();
-        for c in inside {
+        for c in beside {
             if !cells.contains(&c) {
                 cells.push(c);
             }
@@ -526,6 +532,7 @@ pub fn plan(map: &Map) -> Plan {
     }
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c)).collect();
+    out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     out
 }
 
@@ -659,6 +666,24 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
     out
 }
 
+/// RC-15: the warp cells that are a stairwell's own first step (a way through next to a stairs or escalator piece):
+/// drawn as the stairs' step, never as a mat beside the stairwell.
+pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
+    let mut out: Vec<(Cell, bool)> = Vec::new();
+    for w in &map.warps {
+        let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
+            .iter()
+            .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
+            .and_then(|p| p.stairs);
+        if let Some((up, _)) = beside {
+            if !out.iter().any(|(c, _)| *c == w.at) {
+                out.push((w.at, up));
+            }
+        }
+    }
+    out
+}
+
 /// The released stretch (FA-15): the indoor maps of these places.
 pub const RELEASED: [&str; 6] = ["PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_"];
 
@@ -678,24 +703,52 @@ mod tests {
 
     /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
     /// released rooms are in the game's import since 0.10.0's map import brought the last five (Pewter Museum 2F, the
-    /// Pokemon Centers' upper floors, the Route 22 gate); none of those five is built yet, so they are counted here.
-    const RELEASED_NOT_BUILT: usize = 21;
+    /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
+    /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
+    /// not built); the others are named by rooms.json's status with the reason.
+    const RELEASED_NOT_BUILT: usize = 14;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 18_145;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_794;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
     }
 
-    /// 0.9.1's notes name the rooms built: Red's two floors, a house in Viridian City and Viridian's Pokemon Center,
-    /// four and no more. A room built later changes this list and the notes with it.
+    /// The rooms built, as the release's notes name them: the rooms whose pictures show no fault by the rulings
+    /// (rooms.json's status says why each of the others is not). A room built later changes this list and the notes with it.
     #[test]
-    fn the_built_rooms_are_the_four_the_notes_name() {
+    fn the_built_rooms_are_the_ones_whose_pictures_pass() {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        assert_eq!(built, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
+        // RC-24: the four rooms of 0.10.2 are built whatever a later rule says.
+        // The flag is on exactly these four and on no other room, so it cannot be put on one to dodge the bound.
+        let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        flagged.sort_unstable();
+        assert_eq!(flagged, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
+        for m in &flagged {
+            assert!(rooms().rooms.iter().any(|r| r.map == *m && r.status.is_empty()), "{m} was released as built");
+        }
+        assert_eq!(
+            built,
+            [
+                "PalletTown_PlayersHouse_1F",
+                "PalletTown_PlayersHouse_2F",
+                "PalletTown_RivalsHouse",
+                "PewterCity_Gym",
+                "PewterCity_House1",
+                "PewterCity_House2",
+                "Route22_NorthEntrance",
+                "Route2_House",
+                "ViridianCity_House",
+                "ViridianCity_PokemonCenter_1F",
+                "ViridianCity_School",
+            ]
+        );
+        for r in rooms().rooms.iter().filter(|r| !r.status.is_empty()) {
+            assert!(!built_maps(&w).iter().any(|m| m.source == r.map), "{} has a status and is built", r.map);
+        }
     }
 
     #[test]
@@ -744,6 +797,9 @@ mod tests {
             .filter(|m| m.indoor && !built(m))
             .map(|m| (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).filter(|&c| is_fixture(m, c)).count())
             .sum();
+        for r in rooms().rooms.iter().filter(|r| !r.status.is_empty()) {
+            println!("rooms: {} not built: {}", r.map, r.status);
+        }
         println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
         assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
         assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
@@ -831,6 +887,26 @@ mod tests {
         assert!(!r.iter().flatten().any(|c| *c == Cell(7, 2) || *c == Cell(8, 2)), "the nurse's cells stay open");
     }
 
+    /// RC-21: a person is never inside furniture. In every built room, no person of FireRed's plan stands on a cell that
+    /// the plan also gives to a fixture standing on the floor (a flat floor piece, a rug or a cushion, is walked on and
+    /// does not count).
+    #[test]
+    fn nobody_stands_inside_a_fixture() {
+        let w = world();
+        let mut inside = Vec::new();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            for n in m.npcs.iter().filter(|n| !n.invisible) {
+                for q in p.pieces.iter().filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none()) {
+                    if q.rect.covers(n.at) > 0.02 {
+                        inside.push(format!("{}: {} at {:?} stands in the {} at {:?}", m.source, n.name, n.at, q.kind, q.cells));
+                    }
+                }
+            }
+        }
+        assert!(inside.is_empty(), "{inside:#?}");
+    }
+
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
     #[test]
     fn room_plans_file_is_current() {
@@ -913,7 +989,8 @@ mod tests {
         let h = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
         let p = plan(h);
         assert_eq!(p.openings, vec![Cell(3, 9), Cell(4, 9), Cell(5, 9)], "the front door's opening in the near wall");
-        assert_eq!(p.door_mats, vec![vec![Cell(4, 8), Cell(5, 8)]], "one mat on FireRed's mat cells (RC-16a)");
+        assert_eq!(p.door_mats, vec![vec![Cell(3, 8), Cell(4, 8), Cell(5, 8)]], "one mat as wide as the doorway: its three cells (RC-15)");
+        assert_eq!(stair_steps(h, &p), vec![(Cell(10, 2), true)], "the cell that warps up is the stairs' own first step: no mat beside the stairwell (RC-15)");
         // RC-14: the side wall runs to the back wall past the stairs' drawn top, with no gap.
         assert!(p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(13, 1)) > 0.99), "the east wall beside the stairs' top");
         // The wall outside the map below the near wall is low too, so the camera behind the player sees in.
