@@ -453,7 +453,17 @@ pub(super) fn sky(
     mut domes: Query<(&mut Transform, &mut Visibility), With<FieldSky>>,
     mut spawned: Local<bool>,
     shots: Res<super::world_shots::WorldShots>,
+    scenery: Res<super::models::Scenery>,
+    mut clear: ResMut<ClearColor>,
 ) {
+    // SF-10: no sky in a cave (as in a room, RC-14): outside its walls is black, and the dome is hidden.
+    let cave = p.letsgo_scenery && scenery.caves.contains(s.game.map.as_str());
+    if !shots.probe() {
+        let want = if cave { Color::BLACK } else { super::FIELD_SKY };
+        if clear.0 != want {
+            clear.0 = want;
+        }
+    }
     if !*spawned {
         *spawned = true;
         let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -465,7 +475,7 @@ pub(super) fn sky(
         return;
     }
     let indoor = s.world.map(&s.game.map).indoor;
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !battle.active && !shots.probe();
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !battle.active && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };

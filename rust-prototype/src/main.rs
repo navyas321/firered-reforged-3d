@@ -362,6 +362,8 @@ struct SpeakerChip;
 struct SpeakerText;
 /// The text box's text colour, and the grey of a fainted Pokemon's line.
 // The text box's ink (step L7: the parts' colours).
+/// The colour behind the field (the sky where the dome does not reach); black in a cave (SF-10, letsgo_material::sky).
+const FIELD_SKY: Color = Color::srgb(137. / 255., 201. / 255., 225. / 255.);
 const HUD_TEXT: Color = ui_tokens::INK;
 const HUD_GREY: Color = ui_tokens::INK_SOFT;
 /// The corner badge shown while the game runs faster than 1x (D-24), and its text.
@@ -1038,7 +1040,7 @@ fn main() {
             diagonal_smoke,
             free_smoke,
         ))
-        .insert_resource(ClearColor(Color::srgb_u8(137, 201, 225)))
+        .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {

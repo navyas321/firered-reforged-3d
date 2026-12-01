@@ -475,6 +475,11 @@ pub(super) struct Scenery {
     /// north edge is). Filled once the world is loaded (`spread`).
     pub bases: HashMap<String, f32>,
     bases_done: bool,
+    /// SF-10: maps the import marks as caves (a map nothing joins whose model has no tree): no sky over them.
+    pub caves: std::collections::HashSet<String>,
+    /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
+    /// kit draws no door of its own there.
+    pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
@@ -497,12 +502,18 @@ pub(super) struct Heights {
     pub edge_tints: HashMap<String, [f32; 3]>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
     pub buildings: Vec<[f32; 4]>,
+    /// SF-6: the blocking cells the area's models leave bare that the import fills with the area's own Let's Go
+    /// things (drawn in the map's last scene, `<map>_fills.glb`). None for an older import (the kit fills them).
+    pub fills: Option<Vec<(i32, i32)>>,
+    /// SF-8: the tall-grass cells the area's models draw no grass on (the game's grass goes there). None for an
+    /// older import (the kit's grass on every tall-grass cell of a dressed map).
+    pub grass_missing: Option<Vec<(i32, i32)>>,
 }
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None }
     }
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
@@ -769,6 +780,15 @@ fn load_scenery(server: &AssetServer) -> Scenery {
         if entry["ground"].as_str() == Some("firered") {
             out.own_ground.insert(map.clone());
         }
+        if entry["cave"].as_bool() == Some(true) {
+            out.caves.insert(map.clone());
+        }
+        let doors: Vec<firered_native_prototype::Cell> = entry["fit"]["buildings"].as_array().into_iter().flatten()
+            .filter_map(|b| Some(firered_native_prototype::Cell(b["tile"][0].as_f64()?.floor() as i32, b["tile"][1].as_f64()? as i32)))
+            .collect();
+        if !doors.is_empty() {
+            out.doors.insert(map.clone(), doors);
+        }
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         if let Some(h) = heights {
@@ -787,6 +807,12 @@ fn load_scenery(server: &AssetServer) -> Scenery {
             let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
+            let fills = h["fill"].as_array().map(|list| list.iter()
+                .filter(|f| f["drawn"].as_bool() == Some(true))
+                .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
+                .collect());
+            let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
+                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
             let buildings = h["buildings"].as_array().into_iter().flatten()
                 .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
                 .collect();
@@ -799,6 +825,8 @@ fn load_scenery(server: &AssetServer) -> Scenery {
                     cover: if cover.len() == cells { cover } else { vec![] },
                     edge_tints,
                     buildings,
+                    fills,
+                    grass_missing,
                 });
             }
         }
