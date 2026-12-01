@@ -1360,9 +1360,6 @@ fn accuracy_roll_with(
     true
 }
 
-/// FireRed's default player name ({B_PLAYER_NAME} with none chosen); the save's own is core::State::player_name.
-pub const PLAYER_NAME: &str = "RED";
-
 /// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
 /// gained{B_BUFF2}\n{B_BUFF3} EXP. Points!". B_BUFF2 is " a boosted" for a traded one (STRINGID_ABOOSTED); every
 /// Pokémon here is the player's own, so it is empty (STRINGID_EMPTYSTRING4).

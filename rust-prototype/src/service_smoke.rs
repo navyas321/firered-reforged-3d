@@ -222,7 +222,8 @@ pub(super) fn drive(
                 60 => keys.press(KeyCode::Space),
                 90 => {
                     let line = s.game.dialogue.as_ref().map(|d| d.1.join(" ")).unwrap_or_default();
-                    sm.check("A at the Center's PC: RED booted up the PC.", line == "RED booted up the PC.", format!("{line:?}"));
+                    let want = format!("{} booted up the PC.", session.state.player_name());
+                    sm.check("A at the Center's PC: the player's name booted up the PC.", line == want, format!("{line:?}"));
                     keys.press(KeyCode::Space);
                 }
                 120 => {
