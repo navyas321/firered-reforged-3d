@@ -602,23 +602,6 @@ pub(super) fn send_in(
     say_battle_end(&mut field, &mut battle, &session);
 }
 
-/// OAK in the first battle (battle_message.c 514-515, battle_controller_oak_old_man.c 1774-1781): after the prize line
-/// when the player wins (gText_WinEarnsPrizeMoney), after the rival's victory text when the player loses
-/// (gText_HowDissapointing, OAK pays). One entry a page ("\p"), "{B_PLAYER_NAME}" filled in.
-const OAK_WIN_EARNS_PRIZE_MONEY: [&str; 3] = [
-    "OAK: Hm! Excellent!",
-    "If you win, you earn prize money,\nand your POKéMON will grow!",
-    "Battle other TRAINERS and make\nyour POKéMON strong!",
-];
-const OAK_HOW_DISAPPOINTING: [&str; 6] = [
-    "OAK: Hm…\nHow disappointing…",
-    "If you win, you earn prize money,\nand your POKéMON grow.",
-    "But if you lose, {B_PLAYER_NAME}, you end\nup paying prize money…",
-    "However, since you had no warning\nthis time, I'll pay for you.",
-    "But things won't be this way once\nyou step outside these doors.",
-    "That's why you must strengthen your\nPOKéMON by battling wild POKéMON.",
-];
-
 /// The battle's end in FireRed's words, said while the battle is still on screen (the field settles the money and the
 /// whiteout after it closes), once per battle:
 /// - Won against a trainer, its last Pokémon down (BattleScript_LocalTrainerBattleWon, battle_scripts_1.s 2911-2923):
@@ -640,8 +623,13 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         _ => return,
     };
     let player = session.state.player_name();
-    let script_text = |field: &Field, address: u32| if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
-    let mut lines = Vec::new();
+    // Each line with the id of FireRed's string it is, where it has one: the director waits for a button after the lines
+    // whose string says so (a page break in its text), and starts the win music at the trainer's defeat line.
+    let script_text = |field: &Field, address: u32| -> Vec<(String, Option<&'static str>)> {
+        if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default().into_iter().map(|l| (l, None)).collect() }
+    };
+    let oak = |id: &'static str| firered_native_prototype::engine::string_pages(id, player).into_iter().map(move |l| (l, Some(id)));
+    let mut lines: Vec<(String, Option<&'static str>)> = Vec::new();
     match battle.battle.winner {
         Some(0) => {
             // A trainer's next Pokemon is still to come (next_foe sends it in).
@@ -649,35 +637,35 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 return;
             }
             if let Some(trainer) = trainer {
-                lines.push(format!("Player defeated\n{}!", field.trainer_label));
+                lines.push((format!("Player defeated\n{}!", field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
                 let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                 let prize = if battle.battle.prize_doubled { base * 2 } else { base };
-                lines.push(format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)));
+                lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY")));
                 if battle.battle.first_battle {
-                    lines.extend(OAK_WIN_EARNS_PRIZE_MONEY.iter().map(|l| l.to_string()));
+                    lines.extend(oak("gText_WinEarnsPrizeMoney"));
                 }
             }
-            lines.extend(battle.battle.payday_line(player));
+            lines.extend(battle.battle.payday_line(player).map(|l| (l, None)));
         }
         Some(1) => {
             // Still the winner after team_in_battle: no one is left to send in (it clears the winner otherwise).
             if trainer.is_some() && mode == 9 {
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_victory_text)));
                 if battle.battle.first_battle {
-                    lines.extend(OAK_HOW_DISAPPOINTING.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)));
+                    lines.extend(oak("gText_HowDissapointing"));
                 }
             } else {
-                lines.push(format!("{player} is out of\nusable POKéMON!"));
+                lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
                 if trainer.is_some() {
-                    lines.push(format!("Player lost against\n{}!", field.trainer_label));
+                    lines.push((format!("Player lost against\n{}!", field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
                 }
             }
         }
         _ => return,
     }
     field.end_said = true;
-    battle.battle.log.extend(lines);
+    battle.battle.say_all(lines);
 }
 
 /// The battle-flow smoke's trainer battle (BL-2951): started as a script's trainerbattle would start it
@@ -2490,7 +2478,7 @@ pub(super) fn check_first_battle(world: &firered_native_prototype::World) -> Res
     }
     let slot = b.mons[0].moves.iter().position(|m| m == "MOVE_SCRATCH").ok_or("CHARMANDER does not know SCRATCH")?;
     b.play(&screen.data, slot)?;
-    if !screen.battle.log.iter().any(|l| l == firered_native_prototype::engine::OAK_INFLICTING_DAMAGE) {
+    if !screen.battle.log.iter().any(|l| Some(l) == firered_native_prototype::engine::string_pages("gText_InflictingDamageIsKey", "").first()) {
         return Err(format!("no OAK lesson after the first hit: {:?}", screen.battle.log));
     }
     Ok(())

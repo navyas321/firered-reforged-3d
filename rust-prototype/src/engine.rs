@@ -1184,15 +1184,37 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
         // The first battle: a stat fallen teaches OAK's second lesson (battle_controller_oak_old_man.c 1767-1773).
         if id == "STRINGID_DEFENDERSSTATFELL" && b.first_battle && b.flags & 2 == 0 {
             b.flags |= 2;
-            b.say(OAK_LOWERING_STATS, Some("gText_LoweringStats"));
+            say_oak(b, "gText_LoweringStats", "");
         }
     }
     Ok(())
 }
 
-/// OAK's lessons in the first battle (battle_message.c 510-511), on one line each.
-pub const OAK_INFLICTING_DAMAGE: &str = "OAK: Inflicting damage on the foe is the key to any battle.";
-pub const OAK_LOWERING_STATS: &str = "OAK: Lowering the foe's stats will put you at an advantage.";
+/// A FireRed battle string's pages, as the text says them (battle_message.c; the table of the engine's data): "\\p" ends a page,
+/// "\\n" and "\\l" are line breaks, "{B_PLAYER_NAME}" is `player`. OAK's lessons in the first battle (battle_message.c
+/// 507-515: gText_ForPetesSake, gText_InflictingDamageIsKey, gText_WinEarnsPrizeMoney and the rest) are such strings.
+pub fn string_pages(id: &str, player: &str) -> Vec<String> {
+    let Some(raw) = active().and_then(|all| all.strings.get(id)) else { return Vec::new() };
+    raw.replace("{B_PLAYER_NAME}", player)
+        .split("\\p")
+        .map(|page| page.replace("\\n", "\n").replace("\\l", "\n"))
+        .filter(|page| !page.trim().is_empty())
+        .collect()
+}
+
+/// Whether FireRed's text of a battle string waits for a button: it holds a page break ("\\p": the text printer waits for A
+/// at each). A string without one passes by itself (printstring, then waitmessage's frames). From the text itself, for
+/// every string of the table.
+pub fn waits_for_button(id: &str) -> bool {
+    active().and_then(|all| all.strings.get(id)).is_some_and(|raw| raw.contains("\\p"))
+}
+
+/// Says a string of FireRed's by its pages, one line each, each carrying the string's id (so each waits as the string does).
+pub fn say_oak(b: &mut Battle, id: &str, player: &str) {
+    for page in string_pages(id, player) {
+        b.say(page, Some(id));
+    }
+}
 
 /// TrySetDestinyBondToHappen (battle_script_commands.c 7910-7919): a target under DESTINY BOND on the other side
 /// arms HITMARKER_DESTINYBOND. From JumpIfMoveFailed (913-929) only when the move had effect.
@@ -3430,7 +3452,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.show(ShowEvent::HealthBarUpdate { side: side as u8, from, to: if plays { to } else { from }, max, plays });
                 if who(&r, arg(0)) == 1 && b.first_battle && b.flags & 1 == 0 {
                     b.flags |= 1;
-                    b.say(OAK_INFLICTING_DAMAGE, Some("gText_InflictingDamageIsKey"));
+                    say_oak(b, "gText_InflictingDamageIsKey", "");
                 }
             }
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
@@ -11601,23 +11623,24 @@ mod tests {
             b
         };
         let oak = |b: &Battle, line: &str| b.log.iter().filter(|l| *l == line).count();
+        let (damage, stats) = (string_pages("gText_InflictingDamageIsKey", "")[0].clone(), string_pages("gText_LoweringStats", "")[0].clone());
         let mut b = fresh(true);
         assert_eq!(run_impossible(&b, 0), (1, None), "no running in the first battle");
         // TACKLE (95) told to miss and to crit: it hits, no critical, and the first lesson follows the foe's HP bar.
         told(false, true);
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.hit && !out.critical, "{out:?} {:?}", b.log);
-        assert_eq!((b.flags, oak(&b, OAK_INFLICTING_DAMAGE)), (1, 1), "{:?}", b.log);
+        assert_eq!((b.flags, oak(&b, &damage)), (1, 1), "{:?}", b.log);
         // Still no roll (STAT_CHG untaught), now a critical hit can land; the lesson is not said again.
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.hit && out.critical, "{out:?} {:?}", b.log);
-        assert_eq!(oak(&b, OAK_INFLICTING_DAMAGE), 1);
+        assert_eq!(oak(&b, &damage), 1);
         // The foe's TACKLE told to miss misses: the lessons are the player's.
         run_move(&mut b, &all, 1, 0).unwrap();
         assert!(b.log.iter().any(|l| l.contains("attack missed")), "{:?}", b.log);
         // GROWL: the foe's ATTACK fell, the second lesson; then TACKLE told to miss misses.
         run_move(&mut b, &all, 0, 1).unwrap();
-        assert_eq!((b.flags, oak(&b, OAK_LOWERING_STATS)), (3, 1), "{:?}", b.log);
+        assert_eq!((b.flags, oak(&b, &stats)), (3, 1), "{:?}", b.log);
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
         assert!(!out.hit, "{:?}", b.log);
@@ -11627,7 +11650,7 @@ mod tests {
         told(false, false);
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
-        assert!(!out.hit && oak(&b, OAK_INFLICTING_DAMAGE) == 0, "{:?}", b.log);
+        assert!(!out.hit && oak(&b, &damage) == 0, "{:?}", b.log);
         assert_eq!(run_impossible(&b, 0), (0, None));
     }
 

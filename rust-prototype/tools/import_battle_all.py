@@ -114,6 +114,11 @@ for name, body in re.findall(r'^(\w+)::\n((?:\s*\.string ".*"\n)+)', read('data/
 table_body = re.search(r'gBattleStringsTable\[[^\]]*\]\s*=\s*\{(.*?)\n\};', message, re.S)[1]
 table = re.findall(r'\[(STRINGID_\w+)\s*-\s*BATTLESTRINGS_TABLE_START\]\s*=\s*(\w+)', table_body)
 strings = {sid: texts[t] for sid, t in table if t in texts}
+# OAK's lessons in the first battle (battle_message.c 507-515): not in the table, said by the battle controller (battle_controller_oak_old_man.c);
+# kept by their own names so the game says FireRed's text with its pages ("\p": a page that waits for a button).
+for oak in ('gText_ForPetesSake', 'gText_TheTrainerThat', 'gText_TryBattling', 'gText_InflictingDamageIsKey', 'gText_LoweringStats',
+            'gText_KeepAnEyeOnHP', 'gText_OakNoRunningFromATrainer', 'gText_WinEarnsPrizeMoney', 'gText_HowDissapointing'):
+    strings[oak] = texts[oak]
 # Each id table by index: an entry is either designated ("[B_MSG_LEECH_SEED_SET] = STRINGID_PKMNSEEDED", its index
 # the constant's value) or by position (gWrappedStringIds lists one per trapping move); comments are dropped first.
 def uncommented(text):
@@ -192,7 +197,7 @@ assert all(m['effect'] in effect_names for m in moves.values())
 assert len(abilities) == 78, len(abilities)
 assert len(hold_effects) == 67, len(hold_effects)
 # 386 string ids, of which the table (from STRINGID_TRAINER1LOSETEXT on) holds 374: each has its text.
-assert len(strings) == len(table) and len(table) >= 370, (len(strings), len(table), [t for _, t in table if t not in texts][:5])
+assert len(strings) == len(table) + 9 and len(table) >= 370, (len(strings), len(table), [t for _, t in table if t not in texts][:5])
 # Texts keep FireRed's own control codes as written (\n, \p, \l).
 assert strings['STRINGID_ATTACKMISSED'] == "{B_ATK_NAME_WITH_PREFIX}'s\\nattack missed!", strings.get('STRINGID_ATTACKMISSED')
 assert string_tables['gMissStringIds'][0] == 'STRINGID_ATTACKMISSED'

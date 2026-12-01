@@ -1209,9 +1209,15 @@ pub(super) fn draw(
     })).or(bag_prompt);
     for mut text in &mut log {
         text.0 = if screen.integrated {
-            // The lines played so far, the last six.
+            // The one message being said now (FireRed's printstring clears the window for each message: battle_message.c
+            // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
+            // A page FireRed's text waits on shows its prompt.
             let shown = &director.player.shown;
-            shown[shown.len().saturating_sub(6)..].join("\n")
+            let mut text = shown.last().cloned().unwrap_or_default();
+            if director.waiting_for_button() {
+                text.push_str(&format!("\n{}", if ui { format!("{}: Continue", n(Gb::South)) } else { "Space: Continue".to_string() }));
+            }
+            text
         } else {
             screen.battle.log.join("\n")
         };

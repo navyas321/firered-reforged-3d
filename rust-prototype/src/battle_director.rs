@@ -51,6 +51,11 @@ pub(super) enum Beat {
     Line(String),
     /// A line that stays at least this many seconds (FireRed's waitmessage after it).
     Message(String, f32),
+    /// A page FireRed's text waits on (its "\\p": the text printer waits for A): shown until confirm, with the prompt.
+    Page(String),
+    /// The victory music starts (battle_script_commands.c 3219 at a wild battle's first experience line; battle_main.c
+    /// 3739-3758 at a trainer's defeat line): `wild` says it is the first, which only a wild battle has.
+    WinMusic { wild: bool },
     /// A line shown while that side's Pokemon comes out of its ball (the opening's "Go!" and "sent out").
     LineOut(String, usize),
     /// FireRed's pause, in seconds.
@@ -225,7 +230,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..))
+        matches!(self, Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
@@ -327,17 +332,11 @@ const RETURN_FADE_SECS: f32 = 0.3;
 const HELD_LINE_SECS: f32 = 0.12;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
-/// 626-700: gText_ForPetesSake, gText_TheTrainerThat, gText_TryBattling, battle_message.c 507-509). One entry a page,
-/// "\l" read as a line break, "{B_PLAYER_NAME}" filled in where it is used.
-pub(super) const OAK_FIRST_BATTLE_START: [&str; 7] = [
-    "OAK: Oh, for Pete's sake…\nSo pushy, as always.",
-    "{B_PLAYER_NAME}.",
-    "You've never had a POKéMON battle\nbefore, have you?",
-    "A POKéMON battle is when TRAINERS\npit their POKéMON against each\nother.",
-    "The TRAINER that makes the other\nTRAINER's POKéMON faint by lowering\ntheir HP to “0,” wins.",
-    "But rather than talking about it,\nyou'll learn more from experience.",
-    "Try battling and see for yourself.",
-];
+/// 626-700): FireRed's own strings gText_ForPetesSake, gText_TheTrainerThat and gText_TryBattling (battle_message.c
+/// 507-509), page by page, each waiting for the button.
+pub(super) fn oak_first_battle_start(player: &str) -> Vec<String> {
+    ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"].iter().flat_map(|id| firered_native_prototype::engine::string_pages(id, player)).collect()
+}
 
 /// A battle's opening lines in FireRed's words, before "Go! {mon}!": a trainer's sText_Trainer1WantsToBattle and
 /// sText_Trainer1SentOutPkmn ("{class} {name}\nwould like to battle!", "{class} {name} sent\nout {mon}!",
@@ -366,7 +365,7 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
         beats.push(if trainer && i + 1 == opening.len() { Beat::LineOut(l.clone(), 1) } else { Beat::Line(l.clone()) });
     }
     beats.push(Beat::LineOut(format!("Go! {}!", own.to_uppercase()), 0));
-    beats.extend(after.iter().map(|l| Beat::Line(l.clone())));
+    beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
     beats.push(Beat::Choose);
     beats
 }
@@ -386,8 +385,16 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
         beats.extend(event_sounds(e));
         match e {
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
-            ShowEvent::Line { text, .. } => {
-                beats.push(Beat::Line(text.clone()));
+            ShowEvent::Line { text, id } => {
+                // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
+                match id.as_deref() {
+                    Some("STRINGID_PKMNGAINEDEXP") => beats.push(Beat::WinMusic { wild: true }),
+                    Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
+                    _ => {}
+                }
+                // A line whose FireRed string waits for a button waits for it here (from the string's own text).
+                let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
+                beats.push(if waits { Beat::Page(text.clone()) } else { Beat::Line(text.clone()) });
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
                 if std::mem::take(&mut clicked) {
                     let name = foe.to_uppercase();
@@ -413,6 +420,8 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 match beats.pop() {
                     Some(Beat::Line(l)) => beats.push(Beat::Message(l, secs)),
                     Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(secs))),
+                    // After a page that waited for its button the wait is over: no pause is added.
+                    Some(page @ Beat::Page(_)) => beats.push(page),
                     Some(other) => {
                         beats.push(other);
                         beats.push(Beat::Wait(secs));
@@ -523,6 +532,11 @@ pub(super) struct Player {
     later: Vec<(f32, Ask)>,
     /// The low-HP beep is on (battlerData.lowHpSong for the player's Pokemon).
     low_hp: bool,
+    /// The victory music has been asked for (`Beat::WinMusic`, at FireRed's own place in the script); the battle's win
+    /// does not start it by itself.
+    pub win_music: bool,
+    /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
+    pub wild: bool,
 }
 
 impl Player {
@@ -533,6 +547,10 @@ impl Player {
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
         matches!(self.current, Some(Beat::Choose))
+    }
+    /// A page is up that waits for a button (the prompt shows).
+    pub fn waiting_for_button(&self) -> bool {
+        matches!(self.current, Some(Beat::Page(_)))
     }
     /// Nothing queued or playing.
     #[cfg(test)]
@@ -555,7 +573,7 @@ impl Player {
     }
     fn text(beat: &Beat) -> Option<&str> {
         match beat {
-            Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _) => Some(l),
+            Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _) | Beat::Page(l) => Some(l),
             _ => None,
         }
     }
@@ -639,6 +657,7 @@ impl Player {
                 }
             }
             Beat::Gone(side) => self.gone[side] = true,
+            Beat::WinMusic { wild } => self.win_music |= !wild || self.wild,
             Beat::Sound(ask, after) => {
                 if after <= 0. {
                     self.sounds.push(ask);
@@ -740,6 +759,8 @@ impl Player {
                 }
                 confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
+            // A page FireRed's text waits on: only the button passes it (holding it runs on, as for every line).
+            Beat::Page(_) => confirm || (held && self.t >= HELD_LINE_SECS),
             Beat::Wait(secs) => confirm || self.t >= *secs,
             Beat::Choose => false,
             Beat::Throw(item) => {
@@ -854,7 +875,7 @@ impl Player {
                 self.come_out(b.side, (self.t / SEND_OUT_SECS).min(1.));
                 self.t >= SEND_OUT_SECS
             }
-            Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) => true,
+            Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
             Beat::Return => {
                 if !self.fading_in {
                     self.black = (self.t / RETURN_FADE_SECS).min(1.);
@@ -935,6 +956,14 @@ impl Director {
     pub fn directing(&self) -> bool {
         self.directing
     }
+    /// A page of FireRed's text is up that waits for the player's button.
+    pub fn waiting_for_button(&self) -> bool {
+        self.directing && self.player.waiting_for_button()
+    }
+    /// The victory music has been reached in the battle's script (the win itself does not start it).
+    pub fn win_music(&self) -> bool {
+        self.player.win_music
+    }
     /// The field is fading in after a battle: movement waits.
     pub fn returning(&self) -> bool {
         self.player.fading_in
@@ -988,12 +1017,13 @@ pub(super) fn run(
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
         let after: Vec<String> = if screen.battle.first_battle {
-            OAK_FIRST_BATTLE_START.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)).collect()
+            oak_first_battle_start(player)
         } else {
             Vec::new()
         };
         let trainer = opening.len() > 1;
         d.player.begin(start_beats_from(&opening, &own, &after));
+        d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         d.player.inside = [1., if trainer { 1. } else { 0. }];
@@ -1082,7 +1112,7 @@ mod tests {
         p.queue.extend(turn_beats(&events, false, "PIDGEY", true));
         let mut asked = Vec::new();
         for _ in 0..2400 {
-            p.step(1. / 60., false, false);
+            p.step(1. / 60., p.waiting_for_button(), false);
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing(), "the turn played to its end");
@@ -1131,7 +1161,7 @@ mod tests {
         let mut sounds = firered_native_prototype::sound::Sounds::new(None);
         let (mut timeline, mut seen) = (Vec::new(), 0);
         for frame in 1..=3000u32 {
-            p.step(1. / 60., false, false);
+            p.step(1. / 60., p.waiting_for_button(), false);
             for ask in std::mem::take(&mut p.sounds) {
                 play(&mut sounds, &data, ask).unwrap();
             }
@@ -1406,7 +1436,8 @@ mod tests {
     fn play_until_choose(p: &mut Player) -> (Vec<String>, Option<Cue>) {
         let mut cue = None;
         for _ in 0..10_000 {
-            if let Some(c) = p.step(1. / 60., false, false) {
+            // A page FireRed's text waits on is passed by the button, as a player does.
+            if let Some(c) = p.step(1. / 60., p.waiting_for_button(), false) {
                 cue = Some(c);
             }
             if p.choosing() || p.idle() {
@@ -1416,20 +1447,49 @@ mod tests {
         (p.shown.clone(), cue)
     }
 
+    /// The first battle's OAK, through the real path (the strings of FireRed's table, the opening's beats, the director's
+    /// steps): his first talk does not pass by itself, only the button passes a page (one a press); and the plain lines of a
+    /// turn ("CHARMANDER used SCRATCH!", the foe's reply) still pass by themselves.
+    #[test]
+    fn oak_waits_for_the_button_and_a_plain_line_does_not() {
+        let after = oak_first_battle_start("RED");
+        assert!(after.len() >= 7, "FireRed's three strings have seven pages: {after:?}");
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &after));
+        for _ in 0..3600 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button() && !p.choosing(), "a minute with no button: still on his first page");
+        assert_eq!(p.shown.len(), 3);
+        assert_eq!(p.shown.last(), Some(&after[0]));
+        p.step(1. / 60., true, false);
+        p.step(1. / 60., false, false);
+        assert_eq!((p.shown.len(), p.shown.last()), (4, Some(&after[1])), "one press, one page");
+        // A turn's lines with no string that waits pass on their own to the buttons.
+        let line = |t: &str| ShowEvent::Line { text: t.into(), id: None };
+        let mut q = Player::default();
+        q.begin(turn_beats(&[line("CHARMANDER used SCRATCH!"), line("Wild PIDGEY used TACKLE!")], false, "PIDGEY", true));
+        for _ in 0..1200 {
+            q.step(1. / 60., false, false);
+        }
+        assert!(q.choosing() && !q.waiting_for_button());
+        assert_eq!(q.shown, vec!["CHARMANDER used SCRATCH!".to_string(), "Wild PIDGEY used TACKLE!".to_string()]);
+    }
+
     /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then
     /// "Go! {mon}!", then (the first battle) OAK's pages, then the buttons; a wild one says "Wild {mon} appeared!".
     #[test]
     fn the_opening_is_firered_s() {
         let opening = opening_lines(Some("RIVAL BLUE"), "Squirtle");
         assert_eq!(opening, vec!["RIVAL BLUE\nwould like to battle!".to_string(), "RIVAL BLUE sent\nout SQUIRTLE!".to_string()]);
-        let after: Vec<String> = OAK_FIRST_BATTLE_START.iter().map(|l| l.replace("{B_PLAYER_NAME}", "RED")).collect();
+        let after = oak_first_battle_start("RED");
         let mut p = Player::default();
         p.begin(start_beats_from(&opening, "Charmander", &after));
         let (shown, _) = play_until_choose(&mut p);
         assert_eq!(&shown[..3], &[opening[0].clone(), opening[1].clone(), "Go! CHARMANDER!".to_string()]);
         assert_eq!(shown[3], "OAK: Oh, for Pete's sake…\nSo pushy, as always.");
         assert_eq!(shown[4], "RED.");
-        assert_eq!(shown.len(), 3 + OAK_FIRST_BATTLE_START.len());
+        assert_eq!(shown.len(), 3 + after.len());
         assert_eq!(opening_lines(None, "pidgey"), vec!["Wild PIDGEY appeared!".to_string()]);
     }
 

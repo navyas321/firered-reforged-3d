@@ -152,6 +152,8 @@ pub(super) struct BattleFlowSmoke {
     /// WS-11: the case's lines and sound requests in order (sound_proof), and the director's lines already taken.
     timeline: Vec<Moment>,
     lines_seen: usize,
+    /// Frames OAK's first waiting page has been up (the picture of it with its prompt is taken at 30).
+    oak_wait: u32,
     /// The rules' log of the last turn, when the battle ended.
     last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
@@ -301,6 +303,21 @@ pub(super) fn drive(
         sm.failures.push(state);
         sm.case = sm.cases.len();
         return;
+    }
+    // A page FireRed's text waits on is passed by a press (one every eight frames), as a player does. OAK's first
+    // waiting page is held up first for a picture of it with its prompt (the box shows it).
+    if director.waiting_for_button() {
+        let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
+        let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
+        if oak && !pictured {
+            sm.oak_wait += 1;
+            if sm.oak_wait == 30 {
+                shot(&mut c, sm, format!("oak-wait-{tag}"));
+            }
+        }
+        if !(oak && !pictured && sm.oak_wait <= 45) && sm.frames % 8 == 0 {
+            keys.press(KeyCode::Space);
+        }
     }
     match sm.stage {
         Stage::Starter => {
