@@ -61,6 +61,7 @@ mod grass_smoke;
 mod roaming;
 mod roam_smoke;
 mod walk_stills;
+mod talk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -1196,6 +1197,11 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
+            args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
+        }), base.join("roam-smoke-result.json")))
+        .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
+        .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
