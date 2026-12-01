@@ -331,6 +331,23 @@ impl RoamState {
         self.contact = None;
     }
 
+    /// A touch that did not become a battle (its held battle was dropped): the latch is released and the grace time runs
+    /// (as after a battle, so it is not touched again at once), but the Pokémon stays where it is.
+    pub fn release_touch(&mut self, id: u32) {
+        if self.contact == Some(id) {
+            self.contact = None;
+            self.grace = GRACE;
+        }
+    }
+    /// Latches a touch by `id` as a tick does (for the game's tests of a held battle).
+    #[doc(hidden)]
+    pub fn latch_touch(&mut self, id: u32) {
+        self.contact = Some(id);
+    }
+    /// Whether a touch is latched (its battle not yet finished or released).
+    pub fn touching(&self) -> Option<u32> {
+        self.contact
+    }
     /// Advance by `dt` seconds of game time (the game calls this on its ticks).
     pub fn tick(&mut self, dt: f32, ctx: &RoamCtx) -> Vec<RoamEvent> {
         let mut events = Vec::new();

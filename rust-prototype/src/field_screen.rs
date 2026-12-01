@@ -25,9 +25,7 @@ pub(super) fn white_out(
         Ok(loss) => (loss, None),
         Err(e) => (0, Some(format!("Healing after the whiteout failed: {e}"))),
     };
-    if field.held_wild.take().is_some() {
-        simulation.game.script_locked = false;
-    }
+    field.clear_held(simulation);
     let (map, cell) = simulation.world.respawn(state.respawn);
     let home = map == "home";
     // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
@@ -58,6 +56,8 @@ struct HeldWild {
     slot: usize,
     roamer: Option<u32>,
     map: String,
+    /// The hold set the field's lock itself (it was not set before): only then does the hold release it.
+    locked_by_hold: bool,
 }
 
 /// What `request_wild_battle` did.
@@ -85,8 +85,9 @@ pub(super) fn request_wild_battle(
         if field.held_wild.is_some() {
             return Ok(WildStart::Dropped);
         }
+        let locked_by_hold = !simulation.game.script_locked;
         simulation.game.script_locked = true;
-        field.held_wild = Some(HeldWild { species: species_name.into(), level, slot: party_slot, roamer, map: simulation.game.map.clone() });
+        field.held_wild = Some(HeldWild { species: species_name.into(), level, slot: party_slot, roamer, map: simulation.game.map.clone(), locked_by_hold });
         return Ok(WildStart::Held);
     }
     begin_wild_battle(species_name, level, party_slot, field, simulation, session, battle)?;
@@ -157,6 +158,8 @@ pub(super) struct Field {
     /// The one wild battle held while the poison's pulse runs (battle_setup.c 192 Task_BattleStart waits for
     /// FldEffPoison_IsActive); the field is locked (`script_locked`) while it is held.
     held_wild: Option<HeldWild>,
+    /// The roaming Pokémon whose held battle was dropped without starting: the field's update releases its touch.
+    dropped_roamer: Option<u32>,
     encounters: firered_native_prototype::encounter::EncounterState,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
@@ -190,6 +193,21 @@ pub(super) struct Field {
     shift_pending: bool,
 }
 impl Field {
+    /// A held wild battle ends without starting (another battle begins, a whiteout, a map change): a roaming Pokémon's
+    /// touch it came from is released (the field's update tells the roaming state).
+    fn drop_held(&mut self) -> Option<bool> {
+        let held = self.held_wild.take()?;
+        if let Some(id) = held.roamer {
+            self.dropped_roamer = Some(id);
+        }
+        Some(held.locked_by_hold)
+    }
+    /// The same, and the field's lock goes too if the hold set it (a lock a script set stays).
+    fn clear_held(&mut self, simulation: &mut Simulation) {
+        if self.drop_held() == Some(true) {
+            simulation.game.script_locked = false;
+        }
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -230,6 +248,7 @@ impl Field {
             poison_fx: false,
             pulse_on: false,
             held_wild: None,
+            dropped_roamer: None,
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             wild_mon: None,
             wild_party_slot: 0,
@@ -648,7 +667,7 @@ fn start_trainer_battle(
     session: &mut Session,
     trainer: u16,
 ) -> Result<(), String> {
-    field.held_wild = None;
+    field.drop_held();
     battle.follow_rules(session.state.rules().split);
     let (t, mut foes) = trainer_foes(&battle.data, &session.data, trainer)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
@@ -1325,7 +1344,7 @@ pub(super) fn begin_wild_battle(
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
     // Any other battle that begins ends a held one (its lock goes with the battle's own).
-    field.held_wild = None;
+    field.drop_held();
     battle.follow_rules(session.state.rules().split);
     if !battle
         .data
@@ -1588,6 +1607,10 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
+    // A held roaming Pokémon's battle was dropped without starting: its touch is released, it stays.
+    if let Some(id) = field.dropped_roamer.take() {
+        roamers.state.release_touch(id);
+    }
     // Y-6: the scripts' texts say the save's names.
     if field.names[0] != session.state.player_name() || field.names[1] != session.state.rival_name() {
         field.names = [session.state.player_name().into(), session.state.rival_name().into()];
@@ -1600,7 +1623,7 @@ pub(super) fn update(
     }
     // battle_setup.c resets immunity when entering any battle.
     if battle.active && !replay.active {
-        field.held_wild = None; // any battle that begins ends a held one
+        field.drop_held(); // any battle that begins ends a held one (its lock goes with the battle's own)
 
         field.encounters.reset_modifiers();
         return;
@@ -1794,15 +1817,25 @@ pub(super) fn update(
     // A held wild battle (request_wild_battle): gone, with its lock, when the map has changed; another battle's start
     // clears it (begin_wild_battle, start_trainer_battle) and a whiteout too; it starts when the pulse has ended.
     if field.held_wild.as_ref().is_some_and(|h| h.map != simulation.game.map) {
-        field.held_wild = None;
-        simulation.game.script_locked = false;
+        field.clear_held(&mut simulation);
     }
     if field.held_wild.is_some() && battle.active {
-        field.held_wild = None;
+        field.drop_held();
+    }
+    // While a battle is held and no script is running, the field stays locked: a script's end that cleared the lock
+    // does not unlock it mid-pulse (the hold owns the lock again from then on).
+    if !field.active() && simulation.game.dialogue.is_none() && simulation.game.pending_script.is_none() && !simulation.game.script_locked {
+        if let Some(held) = field.held_wild.as_mut() {
+            held.locked_by_hold = true;
+            simulation.game.script_locked = true;
+        }
     }
     if field.held_wild.is_some() && !field.poison_fx && !field.pulse_on {
         if let Some(held) = field.held_wild.take() {
-            simulation.game.script_locked = false;
+            // Only the lock the hold set is released (a lock a script set is that script's).
+            if held.locked_by_hold {
+                simulation.game.script_locked = false;
+            }
             match begin_wild_battle(&held.species, held.level, held.slot, &mut field, &mut simulation, &mut session, &mut battle) {
                 Ok(()) => {
                     if let Some(id) = held.roamer {
@@ -2976,6 +3009,61 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         }
         app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
     }
+    {
+        let mut simulation = app.world_mut().resource_mut::<Simulation>();
+        simulation.game.map = "route1".into();
+        simulation.game.position = target;
+        simulation.game.dialogue = None;
+        simulation.game.script_locked = false;
+    }
+    // BL-3217 (read 3): the hold releases only a lock it set, and keeps its own. (a) A lock that was already set when
+    // the hold began stays set when the held battle is dropped; a hold that set the lock keeps it against a script's
+    // end clearing it. (b) A held roaming Pokémon's battle dropped by another battle releases its touch (it stays).
+    let hold = |app: &mut App, roamer: Option<u32>, locked_before: bool| -> Result<(), String> {
+        let mut field = Field::new(0);
+        field.last_step_cell = Some(("route1".into(), target));
+        field.poison_fx = true;
+        app.insert_resource(field);
+        {
+            let mut simulation = app.world_mut().resource_mut::<Simulation>();
+            simulation.game.map = "route1".into();
+            simulation.game.dialogue = None;
+            simulation.game.pending_script = None;
+            simulation.game.script_locked = locked_before;
+        }
+        app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
+        app.world_mut().resource_scope(|world, mut field: Mut<Field>| {
+            world.resource_scope(|world, mut simulation: Mut<Simulation>| {
+                world.resource_scope(|world, mut session: Mut<Session>| {
+                    world.resource_scope(|world, mut battle: Mut<super::battle_screen::Screen>| {
+                        match request_wild_battle("Charmander", 5, 0, roamer, &mut field, &mut simulation, &mut session, &mut battle) {
+                            Ok(WildStart::Held) => Ok(()),
+                            _ => Err("the request was not held".to_string()),
+                        }
+                    })
+                })
+            })
+        })
+    };
+    hold(&mut app, None, true)?;
+    app.world_mut().resource_mut::<Simulation>().game.map = "viridian_center".into();
+    app.update();
+    assert!(app.world().resource::<Field>().held_wild.is_none());
+    assert!(app.world().resource::<Simulation>().game.script_locked, "a lock the hold did not set is not the hold's to release");
+    hold(&mut app, None, false)?;
+    app.world_mut().resource_mut::<Simulation>().game.script_locked = false; // a script's end clears the lock mid-pulse
+    app.world_mut().resource_mut::<Simulation>().game.map = "route1".into();
+    app.update();
+    assert!(app.world().resource::<Simulation>().game.script_locked, "the held battle keeps the field locked");
+    assert!(app.world().resource::<Field>().held_wild.is_some());
+    hold(&mut app, Some(7), false)?;
+    app.world_mut().resource_mut::<super::roaming::Roamers>().state.latch_touch(7);
+    app.world_mut().resource_mut::<super::battle_screen::Screen>().active = true; // another battle begins
+    app.update();
+    app.update();
+    assert!(app.world().resource::<Field>().held_wild.is_none());
+    assert_eq!(app.world().resource::<super::roaming::Roamers>().state.touching(), None, "the dropped hold released the touch");
+    app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
     {
         let mut simulation = app.world_mut().resource_mut::<Simulation>();
         simulation.game.map = "route1".into();

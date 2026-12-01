@@ -220,7 +220,8 @@ pub(super) fn update(
                         }
                         // Held for the poison's pulse (the field's update starts it, and counts it, when it has ended).
                         Ok(field_screen::WildStart::Held) => {}
-                        Ok(field_screen::WildStart::Dropped) => roamers.state.battle_finished(id),
+                        // Another battle is held: this touch never became one, so it is released and the Pokémon stays.
+                        Ok(field_screen::WildStart::Dropped) => roamers.state.release_touch(id),
                         Err(e) => {
                             session.error = format!("Wild battle unavailable: {e}");
                             eprintln!("{}", session.error);
