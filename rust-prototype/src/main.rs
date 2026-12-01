@@ -341,6 +341,10 @@ struct Hud;
 /// Coloured lines after the text box's text (the Team screen's slots: a fainted one is greyed).
 #[derive(Component)]
 struct HudLine(usize);
+/// The field's text panel (presentation.rs): FireRed's dialogue box while a line is said, the game's own wide panel
+/// for its hints, notices and errors (BL-3214).
+#[derive(Component)]
+struct TextPanel;
 /// The text box's speaker chip and its name (presentation.rs).
 #[derive(Component)]
 struct SpeakerChip;
@@ -1788,6 +1792,16 @@ fn add_line(body: &mut String, line: &str) {
     }
     body.push_str(line);
 }
+/// Where the field's text panel stands, as (left, left margin, width): FireRed's dialogue box (cut to its type,
+/// centred) for a line of FireRed's, the wide panel for the game's own longer lines.
+fn text_panel_place(box_of_a_line: bool) -> (Val, Val, Val) {
+    if box_of_a_line {
+        (Val::Percent(50.), Val::Px(-ui_tokens::TEXT_BOX_W / 2.), Val::Px(ui_tokens::TEXT_BOX_W))
+    } else {
+        (Val::Percent(4.), Val::Px(0.), Val::Percent(92.))
+    }
+}
+
 fn hud(
     mut s: ResMut<Simulation>,
     p: Res<Preferences>,
@@ -1797,7 +1811,11 @@ fn hud(
     pad: Res<gamepad::Pad>,
     (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
-    (mut chip, mut speaker): (Query<&mut Node, With<SpeakerChip>>, Query<&mut Text, (With<SpeakerText>, Without<Hud>)>),
+    (mut chip, mut speaker, mut panel): (
+        Query<&mut Node, (With<SpeakerChip>, Without<TextPanel>)>,
+        Query<&mut Text, (With<SpeakerText>, Without<Hud>)>,
+        Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
+    ),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -1836,6 +1854,7 @@ fn hud(
     } else {
         String::new()
     };
+    let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
         add_line(&mut body, &format!("Game speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
@@ -1845,6 +1864,18 @@ fn hud(
     }
     if !session.error.is_empty() {
         add_line(&mut body, &session.error);
+    }
+    // The panel is FireRed's dialogue box, cut to its type and centred, while one of FireRed's lines is said and
+    // nothing else is in it. The game's own lines (the first Pokemon's choice, the speed hint, a notice, an error)
+    // are longer than any line FireRed's box shows: they keep the wide panel (BL-3214).
+    let box_of_a_line = s.game.dialogue.is_some() && !p.menu && body.len() == said;
+    let (left, margin, width) = text_panel_place(box_of_a_line);
+    for mut node in &mut panel {
+        if node.left != left || node.margin.left != margin || node.width != width {
+            node.left = left;
+            node.margin.left = margin;
+            node.width = width;
+        }
     }
     // FireRed's lines are set in the dialogue type (Y-17); the hints and notices keep the small one.
     let (text, font) = &mut *hud_text;

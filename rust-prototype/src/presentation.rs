@@ -485,6 +485,7 @@ pub(super) fn setup(
         ));
     });
     c.spawn((
+        super::TextPanel,
         GlobalZIndex(100),
         Node {
             position_type: PositionType::Absolute,

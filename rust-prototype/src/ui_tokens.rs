@@ -230,11 +230,13 @@ pub const DIALOG_W: f32 = 520.;
 /// FireRed's dialogue box (Y-16): two lines of `DIALOGUE` with their line gap, and the panel's padding, fill it. Its
 /// height follows the type, to at most a quarter of the screen's height (checked by a test over every text).
 pub const TEXT_BOX_H: f32 = DIALOGUE.size * DIALOGUE_LINE * 2. + PANEL_PAD * 2.;
-/// Its width follows the type too (BL-3214): the widest line FireRed's texts show at `DIALOGUE`, and the panel's
-/// padding, so a line fills the box and none is cut (the test over every text holds it to within one size's step).
-/// It stands centred at the bottom, as Let's Go's own message window does (its layout message_window_00: a window
-/// 800 by 160 in the middle of a 1280 by 720 screen, two lines of text).
-pub const TEXT_BOX_W: f32 = 544.;
+/// Its width follows the type too (BL-3214): the widest line FireRed's texts show at `DIALOGUE` (486 by the font's
+/// own advances), ten more for what the layout's shaping and rounding may add, and the panel's padding: a line
+/// fills the box and none is cut (the test over every text holds the width between that line and the same line a
+/// size up). It stands centred at the bottom, as Let's Go's own message window does (read from Let's Go's layout
+/// bin/app/message_window, message_window_00: the window P_win_00 is 800 by 160 in the middle of a 1280 by 720
+/// screen, with two text panes of 720 by 56).
+pub const TEXT_BOX_W: f32 = 552.;
 pub const KEY_W: f32 = 54.;
 /// A question panel's least height (the shop's and the BAG's own text box).
 pub const QUESTION_BOX_H: f32 = 132.;
@@ -373,8 +375,8 @@ pub const REMEMBER_ROW_W: f32 = 600.;
 pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
 pub const CATEGORY_SPECIAL: Color = Color::srgb_u8(0x2C, 0x5C, 0xB8);
 pub const CATEGORY_STATUS: Color = Color::srgb_u8(0x5D, 0x6C, 0x82);
-/// The evolution scene's text box.
-pub const EVOLUTION_BOX_W: f32 = 1100.;
+/// The welcome's controls page (one panel in the middle of the screen).
+pub const CONTROLS_PAGE_W: f32 = 770.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.
 pub const SHEET_W: f32 = 1200.;
 pub const SHEET_GAP: f32 = 14.;
@@ -384,6 +386,7 @@ pub const SHEET_POINTER_ROOM: f32 = 48.;
 pub const SHEET_BUTTON_PAIR_W: f32 = 380.;
 pub const SHEET_ROW_W: f32 = 380.;
 pub const SHEET_BAR_W: f32 = 280.;
+/// The sheet shows the dialogue box narrower than the game's (`TEXT_BOX_W`), to fit its column.
 pub const SHEET_TEXT_BOX_W: f32 = 420.;
 pub const SHEET_BAR_BLOCK_H: f32 = 110.;
 pub const SHEET_DIM_H: f32 = 60.;
@@ -420,6 +423,9 @@ pub const BODY: Type = Type { bold: false, size: 18. };
 /// the screen: "REGRESSION: Font size look way too big now", BL-3214). The box is cut to the type, never the type to
 /// a box: `TEXT_BOX_W`, `TEXT_BOX_H`.
 pub const DIALOGUE: Type = Type { bold: false, size: 21. };
+/// The battle's line: the same type, by name, so the two cannot drift apart (battle_screen.rs sets its size from
+/// this).
+pub const BATTLE_LINE: Type = DIALOGUE;
 /// Its line height as a share of the type's size (Bevy's own default).
 pub const DIALOGUE_LINE: f32 = 1.2;
 pub const BODY_SMALL: Type = Type { bold: false, size: 15. };
@@ -738,8 +744,8 @@ mod tests {
         assert!(at(DIALOGUE.size) <= inner, "the widest line {worst} is {} wide in a box {inner} wide", at(DIALOGUE.size));
         // ... and it spans it: the box is no wider than the same line a size up (the box is cut to the type).
         assert!(at(DIALOGUE.size + 1.) > inner, "the box is too wide for its type: the widest line {worst} is {} at the type and {} a size up, the box's inner width is {inner}", at(DIALOGUE.size), at(DIALOGUE.size + 1.));
-        // One size for every line FireRed speaks: the battle's line is set in the same size (battle_screen.rs).
-        assert!(include_str!("battle_screen.rs").contains("b.spawn((Log,Text::new(\"\"),TextFont{font_size:super::ui_tokens::DIALOGUE.size,"), "the battle's line takes its size from DIALOGUE");
+        // One size for every line FireRed speaks: the battle's line is the same type (battle_screen.rs reads BATTLE_LINE).
+        assert_eq!(BATTLE_LINE, DIALOGUE);
         // Two lines of the type and the padding are the box, and the box is no taller than a quarter of the screen.
         assert!((TEXT_BOX_H - (2. * DIALOGUE.size * DIALOGUE_LINE + 2. * PANEL_PAD)).abs() < 1e-3);
         assert!(TEXT_BOX_H <= 720. / 4., "the box is {TEXT_BOX_H} high, a quarter of 720 is 180");

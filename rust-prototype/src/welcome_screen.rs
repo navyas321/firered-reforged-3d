@@ -413,7 +413,7 @@ fn controls_page(root: &mut ChildSpawnerCommands, kit: &Kit, intro: &Intro, pad:
     let words = |label: &str| intro.pages(label, "", "").map(|p| p.join(" ").replace('\n', " ")).unwrap_or_default();
     root.spawn(Node { width: percent(100.), height: percent(100.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() })
         .with_children(|centre| {
-            parts::panel(centre, Node { width: px(t::EVOLUTION_BOX_W * 0.7), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |p| {
+            parts::panel(centre, Node { width: px(t::CONTROLS_PAGE_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |p| {
                 p.spawn(kit.text(t::BODY, words("gControlsGuide_Text_Intro"), t::INK));
                 for (button, label) in CONTROLS {
                     p.spawn(Node { column_gap: px(t::PANEL_PAD), align_items: AlignItems::Center, ..default() }).with_children(|row| {
