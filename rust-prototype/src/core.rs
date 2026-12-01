@@ -1167,6 +1167,10 @@ pub struct Rules {
     /// (fill_exp_share).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exp_share: Option<bool>,
+    /// CATCH FORMULA (D-253, CT-6a): ON is MODERN, the newest generation's way of working out a catch; OFF is FIRERED,
+    /// FireRed's own. On in Modern, off in FireRed original. Missing from a save made before 0.10.1 (fill_catch_formula).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catch_formula: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1183,10 +1187,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), catch_formula: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), catch_formula: Some(false) }
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
@@ -1196,6 +1200,20 @@ impl Rules {
     pub fn exp_share(self) -> bool {
         self.exp_share.unwrap_or(false)
     }
+    /// CATCH FORMULA's value: true is MODERN's (off until a save says otherwise: FireRed's catch).
+    pub fn catch_formula(self) -> bool {
+        self.catch_formula.unwrap_or(false)
+    }
+    /// CT-6a: a save from before the row gets it as ES-6 gives EXP. SHARE: ON when its other rows are exactly Modern's
+    /// (and the game says so once; the older rows are filled first), else OFF (FireRed original and Custom catch as they did).
+    pub fn fill_catch_formula(&mut self) -> bool {
+        if self.catch_formula.is_some() {
+            return false;
+        }
+        let modern = Self { catch_formula: None, ..*self } == Self { catch_formula: None, ..Self::modern() };
+        self.catch_formula = Some(modern);
+        modern
+    }
     /// ES-6: a save from before the row gets it on its first load: ON when its other rows are exactly Modern's (the
     /// preset follows its new meaning, and the game says so once), else OFF (FireRed original and Custom are not
     /// touched: OFF is how they shared). True when it was set ON.
@@ -1203,7 +1221,7 @@ impl Rules {
         if self.exp_share.is_some() {
             return false;
         }
-        let modern = *self == Self { exp_share: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, ..*self } == Self { exp_share: None, catch_formula: None, ..Self::modern() };
         self.exp_share = Some(modern);
         modern
     }
@@ -1213,7 +1231,7 @@ impl Rules {
         if self.autosave.is_some() {
             return false;
         }
-        let firered = Self { autosave: None, exp_share: self.exp_share, ..Self::firered() };
+        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, ..Self::firered() };
         self.autosave = Some(*self != firered);
         true
     }
@@ -1849,6 +1867,29 @@ mod repel_tests {
         let mut v060 = Rules { autosave: None, exp_share: None, ..Rules::modern() };
         assert!(v060.fill_missing() && v060.autosave());
         assert!(v060.fill_exp_share() && v060 == Rules::modern());
+    }
+    /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
+    /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.
+    #[test]
+    fn the_catch_formula_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(Rules::modern().catch_formula() && !Rules::firered().catch_formula());
+        assert_eq!(Rules { catch_formula: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { catch_formula: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        let mut old_modern = Rules { catch_formula: None, ..Rules::modern() };
+        assert!(old_modern.fill_catch_formula() && old_modern == Rules::modern(), "the old Modern set: MODERN, said once");
+        assert!(!old_modern.fill_catch_formula(), "once");
+        let mut old_firered = Rules { catch_formula: None, ..Rules::firered() };
+        assert!(!old_firered.fill_catch_formula() && old_firered == Rules::firered());
+        let mut old_custom = Rules { split: false, catch_formula: None, ..Rules::modern() };
+        assert!(!old_custom.fill_catch_formula() && !old_custom.catch_formula(), "Custom: not touched");
+        // A save from before 0.8.0 on Modern's rows: every missing row filled, the whole set Modern's.
+        let mut v060 = Rules { autosave: None, exp_share: None, catch_formula: None, ..Rules::modern() };
+        assert!(v060.fill_missing() && v060.fill_exp_share() && v060.fill_catch_formula() && v060 == Rules::modern());
+        let saved = serde_json::to_value(Rules { catch_formula: None, ..Rules::modern() }).unwrap();
+        assert!(saved.get("catch_formula").is_none(), "a missing row is not written");
+        let loaded: Rules = serde_json::from_value(saved).unwrap();
+        assert_eq!(loaded.catch_formula, None);
     }
     #[test]
     fn whiteout_uses_badges_top_level_money_cap_and_heals() {
