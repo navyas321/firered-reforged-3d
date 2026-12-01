@@ -75,6 +75,14 @@ pub(super) struct Field {
     /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
     /// table have been looked at; a scene they start then starts where the player came in.
     entering: bool,
+    /// Where the player stood (the map and his cell) when the running script took him, and whether that script has
+    /// moved him since (a movement of his own on the grid). In free movement he stands between cells: a script that
+    /// does not move him leaves him exactly where he stood (BL-3200).
+    stood: Option<(String, firered_native_prototype::Cell)>,
+    player_walked: bool,
+    /// The gap between where he stood and the cell a script's walk starts him from, walked off at a walk's pace as
+    /// that walk begins (never jumped).
+    slide: [f32; 2],
     /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
@@ -146,6 +154,9 @@ impl Field {
             entry: Default::default(),
             transition: false,
             entering: false,
+            stood: None,
+            player_walked: false,
+            slide: [0.; 2],
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
@@ -184,6 +195,11 @@ impl Field {
     }
     pub fn active(&self) -> bool {
         self.vm.is_some()
+    }
+    /// The script that took the player has not moved him: he is on the map and the cell it found him on, and it has
+    /// given him no movement of his own.
+    fn stands_where_he_stood(&self, game: &firered_native_prototype::Game) -> bool {
+        !self.player_walked && self.stood.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell == game.position)
     }
     /// A map is being entered: its entry scripts and its ON_FRAME table have not all been looked at yet (the player is held).
     pub fn entering(&self) -> bool {
@@ -1405,6 +1421,18 @@ pub(super) const ENDS_EARLY: &str = "This part of the story is not in the game y
 /// It ends where it is; what it already did stays done (never discarded); the player is free again; one plain line
 /// says so; the log names the script and what stopped it. The script does not start again on this map until the
 /// map changes (Field::blocked), so a script that starts by itself cannot loop.
+/// A script has ended. On the grid the player is on his cell. In free movement he stands where he stood when the
+/// script took him, unless it moved him (a walk of his own, a warp, a new place): only then is he put on the cell it
+/// left him on. Pressing A to talk or to read never moves him (BL-3200); he faces what the script left him facing.
+fn free_after_script(field: &Field, simulation: &mut Simulation) {
+    if simulation.free_active && field.stands_where_he_stood(&simulation.game) {
+        let facing = simulation.game.facing;
+        simulation.free.yaw = (facing.0 as f32).atan2(facing.1 as f32);
+    } else {
+        simulation.free = firered_native_prototype::free::Controller::new(&simulation.game);
+    }
+}
+
 pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered_native_prototype::Game, error: &str) {
     let label = field.script_label.clone();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
@@ -1558,6 +1586,9 @@ pub(super) fn update(
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
                 vm.comparison = field.comparison;
                 field.vm = Some(vm);
+                field.stood = Some((simulation.game.map.clone(), simulation.game.position));
+                field.player_walked = false;
+                field.slide = [0.; 2];
                 field.waiting = None;
                 field.message_ack = false;
             }
@@ -2022,8 +2053,7 @@ pub(super) fn update(
                             .actors
                             .insert(field.actors.map.clone(), field.actors.templates());
                         field.actors.sync(&mut simulation.world, &session.state);
-                        simulation.free =
-                            firered_native_prototype::free::Controller::new(&simulation.game);
+                        free_after_script(&field, &mut simulation);
                     }
                     return Ok(());
                 }
@@ -2516,12 +2546,26 @@ pub(super) fn update(
             simulation.dirty = true;
         }
         if let Some(position) = field.actors.player_display(&simulation.game) {
-            simulation.displayed = Vec3::new(position[0], 0., position[1]);
-        } else if simulation.game.script_locked {
+            if !field.player_walked {
+                field.player_walked = true;
+                // The script's walk starts him from his cell's centre: the gap to where he stood is walked off.
+                if simulation.free_active {
+                    let (at, cell) = (simulation.free.position, simulation.game.position);
+                    let gap = [at[0] - cell.0 as f32, at[1] - cell.1 as f32];
+                    // (A gap of more than a cell is not a place he stood: no slide.)
+                    field.slide = if gap[0].hypot(gap[1]) < 1.0 { gap } else { [0.; 2] };
+                }
+            }
+            // A walk's pace: a sixteenth of a cell a tick.
+            let left = field.slide[0].hypot(field.slide[1]);
+            let step = simulation.ticks as f32 / 16.;
+            field.slide = if left <= step { [0.; 2] } else { [field.slide[0] * (1. - step / left), field.slide[1] * (1. - step / left)] };
+            simulation.displayed = Vec3::new(position[0] + field.slide[0], 0., position[1] + field.slide[1]);
+        } else if simulation.game.script_locked && !(simulation.free_active && field.stands_where_he_stood(&simulation.game)) {
             simulation.displayed = super::cell_position(simulation.game.position);
         }
         if !field.active() {
-            simulation.free = firered_native_prototype::free::Controller::new(&simulation.game);
+            free_after_script(&field, &mut simulation);
         }
     }
 }
@@ -3282,6 +3326,59 @@ fn begin_map_load(session: &mut Session, map: &str) {
 #[cfg(test)]
 mod map_load_tests {
     use super::*;
+
+    /// BL-3200 (the owner: "red teleports if talking to someone / something while being a little off center from a cell"):
+    /// in free movement a script that does not move the player leaves him exactly where he stood, facing what it left him
+    /// facing; a script that walked him, or that put him on another cell, leaves him on the cell it left him on.
+    #[test]
+    fn a_script_that_does_not_move_the_player_leaves_him_where_he_stood() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: true,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let cell = simulation.game.position;
+        let between = [cell.0 as f32 + 0.31, cell.1 as f32 - 0.27];
+        let mut field = Field::new(0);
+        // He stands between cells and reads a sign: the script takes him, turns him, and ends.
+        simulation.free.position = between;
+        field.stood = Some((simulation.game.map.clone(), cell));
+        field.player_walked = false;
+        assert!(field.stands_where_he_stood(&simulation.game));
+        simulation.game.facing = firered_native_prototype::Cell(1, 0);
+        free_after_script(&field, &mut simulation);
+        assert_eq!(simulation.free.position, between, "pressing A moved nobody");
+        assert!((simulation.free.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "he faces what the script left him facing");
+        // A script that gave him a walk of his own leaves him on the cell that walk ended on.
+        field.player_walked = true;
+        free_after_script(&field, &mut simulation);
+        assert_eq!(simulation.free.position, [cell.0 as f32, cell.1 as f32]);
+        // A script that put him on another cell (a warp, a new place) does too.
+        simulation.free.position = between;
+        field.player_walked = false;
+        simulation.game.position = firered_native_prototype::Cell(cell.0 + 2, cell.1);
+        free_after_script(&field, &mut simulation);
+        assert_eq!(simulation.free.position, [cell.0 as f32 + 2., cell.1 as f32]);
+        // On the grid nothing changes: he is on his cell.
+        simulation.free_active = false;
+        simulation.free.position = between;
+        field.stood = Some((simulation.game.map.clone(), simulation.game.position));
+        free_after_script(&field, &mut simulation);
+        assert_eq!(simulation.free.position, [cell.0 as f32 + 2., cell.1 as f32]);
+    }
 
     /// BL-3199: the field's map load clears the temporary flags and variables FIRST, before the map's people are made and its entry
     /// scripts queued: a temporary value left behind on the map before is gone after the scene's load, in both modes.
