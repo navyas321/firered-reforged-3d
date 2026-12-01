@@ -1,10 +1,5 @@
 {
   "_about": "The scenes and people this game adds to FireRed's maps (0.12.0, design OS-1 to OS-5; src/own_scenes.rs reads it). ONE file, beside own-words.json. A person is a row of `people` (the map, the cell, the way it faces, its kind as FireRed's people are named so the Let's Go model is found the same way, the conditions under which it is there, the script it runs). A script is a row of `scripts`: a label and FireRed's own script commands, one per line, written as FireRed's scripts.inc writes them (msgbox, givemon, setflag, goto_if_eq ...); own_scenes.rs puts their bytes after FireRed's in the field's one script archive, so the field's runner runs them exactly as it runs FireRed's: no second interpreter. A line of words is a row of `texts`, written as FireRed writes a text (\\n, \\p, {PLAYER}, {STR_VAR_1}). `names` gives the number of each FireRed name these scripts and conditions use (checked by the tests against the game's own tables and, where the decomp is at hand, against its headers); an own flag is one of game-flags.json's (FLAG_GAME_...), and a script may set or clear only those, and change only its scratch variables. A script that names a command the runner lacks, a person on a cell FireRed's map blocks or another person holds, or a flag or variable of FireRed's own to change, fails the tests.",
-  "range": {
-    "flags": ["0x4A7", "0x4AF"],
-    "variables": ["0x40BD", "0x40C6"],
-    "why": "The game's own flags are FireRed's unused flags 0x4A7 to 0x4AF (flags.h FLAG_UNUSED_0x4A7 to _0x4AF, one list: game-flags.json; the first three were taken before this file); the game's own variables, none needed yet, are FireRed's unused VAR_0x40BD to VAR_0x40C6 (vars.h), which no script of FireRed's reads or writes (a test scans the archive for them)."
-  },
   "names": [
     {"name": "TRUE", "number": "1", "access": "constant"},
     {"name": "FALSE", "number": "0", "access": "constant"},

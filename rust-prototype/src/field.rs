@@ -1333,7 +1333,7 @@ mod tests {
             None
         };
         assert_eq!(shown("PalletTown_PlayersHouse_2F_EventScript_Sign").as_deref(), Some("Welcome to FireRed Reforged 3D!\\nEnjoy your adventure!"));
-        assert!(shown("PalletTown_PlayersHouse_2F_EventScript_NES").unwrap().starts_with("{PLAYER} played with the Nintendo Switch."));
+        assert!(shown("PalletTown_PlayersHouse_2F_EventScript_NES").unwrap().starts_with("{PLAYER} played with the\\nNintendo Switch."));
         let name = |n: &str| (n == "MENU").then(|| "Enter".to_string());
         assert_eq!(crate::own_words::fill("Press {BUTTON:MENU} to open the MENU!", &name).unwrap(), "Press Enter to open the MENU!");
         assert!(crate::own_words::fill("Press {BUTTON:Z}!", &name).is_err());

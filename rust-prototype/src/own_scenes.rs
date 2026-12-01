@@ -15,18 +15,28 @@ use std::sync::OnceLock;
 
 #[derive(Deserialize)]
 pub struct File {
-    pub range: Range,
     pub names: Vec<Name>,
     pub people: Vec<Person>,
     pub scripts: Vec<Script>,
     pub texts: Vec<Text>,
 }
-/// The flags and variables kept for the game's own use.
-#[derive(Deserialize)]
-pub struct Range {
-    pub flags: [String; 2],
-    pub variables: [String; 2],
-    pub why: String,
+/// THE RESERVED RANGE, the one place it is written (own scenes and every later piece that needs a flag or a variable of the
+/// game's own take from here; a test fails a number outside it or taken twice).
+/// Flags: FireRed's unused 0x4A7 to 0x4AF (flags.h FLAG_UNUSED_0x4A7 to _0x4AF). Taken: the rows of game-flags.json, one list
+/// (0x4A7 to 0x4AC today); the rest are free (`free_flags`).
+pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
+/// Variables: FireRed's unused VAR_0x40BD to VAR_0x40C6 (vars.h), which no script of FireRed's reads or writes (a test scans the
+/// archive). Taken: `TAKEN_VARIABLES` (none today), every other number of the range is free (`free_variables`).
+pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
+/// The game's own variables taken, by name (a script may write these): a row is added here when a scene needs one.
+pub const TAKEN_VARIABLES: [(&str, u16); 0] = [];
+/// The numbers of FLAGS no row of game-flags.json has.
+pub fn free_flags() -> Vec<u16> {
+    FLAGS.filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
+}
+/// The numbers of VARIABLES not in TAKEN_VARIABLES.
+pub fn free_variables() -> Vec<u16> {
+    VARIABLES.filter(|n| !TAKEN_VARIABLES.iter().any(|(_, t)| t == n)).collect()
 }
 /// What a script may do with a name: a constant is only read as a number; `read` is FireRed's own flag or variable the
 /// scripts and conditions may look at but never change; `own` is the game's (game-flags.json), which they may set;
@@ -155,6 +165,9 @@ pub fn term(name: &str) -> Result<(u32, Access), String> {
     }
     if let Some(f) = crate::game_flags::all().iter().find(|f| f.name == name) {
         return Ok((u32::from(f.id()), Access::Own));
+    }
+    if let Some((_, n)) = TAKEN_VARIABLES.iter().find(|(v, _)| *v == name) {
+        return Ok((u32::from(*n), Access::Own));
     }
     Err(format!("No name {name} (own-scenes.json names, game-flags.json)"))
 }
@@ -570,13 +583,16 @@ mod tests {
     #[test]
     fn own_flags_and_variables_are_in_the_range_nobody_else_uses() {
         let f = file();
-        let (flags_lo, flags_hi) = (parse_number(&f.range.flags[0]).unwrap(), parse_number(&f.range.flags[1]).unwrap());
-        let (vars_lo, vars_hi) = (parse_number(&f.range.variables[0]).unwrap(), parse_number(&f.range.variables[1]).unwrap());
-        assert!(flags_lo <= flags_hi && vars_lo <= vars_hi && !f.range.why.is_empty());
-        assert!((0x20..0x800).contains(&flags_lo) && (0x4000 + 0x10..0x8000).contains(&vars_lo), "outside the temporary flags and variables, below the system's");
+        let (vars_lo, vars_hi) = (u32::from(*VARIABLES.start()), u32::from(*VARIABLES.end()));
+        assert!((0x20..0x800).contains(FLAGS.start()) && (0x4000 + 0x10..0x8000).contains(VARIABLES.start()), "outside the temporary flags and variables, below the system's");
         for flag in crate::game_flags::all() {
-            assert!((flags_lo..=flags_hi).contains(&u32::from(flag.id())), "{} outside the range", flag.name);
+            assert!(FLAGS.contains(&flag.id()), "{} outside the range", flag.name);
         }
+        // Taken and free make the whole range, no number twice (the next scene takes from the free ones).
+        assert_eq!(free_flags().len() + crate::game_flags::all().len(), FLAGS.count());
+        assert_eq!(free_variables().len() + TAKEN_VARIABLES.len(), VARIABLES.count());
+        assert!(TAKEN_VARIABLES.iter().all(|(n, v)| n.starts_with("VAR_GAME_") && VARIABLES.contains(v)));
+        assert!(!free_flags().is_empty() && !free_variables().is_empty());
         let scripts = Scripts::source();
         let firered = &scripts.bytes[..scripts.firered_len];
         // FireRed's variable commands: setvar addvar subvar copyvar (22-25) and compare_var_to_value / _var (33, 34), and its
@@ -609,6 +625,16 @@ mod tests {
             let source = &actors.maps[&p.map];
             assert!(!map.npcs.iter().any(|n| n.at == p.at), "{}: another person holds {:?}", p.id, p.at);
             assert!(!source.objects.iter().any(|o| o.at == p.at && o.local_id != p.local_id), "{}: another object holds {:?}", p.id, p.at);
+            // FireRed's people that walk: the cells their movement range covers around their own (0 is no limit on that axis)
+            // never include an own person's cell.
+            for o in source.objects.iter().filter(|o| o.when.is_empty()) {
+                if matches!(crate::actors::kind(o.movement), crate::actors::Kind::Stand | crate::actors::Kind::Look { .. }) {
+                    continue;
+                }
+                let [rx, ry] = o.range;
+                let covers = (rx == 0 || (p.at.0 - o.at.0).abs() <= i32::from(rx)) && (ry == 0 || (p.at.1 - o.at.1).abs() <= i32::from(ry));
+                assert!(!covers, "{}: FireRed's person {} ({}) walks over {:?} (movement {:#x}, range {:?} from {:?})", p.id, o.local_id, o.script, p.at, o.movement, o.range, o.at);
+            }
             assert!(!map.warps.iter().any(|w| w.at == p.at) && !map.signs.iter().any(|s| s.at == p.at), "{}: a door or sign is there", p.id);
             assert!(!source.coords.iter().any(|c| c.at == p.at) && !source.hidden.iter().any(|h| h.at == p.at), "{}: a trigger or hidden item is there", p.id);
             let d = match p.facing.as_str() {
@@ -631,9 +657,32 @@ mod tests {
                         }
                     }
                 }
-                seen.len()
+                seen
             };
-            assert_eq!(flood(None), flood(Some(p.at)) + 1, "{}: the person cuts off part of the map", p.id);
+            let (open, shut) = (flood(None), flood(Some(p.at)));
+            assert_eq!(open.len(), shut.len() + 1, "{}: the person cuts off part of the map", p.id);
+            // Every way out the player could reach without her (a warp, or the edge a connection leads over) is reached with her:
+            // a cell is reached when it or a neighbour is (a door is stood in front of).
+            let (w, h) = (map.width() as i32, map.height() as i32);
+            let reached = |set: &HashSet<Cell>, c: Cell| set.contains(&c) || [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].iter().any(|d| set.contains(&c.offset(*d)));
+            let mut ways: Vec<(String, Cell)> = map.warps.iter().map(|x| (format!("warp to {}", x.map), x.at)).collect();
+            for c in &map.connections {
+                let edge: Vec<Cell> = match c.direction.as_str() {
+                    "up" => (0..w).map(|x| Cell(x, 0)).collect(),
+                    "down" => (0..w).map(|x| Cell(x, h - 1)).collect(),
+                    "left" => (0..h).map(|y| Cell(0, y)).collect(),
+                    _ => (0..h).map(|y| Cell(w - 1, y)).collect(),
+                };
+                // The connection counts as reached through its edge cells: it is reachable without her when any is.
+                let any_open = edge.iter().any(|e| open.contains(e));
+                let any_shut = edge.iter().any(|e| shut.contains(e));
+                assert!(!any_open || any_shut, "{}: the connection {} is cut off by her", p.id, c.direction);
+                ways.extend(edge.into_iter().filter(|e| open.contains(e)).map(|e| (format!("edge {}", c.direction), e)));
+            }
+            assert!(ways.iter().any(|(_, c)| reached(&open, *c)), "{}: no way out is reachable from her cell at all (the test would prove nothing)", p.id);
+            for (name, c) in ways {
+                assert!(!reached(&open, c) || reached(&shut, c) || c == p.at, "{}: {name} at {c:?} is reachable without her and not with her", p.id);
+            }
         }
     }
 
@@ -685,6 +734,13 @@ mod tests {
     /// the world, `Game::interact`, then the runner with every question answered YES for the gift and NO for a nickname.
     /// Returns the texts shown, by address, and whether anyone was there to talk to.
     fn talk(field: &Scripts, core: &CoreData, actor_data: &crate::actors::Data, world: &mut World, state: &mut State, map: &str, script: &str) -> Option<Vec<u32>> {
+        talk_with(field, core, actor_data, world, state, map, script, false).map(|(shown, _)| shown)
+    }
+    /// `talk`, with the nickname question answered `nickname` (YES or NO); also the specials the script asked for, by name, with
+    /// VAR_0x8004 (the party slot) as they were asked.
+    #[allow(clippy::too_many_arguments)]
+    fn talk_with(field: &Scripts, core: &CoreData, actor_data: &crate::actors::Data, world: &mut World, state: &mut State, map: &str, script: &str, nickname: bool) -> Option<(Vec<u32>, Vec<(String, u16)>)> {
+        let mut specials = Vec::new();
         let mut actors = Actors::default();
         actors.load(actor_data, map, state, &[]).unwrap();
         actors.sync(world, state);
@@ -701,14 +757,15 @@ mod tests {
         let (mut shown, mut questions) = (Vec::new(), 0);
         for _ in 0..1024 {
             match vm.run(field, core, state, 64).unwrap() {
-                Step::End => return Some(shown),
+                Step::End => return Some((shown, specials)),
                 Step::Host(Host::Message(a)) => shown.push(a),
                 Step::Host(Host::Choice(crate::field::Request::YesNo { .. })) => {
-                    // The first question is the gift's (YES); the nickname's is answered NO.
-                    state.events.var_set(0x800d, u16::from(questions == 0)).unwrap();
+                    // The first question is the gift's (YES); the nickname's is answered as asked.
+                    state.events.var_set(0x800d, u16::from(questions == 0 || nickname)).unwrap();
                     questions += 1;
                 }
-                Step::Host(Host::Special { destination, .. }) => {
+                Step::Host(Host::Special { name, destination }) => {
+                    specials.push((name, state.events.var_get(0x8004).unwrap()));
                     state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
                 }
                 _ => {}
@@ -744,6 +801,28 @@ mod tests {
             let mut state = game(&core, rules, &["FLAG_BADGE02_GET"], 0, 1);
             let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "cerulean", &girl.script).unwrap();
             assert_eq!((shown, state.party.len()), (vec![field.labels["OwnScene_Text_CeruleanGirlOwnKind"]], 1));
+        }
+    }
+
+    /// The nickname question answered YES, as a player does: FireRed's own scripts go on to the nickname screen of the right
+    /// Pokemon, the team's (VAR_0x8004 is the new one's slot) or, with the team full, the box's (after FireRed's fade, the special
+    /// that names a box Pokemon), and the gift is made and flagged as with NO.
+    #[test]
+    fn a_nickname_can_be_given_to_the_gift_in_the_team_or_in_the_box() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        for (id, map, flag) in [("CERULEAN_BULBASAUR", "cerulean", "FLAG_GAME_GIFT_BULBASAUR_CERULEAN"), ("ROUTE24_CHARMANDER", "route24", "FLAG_GAME_GIFT_CHARMANDER_ROUTE24")] {
+            let p = person(id);
+            let mut state = game(&core, Rules::modern(), &["FLAG_BADGE02_GET"], 1, 2);
+            let (shown, specials) = talk_with(&field, &core, &actor_data, &mut world, &mut state, map, &p.script, true).unwrap();
+            assert!(shown.contains(&field.labels["Text_GiveNicknameToThisMon"]));
+            assert_eq!(specials, [("ChangePokemonNickname".to_string(), 2)], "{id}: the new Pokemon is slot 2 of the team");
+            assert!((state.party.len(), state.events.flag_get(term(flag).unwrap().0 as u16)) == (3, true));
+            let mut state = game(&core, Rules::firered(), &["FLAG_BADGE02_GET"], 1, 6);
+            let (shown, specials) = talk_with(&field, &core, &actor_data, &mut world, &mut state, map, &p.script, true).unwrap();
+            assert!(shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "{id}: and then FireRed's box line");
+            assert_eq!(specials.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["ChangeBoxPokemonNickname"], "{id}");
+            assert!(state.party.len() == 6 && state.storage.boxes.iter().flatten().flatten().count() == 1 && state.events.flag_get(term(flag).unwrap().0 as u16));
         }
     }
 
