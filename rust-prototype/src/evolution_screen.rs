@@ -52,6 +52,8 @@ pub(super) const REVEAL_AT: f32 = 10.0;
 pub(super) const END_AT: f32 = 12.0;
 /// The evolution is applied (the white screen is full).
 const SWAP_AT: f32 = 9.5;
+// The stop window closes before the evolution is applied, and the scene does not end before it.
+const _: () = assert!(BURST_AT <= SWAP_AT && SWAP_AT < END_AT);
 /// The old kind's cry sounds at 0.0; the intro (263) after it, then song 264 when the intro is over (at the latest at SONG_LATEST).
 const INTRO_AT: f32 = 1.0;
 const SONG_LATEST: f32 = 4.0;
@@ -422,6 +424,10 @@ pub(super) fn update(
         }
         Phase::Done | Phase::Stopped if ok => {
             evo.run = None;
+            // The fanfare is always heard: a button before the new kind's cry was over plays it now.
+            if evo.cues.fanfare_waits {
+                sound.sounds.hook("evolved");
+            }
             evo.cues = Cues::default();
             evo.just_closed = true;
             hand.by_key();
@@ -574,7 +580,8 @@ pub(super) fn stage(
     let layers = RenderLayers::layer(super::portraits::LAYER_BASE + SLOT);
     let Some(run) = evo.run.as_ref() else {
         if let Some(p) = st.parts.take() {
-            for e in [p.camera, p.light, p.old.entity, p.new.entity, p.ball, p.halo, p.floor, p.backdrop].into_iter().chain(p.rays.iter().map(|r| r.0)).chain(p.lights).chain(p.dust) {
+            // Everything of light hangs from the camera and goes with it (a despawn takes the children): each entity once.
+            for e in [p.camera, p.light, p.old.entity, p.new.entity, p.floor] {
                 c.entity(e).despawn();
             }
         }
