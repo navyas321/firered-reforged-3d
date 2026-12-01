@@ -56,7 +56,8 @@
      }
     ]
    }
-  ]
+  ],
+  "sprite_sounds_read": true
  },
  "MOVE_LOCK_ON": {
   "reason": "FireRed's script holds no sound: the five lock-on sprites (AnimLockOnTarget, battle_anim_effects_1.c 4272-4310) each wait 20 frames, step once more, then play SE_M_LOCK_ON at the target (all five in the same frame, one cue). Estimated: the sprite's own step count is not read by rule.",
@@ -71,7 +72,8 @@
      }
     ]
    }
-  ]
+  ],
+  "sprite_sounds_read": true
  },
  "MOVE_SHARPEN": {
   "reason": "FireRed's script holds no sound: the sharpen sphere (AnimSharpenSphere_Step, battle_anim_effects_1.c 4856-4880) toggles visible and hidden at a slowing rate and plays SE_M_SWAGGER2 at the attacker on every second time it shows; its code run frame by frame gives these seven frames. Estimated: the first frame of the sprite's callback is taken as frame 0.",
@@ -115,6 +117,7 @@
      }
     ]
    }
-  ]
+  ],
+  "sprite_sounds_read": true
  }
 }

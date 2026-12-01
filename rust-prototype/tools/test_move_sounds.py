@@ -121,14 +121,21 @@ class Pairing(unittest.TestCase):
         near = dict(base, num=20)
         worse_power = dict(base, power=40, num=5)
         worse_type = dict(base, type='ICE', power=80, num=1)
-        worse_effect = dict(base, effect='other', type='FIRE', num=2)
+        worse_effect = dict(base, effect='heal', type='FIRE', num=2)
         worse_target = dict(base, target='foes', effect='damage', num=3)
         worse_contact = dict(base, contact=False, num=4)
         worse_category = dict(base, category='Special', num=6)
-        order = [near, worse_power, worse_type, worse_effect, worse_target, worse_contact, worse_category]
+        order = [near, worse_power, worse_type, worse_target, worse_contact, worse_category, worse_effect]
         self.assertEqual(min(reversed(order), key=lambda o: ms.distance(base, o)), near)
         for a, b in zip(order, order[1:]):
             self.assertLess(ms.distance(base, a), ms.distance(base, b))
+
+    def test_a_recipe_when_given_decides_before_everything(self):
+        a = dict(id='A', category='Status', contact=False, target='self', effect='heal', type='NORMAL', power=0, num=300)
+        same_all = dict(a, id='B', num=1)
+        other_recipe = dict(a, id='C', num=2)
+        recipes = {'A': 'heal', 'B': 'cloud', 'C': 'heal'}
+        self.assertEqual(min([same_all, other_recipe], key=lambda o: ms.distance(a, o, recipes)), other_recipe)
 
     def test_equal_candidates_take_the_lower_move_number(self):
         base = dict(category='Status', contact=False, target='self', effect='stat_up', type='NORMAL', power=0, num=300)
@@ -166,7 +173,8 @@ class TheFile(unittest.TestCase):
         self.assertEqual([(x['frame'], x['number'], x['pan'], x['exact']) for x in c[:3]],
                          [(18, 111, 63, True), (27, 111, 63, True), (36, 111, 63, True)])
         self.assertEqual([x['number'] for x in c[3:]], [208, 112, 112])
-        self.assertTrue(all(not x['exact'] for x in c[3:]))
+        # frame 95 follows waits whose ends are set by read lengths (the 13-step blends): exact
+        self.assertTrue(c[3]['exact'])
 
     def test_every_move_has_a_cue_and_a_made_sound(self):
         self.assertEqual(len(self.moves), 536)
@@ -176,6 +184,15 @@ class TheFile(unittest.TestCase):
                 for c in t['cues']:
                     if c['kind'] == 'se':
                         self.assertLess(c['number'], 347, move)
+
+    def test_moves_whose_sprite_code_plays_sounds_are_flagged(self):
+        flagged = [m for m, e in self.moves.items() if e['sprite_sounds_unread'] and e['source'] != 'pairing']
+        self.assertIn('MOVE_CONFUSE_RAY', flagged)             # its sprites play SE in C (AnimConfuseRayBallBounce)
+        for plain in ('MOVE_EMBER', 'MOVE_SURF', 'MOVE_THUNDERBOLT'):
+            self.assertFalse(self.moves[plain]['sprite_sounds_unread'])
+        for m, e in self.moves.items():
+            if e['source'] == 'pairing':
+                self.assertEqual(e['sprite_sounds_unread'], self.moves[e['like']]['sprite_sounds_unread'], m)
 
     def test_added_moves_carry_the_pairing_and_its_reason(self):
         paired = {m: e for m, e in self.moves.items() if e['source'] == 'pairing'}
@@ -190,6 +207,8 @@ class TheFile(unittest.TestCase):
         showdown = base / 'reference/pokemon-showdown/data/moves.ts'
         if not (decomp / 'data/battle_anim_scripts.s').exists() or not (data / 'modern.json').exists() \
                 or not (data / 'battle_all.json').exists() or not showdown.exists():
+            if os.environ.get('CI'):
+                self.fail('CI: the decomposition, the game data or Showdown is missing, so the file cannot be checked (layout drift?)')
             self.skipTest('the decomposition, the game data or Showdown is not on this machine')
         moves, made, _songs, feats = ms.build(decomp, data, showdown, ROOT / 'tools/move_sounds_overrides.json',
                                               ROOT / 'src/sound_names.rs')

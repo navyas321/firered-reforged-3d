@@ -142,6 +142,45 @@ def game_song_names(sound_names_rs):
     return re.findall(r'^\s*"([A-Z0-9_]+)",', body, re.M)
 
 
+# ---------------------------------------------------------------------------------------------------- sounds in C code
+def playing_c_names(decomp):
+    """Names of the sprite templates and functions (visual tasks) of src/battle_anim*.c whose code plays a sound
+    (PlaySE*), directly or through a function it names (a callback it sets, a helper it calls). The tool reads none of
+    these sounds: a move that creates one is flagged `sprite_sounds_unread` so a later step knows its cues are not whole."""
+    funcs, templates = {}, {}
+    for path in sorted((pathlib.Path(decomp) / 'src').glob('battle_anim*.c')):
+        lines = path.read_text(encoding='utf-8', errors='replace').split('\n')
+        i = 0
+        while i < len(lines):
+            m = re.match(r'^(?:static\s+)?[A-Za-z_][\w \*]*?\b(\w+)\([^;]*\)\s*$', lines[i])
+            if m and i + 1 < len(lines) and lines[i + 1] == '{':
+                j = i + 2
+                while j < len(lines) and lines[j] != '}':
+                    j += 1
+                funcs[m.group(1)] = '\n'.join(lines[i + 2:j])
+                i = j
+            m = re.match(r'^(?:static\s+)?(?:const\s+)?struct SpriteTemplate (\w+)\s*=', lines[i])
+            if m:
+                j = i
+                while j < len(lines) and lines[j].rstrip() != '};':
+                    cb = re.search(r'\.callback\s*=\s*(\w+)', lines[j])
+                    if cb:
+                        templates[m.group(1)] = cb.group(1)
+                    j += 1
+            i += 1
+    plays = {f for f, body in funcs.items() if re.search(r'\bPlaySE\w*\(', body)}
+    names = set(funcs)
+    refs = {f: (set(re.findall(r'\b\w+\b', body)) & names) - {f} for f, body in funcs.items()}
+    changed = True
+    while changed:
+        changed = False
+        for f, r in refs.items():
+            if f not in plays and r & plays:
+                plays.add(f)
+                changed = True
+    return {n for n in plays if not n.startswith('SoundTask_')} | {t for t, cb in templates.items() if cb in plays}
+
+
 # ---------------------------------------------------------------------------------------------------------- the script
 Op = collections.namedtuple('Op', 'cmd args line')
 
@@ -185,8 +224,10 @@ class Cue(dict):
 class Walk:
     """One run of a script: a move, a turn, a scenario. Returns cues, hit, length, the queries answered."""
 
-    def __init__(self, script, env, songs, label, turn=0, answers=None, default_task=TASK_FRAMES):
+    def __init__(self, script, env, songs, label, turn=0, answers=None, unread=()):
         self.s, self.env, self.songs = script, env, songs
+        self.unread = unread     # names of sprite templates and tasks whose C code plays a sound this tool does not read
+        self.users = set()       # the ones this walk created
         self.turn = turn
         self.answers = answers or {}
         self.frame = 0
@@ -230,12 +271,18 @@ class Walk:
 
     def wait_items(self):
         """waitforvisualfinish: continue when every live sprite and task is done."""
-        for end, known in self.items:
-            if not known:
-                self.exact = False
+        self.note_unread_decides(self.frame)
         if self.items:
             self.frame = max(self.frame, max(e for e, _ in self.items))
         self.items = []
+
+    def note_unread_decides(self, floor):
+        """A sprite or task whose own length is not read (counted SPRITE_FRAMES) makes the time inexact only when that
+        estimate is what decides it: when every read length and the frame already reach past it, the wait was set by
+        read lengths (the unread ones are taken to be done by then, as the median says)."""
+        known = max([floor] + [e for e, k in self.items if k])
+        if any(e > known for e, k in self.items if not k):
+            self.exact = False
 
     # -- the run
     def run(self):
@@ -261,9 +308,7 @@ class Walk:
         self.pc = self.s.labels[label]
 
     def finish(self):
-        for end, known in self.items:
-            if not known:
-                self.exact = False
+        self.note_unread_decides(max(self.frame, self.sound_end))
         end = max([self.frame, self.sound_end] + [e for e, _ in self.items])
         self.length = end
         self.length_exact = self.exact
@@ -477,6 +522,8 @@ class Walk:
         tpl, anchor = a[0], a[1] if len(a) > 1 else ''
         if HIT_SPRITE.search(tpl) and self.env.value(anchor) == ANIM_TARGET:
             self.mark_hit('sprite', tpl)
+        if tpl in self.unread:
+            self.users.add(tpl)
         self.add_item(SPRITE_FRAMES, False)
 
     def mark_hit(self, kind, what):
@@ -504,6 +551,8 @@ class Walk:
                 raise ScriptError(f'line {self.op.line}: sound task {name} not read')
             fn(args, 'createvisualtask ' + name)
             return
+        if name in self.unread:
+            self.users.add(name)
         if name in SHAKE_TASKS:
             if self.env.value(args[0]) == ANIM_TARGET:
                 self.mark_hit('shake', name)
@@ -522,9 +571,10 @@ class Walk:
 QUERY_NAMES = tuple(QUERIES) + ('AnimTask_GetRolloutCounter',)
 
 
-def walk_move(script, env, songs, label):
+def walk_move(script, env, songs, label, unread=(), users=None):
     """All turns of one move: [{turn, cues, hit, length, ...}]; plus its variants on the runtime queries."""
-    probe = Walk(script, env, songs, label).run()
+    users = set() if users is None else users
+    probe = Walk(script, env, songs, label, unread=unread).run()
     if probe.two_turn:
         turns = [0, 1]
     elif probe.turn_values:
@@ -537,7 +587,8 @@ def walk_move(script, env, songs, label):
         turns = [None]
     out = []
     for t in turns:
-        w = Walk(script, env, songs, label, turn=t or 0).run()
+        w = Walk(script, env, songs, label, turn=t or 0, unread=unread).run()
+        users |= w.users
         entry = describe(w)
         if t is not None:
             entry = dict(turn=t, **entry)
@@ -549,9 +600,10 @@ def walk_move(script, env, songs, label):
                 if other == value:
                     continue
                 try:
-                    v = Walk(script, env, songs, label, turn=t or 0, answers={q: other}).run()
+                    v = Walk(script, env, songs, label, turn=t or 0, answers={q: other}, unread=unread).run()
                 except ScriptError:
                     continue
+                users |= v.users
                 if v.cues != w.cues:
                     variants[f'{q}={other}'] = describe(v)
         if variants:
@@ -641,6 +693,8 @@ def parse_showdown(moves_ts):
         if line == '\t},':
             cur = None
             continue
+        if re.search(r'\bheal\(', line):
+            cur['keys'].add('heal')
         m = re.match(r'^\t\t(\w+)[:(]', line)
         if m:
             cur['keys'].add(m.group(1))
@@ -657,12 +711,12 @@ def move_features(battle_all, modern, showdown):
     feats = {}
     for mid, row in modern['moves'].items():
         b = battle_all['moves'][mid]
-        feats[mid] = dict(category=row['category'], contact='FLAG_MAKES_CONTACT' in (b['flags'] or []),
+        feats[mid] = dict(id=mid, category=row['category'], contact='FLAG_MAKES_CONTACT' in (b['flags'] or []),
                           target=target_class(b['target']), effect=effect_class_firered(b['effect'], row['power']),
                           type=row['type_name'], power=row['power'], num=battle_all_number(battle_all, mid))
     for mid, row in modern['added_moves'].items():
         sd = showdown[row['showdown']]
-        feats[mid] = dict(category=row['category'], contact=sd['contact'], target=target_class(sd['target']),
+        feats[mid] = dict(id=mid, category=row['category'], contact=sd['contact'], target=target_class(sd['target']),
                           effect=effect_class_showdown(sd, row['power']), type=row['type_name'], power=row['power'],
                           num=row['num'])
     return feats
@@ -672,25 +726,41 @@ def battle_all_number(battle_all, mid):
     return list(battle_all['moves']).index(mid)
 
 
-def distance(a, b):
-    """The nearest-move rule, written once: smaller is nearer, compared in this order: category, contact, target, effect,
-    type, then the difference in power, then the lower move number."""
-    return (a['category'] != b['category'], a['contact'] != b['contact'], a['target'] != b['target'],
-            a['effect'] != b['effect'], a['type'] != b['type'], abs(a['power'] - b['power']), b['num'])
+def distance(a, b, recipe_of=None):
+    """The nearest-move rule, written once: smaller is nearer, compared in this order: [the look recipe, once L1's
+    recipes exist], the effect kind (a heal pairs with a heal, a field effect with a field effect, a stat change with
+    one), category, contact, target, type, then the difference in power, then the lower move number."""
+    head = () if recipe_of is None else (recipe_of[a['id']] != recipe_of[b['id']],)
+    return head + (a['effect'] != b['effect'], a['category'] != b['category'], a['contact'] != b['contact'],
+                   a['target'] != b['target'], a['type'] != b['type'], abs(a['power'] - b['power']), b['num'])
 
 
-def pair_added(feats, firered_ids):
+MISMATCH_NAMES = ('effect', 'category', 'contact', 'target', 'type')
+
+
+def pair_added(feats, firered_ids, recipe_of=None):
+    """Each move FireRed lacks -> the nearest FireRed move that has cues. PLUG IN STEP L1 HERE: when its row generator is
+    merged, pass `recipe_of` = {move id: the recipe name L1 gives that move} for all 536 moves; the recipe then decides
+    first and the rule below only breaks ties inside one recipe (nothing else changes: the file is regenerated)."""
     out = {}
     for mid, f in feats.items():
         if mid in firered_ids:
             continue
-        best = min(firered_ids, key=lambda o: distance(f, feats[o]))
-        d = distance(f, feats[best])
-        names = ('category', 'contact', 'target', 'effect', 'type')
-        same = [n for n, miss in zip(names, d) if not miss]
-        out[mid] = {'like': best, 'reason': f'nearest FireRed move by category, contact, target, effect, type, power: '
-                    f'same {", ".join(same) or "nothing"}; power {f["power"]} against {feats[best]["power"]}'}
+        best = min(firered_ids, key=lambda o: distance(f, feats[o], recipe_of))
+        g = feats[best]
+        miss = [n for n, k in zip(MISMATCH_NAMES, (f['effect'] != g['effect'], f['category'] != g['category'],
+                                                   f['contact'] != g['contact'], f['target'] != g['target'],
+                                                   f['type'] != g['type'])) if k]
+        out[mid] = {'like': best, 'miss': miss, 'power_gap': abs(f['power'] - g['power']),
+                    'reason': f'nearest FireRed move by effect kind, category, contact, target, type, power: '
+                              f'{"differs in " + ", ".join(miss) if miss else "same in all five"}; '
+                              f'power {f["power"]} against {g["power"]}'}
     return out
+
+
+def weakest(pairs, n=20):
+    """The n least close pairings: most differing keys first, then the larger power gap."""
+    return sorted(pairs.items(), key=lambda kv: (-len(kv[1]['miss']), -kv[1]['power_gap'], kv[0]))[:n]
 
 
 # ------------------------------------------------------------------------------------------------------------- the file
@@ -707,17 +777,21 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
     overrides = json.loads(pathlib.Path(overrides_path).read_text(encoding='utf-8')) if overrides_path and pathlib.Path(overrides_path).exists() else {}
     battle_all = json.loads((pathlib.Path(data_dir) / 'battle_all.json').read_text(encoding='utf-8'))
     modern = json.loads((pathlib.Path(data_dir) / 'modern.json').read_text(encoding='utf-8'))
+    unread = playing_c_names(decomp)
     moves, failures = {}, {}
     for i, label in enumerate(script.moves):
         if label in ('Move_NONE', 'Move_COUNT') or not label.startswith('Move_'):
             continue
         mid = 'MOVE_' + label[5:]
         try:
-            turns = walk_move(script, env, songs, label)
+            users = set()
+            turns = walk_move(script, env, songs, label, unread, users)
         except ScriptError as e:
             failures[mid] = str(e)
             continue
-        entry = {'source': 'script', 'script': label, 'turns': turns}
+        entry = {'source': 'script', 'script': label, 'sprite_sounds_unread': bool(users), 'turns': turns}
+        if users:
+            entry['unread_by'] = sorted(users)
         classes = {c['via'].split(' ')[0] for t in turns for c in t['cues']}
         if not classes:
             entry['source'] = 'none'
@@ -747,11 +821,16 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
             t = dict(t, cues=cues)
             t['first_target_sound'] = first_target_sound(cues)
             turns.append(t)
-        moves[mid] = {'source': 'override', 'script': base['script'], 'reason': ov['reason'], 'turns': turns}
+        moves[mid] = {'source': 'override', 'script': base['script'], 'reason': ov['reason'], 'turns': turns,
+                      'sprite_sounds_unread': bool(base.get('unread_by')) and not ov.get('sprite_sounds_read')}
     feats = move_features(battle_all, modern, parse_showdown(showdown_ts))
     firered_ids = [m for m in moves if moves[m]['source'] != 'none']
-    for mid, p in pair_added(feats, firered_ids).items():
-        moves[mid] = {'source': 'pairing', 'like': p['like'], 'reason': p['reason'], 'turns': moves[p['like']]['turns']}
+    pairs = pair_added(feats, firered_ids)
+    for mid, p in pairs.items():
+        like = moves[p['like']]
+        moves[mid] = {'source': 'pairing', 'like': p['like'], 'reason': p['reason'],
+                      'sprite_sounds_unread': like['sprite_sounds_unread'], 'turns': like['turns']}
+    build.pairs = pairs
     return moves, made, songs, feats
 
 
@@ -811,6 +890,7 @@ def main():
     ap.add_argument('--showdown', default=str(ROOT / 'reference/pokemon-showdown/data/moves.ts'))
     ap.add_argument('--overrides', default=str(ROOT / 'tools/move_sounds_overrides.json'))
     ap.add_argument('--sound-names', default=str(ROOT / 'src/sound_names.rs'))
+    ap.add_argument('--weakest', type=int, default=0, help='print the N least close pairings')
     ap.add_argument('--out', default=str(ROOT / 'data/move-sounds.json'))
     args = ap.parse_args()
     moves, made, songs, feats = build(args.decomp, args.data, args.showdown, args.overrides, args.sound_names)
@@ -818,6 +898,10 @@ def main():
     by, taskish = report(moves)
     print(f'{len(moves)} moves: ' + ', '.join(f'{k} {v}' for k, v in sorted(by.items())))
     print(f'{len(taskish)} script moves also hold cues from a C sound task')
+    print(f'{sum(1 for e in moves.values() if e["sprite_sounds_unread"])} moves create sprites or tasks whose C code plays sounds not read')
+    if args.weakest:
+        for mid, p in weakest(build.pairs, args.weakest):
+            print(f'  {mid} -> {p["like"]}: {p["reason"]}')
     if problems:
         print('PROBLEMS:')
         for p in problems:
