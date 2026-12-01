@@ -2545,24 +2545,37 @@ pub(super) fn update(
         if old != new {
             simulation.dirty = true;
         }
-        if let Some(position) = field.actors.player_display(&simulation.game) {
-            if !field.player_walked {
+        // What the script's own movement of the player shows, on the grid. A movement that has not taken him off the cell
+        // it found him on (a turn, a wait, an emote) has not moved him: he stays where he stands.
+        let task = field.actors.player_display(&simulation.game);
+        if !field.player_walked {
+            let started = field.stood.as_ref().map(|(_, cell)| [cell.0 as f32, cell.1 as f32]);
+            let left_his_cell = match (task, started) {
+                (Some(at), Some(from)) => (at[0] - from[0]).hypot(at[1] - from[1]) > 0.0001,
+                _ => false,
+            };
+            if left_his_cell {
                 field.player_walked = true;
                 // The script's walk starts him from his cell's centre: the gap to where he stood is walked off.
                 if simulation.free_active {
-                    let (at, cell) = (simulation.free.position, simulation.game.position);
-                    let gap = [at[0] - cell.0 as f32, at[1] - cell.1 as f32];
+                    let (at, from) = (simulation.free.position, started.unwrap_or_default());
+                    let gap = [at[0] - from[0], at[1] - from[1]];
                     // (A gap of more than a cell is not a place he stood: no slide.)
                     field.slide = if gap[0].hypot(gap[1]) < 1.0 { gap } else { [0.; 2] };
                 }
             }
-            // A walk's pace: a sixteenth of a cell a tick.
+        }
+        if field.player_walked {
+            // A walk's pace: a sixteenth of a cell a tick, until the gap is gone, whether or not his walk has ended.
             let left = field.slide[0].hypot(field.slide[1]);
             let step = simulation.ticks as f32 / 16.;
             field.slide = if left <= step { [0.; 2] } else { [field.slide[0] * (1. - step / left), field.slide[1] * (1. - step / left)] };
+        }
+        let walking = task.filter(|_| field.player_walked || !simulation.free_active);
+        if let Some(position) = walking {
             simulation.displayed = Vec3::new(position[0] + field.slide[0], 0., position[1] + field.slide[1]);
         } else if simulation.game.script_locked && !(simulation.free_active && field.stands_where_he_stood(&simulation.game)) {
-            simulation.displayed = super::cell_position(simulation.game.position);
+            simulation.displayed = super::cell_position(simulation.game.position) + Vec3::new(field.slide[0], 0., field.slide[1]);
         }
         if !field.active() {
             free_after_script(&field, &mut simulation);
@@ -3362,6 +3375,8 @@ mod map_load_tests {
         free_after_script(&field, &mut simulation);
         assert_eq!(simulation.free.position, between, "pressing A moved nobody");
         assert!((simulation.free.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "he faces what the script left him facing");
+        // (A movement that only turns him or makes him wait never sets `player_walked`: the field's update sets it when
+        // his own movement first takes him off the cell the script found him on.)
         // A script that gave him a walk of his own leaves him on the cell that walk ended on.
         field.player_walked = true;
         free_after_script(&field, &mut simulation);
