@@ -1156,6 +1156,7 @@ fn main() {
         .init_resource::<boxes_screen::BoxesScreen>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1924,6 +1925,48 @@ fn hud(
             color.0 = c;
         }
     }
+}
+/// The button's cue in the text panel's corner while a line waits for it (BL-3226): a battle line the director holds for the
+/// button, or a field line of a person (no list under it; the prompt bar says Continue). One part draws it
+/// (`ui_parts::wait_cue`, as for every box where a line waits); it is drawn again only when what it shows changes.
+fn panel_cue(
+    mut c: Commands,
+    panel: Single<Entity, With<TextPanel>>,
+    (s, p, pad, field, battle, director, shown): (
+        Res<Simulation>,
+        Res<Preferences>,
+        Res<gamepad::Pad>,
+        Res<field_screen::Field>,
+        Res<battle_screen::Screen>,
+        Res<battle_director::Director>,
+        Res<TextBoxShown>,
+    ),
+    (fonts, icons): (Option<Res<ui_tokens::Fonts>>, Option<Res<ui_icons::Icons>>),
+    cues: Query<(Entity, &ChildOf), With<ui_parts::WaitCue>>,
+    mut drawn: Local<Option<String>>,
+) {
+    let pad_ui = pad.shows_pad();
+    let want = if battle.active {
+        (battle.integrated && director.waiting_for_button()).then(|| field_hud::confirm_key(pad_ui, &pad))
+    } else if shown.0 && !p.menu && !p.title {
+        s.game.dialogue.as_ref().filter(|_| field.choice().is_none()).map(|_| field_hud::confirm_key(pad_ui, &pad))
+    } else {
+        None
+    };
+    if *drawn == want {
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    for (cue, parent) in &cues {
+        if parent.parent() == *panel {
+            c.entity(cue).despawn();
+        }
+    }
+    if let Some(label) = &want {
+        let kit = ui_parts::Kit { fonts: &fonts, icons: &icons, mock: false };
+        c.entity(*panel).with_children(|b| ui_parts::wait_cue(b, &kit, label));
+    }
+    *drawn = want;
 }
 /// Shows the speed badge in the top-right corner while the field runs faster than 1x (D-24).
 fn speed_badge(

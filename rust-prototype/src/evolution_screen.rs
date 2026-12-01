@@ -218,6 +218,8 @@ pub(super) fn draw(
     }
     evo.drawn = Some(state);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    // The congratulation and the stopped line wait for the button (the prompt bar names it): the box shows it too.
+    let cue = matches!(run.phase, Phase::Done | Phase::Stopped).then(|| shown.prompts.first().map(|(g, _)| g.clone())).flatten();
     let picture = portraits.of_kind(&server, &super::models::species_key(&session.data, shown.kind));
     let root = c
         .spawn((
@@ -236,7 +238,7 @@ pub(super) fn draw(
             parts::dim(root);
             parts::big_disc(root, &kit, Some(picture));
             root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
-                .with_children(|b| parts::text_box(b, &kit, None, &shown.line, t::TEXT_BOX_W));
+                .with_children(|b| parts::text_box(b, &kit, None, &shown.line, t::TEXT_BOX_W, cue.as_deref()));
             if !shown.prompts.is_empty() {
                 let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
                 parts::prompt_bar(root, &kit, &pr);
