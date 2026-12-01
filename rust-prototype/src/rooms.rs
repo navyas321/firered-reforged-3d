@@ -687,7 +687,8 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
         let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
             .iter()
             .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
-            .and_then(|p| p.stairs);
+            .map(|p| (p.stairs.map_or(false, |(up, _)| up) && !p.kind.starts_with("escalator"), ()));
+        // RC-25: an escalator is a piece of its own kind on the cell: no riser is drawn beside it, only no mat.
         if let Some((up, _)) = beside {
             if !out.iter().any(|(c, _)| *c == w.at) {
                 out.push((w.at, up));
@@ -719,10 +720,10 @@ mod tests {
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 15;
+    const RELEASED_NOT_BUILT: usize = 12;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_882;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_686;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -749,11 +750,14 @@ mod tests {
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_RivalsHouse",
+                "PewterCity_Gym",
                 "PewterCity_House1",
                 "PewterCity_House2",
+                "PewterCity_Mart",
                 "Route22_NorthEntrance",
                 "Route2_House",
                 "ViridianCity_House",
+                "ViridianCity_Mart",
                 "ViridianCity_PokemonCenter_1F",
                 "ViridianCity_School",
             ]

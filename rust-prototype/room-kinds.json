@@ -92,10 +92,12 @@
    "class": "structure"
   },
   "spin arrow": {
-   "class": "structure"
+   "class": "structure",
+   "panel": "panel_green01_02"
   },
   "stop pad": {
-   "class": "structure"
+   "class": "structure",
+   "panel": "panel_yellow01_01"
   },
   "warp pad": {
    "class": "structure"
@@ -256,7 +258,17 @@
    "letsgo": [
     "shelf"
    ],
-   "repeat": true
+   "repeat": true,
+   "parts": {
+    "mart": [
+     "objset05_a_01",
+     "objset05_b_01",
+     "objset05_a_02",
+     "objset05_b_02",
+     "objset04_01",
+     "objset04_02"
+    ]
+   }
   },
   "statue": {
    "class": "piece",

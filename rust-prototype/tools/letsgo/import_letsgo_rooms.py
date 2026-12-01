@@ -39,7 +39,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 2
+RECIPE = 3
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
@@ -1086,7 +1086,35 @@ def room_box(model):
     return model.box
 
 
-def ground_texture(model, texdir):
+def tint_of(model, texture):
+    """The colour Let's Go multiplies a surface's picture by: the vertex colours of the faces that use it, weighted by area
+    (the Pewter Gym's wall and floor are deep blue-grey, drawn bright when the picture is laid alone). None when it is white."""
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    total, acc = 0.0, [0.0, 0.0, 0.0]
+    for mi, f, cols, nr in model.triangles(roots):
+        if 7 not in cols:
+            continue
+        mat = model.m["materials"][mi]
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        if not sh or gf2glb.tex_name(model.m, mat, sh) != texture:
+            continue
+        pa, pb, pc = (cols[0][v] for v in f)
+        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+        a = math.sqrt((uy * vz - uz * vy) ** 2 + (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2) / 2
+        for k in range(3):
+            acc[k] += a * sum(cols[7][v][k] for v in f) / 3 / 255.0
+        total += a
+    if total <= 0:
+        return None
+    t = [x / total for x in acc]
+    # Only the hue: Let's Go's vertex colours are mostly baked shading (a darkening of 0.4 to 0.9 everywhere), which the game's
+    # own indoor light stands for; the colour cast is kept (normalised by its brightest channel).
+    t = [round(x / max(max(t), 1e-6), 3) for x in t]
+    return None if min(t) >= 0.97 else t
+
+
+def ground_texture(model, texdir, above=-1e9):
     """BL-3235: what a player stands on. Where the room model has a ground of its own (a surface under the ground shader,
     near the floor: the Pewter Gym's arena field the rocks stand on), its picture is the floor, not the picture of the
     room shell's floor part (which there is a reflecting, glowing floor that reads as pool water when drawn flat).
@@ -1102,7 +1130,7 @@ def ground_texture(model, texdir):
         vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
         nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
         size = math.sqrt(nx * nx + ny * ny + nz * nz)
-        if size < 1e-6 or abs(ny) / size < 0.95 or (pa[1] + pb[1] + pc[1]) / 3 > 50:
+        if size < 1e-6 or abs(ny) / size < 0.95 or (pa[1] + pb[1] + pc[1]) / 3 > 50 or (pa[1] + pb[1] + pc[1]) / 3 < above:
             continue
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
@@ -1215,7 +1243,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         entry = {"letsgo": room["letsgo"], "pieces": {}}
         # RC-2: the room's own floor (its floor part's picture) and wall (by shape, wall_texture).
         bone = own.surface("floor")
-        t, cells = ground_texture(own, texdir)
+        # (a ground only counts where it lies at or above the floor part's top: a lawn seen below the floor is not stood on)
+        ftop = own.extent([bone])[1][1] if bone is not None and own.extent([bone]) else 0.0
+        t, cells = ground_texture(own, texdir, ftop - 1.0)
         if not t:
             t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
         if t:
@@ -1223,6 +1253,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
             how = own.name(bone) if bone is not None else "level faces at the floor's height"
             entry["floor"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{how}"}
+            if tint_of(own, t):
+                entry["floor"]["tint"] = tint_of(own, t)
         else:
             log(f"rooms: {name}: no floor picture (no floor part, no level faces)")
         t, cells, share = wall_texture(own, texdir)
@@ -1232,9 +1264,23 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
+            if tint_of(own, t):
+                entry["wall"]["tint"] = tint_of(own, t)
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
+        # FireRed's spin and stop tiles are the room's own panels (a material named by the kind table), when it has them.
+        for pkind in ("spin arrow", "stop pad"):
+            word = table["kinds"][pkind].get("panel")
+            for mat in own.m["materials"]:
+                if word and mat["name"].startswith(word):
+                    sh, _ = gf2glb.choose(mat["shader"] or "", mat, own.m, 1.0, 0.0)
+                    tx = gf2glb.tex_name(own.m, mat, sh) if sh else None
+                    if tx and os.path.exists(os.path.join(texdir, tx + ".png")):
+                        file = f"{own.folder}_{tx}.png"
+                        shutil.copy2(os.path.join(texdir, tx + ".png"), os.path.join(dest, file))
+                        entry.setdefault("panels", {})[pkind] = "letsgo/rooms/" + file
+                        break
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
         left_why = None
@@ -1406,6 +1452,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         if stairs:
                             # RC-19 (ii): stairs and escalators are scaled WHOLE (one factor on every axis, proportions kept),
                             # never squeezed: the room is built.
+                            # RC-25: a way up is a piece of its own kind (Let's Go's escalator, the department store's), scaled whole by
+                            # the larger of its two factors, reaching into the wall's space rather than shrinking to a slab.
+                            if kind.startswith("escalator"):
+                                whole_s = max(sx_, sz_)
                             found = found[:-1] + (place + f", none fits: scaled as a whole to {whole_s:.2f}, proportions kept (RC-19 ii)",)
                             whole_stairs[(name, kind)] = whole_s
                         else:

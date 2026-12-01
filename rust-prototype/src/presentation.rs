@@ -1847,7 +1847,34 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     floor.spawn(c, meshes, look.floor.0.clone());
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
-    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
+    // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
+    // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
+    // 0x56 up, 0x57 down, 0x58 stop).
+    if !look.panels.is_empty() {
+        let w = m.width();
+        let mut arrows = Quads::default();
+        let mut stops = Quads::default();
+        for (i, b) in m.behaviors.iter().enumerate() {
+            let (cx, cz) = ((i % w) as f32, (i / w) as f32);
+            let (lo, hi) = ([cx - 0.5, cz - 0.5], [cx + 0.5, cz + 0.5]);
+            let p = [Vec3::new(lo[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, hi[1]), Vec3::new(lo[0], 0.014, hi[1])];
+            let uv = match b {
+                0x54 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                0x55 => [[1., 0.], [0., 0.], [0., 1.], [1., 1.]],
+                0x56 => [[1., 0.], [1., 1.], [0., 1.], [0., 0.]],
+                0x57 => [[0., 1.], [0., 0.], [1., 0.], [1., 1.]],
+                0x58 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                _ => continue,
+            };
+            if *b == 0x58 { stops.quad(p, Vec3::Y, uv) } else { arrows.quad(p, Vec3::Y, uv) }
+        }
+        if let Some(mat) = look.panels.get("spin arrow") {
+            arrows.spawn(c, meshes, mat.clone());
+        }
+        if let Some(mat) = look.panels.get("stop pad") {
+            stops.spawn(c, meshes, mat.clone());
+        }
+    } else if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
         let (mw, mh) = (m.width() as f32, m.height() as f32);
         let mut marks = Quads::default();
         for cell in &plan.marked {

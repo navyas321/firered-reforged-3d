@@ -311,6 +311,23 @@ class Rules(unittest.TestCase):
         self.assertNotIn("showcase", t["shelf"]["letsgo"])
         self.assertNotIn("shelf", t["display case"]["letsgo"])
 
+    def test_rc25_a_staircase_that_fits_nowhere_is_scaled_whole_and_a_floor_tint_keeps_only_its_hue(self):
+        # RC-19 (ii) / RC-25 and BL-3235: over the last import no staircase is squeezed (it is scaled whole), and a floor's or
+        # wall's tint is a colour cast (its brightest channel is 1), never a darkening.
+        for n, room in last_import().items():
+            for k, i in room["pieces"].items():
+                if "whole_scale" in i:
+                    self.assertEqual(i["worst"], 1.0, (n, k))
+            for surface in ("floor", "wall"):
+                tint = room.get(surface, {}).get("tint")
+                if tint:
+                    self.assertEqual(max(tint), 1.0, (n, surface))
+
+    def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
+        t = load("room-kinds.json")["kinds"]
+        self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))
+        self.assertTrue(t["stop pad"]["panel"].startswith("panel_"))
+
 
 if __name__ == "__main__":
     unittest.main()

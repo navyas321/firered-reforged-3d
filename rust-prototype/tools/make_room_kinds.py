@@ -161,6 +161,10 @@ def make(names, root):
         kinds[kind]["plain"] = rooms
     for kind in REPEAT:
         kinds[kind]["repeat"] = True
+    # FireRed's spin and stop tiles are Let's Go's own panels where the room has them (a material of this name).
+    kinds["spin arrow"]["panel"] = "panel_green01_02"
+    kinds["stop pad"]["panel"] = "panel_yellow01_01"
+    kinds["shelf"]["parts"] = {"mart": ["objset05_a_01", "objset05_b_01", "objset05_a_02", "objset05_b_02", "objset04_01", "objset04_02"]}
     # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}

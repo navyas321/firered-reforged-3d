@@ -558,6 +558,8 @@ pub(super) struct RoomLook {
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
     pub pieces: HashMap<String, RoomPiece>,
+    /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
+    pub panels: HashMap<String, Handle<StandardMaterial>>,
 }
 pub(super) struct RoomPiece {
     /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
@@ -617,7 +619,10 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         let mut surface = |key: &str| {
             let t = r[key]["texture"].as_str()?;
             let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
+            // The colour Let's Go multiplies the picture by (its vertex colours), when it is not white.
+            let tint = r[key]["tint"].as_array().filter(|a| a.len() == 3).map(|a| Color::srgb(a[0].as_f64().unwrap_or(1.) as f32, a[1].as_f64().unwrap_or(1.) as f32, a[2].as_f64().unwrap_or(1.) as f32)).unwrap_or(Color::WHITE);
             Some((materials.add(StandardMaterial {
+                base_color: tint,
                 base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
                 perceptual_roughness: 1.,
                 reflectance: 0.,
@@ -652,7 +657,16 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 }))
             })
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces });
+        let panels = r["panels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, p)| {
+                let t = p.as_str()?.to_owned();
+                Some((kind.clone(), materials.add(StandardMaterial { base_color_texture: Some(server.load(t)), perceptual_roughness: 1., reflectance: 0., ..default() })))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces, panels });
     }
     out
 }
