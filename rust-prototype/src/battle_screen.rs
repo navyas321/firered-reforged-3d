@@ -254,7 +254,7 @@ impl Screen {
                     format!("{name} learned {new}!"),
                 ]);
             }
-            Ok(None) => self.battle.log.push(format!("{name} did not learn {new}.")),
+            Ok(None) => self.battle.say(format!("{name} did not learn {new}."), Some("STRINGID_DIDNOTLEARNMOVE")),
             Err(e) => self.error = e,
         }
         // The one in battle keeps its battle copy's moves in step (the field copies PP back at the end).

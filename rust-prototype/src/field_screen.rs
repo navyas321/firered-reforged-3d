@@ -695,8 +695,9 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     field.next_foe_pick = Some(pick);
     let b = &mut battle.battle;
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
-        b.log.push(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
-        b.log.push("Will RED change POKéMON?".into());
+        // One string of two pages (sText_EnemyAboutToSwitchPkmn).
+        b.say(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
+        b.say("Will RED change POKéMON?", Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
         field.shift_pending = true;
         battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
@@ -732,7 +733,7 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     if let Some(kind) = kind {
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
-    b.log.push(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()));
+    b.say(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()), Some("STRINGID_SWITCHINMON"));
     // The faint before is resolved; a newcomer that faints on SPIKES as it comes in is a faint again (E-1b).
     b.winner = None;
     if let Err(e) = b.send_in(&battle.data, 1, next) {
@@ -873,7 +874,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             let name = incoming.name.to_uppercase();
             if !forced {
                 let out = screen.battle.mons[0].name.to_uppercase();
-                screen.battle.log.push(format!("{out}, come back!"));
+                screen.battle.say(format!("{out}, come back!"), Some("STRINGID_RETURNMON"));
                 // Cmd_returnatktoball: it goes back into its ball after the line.
                 let ball = screen.battle.mons[0].poke_ball;
                 screen.battle.show(firered_native_prototype::show::ShowEvent::ReturnToBall { side: 0, ball });
@@ -887,7 +888,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             } else if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
                 screen.error = e;
             }
-            screen.battle.log.push(format!("Go! {name}!"));
+            screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
             // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
             if let Err(e) = screen.battle.after_replacement(&screen.data) {
                 screen.error = e;
@@ -990,11 +991,12 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             if by_team {
                 // One line for the rest of the team (ES-2), before the first of them grows.
                 if !shared {
-                    screen.battle.log.push(TEAM_SHARE_LINE.into());
+                    // MODERN BATTLES' own (the EXP. SHARE row for the whole team).
+                    screen.battle.say(TEAM_SHARE_LINE, None);
                     shared = true;
                 }
             } else {
-                screen.battle.log.push(firered_native_prototype::battle::gained_exp_line(&name, gain));
+                screen.battle.say(firered_native_prototype::battle::gained_exp_line(&name, gain), Some("STRINGID_PKMNGAINEDEXP"));
             }
             // Plain levelling (D-44): the level from experience, stats and HP with it; then its new
             // moves (BL-2967).
@@ -1003,7 +1005,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 for level in before + 1..=m.level {
                     // BattleScript_LevelUp: the level-up fanfare, then the line.
                     screen.battle.show(firered_native_prototype::show::ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
-                    screen.battle.log.push(firered_native_prototype::battle::grew_line(&name, u16::from(level)));
+                    screen.battle.say(firered_native_prototype::battle::grew_line(&name, u16::from(level)), Some("STRINGID_PKMNGREWTOLV"));
                 }
                 if m.level > before {
                     screen.evolve_after.push(slot);
@@ -1086,7 +1088,7 @@ fn send_now(
     if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
         screen.error = e;
     }
-    screen.battle.log.push(format!("Go! {name}!"));
+    screen.battle.say(format!("Go! {name}!"), Some("STRINGID_SWITCHINMON"));
     if let Err(e) = screen.battle.after_replacement(&screen.data) {
         screen.error = e;
     }
@@ -3372,7 +3374,7 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         // The rules' own faint line (resolve_faint: FireRed's sText_TargetFainted).
         let line = screen.battle.fainted_line(1);
-        screen.battle.log.push(line);
+        screen.battle.say(line, Some("STRINGID_TARGETFAINTED"));
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, None);
         assert!(screen.battle.log.iter().any(|l| l == "Foe WEEDLE\nfainted!"), "{:?}", screen.battle.log);
@@ -3400,7 +3402,7 @@ mod trainer_battle_tests {
         let first = screen.battle.mons[1].name.clone();
         screen.battle.mons[1].hp = 0;
         screen.battle.winner = Some(0);
-        screen.battle.log.push(format!("{first} fainted. You won!"));
+        screen.battle.say(format!("{first} fainted. You won!"), None);
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.mons[1].species.to_uppercase(), "CATERPIE");
         assert_eq!((screen.battle.mons[1].hp, screen.battle.winner), (0, Some(0)), "{:?}", screen.battle.log);

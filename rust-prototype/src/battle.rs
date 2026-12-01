@@ -2804,23 +2804,23 @@ impl Battle {
     /// rules keep their own path (D-221).
     pub fn run(&mut self) -> RunResult {
         if !self.is_wild {
-            self.log.push("Cannot run from a trainer battle!".into());
+            self.say("Cannot run from a trainer battle!", Some("STRINGID_NORUNNINGFROMTRAINERS"));
             return RunResult::Failed;
         }
         let engine = crate::engine::active();
         if let Some(all) = engine {
             let (chooser, by) = crate::engine::run_impossible(self, 0);
             if chooser != 0 {
-                let line = match by {
+                let (line, id) = match by {
                     // B_MSG_PREVENTS_ESCAPE: "{B_SCR_ACTIVE_NAME_WITH_PREFIX} prevents\nescape with {B_SCR_ACTIVE_ABILITY}!"
                     Some(side) => {
                         let ability = all.abilities.get(usize::from(self.mons[side].ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "));
-                        format!("Wild {} prevents\nescape with {ability}!", self.mons[side].name.to_uppercase())
+                        (format!("Wild {} prevents\nescape with {ability}!", self.mons[side].name.to_uppercase()), "STRINGID_PREVENTSESCAPE")
                     }
                     // B_MSG_CANT_ESCAPE.
-                    None => "Can't escape!".to_string(),
+                    None => ("Can't escape!".to_string(), "STRINGID_CANTESCAPE"),
                 };
-                self.log.push(line);
+                self.say(line, Some(id));
                 return RunResult::Forbidden;
             }
         }
@@ -2832,8 +2832,7 @@ impl Battle {
                 Some(_) => (format!("{} fled\nusing RUN AWAY!", self.mons[0].name.to_uppercase()), "STRINGID_PKMNFLEDUSING"),
                 None => ("Got away safely!".to_string(), "STRINGID_GOTAWAYSAFELY"),
             };
-            self.log.push(line);
-            self.note_line(Some(id));
+            self.say(line, Some(id));
             return RunResult::Escaped;
         }
         let p_spd = self.mons[0].stats[3] as u32;
@@ -2849,15 +2848,14 @@ impl Battle {
         if escaped {
             self.fled = true;
             self.winner = Some(2);
-            self.log.push("Got away safely!".into());
-            self.note_line(Some("STRINGID_GOTAWAYSAFELY"));
+            self.say("Got away safely!", Some("STRINGID_GOTAWAYSAFELY"));
             RunResult::Escaped
         } else {
             // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311, battle_util.c 3041-3046): the FURY CUTTER
             // count, DESTINY BOND and GRUDGE (only the engine's) end; and the action's end (battle_main.c 4467-4468)
             // clears what last landed on the player.
             self.end_action_by_player();
-            self.log.push("Can't escape!".into());
+            self.say("Can't escape!", Some("STRINGID_CANTESCAPE"));
             RunResult::Failed
         }
     }
@@ -2989,7 +2987,7 @@ impl Battle {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
         self.end_action_by_player();
         if !self.is_wild {
-            self.log.push("The trainer blocked the BALL!".into());
+            self.say("The trainer blocked the BALL!", Some("STRINGID_TRAINERBLOCKEDBALL"));
             return Ok(false);
         }
         // CT-6a: the CATCH FORMULA row's MODERN (on in the Modern preset); FireRed's own below otherwise.
@@ -3003,7 +3001,8 @@ impl Battle {
         self.show(ShowEvent::BallThrow { ball });
         if critical {
             // CT-6d: a critical capture has its own line (K-8's added lines: FireRed has none).
-            self.log.push("A critical capture!".into());
+            // MODERN BATTLES' own: FireRed has no critical capture.
+            self.say("A critical capture!", None);
         }
         for _ in 0..shakes.min(3) {
             self.show(ShowEvent::BallRock);
@@ -3013,20 +3012,17 @@ impl Battle {
             self.mons[1].poke_ball = ball;
             self.caught = true;
             self.winner = Some(0);
-            self.log
-                .push(format!("Gotcha! {} was caught!", self.mons[1].name));
+            self.say(format!("Gotcha! {} was caught!", self.mons[1].name), Some("STRINGID_GOTCHAPKMNCAUGHT"));
             Ok(true)
         } else {
             self.show(ShowEvent::BallBreakOut);
-            self.log.push(
-                match shakes {
-                    0 => "Oh no! The Pokémon broke free!",
-                    1 => "Aww! It appeared to be caught!",
-                    2 => "Aargh! Almost had it!",
-                    _ => "Shoot! It was so close too!",
-                }
-                .into(),
-            );
+            let (line, id) = match shakes {
+                0 => ("Oh no! The Pokémon broke free!", "STRINGID_PKMNBROKEFREE"),
+                1 => ("Aww! It appeared to be caught!", "STRINGID_ITAPPEAREDCAUGHT"),
+                2 => ("Aargh! Almost had it!", "STRINGID_AARGHALMOSTHADIT"),
+                _ => ("Shoot! It was so close too!", "STRINGID_SHOOTSOCLOSE"),
+            };
+            self.say(line, Some(id));
             Ok(false)
         }
     }
@@ -3531,11 +3527,18 @@ impl Battle {
         let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
         for (i, line) in lines.into_iter().enumerate() {
             self.show_faint(first ^ i);
-            self.log.push(line);
+            self.say(line, Some("STRINGID_TARGETFAINTED"));
         }
         self.winner = Some(1);
     }
 
+    /// WS-10: says a line of the battle, with FireRed's string id (gBattleStringsTable, or the code-built ids such as
+    /// STRINGID_SWITCHINMON), so it carries its own sounds and marks; None only for a line FireRed does not have
+    /// (MODERN BATTLES' own). A test lists the lines said without an id.
+    pub fn say(&mut self, text: impl Into<String>, id: Option<&str>) {
+        self.log.push(text.into()); // battle-line-source
+        self.note_line(id);
+    }
     /// Adds a line of the log to the events, in its place: the lines said since the last event first (no string id),
     /// then the last one with FireRed's string id when it has one.
     pub fn note_line(&mut self, id: Option<&str>) {
@@ -3594,7 +3597,7 @@ impl Battle {
         self.winner = Some(winner);
         self.show_faint(fainted);
         let line = self.fainted_line(fainted);
-        self.log.push(line);
+        self.say(line, Some("STRINGID_TARGETFAINTED"));
         if winner != 0 {
             return;
         }
@@ -3638,11 +3641,11 @@ impl Battle {
             }
         }
         let p_name = self.mons[0].name.to_uppercase();
-        self.log.push(gained_exp_line(&p_name, gain));
+        self.say(gained_exp_line(&p_name, gain), Some("STRINGID_PKMNGAINEDEXP"));
         for level in self.mons[0].gain_levels(data, player_idx) {
             // BattleScript_LevelUp: the level-up fanfare, then the line.
             self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
-            self.log.push(grew_line(&p_name, level));
+            self.say(grew_line(&p_name, level), Some("STRINGID_PKMNGREWTOLV"));
         }
     }
     /// The end of the turn (engine::end_of_turn, in FireRed's order); then the faints, the first in that order resolved
@@ -3777,7 +3780,7 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
-            self.log.push(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()));
+            self.say(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()), Some("STRINGID_PKMNHASNOMOVESLEFT"));
         }
         crate::engine::turn_starts(self)?;
         let p_mv = &self.mons[0].moves[slots[0]];
@@ -3854,6 +3857,46 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WS-10: every battle line FireRed has is said by its STRINGID. A line put in the log by hand (log.push or
+    /// log.extend, not followed by note_line with an id) or said with None is listed here, in game code (test modules
+    /// skipped); the list only shrinks, and at the end holds only lines FireRed does not have (MODERN BATTLES' own).
+    #[test]
+    fn every_battle_line_firered_has_is_said_by_its_id() {
+        const WITHOUT_ID: usize = 11;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")).collect();
+        files.sort();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            let mut in_tests = false;
+            for (n, line) in lines.iter().enumerate() {
+                // A test module: from `#[cfg(test)]` + `mod` to its closing brace at the line's start.
+                if line.trim() == "#[cfg(test)]" && lines.get(n + 1).is_some_and(|l| l.starts_with("mod ")) {
+                    in_tests = true;
+                }
+                if in_tests {
+                    if *line == "}" {
+                        in_tests = false;
+                    }
+                    continue;
+                }
+                // The battle's log: Battle's own (self.log in battle.rs), a battle held by name elsewhere (b, battle).
+                let own = path.file_name().is_some_and(|f| f == "battle.rs") && (line.contains("self.log.push(") || line.contains("self.log.extend("));
+                let held = ["b.log.push(", "b.log.extend(", "battle.log.push(", "battle.log.extend("].iter().any(|c| line.contains(c));
+                let raw = (own || held) && !line.contains("battle-line-source");
+                let followed = lines.get(n + 1).is_some_and(|l| l.contains("note_line(Some("));
+                let unnamed = line.contains(".say(") && line.trim_end().ends_with("None);");
+                if (raw && !followed) || unnamed {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        println!("battle lines without FireRed's string id ({}):\n{}", found.len(), found.join("\n"));
+        assert!(found.len() <= WITHOUT_ID, "a battle line was added without its id: {found:#?}");
+    }
 
     /// 0.9.1 (Brock's ONIX, SCREECH): every kind of the battle data is made at levels 5 and 50 under both rule sets, its
     /// default moves each with their PP, though 81 of the 151 have a default move outside today's 52 (their PP comes
