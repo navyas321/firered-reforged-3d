@@ -67,7 +67,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
 | *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's Rules: Modern, FireRed original, or each rule your own way.* |
 | ![In a tree's shade](docs/screenshots/reforged-shade.jpg) | ![A Pokémon evolving](docs/screenshots/reforged-evolve.jpg) |
-| *Step under a tree and your character is in its shade too: darker, with its colours kept.* | *A Pokémon evolves when it reaches its level.* |
+| *Step under a tree and your character is in its shade too: darker, with its colours kept.* | *An evolution: lights gather, the Pokémon turns white, and the new one comes out of the light.* |
 
 ### The screens
 
