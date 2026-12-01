@@ -1619,9 +1619,6 @@ fn modern_immune(b: &Battle, r: &Run) -> bool {
     (powder && types.contains(&12)) || (r.mv.effect == "EFFECT_PARALYZE" && types.contains(&13)) || (r.mv.effect == "EFFECT_MEAN_LOOK" && types.contains(&7))
 }
 
-/// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
-/// says whether it worked (STAT_CHANGE_WORKED) and where the script goes when an ability stops it. Nothing in a
-/// battle can set Mist or Protect yet, so their checks never stop a change.
 /// The argument FireRed gives the arrows (B_ANIM_STATS_CHANGE) for ONE stat changing by `change` stages: STAT_ANIM_PLUS1 15,
 /// PLUS2 39, MINUS1 22, MINUS2 46 (battle_anim.h 41-44), plus the stat (STAT_ATK 1 to STAT_EVASION 7), less one. FireRed
 /// works it out in Cmd_setgraphicalstatchangevalues (battle_script_commands.c 3934-3955) and writes the same value by hand
@@ -1640,6 +1637,9 @@ fn stat_arrows_arg(stat: u8, change: i8) -> u8 {
     (stat + value).saturating_sub(1)
 }
 
+/// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
+/// says whether it worked (STAT_CHANGE_WORKED) and where the script goes when an ability stops it. Nothing in a
+/// battle can set Mist or Protect yet, so their checks never stop a change.
 fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u8, ptr: &str) -> (bool, Then) {
     let active = if flags & AFFECTS_USER != 0 { r.actor } else { r.foe };
     let certain = flags & CERTAIN != 0;
