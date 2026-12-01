@@ -3227,7 +3227,11 @@ mod trainer_battle_tests {
             assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
             let _ = firered_native_prototype::game_flags::id(row.said);
         }
-        assert_eq!(STORY_ENDS.iter().filter(|r| r.built).count(), 1, "0.10.0: the first stretch only");
+        // The built rows are the table's first ones, so exactly one is the furthest built; today it is 0.10.0's Route 3
+        // row (the CASCADEBADGE's row is turned on with the story smoke's pass to that badge, G-1).
+        let built = STORY_ENDS.iter().take_while(|r| r.built).count();
+        assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
+        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route3"), "today's end: Route 3");
         let both = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
