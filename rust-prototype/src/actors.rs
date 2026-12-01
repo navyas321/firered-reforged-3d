@@ -271,6 +271,23 @@ impl Walk {
     }
 }
 
+/// What a running script has done to the people so far (event_object_lock.c, scrcmd.c). `lock` freezes everyone but the
+/// person spoken to, who ends the step it is taking first (FreezeObjects_WaitForPlayerAndSelected); `lockall` freezes
+/// everyone at once, a person between two tiles stays between them (FreezeObjects_WaitForPlayer); `release` and
+/// `releaseall` free them all again, at that command and not when the script's last command has run (UnfreezeObjectEvents).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hold {
+    pub all: bool,
+    pub released: bool,
+}
+
+impl Hold {
+    /// What the people's movement sees while `held` (a script runs, words are on screen) and `selected` is spoken to.
+    pub fn around<'a>(&self, world: &'a World, held: bool, selected: u16) -> Around<'a> {
+        Around { world, frozen: held && !self.released, selected: if self.all { 0 } else { selected } }
+    }
+}
+
 /// What the people's own movement sees of the map this frame.
 pub struct Around<'a> {
     pub world: &'a World,
@@ -1215,6 +1232,55 @@ mod tests {
             }
         }
         assert!(moved, "she never moved again after the talk");
+    }
+
+    /// event_object_lock.c: `lockall` freezes everyone where they stand, even the person spoken to half-way through a
+    /// step (FreezeObjects_WaitForPlayer waits for the player only); `release` frees them at that command, while the
+    /// script itself has not ended (UnfreezeObjectEvents).
+    #[test]
+    fn lockall_holds_a_person_mid_step_and_release_lets_go_at_once() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        game.position = Cell(0, 0);
+        let lady = actors.actors.iter().position(|a| a.object.script == "PalletTown_EventScript_SignLady").unwrap();
+        let id = actors.actors[lady].object.local_id;
+        let mut frames = 0;
+        while !actors.actors[lady].walk.step.as_ref().is_some_and(|s| s.remaining == 8 && s.from != s.to) {
+            let around = Around { world: &world, frozen: false, selected: 0 };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            actors.sync_fixture(&mut world);
+            frames += 1;
+            assert!(frames < 200_000, "the sign lady never steps");
+        }
+        let held = (actors.actors[lady].at, actors.actors[lady].walk.step.clone());
+        let mut hold = Hold { all: true, released: false };
+        for f in 0..300 {
+            let around = hold.around(&world, true, id);
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            assert_eq!((actors.actors[lady].at, actors.actors[lady].walk.step.clone()), held, "frame {f}: she moved under lockall");
+        }
+        // lock (not all) lets her end the step; release frees her though the script still runs.
+        hold = Hold { all: false, released: false };
+        let around = hold.around(&world, true, id);
+        assert_eq!((around.frozen, around.selected), (true, id));
+        let mut done = false;
+        for _ in 0..40 {
+            actors.tick(&scripts, &mut game, &hold.around(&world, true, id)).unwrap();
+            done |= !actors.stepping(id);
+        }
+        assert!(done, "lock: she never ended her step");
+        hold.released = true;
+        assert!(!hold.around(&world, true, id).frozen, "release: still frozen");
+        let mut moved = false;
+        for _ in 0..5000 {
+            actors.tick(&scripts, &mut game, &hold.around(&world, true, id)).unwrap();
+            moved |= actors.stepping(id);
+        }
+        assert!(moved, "she never moved again after release");
     }
 
     /// S-4 (Oak at the grass, PalletTown_EventScript_OakTrigger): a script's emote_exclamation_mark on the player
