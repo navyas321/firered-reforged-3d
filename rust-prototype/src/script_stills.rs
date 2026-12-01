@@ -4,8 +4,10 @@
 //! The player is put on the cell before a scene's trigger and holds the direction key until a script has the field; then
 //! a picture is taken every `EVERY_S` seconds while it runs (the beginning, the middle, the end of the walk) and two after
 //! it, with where the camera is and what it looks at, and whether the text box is up with nothing in it. Lines the scene
-//! says are turned with the confirm key. It passes when, in every picture, the camera stands at least `MIN_BOOM` from
-//! what it follows and the text box is never up empty. Writes `<dir>/script-walk.json` and `<dir>/script-NN.png`.
+//! says are turned with the confirm key. It passes when, in every picture, the player stands on the ground the map draws
+//! at his place (a script's walk once kept him at 0 on a raised map, and the camera on the ground with him), the camera
+//! is above him, and the text box is never up empty. (A camera pushed in by a tree or a wall is the same as when he
+//! walks himself and is not checked.) Writes `<dir>/script-walk.json` and `<dir>/script-NN.png`.
 use super::*;
 use firered_native_prototype::Cell;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -14,8 +16,8 @@ use std::path::PathBuf;
 const EVERY_S: f32 = 0.9;
 const MAX_DURING: usize = 14;
 const AFTER_S: [f32; 2] = [0.6, 3.0];
-/// The camera's usual boom is 4.6; a boom shorter than this is the camera pushed in on the player.
-const MIN_BOOM: f32 = 2.0;
+/// The camera's eye is at least this far above the player's feet (its lowest is a pushed-in boom, about 1.8).
+const MIN_EYE_ABOVE: f32 = 1.2;
 const CAMERA_ARRIVES_S: f32 = 2.5;
 const GIVE_UP_S: f32 = 120.;
 
@@ -163,10 +165,14 @@ fn finish(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
         st.notes.push("the scene did not run to its end".into());
     }
     for p in &st.pictures {
-        let boom = p["boom"].as_f64().unwrap_or(0.);
-        if boom < f64::from(MIN_BOOM) {
+        if p["on_ground"].as_bool() != Some(true) {
             ok = false;
-            st.notes.push(format!("{} {}: the camera is {boom:.2} from the player", p["label"], p["n"]));
+            st.notes.push(format!("{} {}: the player is at height {} where the ground is {}", p["label"], p["n"], p["player"][1], p["ground"]));
+        }
+        let above = p["eye_above_player"].as_f64().unwrap_or(0.);
+        if above < f64::from(MIN_EYE_ABOVE) {
+            ok = false;
+            st.notes.push(format!("{} {}: the camera is {above:.2} above the player", p["label"], p["n"]));
         }
         if p["empty_box"].as_bool() == Some(true) {
             ok = false;
@@ -193,6 +199,7 @@ pub(super) fn capture(
     session: Res<persistence::Session>,
     field: Res<field_screen::Field>,
     time: Res<Time>,
+    scenery: Option<Res<super::models::Scenery>>,
 ) {
     if !st.enabled() || st.done {
         return;
@@ -202,6 +209,7 @@ pub(super) fn capture(
     let eye = cam_at.translation();
     let red = s.displayed + Vec3::Y * 1.15;
     let boom = eye.distance(red);
+    let ground = scenery.as_ref().map_or(0., |g| g.ground(p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z));
     let box_up = super::text_box_needed(&p, &s, &session, &field);
     let Some(dir) = st.dir.clone() else { return };
     let _ = std::fs::create_dir_all(&dir);
@@ -211,7 +219,7 @@ pub(super) fn capture(
     st.pictures.push(serde_json::json!({
         "label": label, "n": n, "file": file, "t": time.elapsed_secs(),
         "eye": [eye.x, eye.y, eye.z], "player": [s.displayed.x, s.displayed.y, s.displayed.z], "boom": boom,
-        "eye_above_player": eye.y - s.displayed.y,
+        "eye_above_player": eye.y - s.displayed.y, "ground": ground, "on_ground": (s.displayed.y - ground).abs() < 0.05,
         "dialogue": s.game.dialogue.is_some(), "script": field.active(),
         "empty_box": box_up && field.active() && s.game.dialogue.is_none() && session.notice.is_none() && session.error.is_empty() && p.speed_hint.left <= 0.,
     }));

@@ -1574,7 +1574,7 @@ pub(super) fn update(
     mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
-    scenery: Res<super::models::Scenery>,
+    scenery: Option<Res<super::models::Scenery>>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // Y-6: the scripts' texts say the save's names.
@@ -2684,10 +2684,10 @@ pub(super) fn update(
         if let Some(position) = walking {
             simulation.displayed = Vec3::new(position[0] + field.slide[0], 0., position[1] + field.slide[1]);
             // On the ground the map draws there, as when he walks himself (a script's walk on a raised map kept him at 0).
-            simulation.displayed.y = scenery.ground(prefs.letsgo_scenery, &simulation.game.map, simulation.displayed.x, simulation.displayed.z);
+            simulation.displayed.y = scenery.as_ref().map_or(0., |s| s.ground(prefs.letsgo_scenery, &simulation.game.map, simulation.displayed.x, simulation.displayed.z));
         } else if simulation.game.script_locked && !(simulation.free_active && field.stands_where_he_stood(&simulation.game)) {
             simulation.displayed = super::cell_position(simulation.game.position) + Vec3::new(field.slide[0], 0., field.slide[1]);
-            simulation.displayed.y = scenery.ground(prefs.letsgo_scenery, &simulation.game.map, simulation.displayed.x, simulation.displayed.z);
+            simulation.displayed.y = scenery.as_ref().map_or(0., |s| s.ground(prefs.letsgo_scenery, &simulation.game.map, simulation.displayed.x, simulation.displayed.z));
         }
         if !field.active() {
             free_after_script(&field, &mut simulation);
