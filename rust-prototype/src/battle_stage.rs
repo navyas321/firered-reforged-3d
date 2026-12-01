@@ -246,7 +246,7 @@ pub(super) fn ball_model(
     mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
-    bones: Query<(&Name, &Transform, Option<&AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
+    bones: Query<(&Name, &Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
 ) {
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
         for (name, t, target, parent) in &bones {
