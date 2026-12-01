@@ -32,7 +32,7 @@ python tools\check_battle_source.py
 `build.ps1` runs the core check, the library tests and the binary unit tests (controller mapping and
 prompts, display), builds the exe and packages it into `rust-prototype\output\`. Without `-CI` it also
 runs the packaged data check and the field, scene and controller smoke tests, which need your own
-ROM-derived battle sprites and music.
+ROM-derived battle sprites, music and sounds.
 
 The importers use a ROM only when one is present
 (`FireRedLeafGreenRecomp\variants\firered\roms\firered_usa.gba`, USA v1.0 or Rev 1). With it they

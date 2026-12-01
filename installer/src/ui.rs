@@ -972,7 +972,7 @@ impl App {
         card(ui, |ui| {
             ui.label(RichText::new("It takes about a minute, or a quarter of an hour or more with Let's Go").strong());
             ui.label("1.  Choose where to install it.");
-            ui.label("2.  Optionally, point setup to your own copies of the games. They unlock the battle sprites, the music and sounds, and the Pokémon: Let's Go look.");
+            ui.label("2.  Optionally, point setup to your own copies of the games. They unlock the battle sprites, music and sounds, and the Pokémon: Let's Go look.");
             ui.label("3.  Play.");
         });
         ui.add_space(12.0);
