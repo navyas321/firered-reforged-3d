@@ -1242,7 +1242,11 @@ mod tests {
         let readme = include_str!("../../README.md");
         assert_eq!(readme.matches(super::OTHER_GAMES).count(), 1);
         let at = readme.find(super::OTHER_GAMES).unwrap();
-        assert!(readme[..at].trim_end().ends_with("without battle sprites, music or sounds."));
+        // The rule is where the sentence stands, not how the line before it ends: that line's words may be improved
+        // (0.10.1's release check failed here when "or music." became "music or sounds.").
+        let before = readme[..at].trim_end().rsplit('
+').next().unwrap_or_default();
+        assert!(before.starts_with("Without any of them you can still play"), "the line before it: {before}");
     }
 
     #[test]
