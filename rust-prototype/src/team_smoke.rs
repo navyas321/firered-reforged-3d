@@ -652,7 +652,12 @@ pub(super) fn drive(
             sm.check("the small menu's bar: A OK, B BACK", shown.prompts.iter().any(|(_, a)| a == "OK") && shown.prompts.iter().any(|(_, a)| a == "BACK"), bar);
             let wide = overflow(screen.root);
             sm.check("the small menu: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            // The picture is taken at the end of a later frame: the next key waits for it.
             shot(sm, &mut c, "team-summary-menu");
+            sm.step = 166;
+            sm.wait = 10;
+        }
+        166 => {
             keys.press(KeyCode::Space);
             sm.step = 151;
             sm.wait = 20;
@@ -724,6 +729,10 @@ pub(super) fn drive(
             let wide = overflow(screen.root);
             sm.check("FORGET A MOVE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-forget");
+            sm.step = 167;
+            sm.wait = 10;
+        }
+        167 => {
             keys.press(KeyCode::Space);
             sm.step = 161;
             sm.wait = 20;
@@ -751,6 +760,10 @@ pub(super) fn drive(
             let off = !shown.prompts.iter().any(|(_, a)| a == "MOVE MEMORY");
             sm.check("with MOVE MEMORY off, A does nothing on the MOVES page and no A is shown", team.mode == team_screen::Mode::Summary(2) && off, format!("{:?} {:?}", team.mode, shown.prompts));
             shot(sm, &mut c, "team-summary-moves-off");
+            sm.step = 168;
+            sm.wait = 10;
+        }
+        168 => {
             let mut r = session.state.rules();
             r.remember_moves = true;
             session.state.rules = Some(r);
