@@ -285,14 +285,15 @@ pub(super) fn draw(
                 name_entry(root, &kit, w.entry_title().unwrap_or_default(), entry);
             } else {
                 stage(root, &kit, view, (person_model, oak.clone()), (mon_model, nidoran.clone()));
-                root.spawn(Node { position_type: PositionType::Absolute, left: percent(4.), right: percent(4.), bottom: px(t::TEXT_BOX_BOTTOM), ..default() })
-                    .with_children(|b| parts::text_box(b, &kit, None, &w.line, t::EVOLUTION_BOX_W));
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
+                    .with_children(|b| parts::text_box(b, &kit, None, &w.line, t::TEXT_BOX_W));
                 let answers = w.answers();
                 if !answers.is_empty() {
-                    // FireRed's answer box stands at the right, above the text box.
+                    // FireRed's answer box stands at the right, above the text box: its right edge on the box's.
                     root.spawn(Node {
                         position_type: PositionType::Absolute,
-                        right: percent(4.),
+                        right: percent(50.),
+                        margin: UiRect::right(px(-t::TEXT_BOX_W / 2.)),
                         bottom: px(t::TEXT_BOX_BOTTOM + t::TEXT_BOX_H + t::GAP_BUTTONS),
                         width: px(t::BOX_ACTIONS_W),
                         flex_direction: FlexDirection::Column,
@@ -412,7 +413,7 @@ fn controls_page(root: &mut ChildSpawnerCommands, kit: &Kit, intro: &Intro, pad:
     let words = |label: &str| intro.pages(label, "", "").map(|p| p.join(" ").replace('\n', " ")).unwrap_or_default();
     root.spawn(Node { width: percent(100.), height: percent(100.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() })
         .with_children(|centre| {
-            parts::panel(centre, Node { width: px(t::EVOLUTION_BOX_W * 0.7), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |p| {
+            parts::panel(centre, Node { width: px(t::CONTROLS_PAGE_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |p| {
                 p.spawn(kit.text(t::BODY, words("gControlsGuide_Text_Intro"), t::INK));
                 for (button, label) in CONTROLS {
                     p.spawn(Node { column_gap: px(t::PANEL_PAD), align_items: AlignItems::Center, ..default() }).with_children(|row| {
