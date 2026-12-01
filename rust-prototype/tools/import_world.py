@@ -9,18 +9,22 @@ NAMES = {
     'PalletTown_PlayersHouse_2F': 'bedroom', 'PalletTown_RivalsHouse': 'rival_home',
     'PalletTown_ProfessorOaksLab': 'lab',
     'ViridianCity': 'viridian', 'ViridianCity_Mart': 'viridian_mart',
-    'ViridianCity_PokemonCenter_1F': 'viridian_center', 'ViridianCity_House': 'viridian_house',
+    'ViridianCity_PokemonCenter_1F': 'viridian_center', 'ViridianCity_PokemonCenter_2F': 'viridian_center_2f',
+    'ViridianCity_House': 'viridian_house',
     'ViridianCity_School': 'viridian_school', 'ViridianCity_Gym': 'viridian_gym',
-    'Route22': 'route22', 'Route2': 'route2',
+    'Route22': 'route22', 'Route22_NorthEntrance': 'route22_gate_north', 'Route2': 'route2',
     'Route2_ViridianForest_SouthEntrance': 'route2_gate_south',
     'ViridianForest': 'viridian_forest',
     'Route2_ViridianForest_NorthEntrance': 'route2_gate_north',
     'Route2_House': 'route2_house', 'Route2_EastBuilding': 'route2_gate_east',
     'PewterCity': 'pewter', 'PewterCity_Gym': 'pewter_gym',
     'PewterCity_Mart': 'pewter_mart', 'PewterCity_PokemonCenter_1F': 'pewter_center',
-    'PewterCity_Museum_1F': 'pewter_museum', 'PewterCity_House1': 'pewter_house1',
+    'PewterCity_PokemonCenter_2F': 'pewter_center_2f',
+    'PewterCity_Museum_1F': 'pewter_museum', 'PewterCity_Museum_2F': 'pewter_museum_2f',
+    'PewterCity_House1': 'pewter_house1',
     'PewterCity_House2': 'pewter_house2',
     'Route3': 'route3', 'Route4': 'route4', 'Route4_PokemonCenter_1F': 'route4_center',
+    'Route4_PokemonCenter_2F': 'route4_center_2f',
     'MtMoon_1F': 'mt_moon_1f', 'MtMoon_B1F': 'mt_moon_b1f', 'MtMoon_B2F': 'mt_moon_b2f',
     'CeruleanCity': 'cerulean', 'CeruleanCity_Gym': 'cerulean_gym',
     'CeruleanCity_BikeShop': 'cerulean_bike_shop',
@@ -286,14 +290,22 @@ for name,id in NAMES.items():
                   'X' if (word>>10)&3 else 'p' if mid in [1,4,0x20,0x21,0x28,0x29] else '.')
         rows.append(row)
     npcs=[]
-    for n in original['object_events']:
-        # An explicit post-intro exploration checkpoint: hidden objects retain source metadata, not fake dialogue.
-        if n.get('type') == 'clone' or n.get('flag', '0') != '0': continue
+    for local_id,n in enumerate(original['object_events'],1):
+        if n.get('type') == 'clone': continue
         script=n.get('script', '');lines=first_text(script)
         if script=='PalletTown_EventScript_SignLady':lines=texts['PalletTown_Text_RaisingMonsToo']
         if id=='home':lines=texts['PalletTown_PlayersHouse_1F_Text_YouShouldTakeQuickRest']+texts['PalletTown_PlayersHouse_1F_Text_LookingGreatTakeCare']
         npcs.append(dict(at=[n['x'],n['y']],name=n['graphics_id'].replace('OBJ_EVENT_GFX_','').replace('_',' ').title(),
-                         lines=lines,script=script,elevation=n['elevation'],movement=n['movement_type'],graphics=n['graphics_id']))
+                         lines=lines,script=script,elevation=n['elevation'],movement=n['movement_type'],graphics=n['graphics_id'],
+                         local_id=local_id,local_name=n.get('local_id',''),flag=n.get('flag','0'),
+                         trainer_type=n.get('trainer_type','0'),trainer_sight=n.get('trainer_sight_or_berry_tree_id','0')))
+    # Hidden items (SO-8): a bg_event with an item and its flag; found later by pressing A on the tile (SO-c).
+    hidden_items=[dict(at=[s['x'],s['y']],elevation=s['elevation'],item=s['item'],flag=s['flag'],
+                       quantity=s.get('quantity',1),underfoot=s.get('underfoot',False))
+                  for s in original['bg_events'] if s['type']=='hidden_item']
+    # Every coord_event (SO-9): the tile, the variable and value it waits for, and its script.
+    coords=[dict(at=[e['x'],e['y']],elevation=e['elevation'],type=e['type'],var=e.get('var',''),var_value=e.get('var_value',''),
+                 script=e.get('script','')) for e in original['coord_events']]
     signs=[]
     for s in original['bg_events']:
         if 'script' not in s: continue
@@ -322,6 +334,8 @@ for name,id in NAMES.items():
         'pewter_center': [7, 8], 'pewter_museum': [14, 8],
         'pewter_house1': [4, 7], 'pewter_house2': [4, 7],
         'route3': [5, 10], 'route4': [19, 6], 'route4_center': [7, 8],
+        'viridian_center_2f': [1, 6], 'route22_gate_north': [7, 10], 'pewter_center_2f': [1, 6],
+        'pewter_museum_2f': [11, 8], 'route4_center_2f': [1, 6],
         'mt_moon_1f': [18, 37], 'mt_moon_b1f': [5, 6], 'mt_moon_b2f': [25, 21],
         'cerulean': [22, 20], 'cerulean_gym': [8, 16], 'cerulean_bike_shop': [5, 6],
         'cerulean_house1': [3, 6], 'cerulean_house2': [3, 6], 'cerulean_house3': [4, 6],
@@ -410,6 +424,9 @@ for name,id in NAMES.items():
         'pewter_center': 'Pewter Pokémon Center', 'pewter_museum': 'Pewter Museum',
         'pewter_house1': 'Pewter City House 1', 'pewter_house2': 'Pewter City House 2',
         'route3': 'Route 3', 'route4': 'Route 4', 'route4_center': 'Route 4 Pokémon Center',
+        'viridian_center_2f': 'Viridian Pokémon Center 2F', 'route22_gate_north': 'Route 22 North Gate',
+        'pewter_center_2f': 'Pewter Pokémon Center 2F', 'pewter_museum_2f': 'Pewter Museum 2F',
+        'route4_center_2f': 'Route 4 Pokémon Center 2F',
         'mt_moon_1f': 'Mt. Moon 1F', 'mt_moon_b1f': 'Mt. Moon B1F', 'mt_moon_b2f': 'Mt. Moon B2F',
         'cerulean': 'Cerulean City', 'cerulean_gym': 'Cerulean Gym', 'cerulean_bike_shop': 'Cerulean Bike Shop',
         'cerulean_house1': 'Cerulean House 1', 'cerulean_house2': 'Burgled House', 'cerulean_house3': 'Cerulean House 3',
@@ -550,7 +567,7 @@ for name,id in NAMES.items():
         'safari_secret_house': 'Safari Zone Secret House',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name,
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],connections=[],source=name,
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary
@@ -612,6 +629,12 @@ respawns=[dict(map=by_const.get(h['respawn_map'][len('MAP_'):]),x=spots.get(h['r
     y=spots.get(h['respawn_map'],(7,4))[1]) for h in heal]
 assert respawns[0]['map'] is not None, 'home must exist: every unknown place falls back to it'
 (ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns),ensure_ascii=False,indent=2),encoding='utf-8')
+report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in m['npcs']),
+                     flags=len({n['flag'] for n in m['npcs']}-{'0'}),hidden_items=len(m['hidden_items']),coords=len(m['coords']))
+        for m in maps}
+(ROOT/'data/world-report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+print('Kept',sum(r['objects'] for r in report.values()),'objects (',sum(r['flagged'] for r in report.values()),'flagged),',
+      sum(r['hidden_items'] for r in report.values()),'hidden items and',sum(r['coords'] for r in report.values()),'coord events')
 # BL-3157: the tracked provenance is what this import computes from the pinned sources alone (CI compares it); the
 # player's own file's check goes to an untracked file beside it.
 if rom:

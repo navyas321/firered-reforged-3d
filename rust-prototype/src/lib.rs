@@ -14,10 +14,19 @@ pub mod encounter;
 pub mod field;
 pub mod free;
 pub mod game_flags;
+pub mod intro;
+pub mod item_use;
 pub mod learn;
 pub mod people_models;
 pub mod ma0;
 pub mod roam;
+pub mod shops;
+pub mod tm_case;
+pub mod route;
+pub mod show;
+pub mod sound;
+pub mod sound_hooks;
+pub mod sound_names;
 pub mod rooms;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
@@ -61,6 +70,16 @@ pub struct Npc {
     pub elevation: u8,
     pub movement: String,
     pub graphics: String,
+    /// FireRed's flag that hides the object, by its name ("0", or none in an older import: always there). The
+    /// world holds every object (BL-3017, SO-2); who is there is the game's rule (Npc::always_there, actors.rs).
+    #[serde(default)]
+    pub flag: String,
+}
+impl Npc {
+    /// An object FireRed shows whatever the story's flags (no hiding flag).
+    pub fn always_there(&self) -> bool {
+        self.flag.is_empty() || self.flag == "0"
+    }
 }
 /// Money as the player reads it, everywhere (decision D-43): "$40". FireRed writes its own currency
 /// sign, which the bundled font lacks; this is the one place to change for amounts the game formats.
@@ -210,6 +229,16 @@ pub mod ground {
     pub const BUILDING: u8 = 8;
     pub const PLAIN: u8 = 9;
 }
+/// A hidden item (SO-8): FireRed's bg_event of type hidden_item, its flag by number (data/actors.json).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct HiddenItem {
+    pub at: Cell,
+    pub elevation: u8,
+    pub item: String,
+    pub flag: u16,
+    pub quantity: u16,
+    pub underfoot: bool,
+}
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
     pub id: String,
@@ -231,6 +260,10 @@ pub struct Map {
     pub props: Vec<Prop>,
     pub npcs: Vec<Npc>,
     pub signs: Vec<Sign>,
+    /// The hidden items that can be found now (SO-8): filled by the presence rule (actors::Actors::sync) with the
+    /// story's scripts on, those whose flag is clear and that are not underfoot (the ITEMFINDER's); none otherwise.
+    #[serde(skip)]
+    pub hidden: Vec<HiddenItem>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
     pub source: String,
@@ -263,9 +296,15 @@ pub struct Respawn {
 }
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let w: Self =
+        let mut w: Self =
             serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
+        // Free play's rule for who is there (SO-7, D-273): with no story flags, an object FireRed hides behind a
+        // flag is not placed, as before the import kept them. A Story game's people are the actors (actors.rs), the
+        // same objects by local id, present when their flag is clear.
+        for m in &mut w.maps {
+            m.npcs.retain(Npc::always_there);
+        }
         w.validate()?;
         Ok(w)
     }
@@ -447,6 +486,31 @@ impl Map {
     pub fn elevation(&self, p: Cell) -> u8 {
         (self.cell(p) >> 12) as u8
     }
+    /// setmetatile (scrcmd.c ScrCmd_setmetatile, fieldmap.c MapGridSetMetatileIdAt): the cell's metatile and its
+    /// collision bits replaced, its elevation kept. Its behavior stays the imported one (the world carries no tileset
+    /// table); its letter follows tools/import_world.py's rule. A cell outside the map is left as it is.
+    pub fn set_metatile(&mut self, p: Cell, metatile: u16, impassable: bool) {
+        if !self.in_bounds(p) {
+            return;
+        }
+        let i = self.index(p);
+        let word = (self.cells[i] & 0xf000) | (metatile & 0x3ff) | if impassable { 0x0c00 } else { 0 };
+        self.cells[i] = word;
+        let b = self.behaviors.get(i).copied().unwrap_or(0);
+        let letter = match b {
+            0x10 | 0x11 | 0x12 | 0x15 => 'W',
+            2 => 'g',
+            0x38..=0x3b => 'L',
+            _ if (word >> 10) & 3 != 0 => 'X',
+            _ if [1, 4, 0x20, 0x21, 0x28, 0x29].contains(&(word & 0x3ff)) => 'p',
+            _ => '.',
+        };
+        if let Some(row) = self.tiles.get_mut(p.1 as usize) {
+            if let Some((at, old)) = row.char_indices().nth(p.0 as usize) {
+                row.replace_range(at..at + old.len_utf8(), &letter.to_string());
+            }
+        }
+    }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
     }
@@ -477,6 +541,7 @@ impl Map {
             props: vec![],
             npcs: vec![],
             signs: vec![],
+            hidden: vec![],
             warps: vec![],
             connections: vec![],
             source: String::new(),
@@ -628,6 +693,9 @@ impl Motion {
 }
 #[derive(Clone, Debug)]
 pub struct Game {
+    /// The player's name for the lines the Game says itself (the scripts-off Route 1 POTION); the field keeps it the
+    /// save's (core::State::player_name).
+    pub player_name: String,
     pub map: String,
     pub position: Cell,
     pub facing: Cell,
@@ -640,6 +708,8 @@ pub struct Game {
     pub pending_script: Option<(String, String)>,
     /// A shop clerk was talked to with story scripts off: the field tops Poké Balls up (its name).
     pub pending_clerk: Option<String>,
+    /// A hidden item was pressed: the field puts its flag, item and quantity where its script reads them.
+    pub pending_hidden: Option<HiddenItem>,
     /// A PC was booted up (A in front of an MB_PC tile): the boxes open after FireRed's line (BL-3011).
     pub pending_pc: bool,
     pub allow_diagonal: bool,
@@ -651,19 +721,16 @@ pub struct Game {
     continuous: bool,
     pending_potion: bool,
 }
-/// Where FireRed starts a new game (design BL-2859 V-8, 0.9.0 C-2): Red's room, new_game.c WarpToPlayersRoom's tile,
-/// facing south (overworld.c GetAdjustedInitialDirection: a warp with no direction onto plain floor).
-pub const NEW_GAME_MAP: &str = "PalletTown_PlayersHouse_2F";
-pub const NEW_GAME_CELL: Cell = Cell(6, 6);
-
 impl Game {
-    /// A new game where FireRed starts one: Red's room, its tile and facing; Pallet Town in an import without it.
-    pub fn new_game(world: &World) -> Self {
-        match world.maps.iter().find(|m| m.source == NEW_GAME_MAP) {
-            Some(m) => {
-                let mut g = Self::new(world, &m.id);
-                g.position = NEW_GAME_CELL;
-                g.elevation = m.elevation(NEW_GAME_CELL);
+    /// A new game, Story or Free play, where FireRed starts one (design BL-2859 V-8, 0.9.0 C-2): the map and tile of
+    /// new_game.c WarpToPlayersRoom as the intro import holds them (the one source), facing south (overworld.c
+    /// GetAdjustedInitialDirection: a warp with no direction onto plain floor); Pallet Town in a world without it.
+    pub fn new_game(world: &World, intro: &intro::Intro) -> Self {
+        match intro.start_in(world) {
+            Some((map, cell)) => {
+                let mut g = Self::new(world, &map);
+                g.position = cell;
+                g.elevation = world.map(&map).elevation(cell);
                 g.facing = SOUTH;
                 g
             }
@@ -684,6 +751,7 @@ impl Game {
             script_locked: false,
             pending_script: None,
             pending_clerk: None,
+            pending_hidden: None,
             pending_pc: false,
             allow_diagonal: false,
             flags: HashSet::new(),
@@ -693,6 +761,7 @@ impl Game {
             turn_ticks: 0,
             continuous: false,
             pending_potion: false,
+            player_name: crate::core::DEFAULT_PLAYER_NAME.into(),
         }
     }
     pub fn busy(&self) -> bool {
@@ -874,8 +943,8 @@ impl Game {
                         "Please come see us if you need\nPOKé BALLS for catching POKéMON.".into(),
                     ];
                 } else {
-                    lines.push("RED obtained the POTION!".into());
-                    lines.push("RED put the POTION away in\nthe BAG's ITEMS POCKET.".into());
+                    lines.push(format!("{} obtained the POTION!", self.player_name));
+                    lines.push(format!("{} put the POTION away in\nthe BAG's ITEMS POCKET.", self.player_name));
                     self.pending_potion = true;
                 }
             }
@@ -895,6 +964,15 @@ impl Game {
                 s.lines.clone()
             };
             self.dialogue = Some(("".into(), lines, 0));
+        } else if let Some(h) = m.hidden.iter().find(|h| h.at == q && (h.elevation == self.elevation || h.elevation == 0)) {
+            // A hidden item (GetInteractedBackgroundEventScript, field_control_avatar.c 496-506; the cell's event at the
+            // player's height or at height 0, GetBackgroundEventAtPosition 1101-1113): pressed facing any way, its
+            // script EventScript_HiddenItemScript. Only with the story's scripts.
+            if self.field_scripts {
+                self.pending_hidden = Some(h.clone());
+                self.pending_script = Some(("EventScript_HiddenItemScript".into(), String::new()));
+                self.script_locked = true;
+            }
         } else if m.behavior(q) == MB_PC {
             self.pending_pc = true;
         }
@@ -910,6 +988,39 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
+    #[test]
+    fn set_metatile_changes_the_cell_and_keeps_its_elevation() {
+        let mut w = world();
+        let m = w.maps.iter_mut().find(|m| m.id == "viridian_mart").unwrap();
+        let p = Cell(1, 3);
+        let before = m.cell(p);
+        m.set_metatile(p, 0x2a5, true);
+        assert_eq!((m.cell(p) & 0xf000, m.cell(p) & 0x3ff), (before & 0xf000, 0x2a5));
+        assert!(!m.terrain_walkable(p));
+        m.set_metatile(p, 0x2a5, false);
+        assert!(m.terrain_walkable(p));
+        m.set_metatile(Cell(-1, 99), 1, true);
+    }
+    /// S-1 (BL-3017; SO-1, SO-7): world.json keeps every object with its flag; Free play places only those without
+    /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
+    #[test]
+    fn free_play_places_only_objects_without_a_flag() {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+        let w = world();
+        let runner = crate::actors::Data::source();
+        let mut flagged = 0;
+        for (m, r) in w.maps.iter().zip(raw["maps"].as_array().unwrap()) {
+            let all = r["npcs"].as_array().unwrap();
+            let id = |n: &serde_json::Value| n["local_id"].as_u64().unwrap();
+            let free: Vec<u64> = all.iter().filter(|n| n["flag"] == "0").map(id).collect();
+            assert_eq!(m.npcs.iter().map(|n| u64::from(n.local_id)).collect::<Vec<_>>(), free, "{}", m.id);
+            flagged += all.len() - free.len();
+            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().map(|o| u64::from(o.local_id)).collect();
+            assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
+        }
+        assert!(flagged > 100, "{flagged}");
     }
     /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
     /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water

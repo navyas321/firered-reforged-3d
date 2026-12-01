@@ -24,12 +24,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $root = Split-Path $PSScriptRoot -Parent
-# The battle-flow smoke plays 18 battles (about 2.6 minutes in one run); it is split into three parts that
+# The battle-flow smoke plays 21 battles; it is split into four parts that
 # run side by side. A part plays its cases in order; each case sets up the team it needs.
 $flow = @(
     'win,twoturns,catch,failcatch,run,failrun',
     'sendin,switch,refused,choose,loseafterswitch,trainer',
-    'levelup,forget,jump,keep,owed,lose'
+    'levelup,forget,jump,keep,owed,lose',
+    # WS-11c: the low-HP beep in and out of the red, and a status and a stat.
+    'red,redend,status'
 )
 $smokes = @(
     @{ Label = 'check'; Mode = 'check'; NoResult = $true },
@@ -45,6 +47,7 @@ $smokes = @(
     @{ Label = 'battle-flow-smoke 1'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[0]) },
     @{ Label = 'battle-flow-smoke 2'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[1]) },
     @{ Label = 'battle-flow-smoke 3'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[2]) },
+    @{ Label = 'battle-flow-smoke 4'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[3]) },
     @{ Label = 'team-smoke'; Mode = 'team-smoke' },
     # The start menu with no Let's Go models at all, and with one kind missing among five with models.
     @{ Label = 'team-smoke --no-models'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-models') },
@@ -53,6 +56,8 @@ $smokes = @(
     # start menu, POKeDEX and Trainer Card draw their models through the CPU path; 0.7.4 and 0.7.5 drew none.
     @{ Label = 'team-smoke --no-gpu-preprocessing'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-gpu-preprocessing') },
     @{ Label = 'service-smoke'; Mode = 'service-smoke' },
+    # The shops (0.10.0 S-6): a Story game's clerk, BUY and SELL, a full bag, the five-ball net.
+    @{ Label = 'shop-smoke'; Mode = 'shop-smoke'; Arguments = @('--shop-smoke', '--field-scripts') },
     # The launcher (BL-3014): a fresh folder, NEW GAME, SAVE, CONTINUE, LOAD GAME, deleting a save.
     @{ Label = 'launcher-smoke'; Mode = 'launcher-smoke' }
 )

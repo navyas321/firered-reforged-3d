@@ -805,6 +805,318 @@ pub(super) fn drive(
             sm.step = 85;
             sm.wait = 10;
         }
+        // 0.10.0 S-7: a POTION from the Bag. The chooser asks who; on the fainted lead it "won't have any effect" and is kept;
+        // on a hurt one it heals 20 HP, is used up, says FireRed's line, and the Bag comes back.
+        300 => {
+            keys.press(KeyCode::KeyE);
+            sm.step = 301;
+            sm.wait = 10;
+        }
+        301 => {
+            let b = &bag_shown.shown;
+            sm.check("RB from the balls: back to the ITEMS pocket", b.pocket == "ITEMS", b.pocket.clone());
+            if let Some(m) = session.state.party.get_mut(0) {
+                m.hp = 0;
+            }
+            if let Some(m) = session.state.party.get_mut(1) {
+                m.hp = 1;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 302;
+            sm.wait = 10;
+        }
+        302 => {
+            keys.press(KeyCode::Space);
+            sm.step = 303;
+            sm.wait = 20;
+        }
+        303 => {
+            sm.check("USE on a POTION opens the POKéMON screen as the chooser", team.open && team.item.is_some() && shown.help == "Use on which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
+            shot(sm, &mut c, "team-use-chooser");
+            sm.step = 304;
+            sm.wait = 10;
+        }
+        304 => {
+            keys.press(KeyCode::Space);
+            sm.step = 305;
+            sm.wait = 10;
+        }
+        305 => {
+            sm.check("a POTION on the fainted lead: it won't have any effect", shown.help == "It won't have any effect.", shown.help.clone());
+            shot(sm, &mut c, "team-use-no-effect");
+            sm.step = 313;
+            sm.wait = 15;
+        }
+        // The key goes in a step of its own: the picture is of the line, not of what A does next.
+        313 => {
+            keys.press(KeyCode::Space);
+            sm.step = 306;
+            sm.wait = 20;
+        }
+        314 => {
+            keys.press(KeyCode::Space);
+            sm.step = 320;
+            sm.wait = 20;
+        }
+        306 => {
+            let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
+            sm.check("A closes it: the Bag is back and the POTION was kept", !team.open && bag.open && !bag.hidden && left == Some(1), format!("team {}, bag {}, potions {left:?}", team.open, bag.open));
+            keys.press(KeyCode::Space);
+            sm.step = 307;
+            sm.wait = 10;
+        }
+        307 => {
+            keys.press(KeyCode::Space);
+            sm.step = 308;
+            sm.wait = 20;
+        }
+        308 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 311;
+            sm.wait = 10;
+        }
+        311 => {
+            sm.check("Down moves the chooser's cursor", team.cursor == 1, format!("cursor {}, open {}, item {:?}, mode {:?}, note {:?}, bag {:?} hidden {}", team.cursor, team.open, team.item, team.mode, team.note, bag.mode, bag.hidden));
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 312;
+            sm.wait = 10;
+        }
+        312 => {
+            sm.check("Up moves it back", team.cursor == 0, format!("cursor {}", team.cursor));
+            // The lead is hurt now (it was fainted for the first use).
+            if let Some(m) = session.state.party.get_mut(0) {
+                m.hp = 1;
+            }
+            sm.step = 309;
+            sm.wait = 5;
+        }
+        309 => {
+            keys.press(KeyCode::Space);
+            sm.step = 310;
+            sm.wait = 10;
+        }
+        310 => {
+            let hp = session.state.party.first().map(|m| (m.hp, m.stats[0]));
+            let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
+            let want = hp.map(|(_, max)| 21.min(max));
+            sm.check("a POTION on a hurt Pokemon heals 20 HP", hp.map(|h| h.0) == want, format!("{hp:?}"));
+            sm.check("FireRed's line: HP restored by 20 point(s)", shown.help.ends_with("HP was restored by 20 point(s).") || shown.help.contains("HP was restored by"), shown.help.clone());
+            sm.check("the POTION is used up", session.state.bag.has(&session.data, session.data.ids["ITEM_POTION"], 1) == false && left.is_none(), format!("{left:?}"));
+            shot(sm, &mut c, "team-use-healed");
+            sm.step = 314;
+            sm.wait = 15;
+        }
+        // 0.10.0 S-7 piece 4: the TM CASE from the key items. HM01 (CUT) is learned into a free slot; then TM06 (TOXIC) with four
+        // moves: the question, YES, which move: CUT (an HM's) is refused, GROWL is forgotten; the TM is used up.
+        320 => {
+            let ids = session.data.ids.clone();
+            let persistence::Session { data, state, .. } = &mut *session;
+            for name in ["ITEM_HM01", "ITEM_TM06"] {
+                let firered_native_prototype::core::State { bag, events, .. } = state;
+                bag.add(data, events, ids[name], 1);
+            }
+            if let Some(b) = state.party.iter_mut().find(|m| m.species == ids["SPECIES_BULBASAUR"]) {
+                b.moves = [ids["MOVE_TACKLE"], ids["MOVE_GROWL"], 0, 0];
+            }
+            keys.press(KeyCode::KeyE);
+            sm.step = 321;
+            sm.wait = 10;
+        }
+        321 => {
+            let h = bag_shown.shown.highlighted.clone().unwrap_or_default();
+            if h != "TM CASE" && sm.step_frames < 8 {
+                sm.step_frames += 1;
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+            } else {
+                sm.check("the KEY ITEMS pocket holds the TM CASE the first TM brought", bag_shown.shown.pocket == "KEY ITEMS" && h == "TM CASE", format!("{} {:?}", bag_shown.shown.pocket, bag_shown.shown.rows));
+                sm.step_frames = 0;
+                keys.press(KeyCode::Space);
+                sm.step = 322;
+                sm.wait = 10;
+            }
+        }
+        322 => {
+            keys.press(KeyCode::Space);
+            sm.step = 323;
+            sm.wait = 20;
+        }
+        323 => {
+            let b = &bag_shown.shown;
+            let names: Vec<&str> = b.rows.iter().map(|r| r.0.as_str()).collect();
+            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["No.1 CUT", "No.06 TOXIC"], format!("{} {names:?}", b.pocket));
+            let wide = overflow(bag_shown.root);
+            sm.check("the TM CASE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "team-case-list");
+            sm.step = 324;
+            sm.wait = 10;
+        }
+        324 => {
+            keys.press(KeyCode::Space);
+            sm.step = 325;
+            sm.wait = 10;
+        }
+        325 => {
+            keys.press(KeyCode::Space);
+            sm.step = 326;
+            sm.wait = 20;
+        }
+        326 => {
+            sm.check("a machine asks who: Teach which POKéMON?", team.open && team.item.is_some() && shown.help == "Teach which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
+            sm.step = 327;
+        }
+        327 => {
+            let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
+            if team.cursor != target && sm.step_frames < 8 {
+                sm.step_frames += 1;
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+            } else {
+                sm.step_frames = 0;
+                keys.press(KeyCode::Space);
+                sm.step = 328;
+                sm.wait = 10;
+            }
+        }
+        328 => {
+            let b = session.state.party.iter().find(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).cloned();
+            let cut = session.data.ids["MOVE_CUT"];
+            sm.check("HM01 is learned into a free slot, and an HM is not used up", b.as_ref().is_some_and(|m| m.moves.contains(&cut)) && shown.help.ends_with("learned CUT!") && session.state.bag.has(&session.data, session.data.ids["ITEM_HM01"], 1), format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
+            keys.press(KeyCode::Space);
+            sm.step = 329;
+            sm.wait = 20;
+        }
+        329 => {
+            sm.check("A closes the lines: the TM CASE is back", !team.open && bag.open && !bag.hidden && bag_shown.shown.pocket == "TM CASE", format!("team {}, bag {}, {}", team.open, bag.open, bag_shown.shown.pocket));
+            let ids = session.data.ids.clone();
+            if let Some(b) = session.state.party.iter_mut().find(|m| m.species == ids["SPECIES_BULBASAUR"]) {
+                b.moves = [ids["MOVE_TACKLE"], ids["MOVE_CUT"], ids["MOVE_GROWL"], ids["MOVE_VINE_WHIP"]];
+            }
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 330;
+            sm.wait = 10;
+        }
+        330 => {
+            keys.press(KeyCode::Space);
+            sm.step = 331;
+            sm.wait = 10;
+        }
+        331 => {
+            keys.press(KeyCode::Space);
+            sm.step = 332;
+            sm.wait = 20;
+        }
+        332 => {
+            let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
+            if team.cursor != target && sm.step_frames < 8 {
+                sm.step_frames += 1;
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+            } else {
+                sm.step_frames = 0;
+                keys.press(KeyCode::Space);
+                sm.step = 333;
+                sm.wait = 10;
+            }
+        }
+        333 => {
+            sm.check("with four moves FireRed says it wants to learn the move", shown.help.ends_with("wants to learn the move TOXIC."), shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 334;
+            sm.wait = 10;
+        }
+        334 => {
+            keys.press(KeyCode::Space);
+            sm.step = 335;
+            sm.wait = 10;
+        }
+        335 => {
+            sm.check("then asks: should a move be deleted and replaced", team.mode == team_screen::Mode::TeachAsk(true) && shown.help == "Should a move be deleted and replaced with TOXIC?", format!("{:?} {:?}", team.mode, shown.help));
+            keys.press(KeyCode::Space);
+            sm.step = 336;
+            sm.wait = 10;
+        }
+        336 => {
+            sm.check("YES: which move should be forgotten", shown.help == "Which move should be forgotten?", shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 337;
+            sm.wait = 10;
+        }
+        337 => {
+            sm.check("the four moves are offered", matches!(team.mode, team_screen::Mode::Teach(_, 0)), format!("{:?}", team.mode));
+            shot(sm, &mut c, "team-case-forget");
+            sm.step = 338;
+            sm.wait = 10;
+        }
+        338 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 339;
+            sm.wait = 10;
+        }
+        339 => {
+            keys.press(KeyCode::Space);
+            sm.step = 340;
+            sm.wait = 10;
+        }
+        340 => {
+            sm.check("an HM's move (CUT) cannot be forgotten", shown.help == "HM moves can't be forgotten now.", shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 341;
+            sm.wait = 10;
+        }
+        341 => {
+            sm.check("and the moves are offered again", matches!(team.mode, team_screen::Mode::Teach(_, 1)), format!("{:?}", team.mode));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 342;
+            sm.wait = 10;
+        }
+        342 => {
+            keys.press(KeyCode::Space);
+            sm.step = 343;
+            sm.wait = 10;
+        }
+        343 => {
+            sm.check("GROWL is forgotten with FireRed's Poof", shown.help.contains("Poof!"), shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 344;
+            sm.wait = 10;
+        }
+        344 => {
+            sm.check("said as it forgot how to use GROWL", shown.help.ends_with("forgot how to use GROWL."), shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 345;
+            sm.wait = 10;
+        }
+        345 => {
+            keys.press(KeyCode::Space);
+            sm.step = 346;
+            sm.wait = 10;
+        }
+        346 => {
+            let b = session.state.party.iter().find(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).cloned();
+            let toxic = session.data.ids["MOVE_TOXIC"];
+            sm.check("TOXIC is learned in GROWL's place and the TM is used up", shown.help.ends_with("learned TOXIC!") && b.as_ref().is_some_and(|m| m.moves[2] == toxic) && !session.state.bag.has(&session.data, session.data.ids["ITEM_TM06"], 1), format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
+            shot(sm, &mut c, "team-case-learned");
+            sm.step = 347;
+            sm.wait = 15;
+        }
+        347 => {
+            keys.press(KeyCode::Space);
+            sm.step = 348;
+            sm.wait = 20;
+        }
+        348 => {
+            let names: Vec<String> = bag_shown.shown.rows.iter().map(|r| r.0.clone()).collect();
+            sm.check("back on the TM CASE with only the HM left", !team.open && bag_shown.shown.pocket == "TM CASE" && names == ["No.1 CUT"], format!("{} {names:?}", bag_shown.shown.pocket));
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 349;
+            sm.wait = 10;
+        }
+        349 => {
+            sm.check("B leaves the TM CASE for the KEY ITEMS", bag_shown.shown.pocket == "KEY ITEMS", bag_shown.shown.pocket.clone());
+            sm.step = 73;
+            sm.wait = 5;
+        }
         73 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 74;
@@ -813,7 +1125,7 @@ pub(super) fn drive(
         // After each Bag picture: the press that follows it, a few frames later.
         81..=85 => {
             keys.press(KeyCode::Space);
-            sm.step = [62, 66, 67, 71, 73][(sm.step - 81) as usize];
+            sm.step = [62, 66, 67, 71, 300][(sm.step - 81) as usize];
             sm.wait = 10;
         }
         74 => {
@@ -837,12 +1149,12 @@ pub(super) fn drive(
         76 => {
             let rows = &card.shown.rows;
             let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
-            let ok = card.open && !menu.open && label("NAME") == "RED" && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
-            sm.check("RED in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
+            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            sm.check("the player's name in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
-            sm.check("the Trainer Card shows RED's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
+            sm.check("the Trainer Card shows the player's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
             sm.step = 77;
             sm.wait = 10;
@@ -939,7 +1251,7 @@ pub(super) fn drive(
             let path = std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", std::process::id()));
             let written = std::fs::metadata(&path).map_or(0, |m| m.len());
             fits(sm, "the text box with the saved line", &text, &layout);
-            sm.check("YES again saves: RED saved the game.", !menu.open && notice == "RED saved the game." && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));
+            sm.check("YES again saves: <name> saved the game.", !menu.open && notice == format!("{} saved the game.", session.state.player_name()) && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));
             shot(sm, &mut c, "team-menu-saved");
             session.save_for_test(None);
             let _ = std::fs::remove_file(&path);
@@ -1044,7 +1356,7 @@ pub(super) fn drive(
         }
         132 => {
             let b = &boxes.shown;
-            let ok = boxes.open && team.open && b.box_name == "BOX 1" && b.party.len() == session.state.party.len() && b.slots.len() == 30;
+            let ok = boxes.open && team.open && b.box_name == firered_native_prototype::core::firered_box_name(1) && b.party.len() == session.state.party.len() && b.slots.len() == 30;
             sm.check("X on the POKeMON screen opens the BOXES: the party and BOX 1's 30 slots", ok, format!("open {}, {b:?}", boxes.open));
             let wide = overflow(boxes.root);
             sm.check("the BOXES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));

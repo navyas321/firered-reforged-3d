@@ -2,6 +2,7 @@
 //! executed directly; unsupported state/opcodes are errors, never fallback AI.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use crate::show::ShowEvent;
 
 #[derive(Clone, Deserialize)]
 pub struct Species {
@@ -382,6 +383,23 @@ pub enum RunResult {
     Forbidden,
 }
 
+/// The status condition a status1 value shows in FireRed's battle box (see `Mon::status_label`).
+pub fn status_label_of(s: u32) -> Option<&'static str> {
+    if s & 0x7 != 0 {
+        Some("SLP")
+    } else if s & ((1 << 3) | (1 << 7)) != 0 {
+        Some("PSN")
+    } else if s & (1 << 4) != 0 {
+        Some("BRN")
+    } else if s & (1 << 5) != 0 {
+        Some("FRZ")
+    } else if s & (1 << 6) != 0 {
+        Some("PAR")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Mon {
     /// The name the battle shows: the player's nickname, else the kind's name (BL-2999).
@@ -451,34 +469,29 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET) on the player's own Pokemon in battle, 0 on the foe's: what
+    /// FireRed's badge boosts read (ShouldGetStatBadgeBoost, pokemon.c 2381-2382: the player's side only).
+    pub badges: u8,
     /// FLASH FIRE's flag (gBattleResources->flags RESOURCE_FLAG_FLASH_FIRE, include/battle.h 137): set when it took a
     /// FIRE move; cleared at the battle's start, every coming in (SwitchInClearSetData, BATON PASS too) and a faint.
     pub flash_fire: bool,
+}
+/// The one key rule for a battler's kind (Mon::kind_key, the show's battle boxes): the kind's name as the battle
+/// holds it ("Mr. Mime", "Farfetch'd") to the key the models and pictures use ("mr_mime", "farfetchd").
+pub fn kind_key_of(species: &str) -> String {
+    species.to_lowercase().replace(['\'', '.'], "").replace([' ', '-'], "_") // kind-key-source: the one rule
 }
 impl Mon {
     /// The battler's kind as the game keys kinds everywhere (the models, the Summary, the POKéDEX:
     /// models::species_key): the SPECIES_ constant's name in lower case ("bulbasaur", "mr_mime", "nidoran_f").
     /// Taken from the kind, never from `name`, which shows a nickname when the Pokémon has one.
     pub fn kind_key(&self) -> String {
-        self.species.to_lowercase().replace(['\'', '.'], "").replace([' ', '-'], "_")
+        kind_key_of(&self.species)
     }
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
-        let s = self.status;
-        if s & 0x7 != 0 {
-            Some("SLP")
-        } else if s & ((1 << 3) | (1 << 7)) != 0 {
-            Some("PSN")
-        } else if s & (1 << 4) != 0 {
-            Some("BRN")
-        } else if s & (1 << 5) != 0 {
-            Some("FRZ")
-        } else if s & (1 << 6) != 0 {
-            Some("PAR")
-        } else {
-            None
-        }
+        status_label_of(self.status)
     }
     /// CalculateMonStats/CALC_STAT/ModifyStatByNature (pokemon.c).
     pub fn create(
@@ -561,6 +574,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            badges: 0,
             flash_fire: false,
         })
     }
@@ -708,6 +722,7 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            badges: 0,
             flash_fire: false,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
@@ -1345,10 +1360,6 @@ fn accuracy_roll_with(
     true
 }
 
-/// The player's name in FireRed's lines ({B_PLAYER_NAME}). The save keeps no name yet (there is no naming screen),
-/// so every line says FireRed's default, from this one place.
-pub const PLAYER_NAME: &str = "RED";
-
 /// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
 /// gained{B_BUFF2}\n{B_BUFF3} EXP. Points!". B_BUFF2 is " a boosted" for a traded one (STRINGID_ABOOSTED); every
 /// Pokémon here is the player's own, so it is empty (STRINGID_EMPTYSTRING4).
@@ -1648,6 +1659,12 @@ pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
     let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
     let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
     let mut speed = stage(base, mon.stages[2]);
+    // THUNDERBADGE (GetWhoStrikesFirst, battle_main.c 3442-3446, 3467-3471): the player's Pokemon's speed times 1.1,
+    // after its stage and before MACHO BRACE and paralysis; under FireRed's rules only (today's games have no badge
+    // boosts, S-8).
+    if !modern_status && mon.badges & (1 << 2) != 0 {
+        speed = speed * 110 / 100;
+    }
     if mon.status & (1 << 6) != 0 {
         speed /= if modern_status { 2 } else { 4 };
     }
@@ -1656,7 +1673,7 @@ pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
 
 /// GetWhoStrikesFirst's speed with the held items (battle_main.c 3423-3478, D-275): weather_speed, then MACHO BRACE
 /// halves it and a QUICK CLAW that draws under the turn's number (gRandomTurnNumber) makes it the highest. `held` is the
-/// built held item on the engine's path (none on today's rules); no badge boost yet.
+/// built held item on the engine's path (none on today's rules). THUNDERBADGE's boost is in weather_speed (S-8).
 pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool) -> u32 {
     let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
     if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
@@ -2028,6 +2045,16 @@ pub struct Battle {
     /// tell a new turn's log from lines added to the last one (BL-2944).
     #[serde(skip)]
     pub log_starts: u32,
+    /// What the turn showed, in the order FireRed's scripts showed it (0.11.0 W-1, `show`): one event per show command
+    /// the engine ran, and each line of `log` in its place. Cleared with the log at the start of a move turn.
+    #[serde(skip)]
+    pub events: Vec<crate::show::ShowEvent>,
+    /// How many of the log's lines `events` already holds as `Line` events.
+    #[serde(skip)]
+    pub events_synced: usize,
+    /// A test's record of every show command the scripts ran, by name (the events must name the same ones).
+    #[serde(skip)]
+    pub show_trace: Option<Vec<&'static str>>,
     /// Team members besides the one in battle that fought this foe and are still standing: experience
     /// is shared with them (Cmd_getexp). Set by the field, which keeps the team (BL-2861, D-42).
     #[serde(skip)]
@@ -2129,6 +2156,9 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET), given by the field (Battle::set_badges); every Pokemon of
+    /// the player's that comes in carries them (Mon::badges).
+    pub badges: u8,
     /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
     /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
     pub not_first_strike: [bool; 2],
@@ -2406,6 +2436,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2447,6 +2480,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -2535,6 +2569,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2576,6 +2613,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -2651,6 +2689,9 @@ impl Battle {
             is_wild: true,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2692,6 +2733,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -2759,35 +2801,35 @@ impl Battle {
     /// rules keep their own path (D-221).
     pub fn run(&mut self) -> RunResult {
         if !self.is_wild {
-            self.log.push("Cannot run from a trainer battle!".into());
+            self.say("Cannot run from a trainer battle!", Some("STRINGID_NORUNNINGFROMTRAINERS"));
             return RunResult::Failed;
         }
         let engine = crate::engine::active();
         if let Some(all) = engine {
             let (chooser, by) = crate::engine::run_impossible(self, 0);
             if chooser != 0 {
-                let line = match by {
+                let (line, id) = match by {
                     // B_MSG_PREVENTS_ESCAPE: "{B_SCR_ACTIVE_NAME_WITH_PREFIX} prevents\nescape with {B_SCR_ACTIVE_ABILITY}!"
                     Some(side) => {
                         let ability = all.abilities.get(usize::from(self.mons[side].ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "));
-                        format!("Wild {} prevents\nescape with {ability}!", self.mons[side].name.to_uppercase())
+                        (format!("Wild {} prevents\nescape with {ability}!", self.mons[side].name.to_uppercase()), "STRINGID_PREVENTSESCAPE")
                     }
                     // B_MSG_CANT_ESCAPE.
-                    None => "Can't escape!".to_string(),
+                    None => ("Can't escape!".to_string(), "STRINGID_CANTESCAPE"),
                 };
-                self.log.push(line);
+                self.say(line, Some(id));
                 return RunResult::Forbidden;
             }
         }
         if self.mons[0].always_run {
             self.fled = true;
             self.winner = Some(2);
-            let line = match engine {
-                Some(_) if self.mons[0].smoke_ball => format!("{} fled\nusing its SMOKE BALL!", self.mons[0].name.to_uppercase()),
-                Some(_) => format!("{} fled\nusing RUN AWAY!", self.mons[0].name.to_uppercase()),
-                None => "Got away safely!".to_string(),
+            let (line, id) = match engine {
+                Some(_) if self.mons[0].smoke_ball => (format!("{} fled\nusing its SMOKE BALL!", self.mons[0].name.to_uppercase()), "STRINGID_PKMNFLEDUSINGITS"),
+                Some(_) => (format!("{} fled\nusing RUN AWAY!", self.mons[0].name.to_uppercase()), "STRINGID_PKMNFLEDUSING"),
+                None => ("Got away safely!".to_string(), "STRINGID_GOTAWAYSAFELY"),
             };
-            self.log.push(line);
+            self.say(line, Some(id));
             return RunResult::Escaped;
         }
         let p_spd = self.mons[0].stats[3] as u32;
@@ -2803,14 +2845,14 @@ impl Battle {
         if escaped {
             self.fled = true;
             self.winner = Some(2);
-            self.log.push("Got away safely!".into());
+            self.say("Got away safely!", Some("STRINGID_GOTAWAYSAFELY"));
             RunResult::Escaped
         } else {
             // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311, battle_util.c 3041-3046): the FURY CUTTER
             // count, DESTINY BOND and GRUDGE (only the engine's) end; and the action's end (battle_main.c 4467-4468)
             // clears what last landed on the player.
             self.end_action_by_player();
-            self.log.push("Can't escape!".into());
+            self.say("Can't escape!", Some("STRINGID_CANTESCAPE"));
             RunResult::Failed
         }
     }
@@ -2929,12 +2971,20 @@ impl Battle {
         a = a * low * status / 100;
         Ok(a)
     }
+    /// The player's use of a BAG item takes the turn (B_ACTION_USE_ITEM): HandleAction_UseItem (battle_main.c 4150-4172),
+    /// which ends the FURY CUTTER count and DESTINY BOND, then the item's script on the engine, BattleScript_PlayerUseItem.
+    /// The item's own effect was worked out by the bag (item_use), as FireRed's menus do; the foe's turn follows
+    /// (`enemy_turn`).
+    pub fn use_item(&mut self, _data: &Data) -> Result<(), String> {
+        self.end_action_by_player();
+        crate::engine::player_uses_item(self, engine_data()?)
+    }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
         self.end_action_by_player();
         if !self.is_wild {
-            self.log.push("The trainer blocked the BALL!".into());
+            self.say("The trainer blocked the BALL!", Some("STRINGID_TRAINERBLOCKEDBALL"));
             return Ok(false);
         }
         // CT-6a: the CATCH FORMULA row's MODERN (on in the Modern preset); FireRed's own below otherwise.
@@ -2943,27 +2993,33 @@ impl Battle {
         } else {
             (self.firered_shakes(ball)?, false)
         };
+        // WS-5: the catch's five beats are events of the same list: the throw, one rock per shake (three before a
+        // click), then the break-out or the click, with FireRed's lines after.
+        self.show(ShowEvent::BallThrow { ball });
         if critical {
             // CT-6d: a critical capture has its own line (K-8's added lines: FireRed has none).
-            self.log.push("A critical capture!".into());
+            // MODERN BATTLES' own: FireRed has no critical capture.
+            self.say("A critical capture!", None);
+        }
+        for _ in 0..shakes.min(3) {
+            self.show(ShowEvent::BallRock);
         }
         if shakes == 4 {
+            self.show(ShowEvent::BallClick);
             self.mons[1].poke_ball = ball;
             self.caught = true;
             self.winner = Some(0);
-            self.log
-                .push(format!("Gotcha! {} was caught!", self.mons[1].name));
+            self.say(format!("Gotcha! {} was caught!", self.mons[1].name), Some("STRINGID_GOTCHAPKMNCAUGHT"));
             Ok(true)
         } else {
-            self.log.push(
-                match shakes {
-                    0 => "Oh no! The Pokémon broke free!",
-                    1 => "Aww! It appeared to be caught!",
-                    2 => "Aargh! Almost had it!",
-                    _ => "Shoot! It was so close too!",
-                }
-                .into(),
-            );
+            self.show(ShowEvent::BallBreakOut);
+            let (line, id) = match shakes {
+                0 => ("Oh no! The Pokémon broke free!", "STRINGID_PKMNBROKEFREE"),
+                1 => ("Aww! It appeared to be caught!", "STRINGID_ITAPPEAREDCAUGHT"),
+                2 => ("Aargh! Almost had it!", "STRINGID_AARGHALMOSTHADIT"),
+                _ => ("Shoot! It was so close too!", "STRINGID_SHOOTSOCLOSE"),
+            };
+            self.say(line, Some(id));
             Ok(false)
         }
     }
@@ -3062,6 +3118,13 @@ impl Battle {
     /// screen to show (E-1d: never printed and passed over).
     pub fn send_in(&mut self, data: &Data, side: usize, mon: Mon) -> Result<(), String> {
         self.enter(side, mon);
+        // Cmd_switchinanim: the newcomer comes out of its ball, before its switch-in effects.
+        let event = self.switch_in_event(side);
+        self.show(event);
+        // The proof's record of the show commands counts this send-out as the command it stands for.
+        if let Some(trace) = self.show_trace.as_mut() {
+            trace.push("switchinanim");
+        }
         crate::engine::switch_in_effects(self, engine_data()?, side)?;
         // E-1b (#98's read): one that fainted on SPIKES as it came in takes the faint path at once
         // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon), with the battle's own data (its
@@ -3079,9 +3142,9 @@ impl Battle {
     }
     /// givepaydaymoney's line (sText_PlayerPickedUpMoney, "{B_PLAYER_NAME} picked up ¥{B_BUFF1}!"), said at the win
     /// while the battle is on screen (the field's say_battle_end); give_payday pays it after. None when none scattered.
-    pub fn payday_line(&self) -> Option<String> {
+    pub fn payday_line(&self, player: &str) -> Option<String> {
         let coins = u32::from(self.payday_money) * if self.prize_doubled { 2 } else { 1 };
-        (coins != 0).then(|| format!("{PLAYER_NAME} picked up {}!", crate::money(coins)))
+        (coins != 0).then(|| format!("{player} picked up {}!", crate::money(coins)))
     }
     /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
     /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
@@ -3135,13 +3198,24 @@ impl Battle {
             self.sure_hit_by[side ^ 1] = Some(side);
         }
     }
+    /// The player's badges for this battle (bit n: FLAG_BADGE0{n+1}_GET), on the battle and on the player's Pokemon in
+    /// it and in its party (S-8). The field gives them as a battle starts.
+    pub fn set_badges(&mut self, badges: u8) {
+        self.badges = badges;
+        self.mons[0].badges = badges;
+        for m in &mut self.party_order[0] {
+            m.badges = badges;
+        }
+    }
     pub fn enter(&mut self, side: usize, mon: Mon) {
         self.came_in[side] = Some(mon.clone());
         self.last_printed[side] = None;
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
+        let badges = if side == 0 { self.badges } else { 0 };
         let new = &mut self.mons[side];
+        new.badges = badges;
         new.flash_fire = false;
         new.stages = [6; 7];
         new.status2 = 0;
@@ -3448,8 +3522,69 @@ impl Battle {
     /// Both down in one move: the first's faint, then the other's (FireRed's tryfaintmon order); DREW is a loss.
     fn resolve_both_down(&mut self, _data: &Data, first: usize) {
         let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
-        self.log.extend(lines);
+        for (i, line) in lines.into_iter().enumerate() {
+            self.show_faint(first ^ i);
+            self.say(line, Some("STRINGID_TARGETFAINTED"));
+        }
         self.winner = Some(1);
+    }
+
+    /// WS-10: says a line of the battle by FireRed's own name for it: its STRINGID (gBattleStringsTable, or the
+    /// code-built ids such as STRINGID_SWITCHINMON), or for a battle line outside that table its string's own label
+    /// (gText_InflictingDamageIsKey in battle_controller_oak_old_man.c), so it carries its own sounds and marks; None
+    /// only for a line FireRed has no string for. A test lists the lines said without one.
+    pub fn say(&mut self, text: impl Into<String>, id: Option<&str>) {
+        self.log.push(text.into()); // battle-line-source
+        self.note_line(id);
+    }
+    /// Says lines in order, each with its own id (`say`).
+    pub fn say_all(&mut self, lines: impl IntoIterator<Item = (String, Option<&'static str>)>) {
+        for (text, id) in lines {
+            self.say(text, id);
+        }
+    }
+    /// Adds a line of the log to the events, in its place: the lines said since the last event first (no string id),
+    /// then the last one with FireRed's string id when it has one.
+    pub fn note_line(&mut self, id: Option<&str>) {
+        let from = self.events_synced.min(self.log.len());
+        let last = self.log.len();
+        for (i, text) in self.log.iter().enumerate().skip(from) {
+            let id = if i + 1 == last { id.map(str::to_owned) } else { None };
+            self.events.push(crate::show::ShowEvent::Line { text: text.clone(), id });
+        }
+        self.events_synced = self.log.len();
+    }
+    /// A show command ran: the lines said before it first, then its event.
+    pub fn show(&mut self, event: crate::show::ShowEvent) {
+        self.note_line(None);
+        self.events.push(event);
+    }
+    /// How many entries `show_events` has.
+    pub fn show_len(&self) -> usize {
+        self.events.len() + self.log.len().saturating_sub(self.events_synced.min(self.log.len()))
+    }
+    /// The turn's events with every line of the log in its place (lines said after the last event come last).
+    pub fn show_events(&self) -> Vec<crate::show::ShowEvent> {
+        let mut out = self.events.clone();
+        for text in self.log.iter().skip(self.events_synced.min(self.log.len())) {
+            out.push(crate::show::ShowEvent::Line { text: text.clone(), id: None });
+        }
+        out
+    }
+    /// switchinanim's event for the Pokemon on `side` now.
+    pub fn switch_in_event(&self, side: usize) -> ShowEvent {
+        let m = &self.mons[side];
+        ShowEvent::SwitchInAnim { side: side as u8, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, ball: m.poke_ball }
+    }
+    /// tryfaintmon's faint (BattleScript_FaintTarget): the cry, then the faint animation, then the line.
+    fn show_faint(&mut self, side: usize) {
+        self.show(ShowEvent::PlayFaintCry { side: side as u8 });
+        self.show(ShowEvent::FaintAnimation { side: side as u8 });
+    }
+    /// The log starts afresh: its events go with it.
+    pub fn clear_show(&mut self) {
+        self.events.clear();
+        self.events_synced = 0;
     }
     /// FireRed's B_ATK_NAME_WITH_PREFIX / B_DEF_NAME_WITH_PREFIX: the player's Pokémon by its name, the other side's
     /// with "Wild " or "Foe " before it (battle_message.c's prefixes), in capitals as the game's buffers hold them.
@@ -3464,8 +3599,12 @@ impl Battle {
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = winner ^ 1;
         self.winner = Some(winner);
+        self.show_faint(fainted);
         let line = self.fainted_line(fainted);
-        self.log.push(line);
+        // FireRed says ATTACKERFAINTED when its script faints the attacker (BattleScript_FaintAttacker: recoil, a move
+        // that faints its user) and TARGETFAINTED otherwise. This path does not know which; where the line comes from
+        // the engine's script, the engine says it with the script's own id, never a guess.
+        self.say(line, Some("STRINGID_TARGETFAINTED"));
         if winner != 0 {
             return;
         }
@@ -3509,9 +3648,11 @@ impl Battle {
             }
         }
         let p_name = self.mons[0].name.to_uppercase();
-        self.log.push(gained_exp_line(&p_name, gain));
+        self.say(gained_exp_line(&p_name, gain), Some("STRINGID_PKMNGAINEDEXP"));
         for level in self.mons[0].gain_levels(data, player_idx) {
-            self.log.push(grew_line(&p_name, level));
+            // BattleScript_LevelUp: the level-up fanfare, then the line.
+            self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
+            self.say(grew_line(&p_name, level), Some("STRINGID_PKMNGREWTOLV"));
         }
     }
     /// The end of the turn (engine::end_of_turn, in FireRed's order); then the faints, the first in that order resolved
@@ -3642,10 +3783,11 @@ impl Battle {
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         self.log.clear();
+        self.clear_show();
         self.log_starts = self.log_starts.wrapping_add(1);
         // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
-            self.log.push(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()));
+            self.say(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()), Some("STRINGID_PKMNHASNOMOVESLEFT"));
         }
         crate::engine::turn_starts(self)?;
         let p_mv = &self.mons[0].moves[slots[0]];
@@ -3722,6 +3864,36 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WS-10: every battle line FireRed has is said by its STRINGID. A line put in the log by hand (log.push or
+    /// log.extend, not followed by note_line with an id) or said with None is listed here, in game code (test items
+    /// skipped by core's outside_tests); the list only shrinks, and at the end holds only lines FireRed does not have (MODERN BATTLES' own).
+    #[test]
+    fn every_battle_line_firered_has_is_said_by_its_id() {
+        const WITHOUT_ID: usize = 5;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")).collect();
+        files.sort();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            // Game code only: #179's outside_tests passes over every test item, wherever it stands in the file.
+            for (n, line) in crate::core::friendship_tests::outside_tests(&text) {
+                // The battle's log: Battle's own (self.log in battle.rs), a battle held by name elsewhere (b, battle).
+                let own = path.file_name().is_some_and(|f| f == "battle.rs") && (line.contains("self.log.push(") || line.contains("self.log.extend("));
+                let held = ["b.log.push(", "b.log.extend(", "battle.log.push(", "battle.log.extend("].iter().any(|c| line.contains(c));
+                let raw = (own || held) && !line.contains("battle-line-source");
+                let followed = lines.get(n + 1).is_some_and(|l| l.contains("note_line(Some("));
+                let unnamed = (line.contains(".say(") && line.trim_end().ends_with("None);")) || line.contains("battle-line-without-id");
+                if (raw && !followed) || unnamed {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        println!("battle lines without FireRed's string id ({}):\n{}", found.len(), found.join("\n"));
+        assert!(found.len() <= WITHOUT_ID, "a battle line was added without its id: {found:#?}");
+    }
 
     /// 0.9.1 (Brock's ONIX, SCREECH): every kind of the battle data is made at levels 5 and 50 under both rule sets, its
     /// default moves each with their PP, though 81 of the 151 have a default move outside today's 52 (their PP comes
@@ -4066,7 +4238,7 @@ mod tests {
                 continue;
             };
             let Ok(plain) = Mon::from_pokemon(&battle_data, &core_data, &mon) else { continue };
-            let want = constant.trim_start_matches("SPECIES_").to_lowercase();
+            let want = constant.trim_start_matches("SPECIES_").to_lowercase(); // kind-key-source: the test's own expected key
             assert_eq!(plain.kind_key(), want);
             mon.nickname = Some("SKY".into());
             let named = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();

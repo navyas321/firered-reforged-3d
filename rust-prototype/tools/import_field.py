@@ -117,7 +117,21 @@ for header in re.findall(r'#include "([^"]+)"',read('data/event_scripts.s')):
     if (REF/'include'/header).exists(): read('include/'+header)
 for path in ['src/script.c','src/scrcmd.c','include/script.h','src/script_pokemon_util.c','src/money.c']:
     read(path)
-data = dict(revision=REV, bytes=list(code),labels=labels,constants=constants,
+# GetProfOaksRatingMessageByCount (prof_pc.c 38-104): Oak's rating of the POKeDEX by the count caught, FireRed's own
+# thresholds and texts (each a label of the archive): below each count its text; at KANTO_DEX_COUNT - 1 with MEW caught
+# the text before complete (MEW does not count); at KANTO_DEX_COUNT - 1 or KANTO_DEX_COUNT complete (VAR_RESULT TRUE);
+# any other count the last return.
+prof = read('src/prof_pc.c')
+body = prof[prof.index('GetProfOaksRatingMessageByCount(u16 count)'):]
+body = body[:body.index('void GetProfOaksRatingMessage(void)')]
+below = [[int(n), t] for n, t in re.findall(r'if \(count < (\d+)\)\s*return (PokedexRating_Text_\w+);', body)]
+without_mew = re.search(r'SPECIES_MEW\), 1\)\)\s*return (PokedexRating_Text_\w+);', body)[1]
+complete = sorted(set(re.findall(r'gSpecialVar_Result = TRUE;\s*return (PokedexRating_Text_\w+);', body)))
+beyond = re.findall(r'return (PokedexRating_Text_\w+);', body)[-1]
+assert len(below) == 15 and len(complete) == 1, (below, complete)
+assert all(t in labels for t in [t for _, t in below] + [without_mew, complete[0], beyond])
+rating = dict(below=below, without_mew=without_mew, complete=complete[0], beyond=beyond)
+data = dict(revision=REV, bytes=list(code),labels=labels,constants=constants,rating=rating,
     imports={str(address):name for name,address in external.items()},handlers=handlers,std=std,
     texts={str(labels[name]):value for name,value in texts.items()})
 (ROOT/'data/field.json').write_text(json.dumps(data,separators=(',',':'))+'\n',encoding='utf-8')

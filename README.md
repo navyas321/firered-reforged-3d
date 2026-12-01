@@ -10,9 +10,9 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
 
 > [!IMPORTANT]
-> **This is a work in progress.** You can walk from Pallet Town to Fuchsia City, with wild battles from Route 1 to Route 18, and the story stops after your first rival battle. See [how far you can go today](#how-far-you-can-go-today).
+> **This is a work in progress.** You can walk from Pallet Town to Fuchsia City, with wild battles from Route 1 to Route 18, and the story runs from Professor Oak's welcome to Brock's BOULDERBADGE. See [how far you can go today](#how-far-you-can-go-today).
 >
-> **No game files are included.** To get the battle sprites, the music and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
+> **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
 ## What makes it special
 
@@ -59,13 +59,13 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 | Area | Walk around | Let's Go scenery | Wild battles | Buildings | Story |
 |---|---|---|---|---|---|
-| Pallet Town | Yes | Yes | No wild Pokémon | Yes | Choose your starter and battle your rival |
-| Route 1 | Yes | Yes | Yes | None | Not yet |
-| Viridian City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
-| Route 22 | Yes | Not yet | Yes | None | Not yet |
-| Route 2 | Yes | Not yet | Yes | Yes | Not yet |
-| Viridian Forest | Yes | Not yet | Yes | None | Not yet |
-| Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
+| Pallet Town | Yes | Yes | No wild Pokémon | Yes | Oak's welcome, your first Pokémon and your rival |
+| Route 1 | Yes | Yes | Yes | None | Yes |
+| Viridian City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | OAK's PARCEL |
+| Route 22 | Yes | Not yet | Yes | Yes | Your rival |
+| Route 2 | Yes | Not yet | Yes | Yes | Yes |
+| Viridian Forest | Yes | Not yet | Yes | None | Its trainers |
+| Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Brock and the BOULDERBADGE |
 | Route 3 | Yes | Not yet | Yes | None | Not yet |
 | Mt. Moon | Yes | Not yet | Yes | None | Not yet |
 | Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
@@ -76,8 +76,8 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 ## What's coming
 
 - **A real world:** the other rooms built like the first four, and Let's Go's scenery from Viridian City to Route 4.
-- **The story begins:** a new game from Professor Oak's welcome to the BOULDERBADGE, with shops, items and FireRed's sounds.
-- **Battles worth watching:** move animations, the real Poké Ball, sound effects, Mega Evolution and Alolan forms.
+- **The story goes on** after the BOULDERBADGE.
+- **Battles worth watching:** move animations with each move's own sound, Mega Evolution and Alolan forms.
 
 ## Install
 
@@ -98,7 +98,7 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 Setup only reads these files.
 
-- **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites and music.
+- **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites, the music, and FireRed's sound effects, fanfares and Pokémon cries (the volume of music and sound is set under OPTION, SOUND).
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery and battle arenas.
 - **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
 - **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.
@@ -171,7 +171,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after your first rival battle. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED). There is no shop yet. Apart from four rooms, buildings use simple stand-in furniture, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after Brock's BOULDERBADGE; a line on Route 3 tells you so. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Apart from four rooms, buildings use simple stand-in furniture. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 

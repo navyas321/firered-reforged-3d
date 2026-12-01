@@ -357,14 +357,14 @@ mod tests {
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
         assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into()]));
-        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into()]));
+        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
-        assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into()]));
+        assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real Poké Ball: Let's Go's own Poké Ball in battle".into()]));
         // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
         // recipe 0, so an update makes them; one with no Let's Go import has none to add.
         std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();
-        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Red's house built to FireRed's plan with Let's Go's own furniture, floor and walls".into()]));
+        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Four rooms built to FireRed's plan with Let's Go's own furniture, floor and walls: your house's two floors, a house in Viridian City and Viridian City's Pokémon Center".into()]));
         std::fs::remove_file(dir.join("assets/letsgo/scenery.json")).unwrap();
         assert_eq!(of_after(&dir, "letsgo_rooms"), State::NotAdded);
         // An import at the current recipe writes notes; two groups share assets/models.

@@ -49,6 +49,8 @@ pub(super) struct LauncherSmoke {
     /// Frames in this step, and in all.
     t: u32,
     frames: u32,
+    /// Frames the first screen's picture has waited for its place to be drawn.
+    fresh_wait: u32,
     /// SAVE 1 as game A saved it, and game A's place then.
     save1: Vec<u8>,
     place1: String,
@@ -59,6 +61,10 @@ pub(super) struct LauncherSmoke {
     save2: Vec<u8>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
+    /// Frames to hold before the next press on Oak's welcome (a picture waits for the stage to be drawn).
+    hold: u32,
+    /// The welcome's pictures already waited for.
+    waited: Vec<&'static str>,
 }
 
 impl LauncherSmoke {
@@ -82,6 +88,47 @@ impl LauncherSmoke {
     }
 }
 
+/// The check that Oak's welcome named the player and the rival.
+const WELCOME_NAMES: &str = "Oak's welcome names the player (typed) and the rival (GARY, the second preset)";
+
+/// One press on Oak's welcome every 12 frames: A through the pages; on the name entry A types the highlighted
+/// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes four pictures:
+/// the controls page, Oak with NIDORAN F, the name entry and the rival's menu, each once its stage is drawn.
+fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, pictures: bool, path: &std::path::Path) {
+    if sm.hold > 0 {
+        sm.hold -= 1;
+        return;
+    }
+    let rival_menu = matches!(w.asking(), Some(super::welcome::Ask::RivalMenu(_)));
+    let moment = if w.on_controls() {
+        Some("welcome-controls")
+    } else if w.nidoran_shown() {
+        Some("welcome-oak")
+    } else if w.entry.is_some() {
+        Some("welcome-name")
+    } else if rival_menu {
+        Some("welcome-rival")
+    } else {
+        None
+    };
+    if let Some(name) = moment.filter(|n| pictures && !sm.shots.iter().any(|s| s == &format!("{n}.png"))) {
+        if !sm.waited.contains(&name) {
+            // The portraits take a moment to draw: wait, then take it.
+            sm.waited.push(name);
+            sm.hold = 150;
+            return;
+        }
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+        sm.shots.push(format!("{name}.png"));
+        sm.hold = 10;
+        return;
+    }
+    if sm.t % 12 != 0 {
+        return;
+    }
+    keys.press(super::welcome_screen::smoke_key(w));
+}
+
 /// Plays the keys and checks each step (PreUpdate, after the controller translation).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
@@ -99,12 +146,24 @@ pub(super) fn drive(
         MessageWriter<bevy::window::CursorMoved>,
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
-    (texts, nodes, children, report): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>),
+    (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
+    (scenery, server): (Res<super::models::Scenery>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     sm.frames += 1;
     sm.t += 1;
+    // The first screen is pictured once its place is drawn: the step's clock stays ten frames short of the picture
+    // until the map's Let's Go scenery has loaded (a picture in the run's first second showed the buildings' shadows
+    // only), ten seconds at most.
+    // (Counted once each ten frames: 240 is 2400 frames, ten seconds at the run's 240 a second.)
+    if sm.step == 0 && sm.t == 60 && sm.fresh_wait < 240 {
+        let ready = scenery.scenes.get(&s.game.map).is_none_or(|scenes| scenes.iter().all(|h| server.is_loaded_with_dependencies(h)));
+        if !ready {
+            sm.t = 50;
+            sm.fresh_wait += 1;
+        }
+    }
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
         keys.release(k);
     }
@@ -126,7 +185,8 @@ pub(super) fn drive(
         0 => {
             if sm.t == 60 {
                 let entries = launcher::entries(title.newest, false);
-                sm.check("a first start shows NEW GAME, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
+                // Y-8 (S-3): FREE PLAY under NEW GAME.
+                sm.check("a first start shows NEW GAME, FREE PLAY, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::FreePlay, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
                 shot(sm, &mut c, "launcher-fresh");
             } else if sm.t == 80 {
                 // The mouse (H-14): over NEW GAME, the first entry here, then a left click.
@@ -146,9 +206,20 @@ pub(super) fn drive(
                 sm.next();
             }
         }
-        // Game A: a team, then SAVE from the start menu. SAVE proposes the first empty save, SAVE 1.
+        // Game A: Oak's welcome (NEW GAME is a Story game, S-3), then SAVE from the start menu (a Story game has no
+        // team yet; FireRed saves without one). SAVE proposes the first empty save, SAVE 1.
         1 | 6 => {
-            if session.state.party.is_empty() {
+            if let Some(w) = &welcome.welcome {
+                walk_welcome(sm, &mut c, &mut keys, w, sm.step == 1, &path);
+                return;
+            }
+            if sm.step == 1 && sm.t > 0 && !sm.checks.iter().any(|c| c["check"] == WELCOME_NAMES) {
+                let names = (session.state.player_name.clone(), session.state.rival_name.clone());
+                let ok = names.0.as_ref().is_some_and(|n| !n.is_empty() && n.chars().count() <= firered_native_prototype::intro::NAME_LENGTH)
+                    && names.1.as_deref() == Some("GARY");
+                sm.check(WELCOME_NAMES, ok, format!("{names:?}"));
+            }
+            if session.state.play() == firered_native_prototype::core::Play::Free && session.state.party.is_empty() {
                 if sm.t % 30 == 0 {
                     keys.press(KeyCode::Digit1);
                 }

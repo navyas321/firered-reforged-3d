@@ -12,6 +12,7 @@ use super::ui_parts::{self as parts, DialogAnswer, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
+use firered_native_prototype::core::Play;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub(super) enum Entry {
     Continue,
     Load,
     New,
+    /// Y-8 (0.10.0 S-3): a new game without the story, as before 0.10.0 (the quick start's team, no story scripts).
+    FreePlay,
     Option,
     Quit,
 }
@@ -29,6 +32,7 @@ impl Entry {
             Entry::Continue => "CONTINUE",
             Entry::Load => "LOAD GAME",
             Entry::New => "NEW GAME",
+            Entry::FreePlay => "FREE PLAY",
             Entry::Option => "OPTION",
             Entry::Quit => "QUIT",
         }
@@ -38,6 +42,7 @@ impl Entry {
             Entry::Continue => Icon::Pokemon,
             Entry::Load => Icon::Save,
             Entry::New => Icon::Trainer,
+            Entry::FreePlay => Icon::Pokemon,
             Entry::Option => Icon::Options,
             Entry::Quit => Icon::Exit,
         }
@@ -46,7 +51,8 @@ impl Entry {
         match self {
             Entry::Continue => "Play on from your newest save.",
             Entry::Load => "Choose a save to play: the autosave or one of your three saves.",
-            Entry::New => "Start a new game. Your saves are kept.",
+            Entry::New => "Start the story from the beginning. Your saves are kept.",
+            Entry::FreePlay => "Start a game without the story: choose a team and go anywhere. Your saves are kept.",
             Entry::Option => "Settings for the whole game.",
             Entry::Quit => "Close the game.",
         }
@@ -63,7 +69,7 @@ pub(super) fn entries(newest: Option<Slot>, any_file: bool) -> Vec<Entry> {
     if newest.is_some() || any_file {
         out.push(Entry::Load);
     }
-    out.extend([Entry::New, Entry::Option, Entry::Quit]);
+    out.extend([Entry::New, Entry::FreePlay, Entry::Option, Entry::Quit]);
     out
 }
 
@@ -72,7 +78,8 @@ pub(super) fn entries(newest: Option<Slot>, any_file: bool) -> Vec<Entry> {
 pub(super) enum Act {
     /// CONTINUE or LOAD: play this save.
     Load(Slot),
-    New,
+    /// NEW GAME (Story) or FREE PLAY (Y-8).
+    New(firered_native_prototype::core::Play),
     Quit,
     /// RETURN TO TITLE, saving first (YES) or not (NO).
     Title { save: bool },
@@ -241,9 +248,15 @@ pub(super) struct Launcher {
     drawn: Option<String>,
     /// OPEN THE FOLDER in a test run: recorded, nothing opens (the owner streams the PC).
     pub opened: Vec<PathBuf>,
+    /// Which new game the entry chosen asks for (NEW GAME: Story; FREE PLAY: Free play), kept through its question.
+    new_play: Play,
 }
 
 impl Launcher {
+    /// What the launcher has selected, for the cursor sound.
+    pub fn selection(&self) -> String {
+        format!("{}/{:?}/{}/{:?}", self.cursor, self.page, self.card_cursor, self.question)
+    }
     /// Opens with every save's card read again; CONTINUE highlighted when it applies (H-1).
     pub fn open_on(&mut self, base: PathBuf, world: &firered_native_prototype::World) {
         self.base = base;
@@ -397,7 +410,7 @@ pub(super) fn controls(
                 }
                 (Ask::NewGame | Ask::NewGameOverAutosave(_), Some(true)) => {
                     l.question = None;
-                    l.pending = Some(Act::New);
+                    l.pending = Some(Act::New(l.new_play));
                 }
                 (Ask::Remove(slot, _), Some(true)) => {
                     l.question = None;
@@ -469,11 +482,14 @@ pub(super) fn controls(
                     }
                     // At once with no save; one question when any save exists (section 3): V3-4's when the
                     // AUTOSAVE holds a game no SAVE has, else NEW GAME's own (V3-12).
-                    Some(Entry::New) => match files::autosave_only(&l.base, &s.world) {
-                        Some(auto) => l.question = Some((Ask::NewGameOverAutosave(files::facts(&auto)), false)),
-                        None if l.newest.is_none() => l.pending = Some(Act::New),
-                        None => l.question = Some((Ask::NewGame, false)),
-                    },
+                    Some(entry @ (Entry::New | Entry::FreePlay)) => {
+                        l.new_play = if *entry == Entry::New { Play::Story } else { Play::Free };
+                        match files::autosave_only(&l.base, &s.world) {
+                            Some(auto) => l.question = Some((Ask::NewGameOverAutosave(files::facts(&auto)), false)),
+                            None if l.newest.is_none() => l.pending = Some(Act::New(l.new_play)),
+                            None => l.question = Some((Ask::NewGame, false)),
+                        }
+                    }
                     Some(Entry::Option) => {
                         l.open = false;
                         l.just_changed = true;
@@ -718,7 +734,7 @@ mod tests {
     #[test]
     fn choices_and_states_are_in_capitals() {
         let caps = |s: &str| !s.chars().any(|c| c.is_ascii_lowercase());
-        let mut labels: Vec<String> = [Entry::Continue, Entry::Load, Entry::New, Entry::Option, Entry::Quit].iter().map(|e| e.label().to_string()).collect();
+        let mut labels: Vec<String> = [Entry::Continue, Entry::Load, Entry::New, Entry::FreePlay, Entry::Option, Entry::Quit].iter().map(|e| e.label().to_string()).collect();
         labels.extend([CardButton::Load, CardButton::Remove, CardButton::Cancel].iter().map(|b| b.label().to_string()));
         labels.extend(OLD_SAVES_CHOICES.iter().map(|s| s.to_string()));
         labels.extend([Card::Empty, Card::Unreadable, Card::Newer].iter().map(|c| card_row(Slot::Autosave, c).1));
@@ -747,16 +763,16 @@ mod tests {
     }
 
     fn game() -> Card {
-        Card::Game(Summary { place: "Pallet Town".into(), saved_at: 0, play_seconds: 60, badges: 0, pokedex: 1, team: vec![1], trainer_id: 7 })
+        Card::Game(Summary { place: "Pallet Town".into(), saved_at: 0, play_seconds: 60, badges: 0, pokedex: 1, team: vec![1], trainer_id: 7, player: "RED".into() })
     }
 
     /// Design test 5: entries only when they apply.
     #[test]
     fn entries_appear_only_when_they_apply() {
         use Entry::*;
-        assert_eq!(entries(None, false), [New, Option, Quit]);
-        assert_eq!(entries(None, true), [Load, New, Option, Quit], "only an unreadable or newer save: the picker");
-        assert_eq!(entries(Some(Slot::Autosave), true), [Continue, Load, New, Option, Quit]);
+        assert_eq!(entries(None, false), [New, FreePlay, Option, Quit]);
+        assert_eq!(entries(None, true), [Load, New, FreePlay, Option, Quit], "only an unreadable or newer save: the picker");
+        assert_eq!(entries(Some(Slot::Autosave), true), [Continue, Load, New, FreePlay, Option, Quit]);
     }
 
     /// Design sections 3, 7.4 and 11 (V3-2, V3-5, V3-11): what each card offers and says; no card offers a bin.

@@ -50,6 +50,16 @@ pub(super) enum Mode {
     Remember(usize),
     /// "Forget which move?" for the move chosen there, with the highlighted slot.
     RememberForget(u16, usize),
+    /// An item from the BAG waits for a Pokemon: "Use on which POKéMON?" (item_flow.rs, 0.10.0 S-7).
+    UseItem,
+    /// The same item asks which move ("Restore which move?", "Boost PP of which?"), with the highlighted slot.
+    UseMove(usize),
+    /// "Forget which move?" for this move, a level-up (a RARE CANDY) or a TM waiting to be learned.
+    Teach(u16, usize),
+    /// A TM or HM with four moves to forget: "Should a move be deleted and replaced with X?" (YES highlighted when true).
+    TeachAsk(bool),
+    /// "Stop trying to teach X?" (YES highlighted when true).
+    TeachStop(bool),
 }
 
 #[derive(Resource, Default)]
@@ -65,6 +75,18 @@ pub(super) struct Team {
     pub just_closed: bool,
     /// A line in place of the help line until A or B (REMEMBER MOVES: what was learned, or why not).
     pub note: Option<String>,
+    /// The item from the BAG being used (the screen is its chooser: item_flow.rs), if any.
+    pub item: Option<u16>,
+    /// The lines after the one in `note`, said one by one with A.
+    pub pages: std::collections::VecDeque<String>,
+    /// Moves waiting on "Forget which move?": (party slot, move).
+    pub waiting: std::collections::VecDeque<(usize, u16)>,
+    /// A stone that makes a Pokemon evolve: (party slot, the kind); the scene starts when the screen closes.
+    pub evolve: Option<(usize, u16)>,
+    /// A TM or HM being taught: (party slot, item, move).
+    pub teaching: Option<(usize, u16, u16)>,
+    /// What the screen goes to when the lines in `note` and `pages` are done (a question after them).
+    pub after_note: Option<Mode>,
 }
 
 /// One press on the open screen.
@@ -103,6 +125,15 @@ impl Team {
         self.mode = Mode::List;
         self.order = order;
         self.note = None;
+    }
+    /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
+    pub fn open_for_item(&mut self, item: u16) {
+        self.open_at(false);
+        self.item = Some(item);
+        self.mode = Mode::UseItem;
+        self.pages.clear();
+        self.waiting.clear();
+        self.evolve = None;
     }
     fn close(&mut self) {
         self.open = false;
@@ -157,6 +188,8 @@ impl Team {
             (Mode::Summary(_), Press::Back | Press::Confirm) => self.mode = Mode::Actions(0),
             // The keys of REMEMBER MOVES need the Pokemon's moves: `remember_press`.
             (Mode::Remember(_) | Mode::RememberForget(..), _) => {}
+            // An item's chooser has its own keys (item_flow::press).
+            (Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
@@ -218,7 +251,7 @@ pub(super) fn can_open(
 /// The name entry's presses this frame. Typed characters come from the keyboard's own events, so the
 /// controller's A (which arrives as Space) types the highlighted key while the keyboard's Space types a
 /// space. Backspace or B deletes, Enter or Menu finishes, Esc leaves, PageDown or Y changes the page.
-fn name_presses(keys: &ButtonInput<KeyCode>, typed: &[KeyboardInput]) -> Vec<name_entry::Press> {
+pub(super) fn name_presses(keys: &ButtonInput<KeyCode>, typed: &[KeyboardInput]) -> Vec<name_entry::Press> {
     use name_entry::Press as N;
     let mut out = Vec::new();
     let real: Vec<KeyCode> = typed.iter().filter(|e| e.state.is_pressed()).map(|e| e.key_code).collect();
@@ -272,6 +305,9 @@ pub(super) fn controls(
     mut session: ResMut<persistence::Session>,
     director: Res<super::battle_director::Director>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
+    mut bag: ResMut<super::bag_screen::BagScreen>,
+    mut evolution: ResMut<super::evolution_screen::Evolution>,
+    mut hand: ResMut<super::hand_back::HandBack>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
@@ -291,6 +327,35 @@ pub(super) fn controls(
         return;
     }
     let len = session.state.party.len();
+    // An item from the BAG is being used (item_flow.rs): its keys, and the BAG comes back when it is done.
+    if team.item.is_some() {
+        let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+        for (key, press) in item_presses() {
+            if !keys.just_pressed(key) {
+                continue;
+            }
+            let persistence::Session { data, state, .. } = &mut *session;
+            match super::item_flow::press(&mut team, press, state, data, &runnable) {
+                super::item_flow::Then::Stay => {}
+                super::item_flow::Then::Left => {
+                    bag.hidden = false;
+                    hand.by_key();
+                }
+                super::item_flow::Then::Evolve(slot, into) => {
+                    bag.hidden = false;
+                    hand.by_key();
+                    let name = super::battle_screen::party_name_of(data, &state.party[slot]);
+                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.) });
+                }
+            }
+            break;
+        }
+        team.just_closed = !team.open;
+        team.cursor = team.cursor.min(len.saturating_sub(1));
+        return;
+    }
+    // Whatever closes the screen below hands back by its key.
+    let was_open = team.open;
     if team.naming() {
         for press in name_presses(&keys, &typed) {
             if let Effect::Rename(slot, name) = team.name_press(press) {
@@ -345,7 +410,28 @@ pub(super) fn controls(
         break;
     }
     team.just_closed = !team.open;
+    if was_open && !team.open {
+        hand.by_key();
+    }
     team.cursor = team.cursor.min(len.saturating_sub(1));
+}
+
+/// The keys of an item's chooser: A, B, the arrows and LB / RB.
+fn item_presses() -> [(KeyCode, Press); 12] {
+    [
+        (KeyCode::ArrowUp, Press::Up),
+        (KeyCode::KeyW, Press::Up),
+        (KeyCode::ArrowDown, Press::Down),
+        (KeyCode::KeyS, Press::Down),
+        (KeyCode::Space, Press::Confirm),
+        (KeyCode::Enter, Press::Confirm),
+        (KeyCode::ShiftLeft, Press::Back),
+        (KeyCode::Backspace, Press::Back),
+        (KeyCode::KeyQ, Press::Prev),
+        (KeyCode::KeyE, Press::Next),
+        (KeyCode::Escape, Press::Close),
+        (KeyCode::KeyT, Press::Close),
+    ]
 }
 
 /// REMEMBER MOVES' keys (BL-3012): up and down through the list, A remembers the highlighted move (into a
@@ -374,6 +460,7 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
                 return;
             };
             if !runnable.contains(&mv) {
+                super::sound_device::ask("menu.refuse");
                 team.note = Some(format!("{} can't be used in battle in this version yet.", label(mv)));
             } else if m.moves.contains(&0) {
                 if firered_native_prototype::learn::remember(data, m, mv, None).is_ok() {

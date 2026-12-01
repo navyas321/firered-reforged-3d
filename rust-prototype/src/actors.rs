@@ -41,6 +41,9 @@ pub struct Map {
     pub entry_flags: Vec<u16>,
     #[serde(default)]
     pub entry_objects: Vec<u16>,
+    /// The map's hidden items (SO-8), each with its own flag.
+    #[serde(default)]
+    pub hidden: Vec<crate::HiddenItem>,
 }
 impl Map {
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
@@ -414,12 +417,17 @@ struct Task {
     duration: u16,
     from: Cell,
     to: Cell,
+    /// A walk the game itself makes, not a script's movement: this many more steps the way the person faces, at
+    /// walking pace (a trainer walking up to the player, trainer_see.c). None for a script's movement.
+    native: Option<u8>,
 }
 #[derive(Clone, Default)]
 pub struct Actors {
     pub map: String,
     pub actors: Vec<Actor>,
     player: Option<Task>,
+    /// The player's emote, frames left (a script's emote_exclamation_mark on LOCALID_PLAYER, as for anyone).
+    pub player_emote: u16,
     last_moving: u16,
     /// Loaded from the exploration fixture (MAP SCENES off): the people move by their types, but no
     /// script moves, adds or removes them.
@@ -427,6 +435,8 @@ pub struct Actors {
     /// The people's own random numbers (xorshift32), apart from the game's, so that wild encounters and
     /// battles draw what they drew before (decided, for the planning session to confirm).
     rng: u32,
+    /// The map's hidden items (none with the exploration fixture); `sync` gives the world those that can be found.
+    pub hidden: Vec<crate::HiddenItem>,
 }
 impl Actors {
     pub fn load(
@@ -440,6 +450,7 @@ impl Actors {
         self.player = None;
         self.fixture = false;
         self.rng = seed(map);
+        self.hidden = data.maps.get(map).map(|m| m.hidden.clone()).unwrap_or_default();
         self.actors = data
             .maps
             .get(map)
@@ -468,6 +479,7 @@ impl Actors {
         self.fixture = true;
         self.rng = seed(map);
         self.actors.clear();
+        self.hidden.clear();
         let (Some(source), Some(m)) = (data.maps.get(map), world.maps.iter_mut().find(|m| m.id == map)) else {
             return;
         };
@@ -566,6 +578,7 @@ impl Actors {
                 duration: 0,
                 from: at,
                 to: at,
+                native: None,
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -577,6 +590,27 @@ impl Actors {
                 }
             }
         }
+    }
+    /// A trainer that has seen the player walks up to it (trainer_see.c TrainerMoveToPlayer): `steps` tiles the way
+    /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
+    pub fn approach(&mut self, id: u16, steps: u8) {
+        if let Some(a) = self.object(id) {
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps) });
+        }
+    }
+    /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
+    pub fn exclaim(&mut self, id: u16) {
+        if let Some(a) = self.object(id) {
+            a.emote = EMOTE_FRAMES;
+        }
+    }
+    /// Frames the person's "!" still shows (0 when none).
+    pub fn emote_of(&self, id: u16) -> u16 {
+        self.actors.iter().find(|a| a.object.local_id == id && a.present).map_or(0, |a| a.emote)
+    }
+    /// The person is walking a script's or the game's walk.
+    pub fn moving(&self, id: u16) -> bool {
+        self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.is_some())
     }
     pub fn finished(&mut self, id: u16) -> bool {
         if id != 0 {
@@ -625,8 +659,23 @@ impl Actors {
                 local_id: a.object.local_id,
                 leaving: a.also(),
                 invisible: !a.visible,
+                // Its presence is already the flag rule's answer (filter above).
+                flag: String::new(),
             })
             .collect();
+        // The hidden items by the same rule: there while their flag is clear (field_control_avatar.c 503); underfoot
+        // ones are the ITEMFINDER's (504's caller returns before them, 498).
+        map.hidden = self.hidden.iter().filter(|h| !h.underfoot && !state.events.flag_get(h.flag)).cloned().collect();
+    }
+    /// removeobject (RemoveObjectEventByLocalIdAndMap, event_object_movement.c 1520-1528): the object goes and its own
+    /// flag is set, so it stays gone after the map is loaded again (SO-4; an item ball taken is not back).
+    pub fn remove(&mut self, id: u16, state: &mut State) {
+        if let Some(a) = self.object(id) {
+            a.present = false;
+            if a.object.flag != 0 {
+                state.events.flag_set(a.object.flag);
+            }
+        }
     }
     pub fn displayed(&self, id: u16) -> Option<([f32; 2], Cell)> {
         self.actors
@@ -644,7 +693,11 @@ impl Actors {
     }
     pub fn tick(&mut self, data: &Scripts, game: &mut Game, around: &Around) -> Result<(), String> {
         self.walk(game, around);
+        self.player_emote = self.player_emote.saturating_sub(1);
         if let Some(task) = &mut self.player {
+            if emote_starts(task, data)? {
+                self.player_emote = EMOTE_FRAMES;
+            }
             let facing = game.facing;
             let position = game.position;
             if step(
@@ -661,15 +714,12 @@ impl Actors {
         for a in &mut self.actors {
             a.emote = a.emote.saturating_sub(1);
             if let Some(t) = &mut a.task {
+                if emote_starts(t, data)? {
+                    a.emote = EMOTE_FRAMES;
+                    continue;
+                }
                 if t.remaining == 0 {
                     let next = byte(data, t.pc)?;
-                    if next == 0x62 || next == 0x63 {
-                        // Source starts the effect and immediately completes the held action.
-                        // Native marker lifetime uses trainer_see.c's 4+4+52-frame animation.
-                        a.emote = 60;
-                        t.pc += 1;
-                        continue;
-                    }
                     if next == 0x60 {
                         a.visible = false;
                     } else if next == 0x61 {
@@ -712,6 +762,20 @@ impl Actors {
         }
     }
 }
+/// How long an emote shows: trainer_see.c's 4 + 4 + 52-frame animation.
+const EMOTE_FRAMES: u16 = 60;
+
+/// The task's next action is an emote (MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK 0x62, _QUESTION_MARK 0x63): the source
+/// starts the effect and completes the held action at once, whoever the task moves (a person or the player). True
+/// when it did; the task has moved past it.
+fn emote_starts(t: &mut Task, data: &Scripts) -> Result<bool, String> {
+    if t.remaining == 0 && matches!(byte(data, t.pc)?, 0x62 | 0x63) {
+        t.pc += 1;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn seed(map: &str) -> u32 {
     map.bytes().fold(0x9e37_79b9u32, |h, b| h.rotate_left(5) ^ u32::from(b)).max(1)
 }
@@ -745,6 +809,20 @@ fn step(
         }
         return Ok(false);
     }
+    // The game's own walk (a trainer walking up): a step at walking pace (MOVEMENT_ACTION_WALK_NORMAL's 16 frames)
+    // while steps are left, then done.
+    if let Some(n) = t.native {
+        if n == 0 {
+            return Ok(true);
+        }
+        t.native = Some(n - 1);
+        t.from = *at;
+        t.to = at.offset(*face);
+        // The frame that starts the step is its first: 16 frames a tile, as WALK_NORMAL's.
+        t.duration = 16;
+        t.remaining = 15;
+        return Ok(false);
+    }
     let action = byte(data, t.pc)?;
     t.pc += 1;
     if action == 0xfe {
@@ -758,6 +836,9 @@ fn step(
         0x0c..=0x0f => (Some(action - 0x0c), 23, true),
         0x9b..=0x9e => (Some(action - 0x9b), 160, true),
         0x10..=0x13 => (Some(action - 0x10), 16, true),
+        // MOVEMENT_ACTION_JUMP_2_DOWN/UP/LEFT/RIGHT (event_object_movement.c 5816-5880: InitJumpRegular with
+        // JUMP_DISTANCE_FAR): two cells in DoJumpSpriteMovement's 32 frames (one pixel a frame), below.
+        0x14..=0x17 => (Some(action - 0x14), 32, true),
         0x18..=0x1c => (None, 1 << (action - 0x18), false),
         0x1d..=0x20 => (Some(action - 0x1d), 8, true),
         0x21..=0x24 => (Some(action - 0x21), 32, false),
@@ -790,6 +871,9 @@ fn step(
         *face = direction(d + 1)?;
         if walk {
             t.to = at.offset(*face);
+            if (0x14..=0x17).contains(&action) {
+                t.to = t.to.offset(*face);
+            }
         }
     }
     t.duration = frames;
@@ -1017,6 +1101,49 @@ mod tests {
             }
         }
         assert!(moved, "she never moved again after the talk");
+    }
+
+    /// S-4 (Oak at the grass, PalletTown_EventScript_OakTrigger): a script's emote_exclamation_mark on the player
+    /// (Common_Movement_ExclamationMark) shows the "!" over the player for trainer_see.c's 60 frames, and the movement
+    /// ends at once, as the source completes the held action (so `waitmovement` goes on).
+    #[test]
+    fn the_player_shows_the_exclamation_mark_a_script_gives() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let pc = scripts.labels["Common_Movement_ExclamationMark"];
+        actors.apply(0xff, pc, &game);
+        let around = Around { world: &world, frozen: true, selected: 0 };
+        actors.tick(&scripts, &mut game, &around).unwrap();
+        assert!(actors.finished(0xff), "the movement ends at once");
+        assert_eq!(actors.player_emote, EMOTE_FRAMES);
+        let mut shown = 1;
+        while actors.player_emote > 0 {
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            shown += 1;
+            assert!(shown <= 61);
+        }
+        assert_eq!(shown, 61, "60 frames shown");
+    }
+
+    /// S-4 (Viridian City's scripts use jump_2_down): a far jump moves two cells in DoJumpSpriteMovement's 32 frames.
+    #[test]
+    fn a_far_jump_moves_two_cells_in_32_frames() {
+        let scripts = Scripts::source();
+        // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
+        let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None };
+        let (mut at, mut face) = (Cell(5, 5), NORTH);
+        let mut frames = 0;
+        while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
+            frames += 1;
+            assert!(frames < 100);
+        }
+        assert_eq!((at, face), (Cell(5, 7), SOUTH));
+        assert_eq!(frames, 1 + 32, "the jump's 32 frames after the step that starts it");
     }
 
     /// Point 6 of the review: the player's collision sees the cell a person is leaving as well as the one it stands

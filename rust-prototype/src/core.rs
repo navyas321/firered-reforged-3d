@@ -44,10 +44,10 @@ impl Trainer {
         u32::from(self.money) * last * 4 * if self.double { 2 } else { 1 }
     }
     /// The battle text's name for the trainer, {B_TRAINER1_CLASS} {B_TRAINER1_NAME} ("BUG CATCHER RICK"). A RIVAL or
-    /// CHAMPION class is named by the player's rival, not by its own data (battle_message.c 2077-2081:
-    /// PLACEHOLDER_ID_RIVAL): "RIVAL BLUE".
-    pub fn label(&self) -> String {
-        let name = if matches!(self.cls.as_str(), "RIVAL" | "CHAMPION") { "BLUE" } else { self.name.as_str() };
+    /// CHAMPION class is named by the player's rival (`rival`, State::rival_name), not by its own data
+    /// (battle_message.c 2077-2081: PLACEHOLDER_ID_RIVAL): "RIVAL BLUE".
+    pub fn label(&self, rival: &str) -> String {
+        let name = if matches!(self.cls.as_str(), "RIVAL" | "CHAMPION") { rival } else { self.name.as_str() };
         format!("{} {}", self.cls, name)
     }
     /// The party's personalities as CreateNPCTrainerParty makes them: 0x88 (0x78 for a female trainer)
@@ -106,9 +106,20 @@ pub struct Data {
     /// The words of the summary and learning screens (BL-2978), from the decompilation's text.
     #[serde(default)]
     pub text: Text,
+    /// FireRed's item effect table (gItemEffectTable, item_effects.h) by item: the bytes of each row, as
+    /// PokemonUseItemEffects reads them. An item with no row has no effect (`item_use`).
+    #[serde(default)]
+    pub item_effects: HashMap<u16, Vec<u8>>,
+    /// Which TMs and HMs a kind can learn (sTMHMLearnsets, tmhm_learnsets.h): a bit per machine, the first 32 in the first
+    /// word. A kind with no bit has no entry.
+    #[serde(default)]
+    pub tmhm_learnsets: HashMap<u16, [u32; 2]>,
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
+    #[serde(default)]
+    pub tm_moves: Vec<u16>,
     /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
     /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]
@@ -144,6 +155,12 @@ pub struct Text {
     pub dex_categories: HashMap<String, String>,
     #[serde(default)]
     pub dex_descriptions: HashMap<String, String>,
+    /// FireRed's words for using an item (party_menu.c, battle_message.c), raw as written (`item_use::words`).
+    #[serde(default)]
+    pub item_words: HashMap<String, String>,
+    /// bufferstdstring's words (gStdStringPtrs, script_menu.c 574), by STDSTRING_ number, FireRed's own.
+    #[serde(default)]
+    pub std_strings: Vec<String>,
 }
 impl Text {
     pub fn move_name(&self, id: u16) -> Option<&str> {
@@ -154,6 +171,16 @@ impl Text {
     }
 }
 impl Data {
+    /// CanMonLearnTMHM (pokemon.c 5722): whether the kind can learn machine `tm` (0 is TM01, 50 is HM01).
+    pub fn can_learn_tmhm(&self, species: u16, tm: usize) -> bool {
+        let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
+        tm < 64 && words[tm / 32] & (1 << (tm % 32)) != 0
+    }
+    /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
+    pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
+        let first = *self.ids.get("ITEM_TM01")?;
+        item.checked_sub(first).and_then(|i| self.tm_moves.get(usize::from(i)).copied())
+    }
     /// CalculatePPWithBonus (pokemon.c): the maximum PP of `move_id` in move slot `slot` with its PP UPs, by the base PP
     /// of these numbers (the rules'); 0 for no move.
     pub fn max_pp(&self, move_id: u16, pp_bonuses: u8, slot: usize) -> u8 {
@@ -387,7 +414,58 @@ pub struct Pokemon {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten: Vec<u16>,
 }
+/// The events of pokemon.c's AdjustFriendship (include/constants/pokemon.h 215-224), whose numbers are sFriendshipEventDeltas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FriendshipEvent {
+    GrowLevel,
+    Vitamin,
+    BattleItem,
+    LeagueBattle,
+    LearnTmhm,
+    Walking,
+    Massage,
+    FaintSmall,
+    FaintOutsideBattle,
+    FaintLarge,
+}
+impl FriendshipEvent {
+    /// sFriendshipEventDeltas (pokemon.c 1618-1630): the change for a friendship below 100, 100 to 199, and 200 and over.
+    pub fn deltas(self) -> [i16; 3] {
+        match self {
+            Self::GrowLevel | Self::Vitamin => [5, 3, 2],
+            Self::BattleItem | Self::LearnTmhm => [1, 1, 0],
+            Self::LeagueBattle => [3, 2, 1],
+            Self::Walking => [1, 1, 1],
+            Self::Massage => [3, 3, 3],
+            Self::FaintSmall => [-1, -1, -1],
+            Self::FaintOutsideBattle | Self::FaintLarge => [-5, -5, -10],
+        }
+    }
+}
+/// A SOOTHE BELL's half again (HOLD_EFFECT_FRIENDSHIP_UP; pokemon.c 5484-5486 and the item macro 3982): a gain x1.5 rounded
+/// down, a loss as it is. The one place the bell changes a friendship change.
+pub fn soothe_bell_delta(delta: i16, bell: bool) -> i16 {
+    if delta > 0 && bell { 150 * delta / 100 } else { delta }
+}
 impl Pokemon {
+    /// AdjustFriendship (pokemon.c 5440-5506) for `event`: the band's number from the table, then `add_friendship`.
+    /// (The events that need a condition, WALKING's coin and the LEAGUE BATTLE's trainer, are the caller's to check first.)
+    pub fn adjust_friendship(&mut self, data: &Data, event: FriendshipEvent) {
+        let band = if self.friendship >= 200 { 2 } else if self.friendship >= 100 { 1 } else { 0 };
+        self.add_friendship(data, event.deltas()[band]);
+    }
+    /// A friendship change as pokemon.c applies it, for an event's number or an item's own (UPDATE_FRIENDSHIP_FROM_ITEM):
+    /// a SOOTHE BELL's half again, a LUXURY BALL's one more on a gain, between 0 and 255. (FireRed's one more for the place it
+    /// was met is not kept: the save has no met place.)
+    pub fn add_friendship(&mut self, data: &Data, delta: i16) {
+        let bell = data.items.get(&self.held_item).and_then(|i| i.fields.get("holdEffect")).and_then(serde_json::Value::as_str) == Some("HOLD_EFFECT_FRIENDSHIP_UP");
+        let delta = soothe_bell_delta(delta, bell);
+        let mut friendship = i16::from(self.friendship) + delta;
+        if delta > 0 && data.ids.get("ITEM_LUXURY_BALL") == Some(&self.poke_ball) {
+            friendship += 1;
+        }
+        self.friendship = friendship.clamp(0, 255) as u8;
+    }
     /// Evolves into `into` (BL-3010): the kind changes, stats are worked out again and HP rises by the gain
     /// (recalculate, as FireRed's CalculateMonStats); a nickname is kept, and one that is only the old
     /// kind's name goes so the new kind's name shows (N-13); the Pokédex sees and catches the new kind.
@@ -642,6 +720,22 @@ pub struct PokemonStorage {
     pub names: Vec<String>,
     pub wallpapers: Vec<u8>,
 }
+impl PokemonStorage {
+    /// The box's own name, the one every line that names a box reads (bufferboxname, the catch line, the BOXES
+    /// screen): FireRed's default (firered_box_name) or the name the player gave.
+    pub fn name(&self, box_id: usize) -> &str {
+        self.names.get(box_id).map_or("", String::as_str)
+    }
+    /// A box never renamed holds FireRed's name (firered_box_name). A save from before this rule holds this game's old
+    /// default, "Box n", for such a box: it becomes FireRed's. A name the player gave is kept.
+    pub fn firered_box_names(&mut self) {
+        for (i, name) in self.names.iter_mut().enumerate() {
+            if *name == format!("Box {}", i + 1) { // box-name-source: this game's old default, to be replaced
+                *name = firered_box_name(i + 1);
+            }
+        }
+    }
+}
 impl Default for PokemonStorage {
     /// pokemon_storage_system_menu.c:ResetPokemonStorageSystem.
     fn default() -> Self {
@@ -651,7 +745,7 @@ impl Default for PokemonStorage {
                 .map(|_| vec![None; IN_BOX_COUNT])
                 .collect(),
             names: (1..=TOTAL_BOXES_COUNT)
-                .map(|box_id| format!("Box {box_id}"))
+                .map(firered_box_name)
                 .collect(),
             wallpapers: (0..TOTAL_BOXES_COUNT)
                 .map(|box_id| (box_id % 4) as u8)
@@ -659,6 +753,17 @@ impl Default for PokemonStorage {
         }
     }
 }
+/// VAR_PC_BOX_TO_SEND_MON and FLAG_SHOWN_BOX_WAS_FULL_MESSAGE (constants/vars.h, flags.h): the box a Pokemon was last
+/// sent to, and whether "the box was full" has been said for it.
+pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
+pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
+
+/// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
+/// and its number, BOX1 to BOX14.
+pub fn firered_box_name(number: usize) -> String {
+    format!("BOX{number}") // box-name-source: FireRed's default name
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GiveMonResult {
     Party,
@@ -721,6 +826,10 @@ impl Pokedex {
     }
     pub fn seen(&self, species: u16) -> bool {
         species_to_national_dex(species).is_some_and(|n| Self::flag(&self.seen, n))
+    }
+    /// GetSetPokedexFlag(national, FLAG_GET_CAUGHT) (pokedex.c): caught, by National POKeDEX number.
+    pub fn caught_national(&self, national: u16) -> bool {
+        Self::flag(&self.owned, national)
     }
     pub fn caught(&self, species: u16) -> bool {
         species_to_national_dex(species)
@@ -988,10 +1097,34 @@ pub struct State {
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Rules>,
+    /// Y-8 (0.10.0 S-3): how this game is played, Story or Free play. A save made before 0.10.0 has none and is Free
+    /// play for good (A-18, D-145): it is never turned into a Story save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play: Option<Play>,
+    /// Y-6 (0.10.0 S-3): the player's and the rival's names, chosen in Oak's welcome. A save without them says
+    /// FireRed's defaults, RED and BLUE (player_name, rival_name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rival_name: Option<String>,
+    /// sPCBoxToSendMon (field_specials.c 50): the box a Pokemon was last sent to, kept as SendMonToPC starts (not saved,
+    /// as FireRed keeps it in EWRAM).
+    #[serde(skip)]
+    pub pc_box_to_send_mon: u8,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
     pub pp_modern: bool,
+}
+
+/// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
+/// run, nothing is given early (Y-9). Free play: the game as before 0.10.0: no story scripts, the quick start's team,
+/// the services.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Play {
+    #[default]
+    Story,
+    Free,
 }
 
 /// The rules of a game (BL-2989 G1): each a row in OPTION's RULES group, set together by a preset. 0.6.0
@@ -1087,6 +1220,11 @@ pub struct FieldPoison {
     pub poisoned: usize,
     pub fainted: Vec<usize>,
 }
+/// The player's and the rival's names when none was chosen (a save from before 0.10.0, FREE PLAY): FireRed's RED and
+/// BLUE. Every shown line reads State::player_name / rival_name, never these words (the names' search test).
+pub const DEFAULT_PLAYER_NAME: &str = "RED"; // name-source: FireRed's default player name
+pub const DEFAULT_RIVAL_NAME: &str = "BLUE"; // name-source: FireRed's default rival name
+
 impl State {
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
@@ -1138,10 +1276,19 @@ impl State {
     pub fn remove_money(&mut self, amount: u32) {
         self.money = self.money.saturating_sub(amount);
     }
+    /// field_specials.c RunMassageCooldownStepCounter, run on every step the player takes (field_control_avatar.c
+    /// :220): Daisy's grooming cooldown (VAR_MASSAGE_COOLDOWN_STEP_COUNTER, 0x4025) counts up to 500.
+    pub fn massage_step(&mut self) -> Result<(), String> {
+        let count = self.events.var_get(0x4025)?;
+        if count < 500 {
+            self.events.var_set(0x4025, count + 1)?;
+        }
+        Ok(())
+    }
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
-    pub fn field_poison_step(&mut self, secret_base: bool) -> Result<FieldPoison, String> {
+    pub fn field_poison_step(&mut self, data: &Data, secret_base: bool) -> Result<FieldPoison, String> {
         if secret_base {
             return Ok(FieldPoison::default());
         }
@@ -1159,9 +1306,8 @@ impl State {
             mon.hp = mon.hp.saturating_sub(1);
             result.poisoned += 1;
             if mon.hp == 0 {
-                // FRIENDSHIP_EVENT_FAINT_OUTSIDE_BATTLE = {-5, -5, -10}.
-                let loss = if mon.friendship >= 200 { 10 } else { 5 };
-                mon.friendship = mon.friendship.saturating_sub(loss);
+                // FRIENDSHIP_EVENT_FAINT_OUTSIDE_BATTLE ({-5, -5, -10}): the one rule.
+                mon.adjust_friendship(data, FriendshipEvent::FaintOutsideBattle);
                 mon.status = 0;
                 result.fainted.push(index);
             }
@@ -1259,8 +1405,24 @@ impl State {
             respawn: default_respawn(),
             met_here: Default::default(),
             rules: Some(Rules::modern()),
+            play: None,
+            player_name: None,
+            rival_name: None,
             pp_modern: data.modern_numbers,
+            pc_box_to_send_mon: 0,
         }
+    }
+    /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
+    pub fn player_name(&self) -> &str {
+        self.player_name.as_deref().unwrap_or(DEFAULT_PLAYER_NAME)
+    }
+    /// The rival's name ({RIVAL}); BLUE when none was chosen.
+    pub fn rival_name(&self) -> &str {
+        self.rival_name.as_deref().unwrap_or(DEFAULT_RIVAL_NAME)
+    }
+    /// Y-8: how this game is played; a save with none (made before 0.10.0) is Free play.
+    pub fn play(&self) -> Play {
+        self.play.unwrap_or(Play::Free)
     }
     /// The rules this game is played by (Modern when the save has none yet).
     pub fn rules(&self) -> Rules {
@@ -1345,14 +1507,16 @@ impl State {
         self.party.push(mon);
         Ok(())
     }
-    /// pokemon.c:GiveMonToPlayer/SendMonToPC regular path.
+    /// pokemon.c:GiveMonToPlayer/SendMonToPC regular path. SendMonToPC first keeps the box last sent to
+    /// (SetPCBoxToSendMon, field_specials.c 1975: GetPCBoxToSendMon answers it).
     pub fn give_mon(&mut self, data: &Data, mut mon: Pokemon) -> Result<GiveMonResult, String> {
         mon.ot_id = self.trainer_id;
         if self.party.len() < 6 {
             self.party.push(mon);
             return Ok(GiveMonResult::Party);
         }
-        let previous_box = self.events.var_get(0x4037)? as usize;
+        let previous_box = self.events.var_get(VAR_PC_BOX_TO_SEND_MON)? as usize;
+        self.pc_box_to_send_mon = previous_box as u8;
         let start = usize::from(self.storage.current_box);
         for offset in 0..TOTAL_BOXES_COUNT {
             let box_id = (start + offset) % TOTAL_BOXES_COUNT;
@@ -1363,9 +1527,9 @@ impl State {
                 self.events.var_set(0x8010, box_id as u16)?;
                 self.events.var_set(0x8011, box_position as u16)?;
                 if previous_box != box_id {
-                    self.events.flag_clear(0x843);
+                    self.events.flag_clear(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
                 }
-                self.events.var_set(0x4037, box_id as u16)?;
+                self.events.var_set(VAR_PC_BOX_TO_SEND_MON, box_id as u16)?;
                 return Ok(GiveMonResult::Pc {
                     box_id: box_id as u8,
                     box_position: box_position as u8,
@@ -1390,7 +1554,8 @@ impl State {
     }
     pub fn load(data: &Data, path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        state.storage.firered_box_names();
         state.validate(data)?;
         Ok(state)
     }
@@ -1628,10 +1793,10 @@ mod repel_tests {
             state.party.push(mon);
         }
         for expected in 1..=4 {
-            assert_eq!(state.field_poison_step(false).unwrap(), Default::default());
+            assert_eq!(state.field_poison_step(&data, false).unwrap(), Default::default());
             assert_eq!(state.events.var_get(0x4022).unwrap(), expected);
         }
-        let result = state.field_poison_step(false).unwrap();
+        let result = state.field_poison_step(&data, false).unwrap();
         assert_eq!(result.poisoned, 2);
         assert_eq!(result.fainted, [1]);
         assert_eq!(state.events.var_get(0x4022).unwrap(), 0);
@@ -1643,7 +1808,7 @@ mod repel_tests {
         assert_eq!(state.party[2].hp, 3);
 
         state.events.var_set(0x4022, 4).unwrap();
-        assert_eq!(state.field_poison_step(true).unwrap(), Default::default());
+        assert_eq!(state.field_poison_step(&data, true).unwrap(), Default::default());
         assert_eq!(state.events.var_get(0x4022).unwrap(), 4);
     }
 
@@ -1850,14 +2015,14 @@ mod trainer_tests {
     fn trainers_have_firered_s_parties_prizes_and_names() {
         let data = Data::source();
         let rick = data.trainer(102).unwrap();
-        assert_eq!(rick.label(), "BUG CATCHER RICK");
+        assert_eq!(rick.label("BLUE"), "BUG CATCHER RICK");
         assert_eq!(rick.party.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), [(data.ids["SPECIES_WEEDLE"], 6), (data.ids["SPECIES_CATERPIE"], 6)]);
         // Bug Catcher: base 3, last level 6: 3 x 6 x 4.
         assert_eq!(rick.prize(), 72);
         // The old one-Pokémon fixtures' prizes come out the same (BL-2951).
         assert_eq!(data.trainer(104).unwrap().prize(), 108);
         assert_eq!(data.trainer(326).unwrap().prize(), 80);
-        assert_eq!(data.trainer(326).unwrap().label(), "RIVAL BLUE", "FireRed names a RIVAL class by the rival's name");
+        assert_eq!(data.trainer(326).unwrap().label("BLUE"), "RIVAL BLUE", "FireRed names a RIVAL class by the rival's name");
         assert_eq!(super::gba_char('A'), 0xBB);
         assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
     }
@@ -1966,5 +2131,217 @@ mod pickup_tests {
                 assert_eq!(state.party[0].held_item, item);
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod friendship_tests {
+    use super::*;
+
+    fn mon(data: &Data, friendship: u8) -> Pokemon {
+        let mut rng = Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(data, &mut rng, data.ids["SPECIES_PIDGEY"], 10, 15, Some(1), OtId::Player, 1).unwrap();
+        m.friendship = friendship;
+        m
+    }
+
+    /// AdjustFriendship gives sFriendshipEventDeltas' numbers for every event, in each band (below 100, 100 to 199, 200
+    /// and over): the table of pokemon.c 1618-1630, entry by entry.
+    #[test]
+    fn each_event_gives_firered_s_numbers_per_band() {
+        let data = Data::source();
+        let table = [
+            (FriendshipEvent::GrowLevel, [5, 3, 2]),
+            (FriendshipEvent::Vitamin, [5, 3, 2]),
+            (FriendshipEvent::BattleItem, [1, 1, 0]),
+            (FriendshipEvent::LeagueBattle, [3, 2, 1]),
+            (FriendshipEvent::LearnTmhm, [1, 1, 0]),
+            (FriendshipEvent::Walking, [1, 1, 1]),
+            (FriendshipEvent::Massage, [3, 3, 3]),
+            (FriendshipEvent::FaintSmall, [-1, -1, -1]),
+            (FriendshipEvent::FaintOutsideBattle, [-5, -5, -10]),
+            (FriendshipEvent::FaintLarge, [-5, -5, -10]),
+        ];
+        for (event, deltas) in table {
+            for (band, start) in [(0, 50u8), (1, 150), (2, 220)] {
+                let mut m = mon(&data, start);
+                m.adjust_friendship(&data, event);
+                assert_eq!(i16::from(m.friendship), i16::from(start) + deltas[band], "{event:?}, band {band}");
+            }
+        }
+    }
+
+    /// The SOOTHE BELL and the LUXURY BALL change it in one place: x1.5 rounded down on a gain only, one more on a gain in a
+    /// LUXURY BALL; never past 255 or below 0.
+    #[test]
+    fn the_soothe_bell_and_the_luxury_ball_modify_it_in_one_place() {
+        let data = Data::source();
+        let mut bell = mon(&data, 50);
+        bell.held_item = data.ids["ITEM_SOOTHE_BELL"];
+        bell.adjust_friendship(&data, FriendshipEvent::Massage);
+        assert_eq!(bell.friendship, 54, "3 x 1.5 = 4");
+        bell.adjust_friendship(&data, FriendshipEvent::FaintLarge);
+        assert_eq!(bell.friendship, 49, "a loss is as it is");
+        let mut luxury = mon(&data, 50);
+        luxury.poke_ball = data.ids["ITEM_LUXURY_BALL"];
+        luxury.adjust_friendship(&data, FriendshipEvent::Massage);
+        assert_eq!(luxury.friendship, 54);
+        luxury.adjust_friendship(&data, FriendshipEvent::FaintLarge);
+        assert_eq!(luxury.friendship, 49);
+        let mut top = mon(&data, 254);
+        top.add_friendship(&data, 5);
+        assert_eq!(top.friendship, 255);
+        let mut low = mon(&data, 2);
+        low.add_friendship(&data, -10);
+        assert_eq!(low.friendship, 0);
+        assert_eq!([3, 5, 2, -5].map(|d| soothe_bell_delta(d, true)), [4, 7, 3, -5]);
+    }
+
+    /// No place outside the core rule writes a friendship number: every change goes through `adjust_friendship` (an event's
+    /// numbers) or `add_friendship` (an item's own), which hold the SOOTHE BELL, the LUXURY BALL and the limits once.
+    /// Searches the game's source, outside its tests, for an assignment to a `.friendship` field. (A `--check`'s starting value
+    /// says so on its line.)
+    #[test]
+    fn no_place_outside_the_core_rule_writes_a_friendship_number() {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir("src").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            // The whole file outside its test items, wherever they stand (not only the code before the first one).
+            for (n, line) in outside_tests(&text) {
+                let line = line.trim();
+                if line.starts_with("//") {
+                    continue;
+                }
+                let Some(at) = line.find(".friendship") else { continue };
+                let rest = line[at + ".friendship".len()..].trim_start();
+                let writes = rest.starts_with("+=") || rest.starts_with("-=") || (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"));
+                // A battle Mon's copy of the party's value, set when it is made (`friendship = Some(..)`), is not a change.
+                if writes && !rest.contains("Some(") && !line.contains("self.friendship = friendship.clamp(0, 255)") && !line.contains("a check's starting value") {
+                    found.push(format!("{}:{}: {line}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(found.is_empty(), "friendship written outside the core rule: {found:?}");
+    }
+
+    /// 0.10.0 (the player names himself): no string literal outside test items holds RED or BLUE as a word; a shown line
+    /// takes State::player_name / rival_name. The one source of the defaults is marked name-source (the two consts
+    /// above State). FireRed's name lists (the intro's RED, FIRE ...) are the import's data, not source.
+    #[test]
+    fn no_shown_line_names_the_player_or_the_rival_by_hand() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in outside_tests(&text) {
+                // Allowed: the defaults' one source (name-source), nothing else.
+                if line.contains("name-source") || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                // The string literals' contents: every second piece between quotes.
+                let named = line.split('"').skip(1).step_by(2).any(|lit| lit.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "RED" || w == "BLUE"));
+                if named {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a shown line names RED or BLUE by hand: {found:#?}");
+    }
+
+    /// The lines of a source file outside its test items, with their 0-based numbers: an item marked `#[cfg(test)]` (a
+    /// `mod tests { .. }`, a test-only `fn`, a `use`) is passed over to its end, wherever it stands in the file.
+    pub(crate) fn outside_tests(text: &str) -> Vec<(usize, &str)> {
+        let mut out = Vec::new();
+        // Inside a test item: its brace depth, and whether its body has opened yet.
+        let mut skipping: Option<(i32, bool)> = None;
+        for (n, line) in text.lines().enumerate() {
+            let Some((depth, opened)) = skipping else {
+                if line.trim() == "#[cfg(test)]" {
+                    skipping = Some((0, false));
+                } else {
+                    out.push((n, line));
+                }
+                continue;
+            };
+            let depth = depth + braces(line);
+            let opened = opened || line.contains('{');
+            // A body that closed, or an item with no body (`use ..;`), ends the test item.
+            let ended = (opened && depth <= 0) || (!opened && line.trim_end().ends_with(';'));
+            skipping = (!ended).then_some((depth, opened));
+        }
+        out
+    }
+
+    /// The braces a line opens less those it closes, outside string and character literals and after no `//`.
+    fn braces(line: &str) -> i32 {
+        let chars: Vec<char> = line.chars().collect();
+        let (mut depth, mut in_str, mut i) = (0, false, 0);
+        while i < chars.len() {
+            let c = chars[i];
+            if in_str {
+                if c == '\\' {
+                    i += 1;
+                } else if c == '"' {
+                    in_str = false;
+                }
+            } else if c == '"' {
+                in_str = true;
+            } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+                break;
+            } else if c == '\'' && chars.get(i + 2) == Some(&'\'') {
+                i += 2;
+            } else if c == '{' {
+                depth += 1;
+            } else if c == '}' {
+                depth -= 1;
+            }
+            i += 1;
+        }
+        depth
+    }
+
+    /// The search sees game code after a test item, and none of the test item itself.
+    #[test]
+    fn the_search_covers_the_whole_file_outside_its_tests() {
+        let text = "fn a() {}\n#[cfg(test)]\nfn helper() {\n    let s = \"}\";\n    x.friendship = 1;\n}\nfn b() { y.friendship = 2; }\n#[cfg(test)]\nuse z;\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() { '{'; }\n}\nfn d() {}\n";
+        let kept: Vec<&str> = outside_tests(text).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(kept, ["fn a() {}", "fn b() { y.friendship = 2; }", "fn c() {}", "fn d() {}"]);
+    }
+}
+
+#[cfg(test)]
+mod box_name_tests {
+    /// #167: a box's name is made in one place. No source line builds one (a BOX or Box and a number) but the two
+    /// marked box-name-source in this file (FireRed's default and the old default replaced on load); every line that
+    /// names a box reads PokemonStorage::name.
+    #[test]
+    fn a_box_s_name_is_made_in_one_place() {
+        let quote = char::from(34);
+        let patterns = [format!("{quote}bo{}", "x {"), format!("{quote}bo{}", "x{"), format!("to bo{}", "x {")];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let lower = line.to_ascii_lowercase();
+                if patterns.iter().any(|p| lower.contains(p.as_str())) && !line.contains("box-name-source") {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a box's name built outside PokemonStorage::name: {found:?}");
+        assert_eq!(super::PokemonStorage::default().name(0), "BOX1");
     }
 }

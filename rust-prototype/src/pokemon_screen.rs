@@ -35,7 +35,7 @@ pub(super) struct PokemonScreen {
 }
 
 /// FireRed's type indexes of a kind ("{12, 3}" in the core data).
-fn types(data: &Data, species: u16) -> Vec<usize> {
+pub(super) fn types(data: &Data, species: u16) -> Vec<usize> {
     let mut v: Vec<usize> = data
         .species
         .get(&species)
@@ -85,12 +85,13 @@ fn nature(data: &Data, m: &Pokemon) -> String {
 }
 
 /// INFO's facts as label and value (BL-3025 point 1): number, kind, trainer, ID and nature.
-fn info_pairs(data: &Data, m: &Pokemon) -> Vec<(String, String)> {
+/// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today).
+fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
     let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
     vec![
         ("No.".into(), format!("{dex:03}")),
         ("KIND".into(), team_screen::species_name(data, m.species)),
-        ("OT".into(), "RED".into()),
+        ("OT".into(), player.into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
     ]
@@ -136,6 +137,10 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
         Mode::Summary(2) if rules.remember_moves => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(a, "REMEMBER MOVES"), p(b, "BACK")],
         Mode::Summary(_) => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(lb, "PREVIOUS"), p(rb, "NEXT"), p(b, "BACK")],
+        Mode::TeachAsk(_) | Mode::TeachStop(_) => vec![p(a, "OK"), p(b, "NO")],
+        Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
+        Mode::UseMove(_) => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::Teach(..) => vec![p(a, "FORGET"), p(b, "DO NOT LEARN")],
         Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
@@ -149,7 +154,21 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
 /// FireRed's help line for the mode (party_menu.c gText_ChoosePokemon and friends).
 fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let name = party.get(team.cursor).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
+    let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
+        Mode::UseItem if team.item.is_some_and(|i| data.tm_hm_move(i).is_some()) => words("gText_TeachWhichPokemon"),
+        Mode::UseItem => words("gText_UseOnWhichPokemon"),
+        Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+            let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
+            let label = if matches!(team.mode, Mode::TeachStop(_)) { "gText_StopLearningMove2" } else { "gText_PkmnNeedsToReplaceMove" };
+            firered_native_prototype::item_use::pages(firered_native_prototype::item_use::word(data, label), &name, &mv).pop().unwrap_or_default()
+        }
+        Mode::UseMove(_) => {
+            // ItemUseCB_PPUp asks "Boost PP of which?"; the PP restoring items "Restore which move?" (party_menu.c 4620, 4709).
+            let boost = team.item.and_then(|i| firered_native_prototype::item_use::row(data, i)).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
+            words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" })
+        }
+        Mode::Teach(..) => "Which move should be forgotten?".into(),
         Mode::List if team.picked.is_some() => "Move to where?".into(),
         Mode::List => "Choose a POKéMON.".into(),
         Mode::Actions(_) => format!("Do what with {name}?"),
@@ -161,14 +180,15 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
 }
 
 /// The panel's lines for the highlighted Pokémon (also what `Shown` records).
-fn panel_lines(team: &Team, data: &Data, m: &Pokemon) -> Vec<String> {
+fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<String> {
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
             let kind = team_screen::species_name(data, m.species);
             let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
             out.push(format!("No. {dex:03} {kind}"));
-            out.push(format!("OT RED  IDNo. {:05}", m.ot_id & 0xFFFF));
+            // The original trainer: the player (every Pokemon is the player's own today: caught, given or bought).
+            out.push(format!("OT {player}  IDNo. {:05}", m.ot_id & 0xFFFF));
             out.push(format!("{} nature.", nature(data, m)));
         }
         Mode::Summary(1) => {
@@ -259,7 +279,7 @@ pub(super) fn draw(
             .enumerate()
             .map(|(i, p)| (super::battle_screen::party_name_of(data, p), p.hp == 0, lead == Some(i), i == team.cursor, team.picked == Some(i)))
             .collect(),
-        panel: panel_lines(&team, data, m),
+        panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
         prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
@@ -373,7 +393,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip and the move's name; on the MOVES page its numbers and FireRed's line.
-                                Mode::Summary(2) | Mode::List | Mode::Actions(_) => {
+                                Mode::Summary(2) | Mode::List | Mode::Actions(_) | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
                                     let summary = team.mode == Mode::Summary(2);
                                     let slots: Vec<usize> = (0..4).filter(|s| m.moves[*s] != 0).collect();
                                     for (k, slot) in slots.iter().enumerate() {
@@ -416,7 +436,7 @@ pub(super) fn draw(
                                         low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));
                                     }
                                 }
-                                Mode::RememberForget(_, cursor) => {
+                                Mode::UseMove(cursor) | Mode::Teach(_, cursor) | Mode::RememberForget(_, cursor) => {
                                     for slot in 0..4 {
                                         let id = m.moves[slot];
                                         if id != 0 {
@@ -426,7 +446,7 @@ pub(super) fn draw(
                                 }
                                 // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
                                 Mode::Summary(0) => {
-                                    for (label, value) in info_pairs(data, m) {
+                                    for (label, value) in info_pairs(data, m, session.state.player_name()) {
                                         pair_row(low, &kit, label, value, percent(100.));
                                     }
                                 }
@@ -449,7 +469,12 @@ pub(super) fn draw(
                                 }
                             }
                         });
-                        if !matches!(team.mode, Mode::Summary(_) | Mode::Remember(_) | Mode::RememberForget(..)) {
+                        if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) = team.mode {
+                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                                parts::panel_button(r, &kit, "YES", yes, accent);
+                                parts::panel_button(r, &kit, "NO", !yes, accent);
+                            });
+                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
                                 for (i, a) in ACTIONS.iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);

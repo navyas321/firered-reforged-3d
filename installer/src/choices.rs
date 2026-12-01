@@ -235,7 +235,7 @@ mod tests {
         std::fs::write(&rom, vec![1u8; 4096]).unwrap();
         remember_firered(&dir, &rom).unwrap();
         // Current: nothing to do.
-        firered_import(&dir, 4);
+        firered_import(&dir, 5);
         assert_eq!(ready(&dir), Ready::default());
         // Older recipe, same file: ready, no line.
         firered_import(&dir, 1);
@@ -246,7 +246,7 @@ mod tests {
         std::fs::write(&rom, vec![2u8; 4096]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.firered, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the missing music, each place's own music and music that repeats without a gap."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the missing music, each place's own music, music that repeats without a gap and FireRed's sounds, fanfares and every Pokémon's cry."]);
         // The file is gone: the same line.
         std::fs::remove_file(&rom).unwrap();
         assert_eq!(ready(&dir).missing.len(), 1);
@@ -320,7 +320,7 @@ mod tests {
 
     /// MR-8: 0.7.4 made the people with rules counted only for Pokémon (the player's eyes cut out). People made by
     /// recipe 1 are added again by an update, and the line names the people's gains, not the Pokémon's: the eyes
-    /// (recipe 2, 0.7.5) and Let's Go's model of everyone (recipe 3, BL-3109); people made by recipe 2 gain the latter.
+    /// (recipe 2, 0.7.5), Let's Go's model of everyone (recipe 3, BL-3109) and the real Poké Ball (recipe 4, 0.11.0 W-2); people made by recipe 2 gain the latter two.
     #[test]
     fn people_made_by_an_older_version_are_added_again_by_an_update() {
         let (_g, dir) = install("choices-people");
@@ -338,11 +338,11 @@ mod tests {
         assert!(r.missing.is_empty(), "{:?}", r.missing);
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else and Let's Go's models of every person."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person and the real Poké Ball."]);
         let mut people = notes::note("letsgo_people", vec![], "");
         people.recipe = 2;
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), people]).unwrap();
-        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person."]);
+        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person and the real Poké Ball."]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_rooms", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());

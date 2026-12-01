@@ -119,12 +119,12 @@ impl BoxesScreen {
     }
 }
 
-/// A Pokémon Center's PC (BL-3011): FireRed's "RED booted up the PC.", then straight into the boxes. The
+/// A Pokémon Center's PC (BL-3011): FireRed's "{PLAYER} booted up the PC.", then straight into the boxes. The
 /// boxes keep a Pokémon's condition here too while the boxes keep it from the menu (N-4; the Rules row
 /// that turns this off, and FireRed's healing with it, comes with the Rules group).
 pub(super) fn pc(mut sim: ResMut<super::Simulation>, mut screen: ResMut<BoxesScreen>, session: Res<Session>, mut waiting: Local<bool>) {
     if std::mem::take(&mut sim.game.pending_pc) {
-        sim.game.dialogue = Some((String::new(), vec!["RED booted up the PC.".into()], 0));
+        sim.game.dialogue = Some((String::new(), vec![format!("{} booted up the PC.", session.state.player_name())], 0));
         *waiting = true;
     }
     if *waiting && sim.game.dialogue.is_none() {
@@ -156,6 +156,7 @@ fn put_down(screen: &mut BoxesScreen, session: &mut Session) -> Result<(), Strin
         }
     };
     if let Some(r) = refused {
+        super::sound_device::ask("menu.refuse");
         screen.line = Some(refusal_line(r).to_string());
     }
     Ok(())
@@ -199,7 +200,10 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
                 _ => Ok(None),
             };
             match result {
-                Ok(Some(r)) => screen.line = Some(refusal_line(r).to_string()),
+                Ok(Some(r)) => {
+                    super::sound_device::ask("menu.refuse");
+                    screen.line = Some(refusal_line(r).to_string());
+                }
                 Ok(None) => {}
                 Err(e) => session.error = e,
             }
@@ -282,7 +286,7 @@ pub(super) fn draw(
         vec![p(super::prompt_keys::OK, if screen.held.is_some() { "PUT DOWN" } else { "CHOOSE" }), p("Q / E", "BOX"), p(super::prompt_keys::BACK, "BACK")]
     };
     let shown = Shown {
-        box_name: format!("BOX {}", screen.box_id + 1),
+        box_name: st.storage.name(screen.box_id).to_string(),
         count: shown_box.iter().filter(|s| s.is_some()).count(),
         party: st.party.iter().map(name_of).collect(),
         slots: shown_box.iter().map(|s| s.as_ref().map(boxed_name)).collect(),

@@ -29,6 +29,10 @@ fn map_tag(id: &str) -> u64 {
 fn geo() -> (Geometry, MapPiece) {
     (Geometry, MapPiece(TAG.with(|t| t.get())))
 }
+/// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
+#[derive(Component)]
+pub(super) struct PlayerEmote;
+
 #[derive(Component)]
 pub(super) struct NpcPart {
     id: u16,
@@ -961,6 +965,11 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     if player {
         c.entity(shadow)
             .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
+        // The same "!" the people have, over the player (shown while Actors::player_emote runs).
+        for (offset, size) in EMOTE_MARKS {
+            let mark = block(c, a, pos + offset, size, WHITE);
+            c.entity(mark).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
+        }
     } else {
         c.entity(shadow).insert(NpcPart {
             id: npc,
@@ -968,10 +977,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             emote: false,
             model, // the imported model casts a real shadow; hide the block plate with it
         });
-        for (offset, size) in [
-            (Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)),
-            (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1)),
-        ] {
+        for (offset, size) in EMOTE_MARKS {
             let mark = block(c, a, pos + offset, size, WHITE);
             c.entity(mark).insert((
                 NpcPart {
@@ -985,6 +991,18 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         }
     }
 }
+/// The "!" over a head: its bar and its dot (offset from the feet, size).
+const EMOTE_MARKS: [(Vec3, Vec3); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1))];
+/// Whether a point is inside the third-person camera's picture (its 60-degree view at the window's 16:9).
+pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
+    let local = camera.compute_affine().inverse().transform_point3(point);
+    if local.z >= -0.1 {
+        return false;
+    }
+    let (d, tan_v) = (-local.z, 30_f32.to_radians().tan());
+    (local.y / d).abs() < tan_v && (local.x / d).abs() < tan_v * 16. / 9.
+}
+
 /// FireRed block scenery for one map, offset by the current ORIGIN.
 /// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
@@ -2233,7 +2251,7 @@ pub(super) fn animate(
     p: Res<Preferences>,
     models: Query<&models::Character>,
     mut actors: Query<
-        (&PlayerPart, &mut Transform, &mut Visibility),
+        (&PlayerPart, &mut Transform, &mut Visibility, Option<&PlayerEmote>),
         (With<PlayerPart>, Without<SceneCamera>),
     >,
     mut npcs: Query<
@@ -2247,6 +2265,8 @@ pub(super) fn animate(
     >,
     time: Res<Time>,
     mut rig: Local<(Option<Vec3>, f32, String)>,
+    // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
+    mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
@@ -2288,10 +2308,12 @@ pub(super) fn animate(
         (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32)
     };
     let rotation = Quat::from_rotation_y(yaw);
-    for (part, mut t, mut visibility) in &mut actors {
+    for (part, mut t, mut visibility, emote) in &mut actors {
         t.translation = s.displayed + rotation * part.0;
         t.rotation = rotation;
-        *visibility = if close.0 || (p.red_model && models::player_ready(&models)) {
+        *visibility = if emote.is_some() {
+            if field.actors.player_emote > 0 { Visibility::Inherited } else { Visibility::Hidden }
+        } else if close.0 || (p.red_model && models::player_ready(&models)) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -2303,9 +2325,27 @@ pub(super) fn animate(
         // Third-person rig: the look-at point trails the player slightly, the boom
         // snaps in against scenery and eases back out, like a normal 3D action game.
         let dt = time.delta_secs().min(0.1);
-        let goal = s.displayed + Vec3::Y * 1.15;
-        let reset = rig.0.is_none_or(|t| t.distance(goal) > 3.);
-        let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-14. * dt).exp()) };
+        // TS-4 (TRAINERS-who-see-you.md T-c): a trainer that sees the player from outside the picture is shown first:
+        // the camera turns to it while its "!" shows, and comes back to the player as it walks in. The look is decided
+        // once, as the sighting starts; a trainer already in the picture changes nothing.
+        let focus = field.sighting_focus();
+        match focus {
+            Some((id, _)) if look.0 != Some(id) => {
+                let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, Vec3::new(at[0], 1.15, at[1])));
+                *look = (Some(id), out);
+            }
+            None => *look = (None, false),
+            _ => {}
+        }
+        let trainer = match (focus, *look) {
+            (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| Vec3::new(at[0], 1.15, at[1])),
+            _ => None,
+        };
+        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
+        // While it shows a trainer, the camera turns (eased) and never cuts.
+        let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
+        let rate = if look.1 { 4. } else { 14. };
+        let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
         rig.0 = Some(target);
         rig.2 = s.game.map.clone();
         let direction = Vec3::new(
@@ -2402,6 +2442,16 @@ pub(super) fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TS-4: a trainer ahead of the camera is in the picture; one behind it, or far to a side, is not.
+    #[test]
+    fn a_point_behind_or_beside_the_camera_is_out_of_the_picture() {
+        let camera = Transform::from_translation(Vec3::new(0., 2., 5.)).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
+        assert!(in_picture(&camera, Vec3::new(0., 1., 0.)), "straight ahead");
+        assert!(in_picture(&camera, Vec3::new(2., 1., 0.)), "a little to the side");
+        assert!(!in_picture(&camera, Vec3::new(0., 1., 9.)), "behind the camera");
+        assert!(!in_picture(&camera, Vec3::new(30., 1., 0.)), "far to the side");
+    }
 
     /// Owner, 2026-11-29: the camera went inside RED when a tree stood right behind him. A full boom
     /// changes nothing; a short one lifts the eye a little; the shortest hides him.

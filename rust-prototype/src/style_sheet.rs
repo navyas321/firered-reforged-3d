@@ -107,7 +107,7 @@ const ENTRIES: [(&str, Icon, Accent); 7] = [
     ("POKéDEX", Icon::Pokedex, Accent::Leaf),
     ("POKéMON", Icon::Pokemon, Accent::Flame),
     ("BAG", Icon::Bag, Accent::Sky),
-    ("RED", Icon::Trainer, Accent::Gold),
+    (firered_native_prototype::core::DEFAULT_PLAYER_NAME, Icon::Trainer, Accent::Gold),
     ("SAVE", Icon::Save, Accent::Teal),
     ("OPTION", Icon::Options, Accent::Slate),
     ("EXIT", Icon::Exit, Accent::Flame),
@@ -319,7 +319,7 @@ pub(super) fn drive(
                 sheet.frames = 0;
                 return;
             }
-            let keys: Vec<String> = team_kinds().iter().map(|k| k.to_lowercase()).collect();
+            let keys: Vec<String> = team_kinds().iter().map(|k| firered_native_prototype::battle::kind_key_of(k)).collect();
             portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
             sheet.stage = Stage::Portraits;
             sheet.frames = 0;
@@ -643,7 +643,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                         parts::header(h, kit, Accent::Leaf, Icon::Pokedex, "POKéDEX", |x| {
                             x.spawn(kit.text(t::HEADER_INFO, "SEEN 23   OWN 9", on_fill(Accent::Leaf)));
                         });
-                        parts::header(h, kit, Accent::Gold, Icon::Trainer, "RED", |x| {
+                        parts::header(h, kit, Accent::Gold, Icon::Trainer, firered_native_prototype::core::DEFAULT_PLAYER_NAME, |x| {
                             parts::info_chip(x, kit, Icon::Coin, "$1,240", None);
                         });
                         parts::header(h, kit, Accent::Teal, Icon::Save, "SAVE", |_| {});

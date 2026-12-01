@@ -79,6 +79,8 @@ pub(super) struct Summary {
     pub team: Vec<u16>,
     /// The game's own trainer ID, drawn at its start: which game a save holds (V3-3, V3-4).
     pub trainer_id: u32,
+    /// The player's name the save holds (Y-6; RED for one made before names).
+    pub player: String,
 }
 
 /// The card of one save. Reading a save never changes it.
@@ -183,9 +185,9 @@ pub(super) fn autosave_only(base: &Path, world: &World) -> Option<Summary> {
     (!held).then_some(auto)
 }
 
-/// A game's facts in a question: "(RED, ROUTE 4, 1:12)" (V3-3, V3-4). The player is always RED in this game.
+/// A game's facts in a question: "(RED, ROUTE 4, 1:12)" (V3-3, V3-4), with the save's player name.
 pub(super) fn facts(s: &Summary) -> String {
-    format!("(RED, {}, {}:{:02})", s.place.to_uppercase(), s.play_seconds / 3600, s.play_seconds / 60 % 60)
+    format!("({}, {}, {}:{:02})", s.player, s.place.to_uppercase(), s.play_seconds / 3600, s.play_seconds / 60 % 60)
 }
 
 #[cfg(test)]

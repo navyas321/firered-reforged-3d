@@ -100,6 +100,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     field_hud: Res<super::field_hud::FieldHud>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
+    sound: Res<super::sound_device::SoundPlayer>,
     (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -195,6 +196,20 @@ pub(super) fn drive(
             let bar = sm.choice_bar.clone().unwrap_or_default();
             sm.check("the nurse's question: its answers in the prompt bar, the question still in the box", bar.contains("YES") && !bar.contains("1: Yes") && !bar.ends_with("box: \"\""), bar);
             sm.check("the nurse heals the team", healed(&session), format!("{:?}", session.state.party.iter().map(|m| (m.hp, m.stats[0])).collect::<Vec<_>>()));
+            // W-3 (Z3): her scene has FireRed's sounds, and her script waited exactly the fanfare's length by the game's own
+            // clock: a ball sound for each Pokemon, then the heal fanfare, 160 sixtieths of a second to the step.
+            {
+                use firered_native_prototype::sound::{Request, song_number};
+                let (ball, heal) = (song_number("SE_BALL").unwrap_or(0), song_number("MUS_HEAL").unwrap_or(0));
+                let balls = sound.sounds.requests().iter().filter(|r| **r == Request::Effect(ball)).count();
+                let fanfares = sound.sounds.requests().iter().filter(|r| **r == Request::Fanfare(heal)).count();
+                let waited: Vec<u64> = sound.sounds.waits.iter().filter(|w| w.song == heal).map(|w| w.ended - w.started).collect();
+                sm.check(
+                    "the nurse's heal asks for a ball sound for each Pokemon and the heal fanfare, and the wait is its 160 sixtieths",
+                    balls == session.state.party.len() && fanfares == 1 && waited == [160],
+                    format!("{balls} balls for {} Pokemon, {fanfares} fanfares, waits {waited:?}", session.state.party.len()),
+                );
+            }
             let (map, _) = s.world.respawn(session.state.respawn);
             sm.check("healing at the nurse makes the Center the wake-up place", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));
             // The Center's PC is above the tile left of the counter's end (BL-3011).
@@ -207,11 +222,12 @@ pub(super) fn drive(
                 60 => keys.press(KeyCode::Space),
                 90 => {
                     let line = s.game.dialogue.as_ref().map(|d| d.1.join(" ")).unwrap_or_default();
-                    sm.check("A at the Center's PC: RED booted up the PC.", line == "RED booted up the PC.", format!("{line:?}"));
+                    let want = format!("{} booted up the PC.", session.state.player_name());
+                    sm.check("A at the Center's PC: the player's name booted up the PC.", line == want, format!("{line:?}"));
                     keys.press(KeyCode::Space);
                 }
                 120 => {
-                    sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == "BOX 1", format!("open {}", boxes.open));
+                    sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == firered_native_prototype::core::firered_box_name(1), format!("open {}", boxes.open));
                     keys.press(KeyCode::Space);
                 }
                 // The actions are open: the picture, and every action above the help line (the release review).

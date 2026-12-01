@@ -676,12 +676,13 @@ mod tests {
         World::load(std::path::Path::new("data/world.json")).unwrap()
     }
 
-    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. 20 of the
-    /// 25 released rooms are in the game's import; the other five (Pewter Museum 2F, the Pokemon Centers' upper
-    /// floors, the Route 22 gate) come with the map import and are not counted here.
-    const RELEASED_NOT_BUILT: usize = 18;
-    /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet.
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_913;
+    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
+    /// released rooms are in the game's import since 0.10.0's map import brought the last five (Pewter Museum 2F, the
+    /// Pokemon Centers' upper floors, the Route 22 gate); none of those five is built yet, so they are counted here.
+    const RELEASED_NOT_BUILT: usize = 21;
+    /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
+    /// five rooms above and the rest of 0.10.0's map import in).
+    const FIXTURE_CELLS_NOT_BUILT: usize = 18_145;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -868,9 +869,10 @@ mod tests {
     #[test]
     fn a_new_game_starts_in_reds_room() {
         let w = world();
-        let g = crate::Game::new_game(&w);
+        let intro = crate::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let g = crate::Game::new_game(&w, &intro);
         let m = w.map(&g.map);
-        assert_eq!((m.source.as_str(), g.position, g.facing), (crate::NEW_GAME_MAP, Cell(6, 6), crate::SOUTH));
+        assert_eq!((m.source.as_str(), g.position, g.facing), ("PalletTown_PlayersHouse_2F", Cell(6, 6), crate::SOUTH));
         assert!(m.terrain_walkable(g.position));
         assert!(built(m), "the first room a player sees is a built room");
     }

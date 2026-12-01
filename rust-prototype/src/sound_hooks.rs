@@ -1,0 +1,155 @@
+//! The one table that maps the game's sound hooks to FireRed's own names (W-3, Z-2): the menus' cursor, confirm, back
+//! and refusal, the battle's beats, the services and the world. A hook is the place in the game that asks for a
+//! sound (`menu.cursor`, `hit.super`); the table says which of FireRed's sounds it is. A test fails for a hook whose
+//! name FireRed does not have, and the importer renders every entry of the song table that is not music, so a hook
+//! that names an effect or a fanfare always has its file.
+//!
+//! FireRed's own choices, read from its code and not guessed: every menu sound is `SE_SELECT` (the cursor, A and B alike:
+//! `PlaySE(SE_SELECT)` in 32 places of the menu code, 67 in the battle's), a refusal is `SE_FAILURE`, and a text box makes
+//! no sound of its own when it advances.
+use crate::sound::{Sounds, song_number};
+
+/// What a hook plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+    /// An effect by FireRed's name.
+    Effect(&'static str),
+    /// A fanfare by FireRed's name: the music is held and the script waits its length.
+    Fanfare(&'static str),
+}
+
+/// Every hook, with FireRed's sound for it.
+pub const HOOKS: &[(&str, Sound)] = &[
+    // Menus (SE_SELECT in menu.c, list_menu.c, start_menu.c, item_menu.c, party_menu.c, option_menu.c, title_screen.c ...).
+    ("menu.cursor", Sound::Effect("SE_SELECT")),
+    ("menu.confirm", Sound::Effect("SE_SELECT")),
+    ("menu.back", Sound::Effect("SE_SELECT")),
+    ("menu.refuse", Sound::Effect("SE_FAILURE")),
+    ("menu.open", Sound::Effect("SE_WIN_OPEN")),
+    ("bag.open", Sound::Effect("SE_WIN_OPEN")),
+    ("item.use", Sound::Effect("SE_USE_ITEM")),
+    // The battle's turn (Cmd_effectivenesssound: battle_script_commands.c 1894 to 1921).
+    ("hit.normal", Sound::Effect("SE_EFFECTIVE")),
+    ("hit.super", Sound::Effect("SE_SUPER_EFFECTIVE")),
+    ("hit.weak", Sound::Effect("SE_NOT_EFFECTIVE")),
+    ("hp.low", Sound::Effect("SE_LOW_HEALTH")),
+    ("faint", Sound::Effect("SE_FAINT")),
+    ("flee", Sound::Effect("SE_FLEE")),
+    ("exp", Sound::Effect("SE_EXP")),
+    ("stat.up", Sound::Effect("SE_M_STAT_INCREASE")),
+    ("stat.down", Sound::Effect("SE_M_STAT_DECREASE")),
+    ("shiny", Sound::Effect("SE_SHINY")),
+    // The ball (pokeball.c, battle_anim_throw.c).
+    ("ball.throw", Sound::Effect("SE_BALL_THROW")),
+    ("ball.open", Sound::Effect("SE_BALL_OPEN")),
+    ("ball.bounce.1", Sound::Effect("SE_BALL_BOUNCE_1")),
+    ("ball.bounce.2", Sound::Effect("SE_BALL_BOUNCE_2")),
+    ("ball.bounce.3", Sound::Effect("SE_BALL_BOUNCE_3")),
+    ("ball.bounce.4", Sound::Effect("SE_BALL_BOUNCE_4")),
+    ("ball.click", Sound::Effect("SE_BALL_CLICK")),
+    // The ball pulls the Pokemon in (battle_anim_special.c SpriteCB_ThrowBall_ShrinkMon, frame 11) and each shake
+    // (SpriteCB_ThrowBall_InitShake / DoShake).
+    ("ball.absorb", Sound::Effect("SE_BALL_TRADE")),
+    ("ball.rock", Sound::Effect("SE_BALL")),
+    // The recall is the ball's opening burst (Special_SwitchOutPlayerMon: AnimTask_SwitchOutBallEffect ->
+    // AnimateBallOpenParticles -> LoadBallParticleGfx: PlaySE(SE_BALL_OPEN)).
+    ("recall", Sound::Effect("SE_BALL_OPEN")),
+    // The status conditions' own animations (battle_anim_scripts.s Status_Sleep, Status_Poison, Status_Burn,
+    // Status_Freeze; Status_Paralysis has none).
+    ("status.sleep", Sound::Effect("SE_M_SNORE")),
+    ("status.poison", Sound::Effect("SE_M_TOXIC")),
+    ("status.burn", Sound::Effect("SE_M_FLAME_WHEEL")),
+    ("status.freeze", Sound::Effect("SE_M_ICY_WIND")),
+    ("status.freeze.hail", Sound::Effect("SE_M_HAIL")),
+    // status2's (Status_Infatuation; Status_Curse and Status_Nightmare).
+    ("status.infatuation", Sound::Effect("SE_M_CHARM")),
+    ("status.curse", Sound::Effect("SE_M_NIGHTMARE")),
+    // Growth and the story's fanfares (sFanfares).
+    ("level.up", Sound::Fanfare("MUS_LEVEL_UP")),
+    ("evolved", Sound::Fanfare("MUS_EVOLVED")),
+    ("item.received", Sound::Fanfare("MUS_OBTAIN_ITEM")),
+    ("item.key", Sound::Fanfare("MUS_OBTAIN_KEY_ITEM")),
+    ("item.tm", Sound::Fanfare("MUS_OBTAIN_TMHM")),
+    ("badge", Sound::Fanfare("MUS_OBTAIN_BADGE")),
+    ("heal", Sound::Fanfare("MUS_HEAL")),
+    ("move.forgotten", Sound::Fanfare("MUS_MOVE_DELETED")),
+    // Services and the world.
+    ("pc.login", Sound::Effect("SE_PC_LOGIN")),
+    ("pc.on", Sound::Effect("SE_PC_ON")),
+    ("pc.off", Sound::Effect("SE_PC_OFF")),
+    ("shop", Sound::Effect("SE_SHOP")),
+    ("door", Sound::Effect("SE_DOOR")),
+    ("bump", Sound::Effect("SE_WALL_HIT")),
+    ("ledge", Sound::Effect("SE_LEDGE")),
+];
+
+/// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.
+pub fn fanfare_hook(song: &str) -> Option<&'static str> {
+    HOOKS.iter().find(|(_, s)| matches!(s, Sound::Fanfare(n) if *n == song)).map(|(h, _)| *h)
+}
+
+pub fn lookup(hook: &str) -> Option<Sound> {
+    HOOKS.iter().find(|(h, _)| *h == hook).map(|(_, s)| *s)
+}
+
+impl Sounds {
+    /// Plays what a hook is in FireRed; a hook the table does not have is ignored (a test finds those).
+    /// A hook's effect at a pan (a battle sound on its side: PlaySE12WithPanning); a fanfare has no pan.
+    pub fn hook_at(&mut self, hook: &str, pan: i32) {
+        match lookup(hook) {
+            Some(Sound::Effect(name)) => {
+                if let Some(n) = song_number(name) {
+                    self.effect_number_at(n, pan);
+                }
+            }
+            _ => self.hook(hook),
+        }
+    }
+    pub fn hook(&mut self, hook: &str) {
+        match lookup(hook) {
+            Some(Sound::Effect(name)) => self.effect(name),
+            Some(Sound::Fanfare(name)) => {
+                if let Some(n) = song_number(name) {
+                    self.fanfare(n);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sound::{FANFARES, song_name};
+
+    /// Every hook names a sound FireRed has, in the song table's effects and fanfares (never a song), and a fanfare hook
+    /// names one of the 14 FireRed waits for.
+    #[test]
+    fn every_hook_is_a_sound_firered_has() {
+        let mut seen = std::collections::HashSet::new();
+        for (hook, sound) in HOOKS {
+            assert!(seen.insert(*hook), "{hook} twice");
+            match sound {
+                Sound::Effect(name) => {
+                    let n = song_number(name).unwrap_or_else(|| panic!("{hook}: FireRed has no {name}"));
+                    assert!(name.starts_with("SE_"), "{hook}: {name} is not an effect");
+                    assert_eq!(song_name(n), Some(*name));
+                }
+                Sound::Fanfare(name) => assert!(FANFARES.iter().any(|(f, _)| f == name), "{hook}: {name} is not one of FireRed's 14 fanfares"),
+            }
+        }
+        assert!(lookup("menu.cursor").is_some() && lookup("hit.super").is_some() && lookup("no.such").is_none());
+    }
+
+    #[test]
+    fn a_hook_asks_for_firered_s_sound_by_number() {
+        use crate::sound::Request;
+        let mut s = Sounds::new(None);
+        s.hook("hit.super");
+        s.hook("level.up");
+        s.hook("no.such.hook");
+        assert_eq!(s.requests(), [Request::Effect(song_number("SE_SUPER_EFFECTIVE").unwrap()), Request::Fanfare(song_number("MUS_LEVEL_UP").unwrap())]);
+        assert!(s.fanfare_waiting());
+    }
+}

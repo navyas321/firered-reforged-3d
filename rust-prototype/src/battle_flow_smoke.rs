@@ -7,7 +7,20 @@
 //! up, not left to chance: the foe at 1 HP to win, catch rate 255 to catch, 1 to fail, speeds for the
 //! runs, the player at 1 HP to lose. Pictures of the beats go next to the exe
 //! (battle-flow-<case>-<moment>.png); the result to battle-flow-smoke-result.json; exit 1 on failure.
+use super::sound_proof::Moment;
 use super::{Simulation, battle_director, battle_screen, field_screen, music, persistence};
+
+/// A sound request in words for the result: FireRed's name for an effect or fanfare, a cry's kind number and mode.
+fn sound_words(r: &firered_native_prototype::sound::Request) -> String {
+    use firered_native_prototype::sound::{Request, song_name};
+    let name = |n: &u16| song_name(*n).map_or_else(|| format!("#{n}"), str::to_string);
+    match r {
+        Request::Effect(n) => name(n),
+        Request::Fanfare(n) => format!("fanfare {}", name(n)),
+        Request::Stop(n) => format!("stop {}", name(n)),
+        Request::Cry { species, mode, pan } => format!("cry {species} {mode:?} pan {pan}"),
+    }
+}
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -53,8 +66,23 @@ enum Case {
     /// BL-2951: Bug Catcher Rick (Weedle, Caterpie): "WEEDLE fainted!", "BUG CATCHER RICK sent out
     /// CATERPIE!", the win, and FireRed's prize (3 x 6 x 4).
     Trainer,
+    /// WS-11c: the lead's bar starts in the red (the low-HP beep is asked at the send-out); a POTION from the BAG
+    /// lifts it out (the beep stops); the foe, on 1 HP, falls to the next move.
+    Red,
+    /// WS-11c: a battle won with the lead's bar still in the red: the beep stops at the battle's end.
+    RedEnd,
+    /// WS-11c: POISON POWDER poisons the foe ("is hurt by poison!" at the turn's end), GROWL lowers its ATTACK, then
+    /// the win: the status's and the stat's sounds.
+    Status,
+    /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
+    /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
+    Film,
 }
-const CASES: [Case; 18] = [
+/// Cases that only a run naming them plays (they are not part of the full set).
+const NAMED_ONLY: [Case; 1] = [Case::Film];
+/// The film strip's scenes in order: what each turn shows.
+const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
+const CASES: [Case; 21] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
@@ -73,6 +101,9 @@ const CASES: [Case; 18] = [
     Case::Owed,
     Case::Lose,
     Case::Trainer,
+    Case::Red,
+    Case::RedEnd,
+    Case::Status,
 ];
 
 /// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
@@ -86,10 +117,10 @@ fn select_cases(list: Option<&str>) -> (Vec<Case>, Vec<String>) {
     let names: Vec<&str> = list.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
     let failures = names
         .iter()
-        .filter(|n| !CASES.iter().any(|c| case_name(*c) == **n))
+        .filter(|n| !CASES.iter().chain(NAMED_ONLY.iter()).any(|c| case_name(*c) == **n))
         .map(|n| format!("--battle-flow-cases: no case named {n:?}"))
         .collect();
-    let cases: Vec<Case> = CASES.iter().copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
+    let cases: Vec<Case> = CASES.iter().chain(NAMED_ONLY.iter()).copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
     let failures = if cases.is_empty() { [failures, vec!["--battle-flow-cases names no case".into()]].concat() } else { failures };
     (cases, failures)
 }
@@ -118,6 +149,9 @@ pub(super) struct BattleFlowSmoke {
     shots: Vec<String>,
     results: Vec<serde_json::Value>,
     lines: Vec<String>,
+    /// WS-11: the case's lines and sound requests in order (sound_proof), and the director's lines already taken.
+    timeline: Vec<Moment>,
+    lines_seen: usize,
     /// The rules' log of the last turn, when the battle ended.
     last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
@@ -146,6 +180,12 @@ pub(super) struct BattleFlowSmoke {
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
+    /// `--battle-flow-film`: a picture every third of a second while the director plays a turn.
+    film: bool,
+    film_clock: f32,
+    film_n: u32,
+    /// The film case: the next scene to play.
+    film_scene: usize,
 }
 
 impl BattleFlowSmoke {
@@ -153,7 +193,7 @@ impl BattleFlowSmoke {
     /// None for every case. An unknown name is a failure of the run, not a smaller run.
     pub fn new(enabled: bool, result: PathBuf, cases: Option<&str>) -> Self {
         let (cases, failures) = select_cases(cases);
-        Self { result: enabled.then_some(result), cases, failures, ..default() }
+        Self { result: enabled.then_some(result), cases, failures, film: std::env::args().any(|a| a == "--battle-flow-film"), ..default() }
     }
     fn case(&self) -> Option<Case> {
         self.cases.get(self.case).copied()
@@ -180,6 +220,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     log: Query<&Text, With<battle_screen::Log>>,
     evo: Res<super::evolution_screen::Evolution>,
+    mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -188,6 +229,19 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.stage_frames += 1;
+    // WS-11a: the case's timeline, each sound as it is asked for (no device opens in a hidden run: it is recorded,
+    // never played) and each line as the director shows it.
+    for r in sound.sounds.take_requests() {
+        sm.timeline.push(Moment::Sound(sm.frames, r));
+    }
+    let shown = &director.player.shown;
+    if shown.len() < sm.lines_seen {
+        sm.lines_seen = 0;
+    }
+    for l in &shown[sm.lines_seen..] {
+        sm.timeline.push(Moment::Line(sm.frames, l.clone()));
+    }
+    sm.lines_seen = shown.len();
     for k in [
         KeyCode::Digit1,
         KeyCode::Digit2,
@@ -225,6 +279,8 @@ pub(super) fn drive(
             // Every case the game knows, so a run of some cases can be checked against the whole list.
             "all_cases": CASES.iter().map(|c| case_name(*c)).collect::<Vec<_>>(),
             "failures": sm.failures,
+            // WS-11d: what the sound rules do not check, so nothing is taken for proved that was not.
+            "sounds_not_checked": super::sound_proof::NOT_CHECKED,
             "pictures": sm.shots,
             "frames": sm.frames,
             "error": (!session.error.is_empty()).then(|| session.error.clone()),
@@ -337,6 +393,19 @@ pub(super) fn drive(
                     }
                 }
             }
+            // The film: the starter alone with a physical, a special, a status move at the foe and one on itself.
+            if case == Case::Film {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.party.truncate(1);
+                let id = |n: &str| data.ids[n];
+                if let Some(m) = state.party.get_mut(0) {
+                    m.moves = [id("MOVE_TACKLE"), id("MOVE_EMBER"), id("MOVE_GROWL"), id("MOVE_DEFENSE_CURL")];
+                    let _ = m.recalculate(data);
+                }
+                let _ = state.heal_party(data);
+                sm.film_scene = 0;
+                sm.film_n = 0;
+            }
             // The move-learning cases (BL-2967): the starter alone, its experience one short of the level.
             if matches!(case, Case::Forget | Case::Jump | Case::Keep | Case::Owed) {
                 let persistence::Session { data, state, .. } = &mut *session;
@@ -355,7 +424,33 @@ pub(super) fn drive(
                 }
                 let _ = state.heal_party(data);
             }
+            // WS-11c: the lead alone; for the red cases its HP a sixth of its most (under a fifth: the red bar), with a
+            // POTION in the BAG for Red; for Status, POISON POWDER, GROWL and TACKLE, each with its full PP.
+            if matches!(case, Case::Red | Case::RedEnd | Case::Status) {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let _ = state.heal_party(data);
+                state.party.truncate(1);
+                let id = |n: &str| data.ids[n];
+                if let Some(m) = state.party.get_mut(0) {
+                    if case == Case::Status {
+                        m.moves = [id("MOVE_POISON_POWDER"), id("MOVE_GROWL"), id("MOVE_TACKLE"), 0];
+                        for slot in 0..4 {
+                            m.pp[slot] = data.max_pp(m.moves[slot], m.pp_bonuses, slot);
+                        }
+                    } else {
+                        m.hp = (m.stats[0] / 6).max(1);
+                    }
+                }
+                if case == Case::Red {
+                    let potion = id("ITEM_POTION");
+                    let firered_native_prototype::core::State { bag, events, .. } = state;
+                    let _ = bag.add(data, events, potion, 1);
+                }
+            }
             sm.forget_asked = false;
+            // WS-11: each case's timeline is its own, from its setting up.
+            sm.timeline.clear();
+            let _ = sound.sounds.take_requests();
             sm.forget_keys = 0;
             sm.sub = 0;
             sm.chooser_seen = false;
@@ -401,6 +496,18 @@ pub(super) fn drive(
                 Case::Win => b.mons[1].hp = 1,
                 // Set up above (it returns before this).
                 Case::Trainer => {}
+                // WS-11c: the lead moves first and the foe hardly hurts (a red bar must not faint); RedEnd's foe falls to
+                // the first move; Status's lead always hits (POISON POWDER is 75 accurate) and its foe lasts the turns.
+                Case::Red | Case::RedEnd | Case::Status => {
+                    b.mons[0].stats[3] = 999;
+                    b.mons[1].stats[1] = 1;
+                    if case == Case::RedEnd {
+                        b.mons[1].hp = 1;
+                    }
+                    if case == Case::Status {
+                        b.mons[0].stages[5] = 12;
+                    }
+                }
                 // Survives the first turn; the second wins.
                 Case::TwoTurns => {
                     b.mons[1].hp = 500;
@@ -424,6 +531,13 @@ pub(super) fn drive(
                 }
                 Case::Switch | Case::Refused | Case::LevelUp => {}
                 Case::Forget | Case::Jump | Case::Keep | Case::Owed => b.mons[1].hp = 1,
+                // A foe that outlasts five turns and does not hurt: the film's scenes are about the show.
+                Case::Film => {
+                    b.mons[1].hp = 500;
+                    b.mons[1].stats[0] = 500;
+                    b.mons[1].stats[1] = 1;
+                    b.mons[1].stats[3] = 1;
+                }
                 // Strong enough to knock out both, one after the other.
                 Case::LoseAfterSwitch => {
                     b.mons[1].hp = 500;
@@ -443,6 +557,15 @@ pub(super) fn drive(
         Stage::Fight => {
             if music.wanted.is_some() && sm.music_in_battle.is_none() {
                 sm.music_in_battle = music.wanted;
+            }
+            if sm.film && battle.active && !director.choosing() && director.player.white == 0. {
+                sm.film_clock += time.delta_secs();
+                if sm.film_clock >= 0.33 {
+                    sm.film_clock = 0.;
+                    sm.film_n += 1;
+                    let scene = if case == Case::Film { FILM_SCENES[sm.film_scene.saturating_sub(1).min(FILM_SCENES.len() - 1)] } else { "turn" };
+                    shot(&mut c, sm, format!("film-{tag}-{scene}-{:03}", sm.film_n));
+                }
             }
             if director.player.white > 0.5 {
                 shot(&mut c, sm, format!("{tag}-flash"));
@@ -573,6 +696,114 @@ pub(super) fn drive(
                 keys.press(key);
                 return;
             }
+            // WS-11c: the red cases and the status case, one key every ten frames.
+            if matches!(case, Case::Red | Case::RedEnd | Case::Status) {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+                let key = match (case, sm.sub) {
+                    // The BAG, the POTION's row, the lead to use it on; then the foe on 1 HP falls to TACKLE.
+                    (Case::Red, 0) => {
+                        sm.sub = 1;
+                        KeyCode::Digit7
+                    }
+                    (Case::Red, 1) if battle.bag.is_some() => {
+                        let potion = session.data.ids["ITEM_POTION"];
+                        let row = battle_screen::battle_items(&session).iter().position(|(id, _)| *id == potion);
+                        sm.sub = 2;
+                        match row {
+                            Some(r) if r < ROWS.len() => ROWS[r],
+                            _ => {
+                                sm.failures.push(format!("{tag}: no POTION on the BAG's first page"));
+                                KeyCode::Escape
+                            }
+                        }
+                    }
+                    (Case::Red, 2) if battle.team.is_some() => {
+                        sm.sub = 3;
+                        KeyCode::Digit1
+                    }
+                    (Case::Red, 2) if battle.bag.is_none() => {
+                        sm.sub = 3;
+                        return;
+                    }
+                    (Case::Red, 3) => {
+                        battle.battle.mons[1].hp = 1;
+                        KeyCode::Digit1
+                    }
+                    (Case::RedEnd, _) => KeyCode::Digit1,
+                    // POISON POWDER, then GROWL, then TACKLE on a foe left 1 HP.
+                    (Case::Status, 0) => {
+                        sm.sub = 1;
+                        KeyCode::Digit1
+                    }
+                    (Case::Status, 1) => {
+                        sm.sub = 2;
+                        KeyCode::Digit2
+                    }
+                    (Case::Status, _) => {
+                        battle.battle.mons[1].hp = 1;
+                        KeyCode::Digit3
+                    }
+                    _ => return,
+                };
+                keys.press(key);
+                return;
+            }
+            // The film: one scene a turn, a move key every ten frames the buttons are up.
+            if case == Case::Film {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                let scene = sm.film_scene;
+                match scene {
+                    0..=3 => keys.press([KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][scene]),
+                    4 => {
+                        // A turn whose first move misses (the script's own miss: no attack animation, the sound of a miss): the
+                        // rules' own roll, found by playing a copy of the battle from other seeds (TACKLE is 95 accurate),
+                        // then given to the real one.
+                        // The foe's SAND-ATTACKs must not decide it: the stage is the move's own.
+                        // TACKLE is 100 accurate under MODERN BATTLES: the foe's evasion at the top stage makes a miss likely.
+                        battle.battle.mons[0].stages[5] = 6;
+                        battle.battle.mons[1].stages[6] = 12;
+                        let mut found = None;
+                        let (mut played, mut first_error) = (0u32, None);
+                        for i in 1..20_000u32 {
+                            let seed = i.wrapping_mul(2_654_435_761);
+                            let mut copy = battle.battle.clone();
+                            copy.rng.state = seed;
+                            match copy.play(&battle.data, 0) {
+                                Ok(()) => played += 1,
+                                Err(e) => {
+                                    first_error.get_or_insert(e);
+                                    continue;
+                                }
+                            }
+                            if copy.show_events().iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::EffectivenessSound { side: 1, result: firered_native_prototype::show::Effect::Missed })) {
+                                found = Some(seed);
+                                break;
+                            }
+                        }
+                        match found {
+                            Some(seed) => battle.battle.rng.state = seed,
+                            None => sm.failures.push(format!("film: no seed makes TACKLE miss ({played} turns played, first error {first_error:?})")),
+                        }
+                        keys.press(KeyCode::Digit1);
+                    }
+                    _ => {
+                        // The last blow: the foe has 1 HP and the attacker's accuracy is at the top stage (it hits).
+                        battle.battle.mons[1].hp = 1;
+                        battle.battle.mons[0].stages[5] = 12;
+                        battle.battle.mons[1].stages[6] = 6;
+                        keys.press(KeyCode::Digit1);
+                    }
+                }
+                if sm.film_scene < FILM_SCENES.len() {
+                    sm.film_scene += 1;
+                }
+                return;
+            }
             // The failed catch or run: once its line is shown, leave by running.
             let seen = |l: &str| director.player.shown.iter().any(|x| x == l);
             if case == Case::TwoTurns && !sm.then_run && director.player.shown.len() > 2 {
@@ -600,7 +831,8 @@ pub(super) fn drive(
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film, _) => KeyCode::Digit1,
+                (Case::Red | Case::RedEnd | Case::Status, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
@@ -621,8 +853,10 @@ pub(super) fn drive(
             if evo.blocks_field() || !evo.queue.is_empty() || !battle.evolve_after.is_empty() {
                 return;
             }
-            // A whiteout's lines are read first (the lose case).
-            if s.game.dialogue.is_some() {
+            // A whiteout's lines are read first (the lose cases), then FireRed's after-whiteout script
+            // (EventScript_AfterWhiteOutMomHeal at home, EventScript_AfterWhiteOutHeal at a Center) runs to its end:
+            // the player has control only after it, so the step is timed from there.
+            if s.game.dialogue.is_some() || field.after_whiteout.is_some() || field.active() {
                 if sm.stage_frames % 8 == 0 {
                     keys.press(KeyCode::Space);
                 }
@@ -755,17 +989,39 @@ pub(super) fn drive(
                             && has("is out of usable POKéMON!")
                     }
                     Case::Lose => has("is out of usable POKéMON!"),
+                    // Every scene was played and the last blow won it.
+                    Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
                     Case::Trainer => {
                         has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
                     }
+                    // WS-11c: the beep asked while red and stopped when the POTION lifted the bar, before the win.
+                    Case::Red => has(" fainted!") && super::sound_proof::beep_stopped_before(&sm.timeline, " fainted!"),
+                    // The beep asked, and (the general rule) stopped by the battle's end.
+                    Case::RedEnd => has(" fainted!") && super::sound_proof::beep_asked(&sm.timeline),
+                    Case::Status => has("was poisoned!") && has("hurt by poison") && has("ATTACK fell!") && has(" fainted!"),
                 };
                 let opening = case == Case::Trainer || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
-                let ok = moved && lines_ok && opening;
+                // WS-11b: the case's sounds against its own lines, by rule.
+                let ids = &session.data.ids;
+                let proof = super::sound_proof::check(&sm.timeline, |name| ids.get(&format!("SPECIES_{}", name.replace([' ', '-'], "_"))).copied());
+                let sounds_ok = proof.faults.is_empty();
+                let ok = moved && lines_ok && opening && sounds_ok;
                 if !ok {
-                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}: {:?}", sm.lines));
+                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, sounds {:?}: {:?}", proof.faults, sm.lines));
                 }
+                let timeline: Vec<String> = sm
+                    .timeline
+                    .iter()
+                    .map(|m| match m {
+                        Moment::Line(f, t) => format!("{f} line {}", t.replace('\n', " ")),
+                        Moment::Sound(f, r) => format!("{f} sound {}", sound_words(r)),
+                    })
+                    .collect();
                 sm.results.push(serde_json::json!({
                     "case": tag, "passed": ok, "stepped_within_a_second": moved, "seconds_to_step": sm.step_secs,
+                    "sounds_ok": sounds_ok, "sound_faults": proof.faults,
+                    "sound_rules_checked": proof.checked.iter().map(|(r, n)| serde_json::json!({ "rule": r, "times": n })).collect::<Vec<_>>(),
+                    "timeline": timeline,
                     "lines": sm.lines, "battle_music": sm.music_in_battle, "chooser_seen": sm.chooser_seen,
                     "forced_chooser": sm.forced_seen, "forced_cursor": sm.forced_cursor, "notes": sm.notes, "asked": sm.asked, "back_on": [s.game.map, s.game.position.0, s.game.position.1],
                 }));
