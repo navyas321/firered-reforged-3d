@@ -189,6 +189,9 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         desktop: shortcuts,
         rom,
         letsgo,
+        // D-424: files handed to a window-less run make only what is not current for them (handing the same files
+        // again makes nothing); `--again` asks for the whole import once more, as choosing a file in the window does.
+        again: install::Again { firered: flag("--again"), letsgo: flag("--again") },
         fullscreen: flag("--fullscreen").then_some(true),
         source,
     };
