@@ -60,6 +60,7 @@ mod grass_smoke;
 mod roaming;
 mod roam_smoke;
 mod walk_stills;
+mod script_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -1195,6 +1196,18 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .insert_resource({
+            // --roam-smoke script-walk <dir> <map> <x> <y> <dx> <dy>
+            let at = |n: usize| args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + n)).cloned();
+            let place = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| {
+                let num = |n: usize| at(n).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                (at(3).unwrap_or_default(), Cell(num(4), num(5)), Cell(num(6), num(7)))
+            });
+            let dir = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| at(2).map_or_else(|| base.join("script-walk"), PathBuf::from));
+            script_stills::ScriptStills::new(dir, place, base.join("roam-smoke-result.json"))
+        })
+        .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
+        .add_systems(Update, script_stills::capture.after(models::update))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
