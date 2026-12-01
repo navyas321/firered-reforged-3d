@@ -81,6 +81,23 @@ impl Data {
             .map(|(id, _)| id.as_str())
             .ok_or("Script targets a map outside the native slice".into())
     }
+    /// Every scene a map's OnFrame table (tag 2) can start, whatever the variables say now: (the variable, its value,
+    /// the script's address). The tests walk them all.
+    pub fn frame_scenes(&self, scripts: &Scripts, map: &str) -> Result<Vec<(u16, u16, u32)>, String> {
+        let mut p = scripts.label(&self.maps.get(map).ok_or("Unknown actor map")?.script)?;
+        let mut out = Vec::new();
+        while byte(scripts, p)? != 0 {
+            if byte(scripts, p)? == 2 {
+                let mut address = word(scripts, p + 1)?;
+                while half(scripts, address)? != 0 {
+                    out.push((half(scripts, address)?, half(scripts, address + 2)?, word(scripts, address + 4)?));
+                    address += 8;
+                }
+            }
+            p += 5;
+        }
+        Ok(out)
+    }
     pub fn table(
         &self,
         scripts: &Scripts,
@@ -438,6 +455,14 @@ pub struct Actors {
     /// The map's hidden items (none with the exploration fixture); `sync` gives the world those that can be found.
     pub hidden: Vec<crate::HiddenItem>,
 }
+/// FireRed loads a map's object templates from its header each time the map is entered (LoadObjEventTemplatesFromHeader,
+/// overworld.c 760 and 793), so what a script set on them (`setobjectxyperm`, `setobjectmovementtype`,
+/// `copyobjectxytoperm`) lasts the visit: entering a map forgets what was kept for it, and the map's own entry script
+/// places its people again (the field's `begin_map_load`).
+pub fn forget_templates(saved: &mut HashMap<String, Vec<Template>>, entered: &str) {
+    saved.remove(entered);
+}
+
 impl Actors {
     pub fn load(
         &mut self,
@@ -676,6 +701,62 @@ impl Actors {
                 state.events.flag_set(a.object.flag);
             }
         }
+    }
+    /// The object commands of a script on this map's people (scrcmd.c), as FireRed does each. `removeobject` takes the
+    /// person away and sets its flag; `addobject` makes it again from its template (TrySpawnObjectEvent);
+    /// `setobjectxy` moves the person on screen; `setobjectxyperm` and `setobjectmovementtype` change only its template
+    /// (SetObjEventTemplateCoords, SetObjEventTemplateMovementType: scrcmd.c 1084-1092, 1162-1169), which decides where
+    /// and how the person is made the next time it is made (`make_from_templates`, a map's entry, `addobject`);
+    /// `copyobjectxytoperm` stores the place the person stands on. `Ok(false)` is a command this does not know.
+    pub fn command(&mut self, state: &mut State, command: &str, id: u16, values: &[u16]) -> Result<bool, String> {
+        let cell = |v: &[u16]| Cell(v[0] as i16 as i32, v[1] as i16 as i32);
+        if command == "removeobject" || command == "removeobjectat" {
+            self.remove(id as u8 as u16, state);
+            return Ok(true);
+        }
+        let Some(a) = self.object(id as u8 as u16) else { return Ok(true) };
+        match command {
+            "addobject" | "addobjectat" => {
+                a.present = true;
+                a.reset();
+            }
+            "hideobjectat" => a.visible = false,
+            "showobjectat" => a.visible = true,
+            "setobjectxy" => {
+                a.at = cell(values);
+                a.walk = Default::default();
+            }
+            "setobjectxyperm" => a.object.at = cell(values),
+            "copyobjectxytoperm" => a.object.at = a.at,
+            "turnobject" => a.facing = direction(values[0] as u8)?,
+            "setobjectmovementtype" => a.object.movement = values[0] as u8,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    /// FireRed runs a map's OnTransition script before it makes the map's people (overworld.c: RunOnTransitionMapScript,
+    /// then InitObjectEventsLocal): what the script set on their templates and their flags decides where they stand,
+    /// which way they face and whether they are there. This makes them so, once that script has ended.
+    pub fn make_from_templates(&mut self, state: &State) {
+        for a in &mut self.actors {
+            a.present = a.object.flag == 0 || !state.events.flag_get(a.object.flag);
+            a.visible = a.object.movement != 0x4c;
+            a.reset();
+        }
+    }
+    /// A person taken away whose hide flag a script clears comes back at its template (FireRed makes it again when the
+    /// camera next moves: TrySpawnObjectEvents). True when one did.
+    pub fn spawn_cleared(&mut self, state: &State) -> bool {
+        let mut any = false;
+        for a in &mut self.actors {
+            if !a.present && a.object.flag != 0 && !state.events.flag_get(a.object.flag) {
+                a.present = true;
+                a.visible = a.object.movement != 0x4c;
+                a.reset();
+                any = true;
+            }
+        }
+        any
     }
     pub fn displayed(&self, id: u16) -> Option<([f32; 2], Cell)> {
         self.actors
@@ -1227,5 +1308,261 @@ mod tests {
             assert!(drawn.contains(&picture), "scene {scene}: {drawn:?}");
             assert!(!drawn.contains(&"OBJ_EVENT_GFX_VAR_0"), "scene {scene}: {drawn:?}");
         }
+    }
+
+    /// What FireRed's own movement list moves by, in cells: its `walk_*` lines (any speed) and nothing else; Err when it has
+    /// a line this does not read as plain walking (a jump, a slide), which a test names and leaves out.
+    fn firered_walk(text: &HashMap<String, Vec<String>>, label: &str) -> Result<(i32, i32), String> {
+        let lines = text.get(label).ok_or_else(|| format!("{label}: not in the decompilation's scripts"))?;
+        let (mut x, mut y) = (0, 0);
+        for l in lines {
+            let word = l.split_whitespace().next().unwrap_or("");
+            if text.contains_key(&format!("macro:{word}")) {
+                // A macro is its lines, read the same way.
+                let (dx, dy) = firered_walk(text, &format!("macro:{word}")).map_err(|e| format!("{label}: {e}"))?;
+                (x, y) = (x + dx, y + dy);
+                continue;
+            }
+            let dir = |name: &str| word.strip_prefix(name).filter(|d| matches!(*d, "up" | "down" | "left" | "right"));
+            let walking = ["walk_", "walk_slow_", "walk_fast_", "walk_faster_", "player_run_", "run_"].iter().find_map(|f| dir(f));
+            match walking {
+                Some("up") => y -= 1,
+                Some("down") => y += 1,
+                Some("left") => x -= 1,
+                Some("right") => x += 1,
+                _ if word.contains("jump") || word.contains("slide") || word.contains("diag") || word.contains("ride") => {
+                    return Err(format!("{label}: {word}"));
+                }
+                _ => {}
+            }
+        }
+        Ok((x, y))
+    }
+
+    /// Every movement list of FireRed's scripts (a label and its lines up to the next label), read from the decompilation.
+    fn firered_movements() -> HashMap<String, Vec<String>> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "inc" || x == "s") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(std::path::Path::new("reference/pokefirered/data/maps"), &mut files);
+        walk(std::path::Path::new("reference/pokefirered/data/scripts"), &mut files);
+        let mut out = HashMap::new();
+        for f in files {
+            let Ok(text) = std::fs::read_to_string(&f) else { continue };
+            let mut current: Option<(String, Vec<String>)> = None;
+            for line in text.lines() {
+                let t = line.trim();
+                // A macro (walk_to_lab, walk_to_gym) is a list of lines of its own, kept as "macro:NAME".
+                if let Some(name) = t.strip_prefix(".macro ") {
+                    if let Some((n, l)) = current.take() {
+                        out.insert(n, l);
+                    }
+                    current = Some((format!("macro:{}", name.split_whitespace().next().unwrap_or("")), Vec::new()));
+                } else if t == ".endm" {
+                    if let Some((n, l)) = current.take() {
+                        out.insert(n, l);
+                    }
+                } else if let Some(name) = t.strip_suffix("::").or_else(|| t.strip_suffix(':')) {
+                    if let Some((n, l)) = current.take() {
+                        out.insert(n, l);
+                    }
+                    current = Some((name.to_string(), Vec::new()));
+                } else if let Some((_, lines)) = current.as_mut() {
+                    if !t.is_empty() {
+                        lines.push(t.to_string());
+                    }
+                }
+            }
+            if let Some((n, l)) = current {
+                out.insert(n, l);
+            }
+        }
+        out
+    }
+
+    /// The rule for every scene: a scripted walk starts where FireRed starts it, so it ends on FireRed's cell. Through the
+    /// real path (the map's own tables, FireRed's script run command by command, the field's own object commands and
+    /// movement), EVERY scene the story's maps can start from an OnFrame table or a trigger cell is run; each
+    /// `applymovement`, of the player or of a person, must end on the start cell plus what FireRed's own movement list
+    /// walks (read from the decompilation's text, not from the game's data). And the entry scripts place people before
+    /// they are made: OAK is made at the lab's door (6,11), walks six up inside the room and is at his table (6,3) after
+    /// the scene; the sign lady stands at (5,15), the old man lies across Viridian's road, and DAISY, whose script sets
+    /// her movement type before her cell, sits at (5,4).
+    #[test]
+    fn every_scene_walks_to_firered_s_cell_and_entry_scripts_place_people_first() {
+        use crate::field::{Host, Step, Vm};
+        let (data, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let movements = firered_movements();
+        assert!(movements.len() > 500, "the decompilation's scripts are read ({})", movements.len());
+        let new_state = || {
+            let mut state = State::new(&core, 42, 1234);
+            let mut reset = Vm::start(&scripts, "EventScript_ResetAllMapFlags").unwrap();
+            assert_eq!(reset.run(&scripts, &core, &mut state, 1024).unwrap(), Step::End);
+            state
+        };
+        let label_of = |address: u32| scripts.labels.iter().find(|(_, a)| **a == address).map(|(l, _)| l.clone()).unwrap_or_default();
+        let cell_of = |actors: &Actors, game: &Game, id: u16| -> Option<Cell> {
+            if id == 0xff {
+                Some(game.position)
+            } else {
+                actors.actors.iter().find(|a| a.object.local_id == id as u8 as u16 && a.present).map(|a| a.at)
+            }
+        };
+        let (mut checked, mut left_out, mut wrong): (Vec<String>, Vec<String>, Vec<String>) = Default::default();
+        // Runs a script as the field does; every applymovement is checked where its wait ends.
+        let mut run = |state: &mut State, actors: &mut Actors, game: &mut Game, label: &str, until_player_walk: bool, seen: &mut dyn FnMut(&Actors)| {
+            let mut vm = Vm::start(&scripts, label).unwrap();
+            let mut pending: Vec<(u16, Cell, String)> = Vec::new();
+            let around = Around { world: &world, frozen: true, selected: 0 };
+            for _ in 0..4000 {
+                actors.spawn_cleared(state);
+                let step = match vm.run(&scripts, &core, state, 256) {
+                    Ok(step) => step,
+                    // A command the game does not have yet (beyond the story's first part): named, and left out.
+                    Err(why) => {
+                        left_out.push(format!("{label}: {why}"));
+                        return;
+                    }
+                };
+                let finish = matches!(step, Step::End) || matches!(step, Step::Host(Host::WaitMovement { .. }));
+                if finish && !pending.is_empty() {
+                    for _ in 0..8000 {
+                        actors.tick(&scripts, game, &around).unwrap();
+                        seen(actors);
+                        if !actors.busy() {
+                            break;
+                        }
+                    }
+                    for (id, before, movement) in pending.drain(..) {
+                        let Some(after) = cell_of(actors, game, id) else { continue };
+                        match firered_walk(&movements, &movement) {
+                            Ok((dx, dy)) if after == Cell(before.0 + dx, before.1 + dy) => checked.push(format!("{label}: {movement}")),
+                            Ok((dx, dy)) => wrong.push(format!("{label}: {movement} for {id:#x}: from {before:?} FireRed ends on ({}, {}), the game on {after:?}", before.0 + dx, before.1 + dy)),
+                            Err(why) => left_out.push(why),
+                        }
+                    }
+                }
+                match step {
+                    Step::End => return,
+                    Step::Budget => {}
+                    Step::Host(Host::ApplyMovement { id, address, .. }) => {
+                        if let Some(before) = cell_of(actors, game, id) {
+                            pending.push((id, before, label_of(address)));
+                        }
+                        actors.apply(id, address, game);
+                    }
+                    Step::Host(Host::WaitMovement { id, .. }) => {
+                        if until_player_walk && id == 0xff {
+                            return;
+                        }
+                    }
+                    Step::Host(Host::Object { command, id, values, .. }) => {
+                        assert!(actors.command(state, &command, id, &values).unwrap(), "{command}");
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            panic!("{label} did not end");
+        };
+        // A map entered: its people loaded, its OnTransition script run, then its people made.
+        let enter = |run: &mut dyn FnMut(&mut State, &mut Actors, &mut Game, &str, bool, &mut dyn FnMut(&Actors)), state: &mut State, map: &str, saved: &[Template]| {
+            let mut actors = Actors::default();
+            actors.load(&data, map, state, saved).unwrap();
+            let mut game = Game::new(&world, map);
+            if let Some(address) = data.table(&scripts, map, 3, state).unwrap() {
+                run(state, &mut actors, &mut game, &label_of(address), false, &mut |_| {});
+                actors.make_from_templates(state);
+            }
+            (actors, game)
+        };
+        let at = |a: &Actors, local: u16| {
+            let a = a.actors.iter().find(|a| a.object.local_id == local).unwrap();
+            (a.present, a.at, a.facing)
+        };
+        // The entry scripts place people before they are made.
+        let mut state = new_state();
+        let (pallet, _) = enter(&mut run, &mut state, "pallet", &[]);
+        assert_eq!(at(&pallet, 1), (true, Cell(5, 15), crate::NORTH), "the sign lady stands at the TRAINER TIPS sign");
+        let (viridian, _) = enter(&mut run, &mut state, "viridian", &[]);
+        let old_man = viridian.actors.iter().find(|a| a.object.at == Cell(21, 11)).expect("the old man's template is (21,11)");
+        assert_eq!((old_man.present, old_man.at, old_man.facing), (true, Cell(21, 11), crate::SOUTH));
+        let (home, _) = enter(&mut run, &mut state, "rival_home", &[]);
+        let daisy = home.actors.iter().find(|a| a.object.script.ends_with("EventScript_Daisy")).unwrap();
+        assert_eq!((daisy.present, daisy.at, daisy.facing), (true, Cell(5, 4), crate::EAST), "DAISY sits at the table");
+        // The sign lady once the story has her at the route's entrance: she says her tip there (her trigger's scene), the
+        // map is loaded again, and she is not there: FireRed loads her template from the header and her entry script has no
+        // place for her once the variable says the tip was said, so she stands at (3,10), not in the way to Route 1.
+        let mut state = new_state();
+        state.events.flag_set(0x291); // FLAG_PALLET_LADY_NOT_BLOCKING_SIGN
+        let (mut pallet, mut game) = enter(&mut run, &mut state, "pallet", &[]);
+        assert_eq!(at(&pallet, 1), (true, Cell(12, 2), crate::SOUTH), "the sign lady waits at the route's entrance");
+        run(&mut state, &mut pallet, &mut game, "PalletTown_EventScript_SignLadyTrigger", false, &mut |_| {});
+        let mut saved: HashMap<String, Vec<Template>> = HashMap::new();
+        saved.insert("pallet".into(), pallet.templates());
+        forget_templates(&mut saved, "pallet");
+        let (pallet, _) = enter(&mut run, &mut state, "pallet", saved.get("pallet").map_or(&[], Vec::as_slice));
+        assert_eq!(at(&pallet, 1).1, Cell(3, 10), "after the tip and a new load she is at her own place, off the way to Route 1");
+        // Every scene of every map: each OnFrame table entry, with its variable set, and each trigger cell.
+        let mut maps: Vec<&String> = data.maps.keys().collect();
+        maps.sort();
+        let mut scenes = 0;
+        let mut no_scripts: Vec<String> = Vec::new();
+        for map in maps {
+            let mut starts: Vec<(String, Option<(u16, u16)>, Cell)> = Vec::new();
+            // A map whose scripts the game does not have (beyond the story's first part) has no scene to walk.
+            let Ok(frame) = data.frame_scenes(&scripts, map) else {
+                no_scripts.push(map.clone());
+                continue;
+            };
+            for (var, value, address) in frame {
+                starts.push((label_of(address), Some((var, value)), Game::new(&world, map).position));
+            }
+            for coord in &data.maps[map].coords {
+                starts.push((coord.script.clone(), (coord.variable != 0).then_some((coord.variable, coord.value)), coord.at));
+            }
+            for (label, var, start) in starts {
+                scenes += 1;
+                let mut state = new_state();
+                if let Some((var, value)) = var {
+                    state.events.var_set(var, value).unwrap();
+                }
+                // Everyone the map keeps hidden is there to be walked (the story shows them before the scene).
+                for o in &data.maps[map].objects {
+                    if o.flag != 0 {
+                        state.events.flag_clear(o.flag);
+                    }
+                }
+                let (mut actors, mut game) = enter(&mut run, &mut state, map, &[]);
+                game.position = start;
+                let (mut lowest, mut inside, mut walked) = (i32::MAX, true, false);
+                let until = label == "PalletTown_ProfessorOaksLab_ChooseStarterScene";
+                run(&mut state, &mut actors, &mut game, &label, until, &mut |a| {
+                    if until {
+                        if let Some(o) = a.actors.iter().find(|o| o.object.local_id == 4).filter(|o| o.present) {
+                            lowest = lowest.min(o.at.1);
+                            inside &= (0..=12).contains(&o.at.0) && (0..=13).contains(&o.at.1);
+                            walked |= o.at == Cell(6, 5);
+                        }
+                    }
+                });
+                if until {
+                    // OAK is made at the door, walks six up inside the room, and is back at his table, FireRed's cell and way.
+                    assert!(inside && walked && lowest >= 3, "OAK walked from (6,11) to (6,5), inside the room (x 0..12, y 0..13): lowest row {lowest}, reached (6,5) {walked}");
+                    assert_eq!(at(&actors, 4), (true, Cell(6, 3), crate::SOUTH), "OAK is at his table after the scene");
+                }
+            }
+        }
+        println!("{scenes} scenes run, {} movements checked; left out: {left_out:?}; maps without scripts: {no_scripts:?}", checked.len());
+        assert!(wrong.is_empty(), "a scripted walk ends off FireRed's cell:\n{}", wrong.join("\n"));
+        assert!(scenes > 20 && checked.len() > 20, "{scenes} scenes, {} movements", checked.len());
     }
 }
