@@ -11,7 +11,8 @@
 //!
 //! The beats and how each is known (what the game shows, never a flag written for the smoke): the names given; home's
 //! downstairs; Pallet Town; Oak's walk to his lab; a first Pokémon in the team; the rival's battle; Viridian City; OAK's
-//! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); Pewter City; the BOULDERBADGE
+//! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); a battle on Route 22 (the early rival);
+//! Route 2 (the old man stood aside); Pewter City; the BOULDERBADGE
 //! (FLAG_BADGE01_GET). Result story-smoke-result.json beside the exe, with a picture at each beat reached.
 use super::{Simulation, battle_screen, field_screen, launcher, persistence, welcome_screen};
 use bevy::prelude::*;
@@ -27,6 +28,11 @@ enum Act {
     Go(&'static str, Option<(i32, i32)>),
     /// Walk up to the person on the map whose script ends so, face them and press A.
     Talk(&'static str, &'static str),
+    /// Heal the team at this Pokémon Center: talk to the nurse (across her counter) until every Pokémon is whole.
+    Heal(&'static str),
+    /// Walk to and fro in the map's tall grass, fighting what comes, until the lead is this level; heal at the center
+    /// whenever the lead is below half its HP or a Pokémon has fainted.
+    Train(&'static str, u8, &'static str),
 }
 
 /// What the smoke looks at to know a beat is reached.
@@ -34,6 +40,7 @@ struct Seen<'a> {
     s: &'a Simulation,
     session: &'a persistence::Session,
     battles_in_lab: u32,
+    battles_on_route22: u32,
 }
 
 struct Beat {
@@ -53,8 +60,22 @@ const BEATS: &[Beat] = &[
     Beat { name: "Route 1 to Viridian City", reached: |w| w.s.game.map == "viridian", acts: &[Act::Go("viridian", None)] },
     Beat { name: "OAK's PARCEL at Viridian's mart", reached: |w| has_item(w.session, "ITEM_OAKS_PARCEL") || pokedex(w.session), acts: &[Act::Go("viridian_mart", None)] },
     Beat { name: "Oak's POKéDEX", reached: |w| pokedex(w.session), acts: &[Act::Talk("lab", "ProfOak")] },
-    Beat { name: "Viridian Forest to Pewter City", reached: |w| w.s.game.map == "pewter", acts: &[Act::Go("pewter", None)] },
-    Beat { name: "Brock's BOULDERBADGE", reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG), acts: &[Act::Talk("pewter_gym", "Brock")] },
+    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end.
+    Beat { name: "Route 22's rival", reached: |w| w.battles_on_route22 > 0, // a trainer battle there (not a wild one)
+        acts: &[Act::Go("route22", Some((33, 5)))] },
+    // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
+    Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
+    // A player trains before the forest and before Brock, and heals first: so does the smoke.
+    Beat {
+        name: "Viridian Forest to Pewter City",
+        reached: |w| w.s.game.map == "pewter",
+        acts: &[Act::Heal("viridian_center"), Act::Train("route2", 11, "viridian_center"), Act::Heal("viridian_center"), Act::Go("pewter", None)],
+    },
+    Beat {
+        name: "Brock's BOULDERBADGE",
+        reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG),
+        acts: &[Act::Heal("pewter_center"), Act::Train("viridian_forest", 14, "pewter_center"), Act::Heal("pewter_center"), Act::Talk("pewter_gym", "Brock")],
+    },
 ];
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
@@ -87,8 +108,16 @@ pub(super) struct StorySmoke {
     last_text: String,
     in_battle: bool,
     battles_in_lab: u32,
+    battles_on_route22: u32,
     shots: Vec<String>,
     done: bool,
+    /// Train: the two grass cells walked between, which one is next, and the lead's level last seen (a level gained
+    /// is progress: the beat's clock starts again).
+    grass: Option<(Cell, Cell)>,
+    flip: bool,
+    lead_level: u8,
+    /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
+    finish_at: Option<u32>,
 }
 
 impl StorySmoke {
@@ -103,6 +132,100 @@ impl StorySmoke {
 
 /// The arrow that walks the player one step `d` on the map: the keys turn with the camera in the third-person view
 /// (input's `camera_direction` at the camera's angle), so the arrow is the one whose step at this angle is `d`.
+/// The team is whole: every Pokémon at its most HP (none fainted).
+fn healthy(session: &persistence::Session) -> bool {
+    session.state.party.iter().all(|m| m.hp == m.stats[0])
+}
+
+/// The lead needs healing before it fights again: below half its HP, any Pokémon fainted, or the lead's damaging moves
+/// down to their last few PP (a Center gives them back, as it gives HP).
+fn needs_heal(session: &persistence::Session) -> bool {
+    let attack_pp = |m: &firered_native_prototype::core::Pokemon| -> u32 {
+        m.moves
+            .iter()
+            .zip(m.pp)
+            .filter(|(id, _)| session.data.moves.get(id).and_then(|mv| mv.fields.get("power")).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0) > 0)
+            .map(|(_, pp)| u32::from(pp))
+            .sum()
+    };
+    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 5) || session.state.party.iter().any(|m| m.hp == 0)
+}
+
+/// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
+/// the foe (battle::type_matchup), the first on a tie; the first move when none has power.
+fn best_move(battle: &battle_screen::Screen) -> KeyCode {
+    let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
+    let score = |i: usize| -> u32 {
+        let Some(mv) = me.moves.get(i).and_then(|id| battle.data.moves.get(id)) else { return 0 };
+        if me.pp.get(i).copied().unwrap_or(0) == 0 {
+            return 0;
+        }
+        let stab = if me.types.contains(&mv.move_type) { 15 } else { 10 };
+        let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(mv.move_type, foe.types[1]) } else { 10 };
+        u32::from(mv.power) * stab * firered_native_prototype::battle::type_matchup(mv.move_type, foe.types[0]) * second
+    };
+    let slots = 0..me.moves.len().min(4);
+    let best = slots.clone().max_by_key(|&i| (score(i), std::cmp::Reverse(i))).unwrap_or(0);
+    if score(best) == 0 {
+        // No damaging move has PP left: a player runs from a wild battle (5: RUN); in a trainer's, the first move with
+        // PP left, else 1 (with none left the battle has the Pokémon STRUGGLE).
+        if battle.battle.is_wild {
+            return KeyCode::Digit5;
+        }
+        let first = slots.clone().find(|&i| me.pp.get(i).copied().unwrap_or(0) > 0).unwrap_or(0);
+        return [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][first];
+    }
+    [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][best]
+}
+
+/// One step toward talking to the person on `map` whose script ends `script`: walk to a cell beside them, or across
+/// a counter from them (MB_COUNTER: FireRed's nurses and clerks are talked to across it), face them and press A.
+/// True on the frame A is pressed.
+#[allow(clippy::too_many_arguments)]
+fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
+    if s.game.map != map {
+        if let Some(d) = route(&s.world, at, map, None).and_then(|way| way.first().copied()) {
+            keys.press(arrow(d, p));
+        }
+        return false;
+    }
+    let m = s.world.map(map);
+    let Some(person) = m.npcs.iter().find(|n| n.script.ends_with(script)).map(|n| n.at) else {
+        if sm.act_t % 600 == 1 {
+            sm.note(format!("nobody with a script ending {script} on {map}"));
+        }
+        return false;
+    };
+    if sm.talk_spot.is_none() || sm.act_t % 120 == 1 {
+        sm.talk_spot = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
+            .into_iter()
+            .flat_map(|d| {
+                let face = Cell(-d.0, -d.1);
+                let counter = m.behavior(person.offset(d)) == firered_native_prototype::MB_COUNTER;
+                std::iter::once((person.offset(d), face)).chain(counter.then_some((person.offset(Cell(2 * d.0, 2 * d.1)), face)))
+            })
+            .filter_map(|(spot, face)| route(&s.world, at, map, Some(spot)).map(|way| (way.len(), spot, face)))
+            .min_by_key(|x| x.0)
+            .map(|(_, spot, face)| (spot, face));
+    }
+    let Some((spot, face)) = sm.talk_spot else { return false };
+    match route(&s.world, at, map, Some(spot)) {
+        Some(way) if !way.is_empty() => {
+            keys.press(arrow(way[0], p));
+            false
+        }
+        Some(_) if s.game.facing != face => {
+            keys.press(arrow(face, p));
+            false
+        }
+        Some(_) => {
+            keys.press(KeyCode::Space);
+            true
+        }
+        None => false,
+    }
+}
+
 fn arrow(d: Cell, p: &super::Preferences) -> KeyCode {
     let angle = if p.third_person { p.angle } else { 0. };
     [(KeyCode::ArrowUp, 0, -1), (KeyCode::ArrowDown, 0, 1), (KeyCode::ArrowLeft, -1, 0), (KeyCode::ArrowRight, 1, 0)]
@@ -125,7 +248,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>),
+    (field, battle, welcome, roamers): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
 ) {
@@ -136,6 +259,12 @@ pub(super) fn drive(
         keys.release(k);
     }
     if sm.done {
+        return;
+    }
+    if let Some(at) = sm.finish_at {
+        if sm.frames >= at {
+            finish(sm, &path, &session, &mut exit);
+        }
         return;
     }
     // A new game of the story, as NEW GAME starts one, in the run's own saves folder.
@@ -162,6 +291,9 @@ pub(super) fn drive(
             if s.game.map == "lab" {
                 sm.battles_in_lab += 1;
             }
+            if s.game.map == "route22" && !battle.battle.is_wild {
+                sm.battles_on_route22 += 1;
+            }
             let foe = &battle.battle.mons[1];
             sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
         } else {
@@ -174,7 +306,7 @@ pub(super) fn drive(
     }
     sm.beat_t += 1;
     let beat = &BEATS[sm.beat];
-    let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab };
+    let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     if !busy && (beat.reached)(&seen) {
         let name = beat.name;
@@ -191,12 +323,25 @@ pub(super) fn drive(
         return;
     }
     if sm.beat_t > BEAT_FRAMES {
-        let why = format!("not reached in {} frames: map {} {:?}, busy {busy}, last line {:?}", BEAT_FRAMES, s.game.map, s.game.position, sm.last_text);
+        // What holds it, part by part, so a stop says why (the field's wait, a script, the lock, a step, a battle).
+        let why = format!(
+            "not reached in {} frames: map {} {:?}, busy {busy} (field waits {}, script running {}, locked {}, stepping {}, battle {}, pending {:?}), last line {:?}",
+            BEAT_FRAMES,
+            s.game.map,
+            s.game.position,
+            field.waiting_on(),
+            field.active(),
+            s.game.script_locked,
+            s.game.motion.is_some(),
+            battle.active,
+            s.game.pending_script,
+            sm.last_text
+        );
         sm.stopped_at = Some(format!("{}: {why}", beat.name));
         sm.note(format!("STOPPED at {}: {why}", beat.name));
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-stopped.png")));
         sm.shots.push("story-stopped.png".into());
-        finish(sm, &path, &session, &mut exit);
+        sm.finish_at = Some(sm.frames + 30);
         return;
     }
     // Oak's welcome: the launcher smoke's walk, one press every 12 frames.
@@ -214,7 +359,7 @@ pub(super) fn drive(
             } else if battle.team.is_some() {
                 [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6][(sm.frames / 20 % 6) as usize]
             } else if sm.frames % 40 == 0 {
-                KeyCode::Digit1
+                best_move(&battle)
             } else {
                 KeyCode::Space
             };
@@ -261,37 +406,95 @@ pub(super) fn drive(
             }
         },
         Act::Talk(map, script) => {
+            if talk(sm, &s, &at, map, script, &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Heal(center) => {
+            if healthy(&session) {
+                next(sm);
+            } else {
+                talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
+            }
+        }
+        Act::Train(map, level, center) => {
+            let lead = session.state.party.first().map_or(0, |m| m.level);
+            if lead > sm.lead_level {
+                // A level gained is progress: the beat's clock starts again.
+                sm.lead_level = lead;
+                sm.beat_t = 0;
+                sm.note(format!("training on {map}: the lead is level {lead}"));
+            }
+            if lead >= level {
+                sm.grass = None;
+                next(sm);
+                return;
+            }
+            if needs_heal(&session) {
+                sm.grass = None;
+                talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
+                return;
+            }
+            sm.talk_spot = None;
             if s.game.map != map {
-                if let Some(path) = route(&s.world, &at, map, None) {
-                    if let Some(d) = path.first() {
+                sm.grass = None;
+                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    keys.press(arrow(d, &p));
+                }
+                return;
+            }
+            // The wild Pokemon are seen walking about here (roaming): walk into the nearest one, as a player does to
+            // battle it. Where they are not, a step in the grass calls them: walk to and fro there.
+            if roamers.applies {
+                let nearest = roamers
+                    .state
+                    .all()
+                    .iter()
+                    .filter_map(|r| route(&s.world, &at, map, Some(r.cell)).map(|way| (way.len(), way)))
+                    .min_by_key(|x| x.0);
+                if let Some((_, way)) = nearest {
+                    if let Some(d) = way.first() {
                         keys.press(arrow(*d, &p));
                     }
+                    return;
                 }
-                return;
             }
-            let Some(person) = s.world.map(map).npcs.iter().find(|n| n.script.ends_with(script)).map(|n| n.at) else {
-                if sm.act_t % 600 == 1 {
-                    sm.note(format!("nobody with a script ending {script} on {map}"));
+            // Two side-by-side tall-grass cells (FireRed's land encounter cells) that can be walked to, the nearest.
+            if sm.grass.is_none() {
+                let m = s.world.map(map);
+                let grass = |c: Cell| m.in_bounds(c) && m.encounter_types[c.1 as usize * m.width() + c.0 as usize] == 1 && m.walkable(c);
+                let mut best: Option<(usize, Cell, Cell)> = None;
+                for y in 0..m.height() as i32 {
+                    for x in 0..m.width() as i32 {
+                        let a = Cell(x, y);
+                        for b in [Cell(x + 1, y), Cell(x, y + 1)] {
+                            if grass(a) && grass(b) {
+                                if let Some(way) = route(&s.world, &at, map, Some(a)) {
+                                    if best.as_ref().is_none_or(|(n, _, _)| way.len() < *n) {
+                                        best = Some((way.len(), a, b));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if best.as_ref().is_some_and(|(n, _, _)| *n < 8) {
+                        break;
+                    }
                 }
-                return;
-            };
-            // A cell beside them that can be walked to, and the way to face from it.
-            if sm.talk_spot.is_none() || sm.act_t % 120 == 1 {
-                sm.talk_spot = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
-                    .into_iter()
-                    .map(|d| (person.offset(d), Cell(-d.0, -d.1)))
-                    .filter(|(spot, _)| route(&s.world, &at, map, Some(*spot)).is_some())
-                    .min_by_key(|(spot, _)| route(&s.world, &at, map, Some(*spot)).map_or(usize::MAX, |p| p.len()));
+                sm.grass = best.map(|(_, a, b)| (a, b));
+                if sm.grass.is_none() {
+                    if sm.act_t % 600 == 1 {
+                        sm.note(format!("no tall grass to train in on {map}"));
+                    }
+                    return;
+                }
             }
-            let Some((spot, face)) = sm.talk_spot else { return };
-            match route(&s.world, &at, map, Some(spot)) {
-                Some(path) if !path.is_empty() => keys.press(arrow(path[0], &p)),
-                Some(_) if s.game.facing != face => keys.press(arrow(face, &p)),
-                Some(_) => {
-                    keys.press(KeyCode::Space);
-                    next(sm);
-                }
-                None => {}
+            let Some((a, b)) = sm.grass else { return };
+            let target = if sm.flip { b } else { a };
+            match route(&s.world, &at, map, Some(target)) {
+                Some(way) if way.is_empty() => sm.flip = !sm.flip,
+                Some(way) => keys.press(arrow(way[0], &p)),
+                None => sm.grass = None,
             }
         }
     }
