@@ -300,7 +300,7 @@ pub(super) fn controls(
         let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
         let current = list.get(cursor).copied();
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
-        let says = current.map(|(id, _)| use_line(&session.data, id, "RED")).unwrap_or_default();
+        let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
@@ -314,7 +314,7 @@ pub(super) fn controls(
                 bag.mode = Mode::List;
                 bag.cursors[pouch] = 0;
             } else if session.state.party.is_empty() {
-                bag.mode = Mode::Message(cant_use_line("RED"));
+                bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
             } else {
                 let persistence::Session { data, state, .. } = &mut *session;
                 super::item_flow::begin(&mut team, state, data, id);

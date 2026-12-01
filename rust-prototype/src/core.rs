@@ -1220,6 +1220,11 @@ pub struct FieldPoison {
     pub poisoned: usize,
     pub fainted: Vec<usize>,
 }
+/// The player's and the rival's names when none was chosen (a save from before 0.10.0, FREE PLAY): FireRed's RED and
+/// BLUE. Every shown line reads State::player_name / rival_name, never these words (the names' search test).
+pub const DEFAULT_PLAYER_NAME: &str = "RED"; // name-source: FireRed's default player name
+pub const DEFAULT_RIVAL_NAME: &str = "BLUE"; // name-source: FireRed's default rival name
+
 impl State {
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
@@ -1409,11 +1414,11 @@ impl State {
     }
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
     pub fn player_name(&self) -> &str {
-        self.player_name.as_deref().unwrap_or("RED")
+        self.player_name.as_deref().unwrap_or(DEFAULT_PLAYER_NAME)
     }
     /// The rival's name ({RIVAL}); BLUE when none was chosen.
     pub fn rival_name(&self) -> &str {
-        self.rival_name.as_deref().unwrap_or("BLUE")
+        self.rival_name.as_deref().unwrap_or(DEFAULT_RIVAL_NAME)
     }
     /// Y-8: how this game is played; a save with none (made before 0.10.0) is Free play.
     pub fn play(&self) -> Play {
@@ -2221,6 +2226,35 @@ mod friendship_tests {
             }
         }
         assert!(found.is_empty(), "friendship written outside the core rule: {found:?}");
+    }
+
+    /// 0.10.0 (the player names himself): no string literal outside test items holds RED or BLUE as a word; a shown line
+    /// takes State::player_name / rival_name. The one source of the defaults is marked name-source (the two consts
+    /// above State). FireRed's name lists (the intro's RED, FIRE ...) are the import's data, not source.
+    #[test]
+    fn no_shown_line_names_the_player_or_the_rival_by_hand() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in outside_tests(&text) {
+                // Allowed by reason: the defaults' one source (name-source); Let's Go's model of the character Red, which
+                // is that model's name and not the player's (not-a-name).
+                if line.contains("name-source") || line.contains("not-a-name") || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                // The string literals' contents: every second piece between quotes.
+                let named = line.split('"').skip(1).step_by(2).any(|lit| lit.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "RED" || w == "BLUE"));
+                if named {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a shown line names RED or BLUE by hand: {found:#?}");
     }
 
     /// The lines of a source file outside its test items, with their 0-based numbers: an item marked `#[cfg(test)]` (a
