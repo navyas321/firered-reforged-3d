@@ -169,6 +169,8 @@ pub(super) struct BattleFlowSmoke {
     music_seen: Vec<&'static str>,
     /// D-42 cases: the step within the case, what the chooser showed, and the team's experience before.
     sub: u32,
+    /// The stage's frame at which the step began (a wait that must not last for ever).
+    sub_since: u32,
     chooser_seen: bool,
     forced_seen: bool,
     forced_cursor: Option<usize>,
@@ -521,6 +523,13 @@ pub(super) fn drive(
                     let persistence::Session { data, state, .. } = &mut *session;
                     let _ = state.heal_party(data);
                     state.party.truncate(1);
+                    // BL-3221: the trainer case switches once by the POKéMON button. A twin of the lead comes in, so
+                    // the battle is won as before.
+                    if case == Case::Trainer {
+                        let mut twin = state.party[0].clone();
+                        twin.nickname = Some("TWIN".into());
+                        state.party.push(twin);
+                    }
                 }
                 sm.money_before = session.state.money;
                 if let Err(e) = field_screen::begin_trainer_battle_for_smoke(if case == Case::Oak { 326 } else { 102 }, true, &mut field, &mut s, &mut session, &mut battle) {
@@ -902,6 +911,26 @@ pub(super) fn drive(
                 sm.then_run = true;
                 battle.battle.mons[0].stats[3] = 999;
             }
+            // BL-3221: in the trainer's battle the POKéMON button opens the chooser and the second Pokémon comes in.
+            // A chooser that does not open within three seconds is a failure, said once, and the case goes on.
+            if case == Case::Trainer && sm.sub < 2 && director.choosing() {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                let open = battle.team.is_some();
+                if sm.sub == 0 {
+                    sm.sub = 1;
+                    sm.sub_since = sm.stage_frames;
+                    keys.press(KeyCode::Digit6);
+                } else if open {
+                    sm.sub = 2;
+                    keys.press(KeyCode::Digit2);
+                } else if sm.stage_frames > sm.sub_since + 180 {
+                    sm.sub = 2;
+                    sm.failures.push(format!("{tag}: the POKéMON button did not open the chooser in a trainer's battle"));
+                }
+                return;
+            }
             // Sent in: the newcomer wins at once (the foe on 1 HP, its attack back to normal).
             if case == Case::SendIn && !sm.then_run && director.player.shown.iter().skip(2).any(|l| l.starts_with("Go! ")) {
                 sm.then_run = true;
@@ -1091,8 +1120,9 @@ pub(super) fn drive(
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
                     // OAK's first talk was said and the rival's first Pokemon fainted.
                     Case::Oak => has("OAK: Oh, for Pete's sake") && has(" fainted!"),
+                    // BL-3221: with a switch by choice in it (the lead called back, its twin sent in).
                     Case::Trainer => {
-                        has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
+                        has(", come back!") && has("Go! TWIN!") && has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
                     }
                     // WS-11c: the beep asked while red and stopped when the POTION lifted the bar, before the win.
                     Case::Red => has(" fainted!") && super::sound_proof::beep_stopped_before(&sm.timeline, " fainted!"),

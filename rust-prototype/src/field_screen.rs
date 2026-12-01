@@ -953,6 +953,13 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             .get(next)
             .and_then(|m| firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, m).ok())
         {
+            // A switch by choice costs the turn, and the foe has decided its move by then: FireRed's opponent
+            // chooses while the player does, against the Pokemon still in (a trainer's decision scripts read it).
+            if !forced && !field.shift_pending {
+                if let Err(e) = screen.battle.foe_decides(&screen.data) {
+                    screen.error = e;
+                }
+            }
             // A switch by choice or SHIFT's runs switchoutabilities first (NATURAL CURE), a forced one does not.
             if !forced {
                 screen.battle.switch_out_abilities(0);

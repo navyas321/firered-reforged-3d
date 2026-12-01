@@ -2059,6 +2059,11 @@ pub struct Battle {
     pub used: Vec<(usize, usize)>,
     pub winner: Option<usize>,
     pub last_ai: Option<AiDecision>,
+    /// The foe's move for this turn, decided before the player's switch was played (`foe_decides`): FireRed's
+    /// opponent chooses while the player does (OpponentHandleChooseMove, battle_controller_opponent.c), against
+    /// the Pokemon then in battle, and its move then meets whoever came in.
+    #[serde(skip)]
+    pub foe_decided: Option<usize>,
     #[serde(default)]
     pub is_wild: bool,
     #[serde(default)]
@@ -2462,6 +2467,7 @@ impl Battle {
             used: Vec::new(),
             winner: None,
             last_ai: None,
+            foe_decided: None,
             log: vec![
                 "RIVAL sent out SQUIRTLE! Go, CHARMANDER!".into(),
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
@@ -2596,6 +2602,7 @@ impl Battle {
             used: Vec::new(),
             winner: None,
             last_ai: None,
+            foe_decided: None,
             log: vec![
                 format!("RIVAL sent out {r_name}! Go, {p_name}!"),
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
@@ -2720,6 +2727,7 @@ impl Battle {
             used: Vec::new(),
             winner: None,
             last_ai: None,
+            foe_decided: None,
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
             caught: false,
@@ -3750,6 +3758,19 @@ impl Battle {
         }
         Ok(())
     }
+    /// The foe decides its move for the turn now, before a switch the player has chosen is played: a trainer's
+    /// Pokemon by FireRed's decision scripts against the Pokemon that is still in, a wild one by its draw. Nothing
+    /// when the turn gives it no choice (a locked move, no usable move, ENCORE), which `enemy_turn` finds itself.
+    pub fn foe_decides(&mut self, data: &Data) -> Result<(), String> {
+        self.foe_decided = None;
+        if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
+            return Ok(());
+        }
+        if self.locked_slot(1).is_none() && !self.no_usable_move(1) && self.encore_slot(1).is_none() {
+            self.foe_decided = Some(self.foe_choice(data)?);
+        }
+        Ok(())
+    }
     pub fn enemy_turn(&mut self, data: &Data) -> Result<(), String> {
         let out = self.enemy_turn_with(data);
         self.drop_struggle();
@@ -3769,9 +3790,14 @@ impl Battle {
                     self.last_ai = None;
                     slot
                 }
-                None => self.foe_choice(data)?,
+                // A move decided before the player's switch (`foe_decides`) is the one it makes.
+                None => match self.foe_decided.take().filter(|s| *s < self.mons[1].moves.len()) {
+                    Some(slot) => slot,
+                    None => self.foe_choice(data)?,
+                },
             },
         };
+        self.foe_decided = None;
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
@@ -5214,6 +5240,33 @@ mod tests {
         assert!(!result_in_hword_list(&data, list, "MOVE_TACKLE").unwrap());
         assert_eq!(side_status_bits("SIDE_STATUS_SAFEGUARD").unwrap(), 1 << 5);
         assert!(side_status_bits("SIDE_STATUS_X4").is_err());
+    }
+
+    /// BL-3221: the foe decides its move before the player's switch is played, as FireRed's opponent does (it chooses
+    /// while the player does, against the Pokemon still in), the turn then makes that move against whoever came in,
+    /// and nothing of it is carried into a later turn.
+    #[test]
+    fn the_foe_decides_before_the_player_s_switch_and_keeps_to_it() {
+        let data = Data::source();
+        let mut b = Battle::new(&data, 6);
+        b.flags = 3;
+        b.is_wild = false;
+        b.mons[1] = kind(&data, "Pidgey", 20, &["MOVE_GROWL"]);
+        b.mons[1].moves = vec!["MOVE_TACKLE".into(), "MOVE_GROWL".into()];
+        b.mons[1].pp = vec![35, 40];
+        b.foe_decides(&data).unwrap();
+        let slot = b.foe_decided.expect("a trainer's Pokemon decided");
+        assert_eq!(b.last_ai.as_ref().map(|a| a.slot), Some(slot), "by FireRed's decision scripts");
+        let decided = b.mons[1].moves[slot].clone();
+        // The player's switch: another Pokemon is in when the foe moves.
+        b.mons[0] = kind(&data, "Rattata", 20, &["MOVE_TACKLE"]);
+        b.enemy_turn(&data).unwrap();
+        assert_eq!(b.chosen_move[1].as_deref(), Some(decided.as_str()), "the move decided before the switch is the one made");
+        assert!(b.foe_decided.is_none(), "the decision is used up by its turn");
+        // A battle that is over decides nothing.
+        b.winner = Some(0);
+        b.foe_decides(&data).unwrap();
+        assert!(b.foe_decided.is_none());
     }
 
     /// M3 AI on the new engine: a trainer's decisions run for moves outside today's data (EXPLOSION here) and
