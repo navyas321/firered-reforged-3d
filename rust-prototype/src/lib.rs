@@ -18,6 +18,7 @@ pub mod learn;
 pub mod people_models;
 pub mod ma0;
 pub mod roam;
+pub mod rooms;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -179,6 +180,9 @@ pub struct Sign {
     pub at: Cell,
     pub lines: Vec<String>,
     pub script: String,
+    /// The side the player must face to use it (FireRed's bg_event player_facing_dir), when FireRed gives one.
+    #[serde(default)]
+    pub facing: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Warp {
@@ -647,7 +651,25 @@ pub struct Game {
     continuous: bool,
     pending_potion: bool,
 }
+/// Where FireRed starts a new game (design BL-2859 V-8, 0.9.0 C-2): Red's room, new_game.c WarpToPlayersRoom's tile,
+/// facing south (overworld.c GetAdjustedInitialDirection: a warp with no direction onto plain floor).
+pub const NEW_GAME_MAP: &str = "PalletTown_PlayersHouse_2F";
+pub const NEW_GAME_CELL: Cell = Cell(6, 6);
+
 impl Game {
+    /// A new game where FireRed starts one: Red's room, its tile and facing; Pallet Town in an import without it.
+    pub fn new_game(world: &World) -> Self {
+        match world.maps.iter().find(|m| m.source == NEW_GAME_MAP) {
+            Some(m) => {
+                let mut g = Self::new(world, &m.id);
+                g.position = NEW_GAME_CELL;
+                g.elevation = m.elevation(NEW_GAME_CELL);
+                g.facing = SOUTH;
+                g
+            }
+            None => Self::new(world, "pallet"),
+        }
+    }
     pub fn new(world: &World, id: &str) -> Self {
         let position = world.map(id).spawn;
         Self {

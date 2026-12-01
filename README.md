@@ -71,11 +71,11 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 | Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
 | The rest of Kanto | Most of it | Not yet | In part | Yes, with a Pokémon Center and Mart | Not yet |
 
-"Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere, with simple stand-in furniture for now, and their doors, stairs and exits are marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes, and Mart clerks give you Poké Balls. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
+"Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere: four rooms are built from Let's Go's own furniture (your bedroom, your house's ground floor, a house in Viridian City and Viridian City's Pokémon Center), the rest have simple stand-in furniture for now, and their doors, stairs and exits are marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes, and Mart clerks give you Poké Balls. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
 
 ## What's coming
 
-- **A real world:** rooms you can walk in, and Let's Go's scenery from Viridian City to Route 4.
+- **A real world:** the other rooms built like the first four, and Let's Go's scenery from Viridian City to Route 4.
 - **The story begins:** a new game from Professor Oak's welcome to the BOULDERBADGE, with shops, items and FireRed's sounds.
 - **Battles worth watching:** move animations, the real Poké Ball, sound effects, Mega Evolution and Alolan forms.
 
@@ -171,7 +171,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after your first rival battle. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED). There is no shop yet. Buildings use simple stand-in furniture, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after your first rival battle. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED). There is no shop yet. Apart from four rooms, buildings use simple stand-in furniture, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 
