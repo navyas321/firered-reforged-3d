@@ -664,6 +664,41 @@ pub fn battle_use(data: &Data, item: u16) -> &str {
     data.items.get(&item).and_then(|i| i.fields.get("battleUseFunc")).and_then(|v| v.as_str()).unwrap_or("NULL")
 }
 
+/// What the BAG does with an item in a battle (item_menu.c OpenContextMenu 1344-1365, Task_ItemMenuAction_BattleUse),
+/// read from the item's own `battleUsage` and `battleUseFunc`, never from its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BattleBag {
+    /// BattleUseFunc_Medicine, _Ether: the team chooser, then the effect (berries too).
+    ToPokemon,
+    /// BattleUseFunc_StatBooster: it acts on the Pokemon in battle at once.
+    StatBooster,
+    /// BattleUseFunc_PokeBallEtc: the throw.
+    Ball,
+    /// BattleUseFunc_BerryPouch ("Open"): the BERRY POUCH's list, the BAG's pocket 4.
+    Pouch(usize),
+    /// A battle use FireRed has that the engine does not carry out yet (POKe DOLL, FLUFFY TAIL, POKe FLUTE, the ENIGMA
+    /// BERRY): the BAG answers with FireRed's "not the time to use that" line, nothing is used.
+    NotBuilt,
+    /// No battle use (battleUsage 0: the TM CASE, a TM, a key item, a held item, most berries): FireRed's menu offers
+    /// CANCEL only, after "{item} is selected."
+    NoUse,
+}
+
+/// The one rule of the battle BAG: what choosing `item` does (see `BattleBag`).
+pub fn battle_bag(data: &Data, item: u16) -> BattleBag {
+    let usage = data.items.get(&item).and_then(|i| i.fields.get("battleUsage")).and_then(|v| v.as_u64()).unwrap_or(0);
+    if usage == 0 {
+        return BattleBag::NoUse;
+    }
+    match battle_use(data, item) {
+        "BattleUseFunc_Medicine" | "BattleUseFunc_Ether" => BattleBag::ToPokemon,
+        "BattleUseFunc_StatBooster" => BattleBag::StatBooster,
+        "BattleUseFunc_PokeBallEtc" => BattleBag::Ball,
+        "BattleUseFunc_BerryPouch" => BattleBag::Pouch(4),
+        _ => BattleBag::NotBuilt,
+    }
+}
+
 /// A count of what the table holds, by what each row does (for the tests): item id -> kind.
 pub fn kinds(data: &Data) -> HashMap<u16, Kind> {
     data.item_effects.iter().map(|(item, row)| (*item, kind(row))).collect()
@@ -991,6 +1026,33 @@ sharply rose!".to_string()]);
         m.hp = m.stats[0];
         apply(&data, powder, &mut m, 0, None);
         assert_eq!(m.friendship, 55, "full HP: no effect, no friendship change");
+    }
+
+    /// The battle BAG's rule, from the items table: FireRed's own battleUsage / battleUseFunc of one item of each kind.
+    #[test]
+    fn the_battle_bag_rule_follows_the_items_table() {
+        let data = Data::source();
+        let of = |n: &str| battle_bag(&data, id(&data, n));
+        assert_eq!(of("ITEM_POTION"), BattleBag::ToPokemon);
+        assert_eq!(of("ITEM_ORAN_BERRY"), BattleBag::ToPokemon);
+        assert_eq!(of("ITEM_ETHER"), BattleBag::ToPokemon);
+        assert_eq!(of("ITEM_X_ATTACK"), BattleBag::StatBooster);
+        assert_eq!(of("ITEM_ULTRA_BALL"), BattleBag::Ball);
+        assert_eq!(of("ITEM_BERRY_POUCH"), BattleBag::Pouch(4));
+        // A battle use the engine does not carry out yet: the line, never a silent nothing.
+        for n in ["ITEM_POKE_DOLL", "ITEM_FLUFFY_TAIL", "ITEM_POKE_FLUTE", "ITEM_ENIGMA_BERRY"] {
+            assert_eq!(of(n), BattleBag::NotBuilt, "{n}");
+        }
+        // No battle use in the table: the TM CASE, a TM, a key item, a berry that is only held.
+        for n in ["ITEM_TM_CASE", "ITEM_TM01", "ITEM_BICYCLE", "ITEM_POMEG_BERRY", "ITEM_REPEL"] {
+            assert_eq!(of(n), BattleBag::NoUse, "{n}");
+        }
+        // Every item of the table answers one way, and what answers ToPokemon has an effect row to apply.
+        for (&item, _) in &data.items {
+            if battle_bag(&data, item) == BattleBag::ToPokemon {
+                assert!(row(&data, item).is_some(), "item {item} has a battle use for a Pokemon but no effect row");
+            }
+        }
     }
 
     #[test]

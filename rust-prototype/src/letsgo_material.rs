@@ -36,6 +36,10 @@ const F_FOLIAGE: u32 = 65536;
 /// lighting's additions that do not scale with the colour (the specular highlight, the rim) must not grey them: such a
 /// material has no specular and no rim, and is lit by the same sun, ambient light and shadow as the body.
 const F_EYE: u32 = 131072;
+/// A Pokemon material (BL-3222, the body-material eyes): the lighting's specular and rim do not lift a texel that is
+/// painted dark in the picture. Thirteen kinds paint their eyes into a body picture, with no eye material of their own
+/// (Let's Go has no separate eye layer or mask for them), so no material name tells their eye; the picture does.
+const F_PAINTED_DARKS: u32 = 262144;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -97,6 +101,12 @@ pub(super) struct LookOnly(pub Option<String>);
 /// LEye...) and of a person (eye) has "eye" in its name.
 fn is_eye_material(name: Option<&str>) -> bool {
     name.is_some_and(|n| n.to_ascii_lowercase().contains("eye"))
+}
+
+/// Whether a material's painted darks are kept (F_PAINTED_DARKS): a Pokemon's (Let's Go's Pokemon shaders all start with
+/// "Poke"), never a person's, whose shader and look were counted and looked at on their own (MR-8).
+fn keeps_painted_darks(kind: u32, shader: &str) -> bool {
+    kind == KIND_CHAR && shader.starts_with("Poke")
 }
 
 /// Which glTF file each character material came from (for LookOnly).
@@ -244,6 +254,7 @@ pub(super) fn swap(
         if kind == KIND_CHAR { flags |= look.mode; }
         let eye = kind == KIND_CHAR && is_eye_material(material_name.map(|n| n.0.as_str()));
         if eye { flags |= F_EYE; }
+        if keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")) { flags |= F_PAINTED_DARKS; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
@@ -478,7 +489,14 @@ pub(super) fn sky(
 
 #[cfg(test)]
 mod tests {
-    use super::{CharShading, is_eye_material};
+    use super::{CharShading, is_eye_material, keeps_painted_darks, KIND_CHAR, KIND_TREE};
+
+    #[test]
+    fn painted_darks_are_kept_on_pokemon_only() {
+        assert!(keeps_painted_darks(KIND_CHAR, "PokeDefaultShader"));
+        assert!(!keeps_painted_darks(KIND_CHAR, "CharaDefaultShader"));
+        assert!(!keeps_painted_darks(KIND_TREE, "PokeDefaultShader"));
+    }
 
     #[test]
     fn eye_materials_are_told_by_their_name() {

@@ -2533,7 +2533,9 @@ pub(super) fn animate(
     if !matches!(&*camera.1, Projection::Orthographic(_)) {
         *camera.1 = Projection::Orthographic(OrthographicProjection::default_3d());
     }
-    let target = if m.indoor {
+    let target = if let Some((framed, _)) = view.frame {
+        framed
+    } else if m.indoor {
         Vec3::new(
             (m.width() as f32 - 1.) / 2.,
             0.4,
@@ -2546,7 +2548,9 @@ pub(super) fn animate(
     *camera.0 = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
     if let Projection::Orthographic(o) = &mut *camera.1 {
         o.scaling_mode = ScalingMode::FixedVertical {
-            viewport_height: if m.indoor {
+            viewport_height: if let Some((_, high)) = view.frame {
+                high
+            } else if m.indoor {
                 m.height() as f32 + 4.
             } else {
                 19.
