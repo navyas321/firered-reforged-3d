@@ -129,8 +129,7 @@ const BEATS: &[Beat] = &[
 /// The beats a run plays, in order: the whole story to the CASCADEBADGE, the first half only (FR3D_STORY_HALF=first, which
 /// ends at Cerulean City and leaves its saved state), or the second half alone (FR3D_STORY_FROM names that saved state).
 const FIRST_HALF_ENDS: &str = "Cerulean City";
-/// The beats after which the run leaves its saved state beside its result, for a run from there (FR3D_STORY_FROM).
-const STATE_AFTER: [(&str, &str); 2] = [("Brock's BOULDERBADGE", "story-pewter-state.json"), (FIRST_HALF_ENDS, "story-cerulean-state.json")];
+
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
@@ -580,7 +579,11 @@ pub(super) fn drive(
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
         sm.shots.push(shot);
         // Cerulean City: the first half's end leaves its saved state, where the second half starts (story_smoke_cascade).
-        if let Some(file) = STATE_AFTER.iter().find(|(n, _)| *n == name).map(|(_, f)| f) {
+        // The state after every beat is left beside the result (a run that dies, as a hidden window's graphics can, starts again
+        // from the last one: FR3D_STORY_FROM with FR3D_STORY_AFTER naming that beat).
+        {
+            let file = format!("story-state-{:02}.json", sm.beat + 1);
+            let file = &file;
             match session.snapshot(&s.game) {
                 Ok(bytes) => {
                     let _ = std::fs::write(path.with_file_name(file), bytes);

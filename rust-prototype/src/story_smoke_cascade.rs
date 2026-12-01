@@ -1,5 +1,5 @@
 //! The story smoke's second half (0.12.0 G-1): from Cerulean City to MISTY's CASCADEBADGE. It starts from the state the
-//! first half leaves when it reaches Cerulean City (story-cerulean-state.json beside its result), so the two halves run
+//! first half leaves when it reaches Cerulean City (story-state-NN.json beside its result, NN the beat's number: the Cerulean City one), so the two halves run
 //! apart: `FR3D_STORY_FROM=<that file>` plays only these beats, `FR3D_STORY_HALF=first` plays only the first half, and
 //! with neither the whole story is played (story_smoke.rs). The beats are known from what the game shows (the BAG, the
 //! flags, the map and the team), never from a flag the smoke writes; the acts are the first half's, each general.
