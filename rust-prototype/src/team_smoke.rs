@@ -671,7 +671,7 @@ pub(super) fn drive(
             if sm.step == 44 {
                 sm.check("B leaves the summary for the actions", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
             }
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step += 1;
             sm.wait = 8;
         }
@@ -747,7 +747,7 @@ pub(super) fn drive(
         // SAVE asks FireRed's question first: NO goes back to the menu, YES saves (test runs never save:
         // the game says so) and closes the menu.
         23 => {
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step = 60;
             sm.wait = 6;
         }
@@ -770,7 +770,7 @@ pub(super) fn drive(
         62 => {
             let b = &bag_shown.shown;
             sm.check("A on an item: USE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;
         }
