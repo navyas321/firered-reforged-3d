@@ -359,7 +359,8 @@ pub(super) fn ball(
         _ => spot(1) + Vec3::new(0.3, 1.4, -1.6),
     };
     let side = director.player.ball_side.min(1);
-    let rest = spot(side) + Vec3::new(0., 0.13, if side == 1 { 0.35 } else { -0.35 });
+    // The ball lies on the ground: its centre is one radius above it.
+    let rest = spot(side) + Vec3::new(0., BALL_RADIUS, if side == 1 { 0.35 } else { -0.35 });
     match b {
         // A trainer's ball: in its hand until the throw lets it go, from the hand's place at that moment to the Pokemon's
         // spot, and back to the hand when the Pokemon is recalled.
@@ -444,12 +445,14 @@ pub(super) fn update(
         let red = materials.add(StandardMaterial { base_color: Color::srgb_u8(214, 40, 40), perceptual_roughness: 0.5, ..default() });
         let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
         let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
+        // The drawn fallback ball, every part in the ball's own size: one scale (BALL_RADIUS) for all of them.
+        let k = BALL_RADIUS / 0.12;
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
             b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
-            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123, 0.018))), MeshMaterial3d(dark.clone())));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035, 0.02))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
         });
     }
     let want = screen.active && enabled(&p, &stages);
