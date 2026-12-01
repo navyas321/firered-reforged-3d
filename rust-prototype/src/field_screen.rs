@@ -185,6 +185,10 @@ impl Field {
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
+    /// A map is being entered: its entry scripts and its ON_FRAME table have not all been looked at yet (the player is held).
+    pub fn entering(&self) -> bool {
+        self.entering
+    }
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
@@ -255,11 +259,8 @@ impl Field {
         }
         if !enabled {
             let map = simulation.game.map.clone();
-            // FireRed clears the temporary flags and variables first, then makes the map's people (overworld.c 762 and 797:
-            // ClearTempFieldEventData in LoadMapFromWarp and LoadMapFromCameraTransition): at the one place this game loads a
-            // map, before its people are made and before its entry scripts are queued (BL-3199).
             if self.actors.map != map || !self.actors.fixture {
-                session.state.map_loaded();
+                begin_map_load(session, &map);
             }
             if let Some(fixture) = self.fixture.take() {
                 simulation.world = fixture;
@@ -289,16 +290,9 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture {
-            // FireRed clears the temporary flags and variables first, then makes the map's people and runs its entry scripts
-            // (overworld.c 762 and 797): so the people are made from clean temporaries and what the map's own entry script
-            // sets stays set (BL-3199).
-            session.state.map_loaded();
+            begin_map_load(session, &map);
             // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
             self.actors.send_home(&mut simulation.world);
-            // Leaving a map forgets what scripts set on its people's templates (FireRed loads them from the header again).
-            if !self.actors.fixture && !self.actors.map.is_empty() && self.actors.map != map {
-                firered_native_prototype::actors::forget_templates(&mut session.actors, &self.actors.map);
-            }
             self.actors.load(
                 &self.actor_data,
                 &map,
@@ -2240,10 +2234,9 @@ pub(super) fn update(
                             let Field {
                                 actors, actor_data, ..
                             } = &mut *field;
+                            // A script's warp is a map load as any other, also onto the map it started on (LoadMapFromWarp).
+                            begin_map_load(&mut session, &target_map);
                             actors.send_home(&mut simulation.world);
-                            if !actors.fixture && !actors.map.is_empty() && actors.map != target_map {
-                                firered_native_prototype::actors::forget_templates(&mut session.actors, &actors.map);
-                            }
                             actors.load(
                                 actor_data,
                                 &target_map,
@@ -3278,6 +3271,18 @@ mod text_tests {
     }
 }
 
+/// The first thing of every map load, however the map is entered (a door, a stair, a crossing between areas, a script's warp,
+/// a whiteout, a loaded save): FireRed's LoadMapFromWarp and LoadMapFromCameraTransition (overworld.c 760-807) clear the
+/// temporary flags and variables (ClearTempFieldEventData) and load the entered map's object templates fresh from its header
+/// (LoadObjEventTemplatesFromHeader) BEFORE the map's ON_TRANSITION script runs and before its people are made. So the
+/// people are made from clean temporaries, what the map's own entry script sets stays set, and what a script set on this
+/// map's people on an earlier visit (or what a save from before 0.10.1 kept for ever) is gone before the entry script
+/// places them again.
+fn begin_map_load(session: &mut Session, map: &str) {
+    session.state.map_loaded();
+    firered_native_prototype::actors::forget_templates(&mut session.actors, map);
+}
+
 #[cfg(test)]
 mod map_load_tests {
     use super::*;
@@ -3311,9 +3316,12 @@ mod map_load_tests {
             // A temporary flag and variable left on the map behind; the player walks into the next.
             session.state.events.flag_set(2);
             session.state.events.var_set(0x4002, 7).unwrap();
+            // ... and templates a script set on the next map's people on an earlier visit, or that an old save kept.
+            session.actors.insert("route1".into(), Vec::new());
             let at = simulation.world.map("route1").spawn;
             simulation.place("route1", at, None);
             field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(!session.actors.contains_key("route1"), "scripts {scripts}: the entered map's templates are fresh from its header");
             assert!(!session.state.events.flag_get(2) && session.state.events.var_get(0x4002).unwrap() == 0, "scripts {scripts}: cleared by the load");
             // Standing on the map is not a map load: a value a script sets now lives on.
             session.state.events.flag_set(2);

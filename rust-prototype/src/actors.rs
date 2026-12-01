@@ -455,11 +455,12 @@ pub struct Actors {
     /// The map's hidden items (none with the exploration fixture); `sync` gives the world those that can be found.
     pub hidden: Vec<crate::HiddenItem>,
 }
-/// FireRed loads a map's object templates from its header each time the map is entered (LoadObjEventTemplatesFromHeader),
-/// so what a script set on them (`setobjectxyperm`, `setobjectmovementtype`, `copyobjectxytoperm`) lasts the visit, and
-/// a game saved in it: leaving the map forgets them, and the map's own entry script places its people again.
-pub fn forget_templates(saved: &mut HashMap<String, Vec<Template>>, left: &str) {
-    saved.remove(left);
+/// FireRed loads a map's object templates from its header each time the map is entered (LoadObjEventTemplatesFromHeader,
+/// overworld.c 760 and 793), so what a script set on them (`setobjectxyperm`, `setobjectmovementtype`,
+/// `copyobjectxytoperm`) lasts the visit: entering a map forgets what was kept for it, and the map's own entry script
+/// places its people again (the field's `begin_map_load`).
+pub fn forget_templates(saved: &mut HashMap<String, Vec<Template>>, entered: &str) {
+    saved.remove(entered);
 }
 
 impl Actors {
