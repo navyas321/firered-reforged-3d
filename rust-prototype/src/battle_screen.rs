@@ -100,8 +100,11 @@ pub(super) fn battle_move_label(id: &str) -> String {
 }
 
 /// FireRed's lines before the question.
-pub(super) fn learn_intro(name: &str, move_name: &str) -> [String; 2] {
-    [format!("{name} is trying to learn {move_name}."), format!("But {name} can't learn more than four moves.")]
+pub(super) fn learn_intro(name: &str, move_name: &str) -> [(String, Option<&'static str>); 2] {
+    [
+        (format!("{name} is trying to learn {move_name}."), Some("STRINGID_TRYTOLEARNMOVE1")),
+        (format!("But {name} can't learn more than four moves."), Some("STRINGID_TRYTOLEARNMOVE2")),
+    ]
 }
 
 /// The lines for one Pokémon's level-up moves; questions go to `asks`, in order (BL-2967).
@@ -111,15 +114,15 @@ pub(super) fn learn_lines(
     name: &str,
     steps: &[firered_native_prototype::learn::Step],
     asks: &mut std::collections::VecDeque<LearnAsk>,
-) -> Vec<String> {
+) -> Vec<(String, Option<&'static str>)> {
     use firered_native_prototype::learn::{Step, move_label};
     let mut lines = Vec::new();
     for step in steps {
         match *step {
-            Step::Learned { move_id, .. } => lines.push(format!("{name} learned {}!", move_label(core, move_id))),
-            Step::Owed { move_id, first: true } => lines.push(format!(
-                "{name} can't learn {} in this version yet. It will be offered later.",
-                move_label(core, move_id)
+            Step::Learned { move_id, .. } => lines.push((format!("{name} learned {}!", move_label(core, move_id)), Some("STRINGID_PKMNLEARNEDMOVE"))),
+            Step::Owed { move_id, first: true } => lines.push((
+                format!("{name} can't learn {} in this version yet. It will be offered later.", move_label(core, move_id)),
+                None, // battle-line-without-id: this game's own (a move not in the engine yet)
             )),
             Step::Owed { .. } => {}
             Step::Ask { move_id } => asks.push_back(LearnAsk { slot, name: name.to_string(), move_id, cursor: 0 }),
@@ -247,14 +250,14 @@ impl Screen {
         match firered_native_prototype::learn::answer(data, mon, ask.move_id, forget) {
             Ok(Some(old)) => {
                 let old = firered_native_prototype::learn::move_label(data, old);
-                self.battle.log.extend([
-                    "1, 2, and... ... ... Poof!".to_string(),
-                    format!("{name} forgot {old}."),
-                    "And...".to_string(),
-                    format!("{name} learned {new}!"),
+                self.battle.say_all([
+                    ("1, 2, and... ... ... Poof!".to_string(), Some("STRINGID_123POOF")),
+                    (format!("{name} forgot {old}."), Some("STRINGID_PKMNFORGOTMOVE")),
+                    ("And...".to_string(), Some("STRINGID_ANDELLIPSIS")),
+                    (format!("{name} learned {new}!"), Some("STRINGID_PKMNLEARNEDMOVE")),
                 ]);
             }
-            Ok(None) => self.battle.log.push(format!("{name} did not learn {new}.")),
+            Ok(None) => self.battle.say(format!("{name} did not learn {new}."), Some("STRINGID_DIDNOTLEARNMOVE")),
             Err(e) => self.error = e,
         }
         // The one in battle keeps its battle copy's moves in step (the field copies PP back at the end).
@@ -268,7 +271,7 @@ impl Screen {
         }
         if let Some(next) = self.learn.front() {
             let next_move = firered_native_prototype::learn::move_label(data, next.move_id);
-            self.battle.log.extend(learn_intro(&next.name, &next_move));
+            self.battle.say_all(learn_intro(&next.name, &next_move));
         }
     }
     /// A BAG item chosen in a battle (HandleAction_UseItem's menu side, item_use.c): the ones for a Pokemon open the team

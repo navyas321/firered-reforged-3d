@@ -1357,7 +1357,7 @@ pub(super) fn drive(
         }
         132 => {
             let b = &boxes.shown;
-            let ok = boxes.open && team.open && b.box_name == "BOX1" && b.party.len() == session.state.party.len() && b.slots.len() == 30;
+            let ok = boxes.open && team.open && b.box_name == firered_native_prototype::core::firered_box_name(1) && b.party.len() == session.state.party.len() && b.slots.len() == 30;
             sm.check("X on the POKeMON screen opens the BOXES: the party and BOX 1's 30 slots", ok, format!("open {}, {b:?}", boxes.open));
             let wide = overflow(boxes.root);
             sm.check("the BOXES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));

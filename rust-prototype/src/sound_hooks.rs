@@ -47,7 +47,23 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("ball.bounce.3", Sound::Effect("SE_BALL_BOUNCE_3")),
     ("ball.bounce.4", Sound::Effect("SE_BALL_BOUNCE_4")),
     ("ball.click", Sound::Effect("SE_BALL_CLICK")),
-    ("recall", Sound::Effect("SE_BALL")),
+    // The ball pulls the Pokemon in (battle_anim_special.c SpriteCB_ThrowBall_ShrinkMon, frame 11) and each shake
+    // (SpriteCB_ThrowBall_InitShake / DoShake).
+    ("ball.absorb", Sound::Effect("SE_BALL_TRADE")),
+    ("ball.rock", Sound::Effect("SE_BALL")),
+    // The recall is the ball's opening burst (Special_SwitchOutPlayerMon: AnimTask_SwitchOutBallEffect ->
+    // AnimateBallOpenParticles -> LoadBallParticleGfx: PlaySE(SE_BALL_OPEN)).
+    ("recall", Sound::Effect("SE_BALL_OPEN")),
+    // The status conditions' own animations (battle_anim_scripts.s Status_Sleep, Status_Poison, Status_Burn,
+    // Status_Freeze; Status_Paralysis has none).
+    ("status.sleep", Sound::Effect("SE_M_SNORE")),
+    ("status.poison", Sound::Effect("SE_M_TOXIC")),
+    ("status.burn", Sound::Effect("SE_M_FLAME_WHEEL")),
+    ("status.freeze", Sound::Effect("SE_M_ICY_WIND")),
+    ("status.freeze.hail", Sound::Effect("SE_M_HAIL")),
+    // status2's (Status_Infatuation; Status_Curse and Status_Nightmare).
+    ("status.infatuation", Sound::Effect("SE_M_CHARM")),
+    ("status.curse", Sound::Effect("SE_M_NIGHTMARE")),
     // Growth and the story's fanfares (sFanfares).
     ("level.up", Sound::Fanfare("MUS_LEVEL_UP")),
     ("evolved", Sound::Fanfare("MUS_EVOLVED")),
@@ -67,12 +83,28 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("ledge", Sound::Effect("SE_LEDGE")),
 ];
 
+/// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.
+pub fn fanfare_hook(song: &str) -> Option<&'static str> {
+    HOOKS.iter().find(|(_, s)| matches!(s, Sound::Fanfare(n) if *n == song)).map(|(h, _)| *h)
+}
+
 pub fn lookup(hook: &str) -> Option<Sound> {
     HOOKS.iter().find(|(h, _)| *h == hook).map(|(_, s)| *s)
 }
 
 impl Sounds {
     /// Plays what a hook is in FireRed; a hook the table does not have is ignored (a test finds those).
+    /// A hook's effect at a pan (a battle sound on its side: PlaySE12WithPanning); a fanfare has no pan.
+    pub fn hook_at(&mut self, hook: &str, pan: i32) {
+        match lookup(hook) {
+            Some(Sound::Effect(name)) => {
+                if let Some(n) = song_number(name) {
+                    self.effect_number_at(n, pan);
+                }
+            }
+            _ => self.hook(hook),
+        }
+    }
     pub fn hook(&mut self, hook: &str) {
         match lookup(hook) {
             Some(Sound::Effect(name)) => self.effect(name),

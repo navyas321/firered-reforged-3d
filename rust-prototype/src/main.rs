@@ -14,6 +14,7 @@ mod boxes_screen;
 mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
+mod sound_proof;
 mod battle_screen;
 mod hand_back;
 mod item_flow;

@@ -311,6 +311,10 @@ impl Mixer {
     pub fn hold_song(&mut self, held: bool) {
         self.song_held = held;
     }
+    /// Stops every voice of one sound (m4aSongNumStop).
+    pub fn stop_key(&mut self, key: u32) {
+        self.voices.retain(|v| v.key != key);
+    }
     pub fn stop_kind(&mut self, kind: Kind) {
         self.voices.retain(|v| v.kind != kind);
     }
@@ -470,6 +474,8 @@ pub enum Request {
     Effect(u16),
     Fanfare(u16),
     Cry { species: u16, mode: CryMode, pan: i32 },
+    /// m4aSongNumStop: an effect stopped.
+    Stop(u16),
 }
 
 /// Hooks asked for by code that has no sound player at hand (a refusal decided deep inside a screen's own logic): they
@@ -596,10 +602,21 @@ impl Sounds {
     }
     /// An effect by its number in FireRed's song table.
     pub fn effect_number(&mut self, number: u16) {
+        self.effect_number_at(number, 0);
+    }
+    /// An effect at a pan (-64 left to 63 right): PlaySE12WithPanning, a battle sound on its side.
+    pub fn effect_number_at(&mut self, number: u16, pan: i32) {
         self.note(Request::Effect(number));
         if let Some(clip) = self.bank.effect(number) {
             let gain = volume_gain(self.sound_volume);
-            self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
+            self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
+        }
+    }
+    /// m4aSongNumStop: an effect by FireRed's name stops (the low-HP beep when the HP bar leaves red).
+    pub fn stop_effect(&mut self, name: &str) {
+        if let Some(n) = song_number(name) {
+            self.note(Request::Stop(n));
+            self.mixer.stop_key(u32::from(n));
         }
     }
     /// An effect by FireRed's name (`SE_SELECT`); a name FireRed does not have is ignored (a test finds those).
@@ -728,6 +745,10 @@ impl Sounds {
                 Request::Effect(n) => self.effect_number(n),
                 Request::Fanfare(n) => self.fanfare(n),
                 Request::Cry { species, mode, pan } => self.cry(species, mode, pan),
+                Request::Stop(n) => {
+                    self.note(Request::Stop(n));
+                    self.mixer.stop_key(u32::from(n));
+                }
             }
         }
         if self.heal_active && self.scheduled.is_empty() && self.fanfare_left == 0 {

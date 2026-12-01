@@ -1184,7 +1184,7 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
         // The first battle: a stat fallen teaches OAK's second lesson (battle_controller_oak_old_man.c 1767-1773).
         if id == "STRINGID_DEFENDERSSTATFELL" && b.first_battle && b.flags & 2 == 0 {
             b.flags |= 2;
-            b.log.push(OAK_LOWERING_STATS.into());
+            b.say(OAK_LOWERING_STATS, Some("gText_LoweringStats"));
         }
     }
     Ok(())
@@ -3130,7 +3130,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "status2animation" => {
                 let side = who(&r, arg(0));
-                b.show(ShowEvent::Status2Animation { side: side as u8 });
+                let status2 = b.mons[side].status2 & status2_bits(arg(1)).unwrap_or(0);
+                b.show(ShowEvent::Status2Animation { side: side as u8, status2 });
             }
             "nop" => {}
             // Cmd_playstatchangeanimation only chooses and plays the animation (the director's, M4).
@@ -3429,7 +3430,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.show(ShowEvent::HealthBarUpdate { side: side as u8, from, to: if plays { to } else { from }, max, plays });
                 if who(&r, arg(0)) == 1 && b.first_battle && b.flags & 1 == 0 {
                     b.flags |= 1;
-                    b.log.push(OAK_INFLICTING_DAMAGE.into());
+                    b.say(OAK_INFLICTING_DAMAGE, Some("gText_InflictingDamageIsKey"));
                 }
             }
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
@@ -4859,7 +4860,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "chosenstatus2animation" => {
                 let side = who(&r, arg(0));
-                b.show(ShowEvent::Status2Animation { side: side as u8 });
+                b.show(ShowEvent::Status2Animation { side: side as u8, status2: status2_bits(arg(1)).unwrap_or(0) });
             }
             "updatestatusicon" => {
                 let sides: Vec<usize> = if arg(0) == "BS_PLAYER2" || arg(0) == "BS_ATTACKER_WITH_PARTNER" { vec![0, 1] } else { vec![who(&r, arg(0))] };
