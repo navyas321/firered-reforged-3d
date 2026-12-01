@@ -832,6 +832,23 @@ mod tests {
             contacts += st.tick(DT, &ctx_at([x, 10.], Cell(x.round() as i32, 10))).iter().filter(|e| matches!(e, RoamEvent::Contact(_))).count();
         }
         assert_eq!(contacts, 1, "swapping tiles");
+        // From all eight directions, walking and running (a roaming Pokemon blocks nothing: touching it is the meeting).
+        for speed in [0.0625f32, 0.125] {
+            for (dx, dy) in [(-1., -1.), (0., -1.), (1., -1.), (-1., 0.), (1., 0.), (-1., 1.), (0., 1.), (1., 1.)] {
+                let len = f32::hypot(dx, dy);
+                let u = [dx / len * speed, dy / len * speed];
+                let mut st = RoamState::new(5);
+                st.tick(DT, &ctx_at([0., 0.], Cell(0, 0)));
+                let id = st.place("Pidgey", 3, Cell(10, 10), Movement::Static);
+                let mut pos = [10. - 3. * dx / len, 10. - 3. * dy / len];
+                let mut contacts = 0;
+                for _ in 0..200 {
+                    pos = [pos[0] + u[0], pos[1] + u[1]];
+                    contacts += st.tick(DT, &ctx_at(pos, Cell(pos[0].round() as i32, pos[1].round() as i32))).iter().filter(|e| **e == RoamEvent::Contact(id)).count();
+                }
+                assert_eq!(contacts, 1, "from {dx},{dy} at {speed}");
+            }
+        }
     }
 
     // Test 6: after a battle, no contact for 2 s and no spawn within 4 tiles for 3 s.
