@@ -577,12 +577,12 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12):
+    def lump_groups(self, bone, want, most=12, contain=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want))
+        key = (bone, tuple(want), contain)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -624,7 +624,7 @@ class Model:
             if (b[1] - b[0]) * (b[3] - b[2]) >= need:
                 # RC-22: what lies within the group's outline at any height (a statue's upper part over its base) is part of
                 # it: the piece is not cut in half.
-                for j, ob in enumerate(boxes):
+                for j, ob in enumerate(boxes if contain else ()):
                     if j not in joined and ob[0] >= b[0] - 5 and ob[1] <= b[1] + 5 and ob[2] >= b[2] - 5 and ob[3] <= b[3] + 5:
                         members.append(j)
                         joined.add(j)
@@ -1378,7 +1378,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         if place == "own room" and info["class"] == "piece":
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
-                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2])]
+                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2], contain=not room.get("released"))]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -1414,7 +1414,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 across = (ext_m[2][1] - ext_m[2][0] if q % 2 else ext_m[0][1] - ext_m[0][0]) / UNIT
                                 if across > 0.05 and cells[0] / across < 0.75:
                                     continue
-                            if info.get("repeat") and cells is want and (name, kind) not in whole and not info.get("group"):
+                            # (a room the newest release shipped keeps its pieces as shipped, RC-24: no repeat, no lump containment)
+                            if info.get("repeat") and not room.get("released") and cells is want and (name, kind) not in whole and not info.get("group"):
                                 sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
                             elif cells is want and len(wants_of.get(kind, [])) > 1:
@@ -1545,7 +1546,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                if info.get("repeat") and (name, kind) not in whole:
+                if info.get("repeat") and not room.get("released") and (name, kind) not in whole:
                     item["repeat"] = True
                 item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:

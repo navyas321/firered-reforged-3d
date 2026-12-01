@@ -333,6 +333,7 @@ pub fn plan(map: &Map) -> Plan {
         _ => None,
     };
     let class = |c: Cell| name(c).and_then(|n| k.kinds.get(n)).map(|i| i.class);
+    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
     let mut out = Plan::default();
     for &c in &cells {
         match &kind_of[&c] {
@@ -522,7 +523,8 @@ pub fn plan(map: &Map) -> Plan {
             // room, not the wall's end): the side of its long edge that is room.
             let (run_w, run_d) = (x1 - x0 + 1, z1 - z0 + 1);
             let room_on = |d: Side| feet.iter().all(|&c| inside(c.offset(d.step())));
-            let front = if stairs || info.class != Class::Piece || info.stand || event.is_some() || whole.is_some() {
+            // (a room the newest release shipped keeps its plan as shipped, RC-24)
+            let front = if stairs || info.class != Class::Piece || info.stand || event.is_some() || whole.is_some() || released {
                 front
             } else if run_w >= 2 * run_d && matches!(front, Side::East | Side::West) {
                 [Side::South, Side::North].into_iter().find(|&d| room_on(d)).unwrap_or(front)
@@ -936,6 +938,20 @@ mod tests {
             }
         }
         assert!(inside.is_empty(), "{inside:#?}");
+    }
+
+    /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
+    /// file holds 0.10.3's ten rooms' plans; it is replaced when a release ships more).
+    #[test]
+    fn a_released_rooms_plan_is_the_one_that_shipped() {
+        let w = world();
+        let now: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
+        let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
+        let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
+        for m in released {
+            assert_eq!(now["rooms"][m], shipped["rooms"][m], "{m}: a new rule changed the plan of a released room");
+        }
     }
 
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
