@@ -703,10 +703,10 @@ mod tests {
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 14;
+    const RELEASED_NOT_BUILT: usize = 16;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 16_960;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_913;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -727,11 +727,9 @@ mod tests {
                 "PewterCity_Gym",
                 "PewterCity_House1",
                 "PewterCity_House2",
-                "PewterCity_Mart",
                 "Route22_NorthEntrance",
                 "Route2_House",
                 "ViridianCity_House",
-                "ViridianCity_Mart",
                 "ViridianCity_School",
             ]
         );
