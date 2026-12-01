@@ -62,6 +62,7 @@ struct LgParams {
     scroll_a: vec4<f32>,
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
+    white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
@@ -290,6 +291,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
+    }
+    // The evolution scene's white: the lit colour drawn all white (alpha kept).
+    if (lg.white.x > 0.0) {
+        out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0), clamp(lg.white.x, 0.0, 1.0)), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif
