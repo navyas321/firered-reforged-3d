@@ -997,7 +997,7 @@ impl Player {
         self.fx = None;
         let was_looking = self.look.take().is_some();
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) | Beat::MoveLook { .. } => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
