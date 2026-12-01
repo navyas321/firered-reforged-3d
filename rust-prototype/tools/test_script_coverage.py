@@ -1,5 +1,6 @@
-"""Every script of the first part's maps (Pallet Town to Route 4, with Mt. Moon) uses only commands and specials the
-game's script runner has: the next gap is a red test, not a player's dead end.
+"""Every script of the built story's maps (the first part, Pallet Town to Route 4 with Mt. Moon, and 0.12.0's stretch:
+Cerulean City, Routes 24 and 25 with Bill's house) uses only commands and specials the game's script runner has: the next
+gap is a red test, not a player's dead end. What is beyond the CASCADEBADGE and not built waits on NOT_YET by name.
 
 Each map's scripts are walked from the script archive (data/field.json, made by tools/import_field.py) the way the
 runner reads them: from the map's own script table (MAP_SCRIPT_ON_FRAME_TABLE and ON_WARP_INTO_MAP_TABLE read as their
@@ -21,15 +22,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REF = ROOT / 'reference' / 'pokefirered'
-FIRST_PART = re.compile(r'^(PalletTown|Route1|ViridianCity|Route22|Route2|ViridianForest|PewterCity|Route3|MtMoon|Route4)(_|$)')
+FIRST_PART = re.compile(r'^(PalletTown|Route1|ViridianCity|Route22|Route2|ViridianForest|PewterCity|Route3|MtMoon|Route4|CeruleanCity|Route24|Route25)(_|$)')
 
 # Known gaps of the first part, each with why it waits. Commands and specials by their FireRed names.
 NOT_YET = {
     'ChooseMonForMoveTutor': 'the move tutors (PEWTER Museum, Route 4): the team chooser for a tutor',
-    'GetTradeSpecies': "Route 2's in-game trade (REYLEY)",
-    'GetInGameTradeSpeciesInfo': "Route 2's in-game trade (REYLEY)",
-    'CreateInGameTradePokemon': "Route 2's in-game trade (REYLEY)",
-    'DoInGameTradeScene': "Route 2's in-game trade (REYLEY)",
+    'GetTradeSpecies': "the in-game trades (Route 2's REYLEY, Cerulean House 3's)",
+    'GetInGameTradeSpeciesInfo': "the in-game trades (Route 2's REYLEY, Cerulean House 3's)",
+    'CreateInGameTradePokemon': "the in-game trades (Route 2's REYLEY, Cerulean House 3's)",
+    'DoInGameTradeScene': "the in-game trades (Route 2's REYLEY, Cerulean House 3's)",
     'messageautoscroll': "the Centers' Cable Club rooms (link play)",
     'setwarp': "the Centers' Cable Club rooms (link play)",
     'CloseLink': "the Centers' Cable Club rooms (link play)",
@@ -42,6 +43,20 @@ NOT_YET = {
     'SetCableClubWarp': "the Centers' Cable Club rooms (link play)",
     'TryBattleLinkup': "the Centers' Cable Club rooms (link play)",
     'TryTradeLinkup': "the Centers' Cable Club rooms (link play)",
+    # 0.12.0's stretch (G-3): what is beyond the CASCADEBADGE or off the way to it, and not built.
+    'AnimateTeleporterCable': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
+    'AnimateTeleporterHousing': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
+    'SpawnCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
+    'RemoveCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
+    'DisplayBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
+    'PrintPlayerBerryPowderAmount': "Cerulean's berry powder vendor (House 5)",
+    'RemoveBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
+    'Script_HasEnoughBerryPowder': "Cerulean's berry powder vendor (House 5)",
+    'Script_TakeBerryPowder': "Cerulean's berry powder vendor (House 5)",
+    'ShowBerryCrushRankings': "Cerulean House 5's BERRY CRUSH rankings (link play)",
+    'ListMenu': "the list menu: Cerulean House 1's badge guide and House 5's vendor",
+    'ReturnToListMenu': "the list menu: Cerulean House 1's badge guide",
+    'WonderNews_GetRewardInfo': "Cerulean House 4's WONDER NEWS berry man (Mystery Gift)",
 }
 
 
@@ -192,7 +207,7 @@ class FirstPartCoverage(unittest.TestCase):
         if not (ROOT / 'data/field.json').exists() or not REF.exists():
             self.skipTest('needs data/field.json and reference/pokefirered')
         maps, starts, gaps = first_part_gaps()
-        self.assertEqual(len(maps), 37, "the first part's maps in the decompilation (Pallet Town to Route 4, with Mt. Moon)")
+        self.assertEqual(len(maps), 51, "the built story's maps: the first part's 37 and 0.12.0's stretch's 14 (Cerulean City, Routes 24 and 25)")
         self.assertGreater(starts, 400, 'their scripts')
         new = {k: sorted(v)[:3] for k, v in gaps.items() if k not in NOT_YET}
         self.assertEqual(new, {}, 'commands or specials the runner lacks (port them, or list them in NOT_YET with why)')
