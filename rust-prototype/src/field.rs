@@ -56,7 +56,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 }
 
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
+/// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check. tools/
 /// test_script_coverage.py reads this list.
 pub const VM_SPECIALS: [&str; 11] = [
     "Script_HasTrainerBeenFought",
@@ -809,7 +809,7 @@ impl Vm {
                         state.events.var_set(result, 0)?;
                         return Ok(None);
                     }
-                    // Script_HasTrainerBeenFought (battle_setup.c 843-846): the flag of the trainer of the battle
+                    // Script_HasTrainerBeenFought (battle_setup.c 865-868): the flag of the trainer of the battle
                     // command being run, TRAINER_FLAGS_START + its number.
                     "Script_HasTrainerBeenFought" => {
                         state.events.var_set(result, u16::from(state.events.flag_get(0x500 + self.battle_trainer)))?;
