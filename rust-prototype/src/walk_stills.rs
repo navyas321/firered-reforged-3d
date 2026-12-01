@@ -14,6 +14,8 @@ use std::path::PathBuf;
 
 pub(super) const STILLS: u32 = 20;
 pub(super) const STILL_EVERY_S: f32 = 0.075;
+/// After the player is put somewhere the camera needs this long (seconds) to be there.
+const CAMERA_ARRIVES_S: f32 = 2.5;
 /// Longest wait (seconds) for each run before it is given up.
 const GIVE_UP_S: f32 = 45.;
 
@@ -63,6 +65,8 @@ pub(super) struct WalkStills {
     /// given again when the one before is over (a script's end clears a walk in progress).
     steps_left: u8,
     walker: u16,
+    /// When the player was put beside him: the camera takes a moment to arrive.
+    placed_at: f32,
     /// When RED was last seen taking a running step (seconds).
     last_run: f32,
     pictures: Vec<serde_json::Value>,
@@ -214,6 +218,7 @@ pub(super) fn drive(
                 ws.prepared = true;
                 ws.steps_left = 3;
                 ws.walker = id;
+                ws.placed_at = time.elapsed_secs();
             }
             None if !field.actors.actors.is_empty() => {
                 ws.pictures.push(serde_json::json!({"kind": kind.name(), "gave_up": true, "why": "no free line for the boy"}));
@@ -223,7 +228,7 @@ pub(super) fn drive(
         }
         return;
     }
-    if kind == Kind::Person && ws.steps_left > 0 && !field.actors.moving(ws.walker) {
+    if kind == Kind::Person && ws.steps_left > 0 && time.elapsed_secs() - ws.placed_at > CAMERA_ARRIVES_S && !field.actors.moving(ws.walker) {
         field.actors.approach(ws.walker, 1);
         ws.steps_left -= 1;
         eprintln!("[walk-stills] step given at {:.3} s, {} left", time.elapsed_secs(), ws.steps_left);
@@ -272,7 +277,7 @@ pub(super) fn capture(
     s: Res<Simulation>,
     time: Res<Time>,
 ) {
-    if !ws.enabled() || ws.done || !ws.set_up || ws.at >= ORDER.len() || (ORDER[ws.at] == Kind::Person && !ws.prepared) {
+    if !ws.enabled() || ws.done || !ws.set_up || ws.at >= ORDER.len() || (ORDER[ws.at] == Kind::Person && (!ws.prepared || time.elapsed_secs() - ws.placed_at < CAMERA_ARRIVES_S)) {
         return;
     }
     let kind = ORDER[ws.at];
