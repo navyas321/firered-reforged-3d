@@ -61,6 +61,8 @@ impl ChoiceSmoke {
 
 /// The frames a press is given before the next one: the list reads it, and the part is redrawn.
 const GAP: u32 = 12;
+/// Frames a picture is given to be taken before the next key.
+const SHOT_WAIT: u32 = 30;
 
 /// Plays the keys and checks each stage (PreUpdate, after the controller translation).
 #[allow(clippy::too_many_arguments)]
@@ -209,10 +211,15 @@ pub(super) fn drive(
             sm.check("the nurse's question is YES and NO with the cursor on YES", texts == ["YES", "NO"] && l.cursor() == 0 && l.kind == Kind::Multichoice, format!("{texts:?} {}", l.cursor()));
             sm.check("her B answers (flag 2)", l.b_answers(), String::new());
             shot(sm, &mut c, "choice-nurse");
-            press(sm, &mut keys, KeyCode::Escape);
+            sm.last_press = sm.frames + SHOT_WAIT;
             sm.step = 1;
         }
-        (Stage::Nurse, 1) if ended => {
+        // The picture is taken before the press that answers.
+        (Stage::Nurse, 1) if settled => {
+            press(sm, &mut keys, KeyCode::Escape);
+            sm.step = 2;
+        }
+        (Stage::Nurse, 2) if ended => {
             sm.check("B says her goodbye", said(sm, "hope to see you again"), format!("{:?}", sm.lines));
             sm.check("and heals nobody (her heal scene never ran)", !said(sm, "few seconds"), format!("{:?}", sm.lines));
             sm.next(Stage::Badges);
@@ -233,6 +240,10 @@ pub(super) fn drive(
             let l = list.expect("open list");
             sm.check("the list scrolled with the cursor on the middle row, both arrows showing", l.cursor() == 5 && l.window().0 == 3 && l.arrows() == (true, true), format!("{} {:?} {:?}", l.cursor(), l.window(), l.arrows()));
             shot(sm, &mut c, "choice-badges");
+            sm.last_press = sm.frames + SHOT_WAIT;
+            sm.step = 10;
+        }
+        (Stage::Badges, 10) if settled => {
             press(sm, &mut keys, KeyCode::Space);
             sm.step = 6;
         }
