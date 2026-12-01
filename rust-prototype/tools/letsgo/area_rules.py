@@ -317,6 +317,23 @@ def on_cells(tri, cells):
     return (x, z) in cells
 
 
+def patches(cells):
+    """The cells split into patches of cells side by side (four neighbours): [set of cells]."""
+    left, out = set(cells), []
+    while left:
+        stack = [left.pop()]
+        patch = set(stack)
+        while stack:
+            x, z = stack.pop()
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in left:
+                    left.discard(c)
+                    patch.add(c)
+                    stack.append(c)
+        out.append(patch)
+    return out
+
+
 def cells_of(fm, letters):
     return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch in letters}
 
@@ -374,10 +391,31 @@ def footprint(t, k):
     return cache[k]
 
 
-def reaches(fm, t, x, z, k, ground=None, taken=None):
+def ways_in(fm):
+    """S-3: the cells a way in leads over, which nothing may be drawn on or over: every cell one walks on within two
+    steps of a warp (a door and the two cells before it), and the open cells of the two rows beside each edge that
+    joins another map (where the player comes in). {(x, z)}."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = set()
+    for wp in fm.get('warps', []):
+        x, z = wp['at']
+        for dx in range(-2, 3):
+            for dz in range(-2, 3):
+                if abs(dx) + abs(dz) <= 2 and walkable(fm, x + dx, z + dz):
+                    out.add((x + dx, z + dz))
+    for c in fm['connections']:
+        for rows in range(2):
+            cells = {'up': [(i, rows) for i in range(w)], 'down': [(i, h - 1 - rows) for i in range(w)],
+                     'left': [(rows, j) for j in range(h)], 'right': [(w - 1 - rows, j) for j in range(h)]}[c['direction']]
+            out.update(cell for cell in cells if walkable(fm, *cell))
+    return out
+
+
+def reaches(fm, t, x, z, k, ground=None, taken=None, ways=()):
     """The cells one walks on that a thing placed at cell (x, z), scaled by k, stands on (SF-5a): half or more of the
     cell's samples hold its geometry between HIGH and head height above that cell's own ground, counted with what
-    `taken` already holds there ({cell: samples}: the fills placed before it, so neighbours do not add up)."""
+    `taken` already holds there ({cell: samples}: the fills placed before it, so neighbours do not add up). A cell of
+    `ways` (ways_in) counts whatever height the geometry is at above HIGH: a crown over a way in is in the way too."""
     ground = ground or (lambda x, z: 0.0)
     foot = ground(x, z)
     half = world_fit.SUB * world_fit.SUB / 2
@@ -387,13 +425,14 @@ def reaches(fm, t, x, z, k, ground=None, taken=None):
         if not walkable(fm, cx, cz):
             continue
         g = ground(cx, cz)
-        hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if world_fit.HIGH < foot + y - g < world_fit.HEAD}
+        top = float('inf') if (cx, cz) in ways else world_fit.HEAD
+        hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if world_fit.HIGH < foot + y - g < top}
         if len(hit | (taken or {}).get((cx, cz), set())) >= half:
             out.append((cx, cz))
     return out
 
 
-def add_taken(fm, t, x, z, k, ground, taken):
+def add_taken(fm, t, x, z, k, ground, taken, ways=()):
     """Records where a placed fill stands on cells one walks on (its samples there, in the map's sample grid)."""
     ground = ground or (lambda x, z: 0.0)
     foot = ground(x, z)
@@ -401,20 +440,23 @@ def add_taken(fm, t, x, z, k, ground, taken):
         cx, cz = x + dx, z + dz
         if walkable(fm, cx, cz):
             g = ground(cx, cz)
+            top = float('inf') if (cx, cz) in ways else world_fit.HEAD
             taken.setdefault((cx, cz), set()).update((sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts
-                                                     if world_fit.HIGH < foot + y - g < world_fit.HEAD)
+                                                     if world_fit.HIGH < foot + y - g < top)
 
 
-def blocks_walk(fm, t, x, z, k, ground=None, taken=None):
+def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=()):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
-    return bool(reaches(fm, t, x, z, k, ground, taken))
+    return bool(reaches(fm, t, x, z, k, ground, taken, ways))
 
 def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
-    """SF-6: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
+    """SF-6, S-3: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
     same area's, then any; nearest first) at its own size, the first whose low geometry stands on no cell one walks
-    on (SF-5a, SF-6a); if none can, the nearest at 0.75, `shrunk`, with the walkable cells it still stands on
-    (`intrudes`). [{cell, kind, scale, shrunk, intrudes, source: {model, group, first, at, parts, low}}] (source
-    None if Let's Go has no such thing in the models read)."""
+    on and covers no way in (SF-5a, SF-6a, ways_in); if none can, the first of them at 0.75 that does; if none does,
+    nothing is drawn there (`dropped`): never a fill on a cell one walks on or over a way in.
+    [{cell, kind, scale, shrunk, intrudes, source: {model, group, first, at, parts, low}}] (source None if Let's Go
+    has no such thing in the models read, or the cell was dropped)."""
+    ways = ways_in(fm)
     out = []
     pools = {}
     taken = {}
@@ -436,16 +478,16 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
             for n, _ in pool:
                 order.setdefault(n, len(order))
             ranked = sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
-            chosen = next(((n, t, k) for n, t in ranked for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k, ground, taken)), None)
+            chosen = next(((n, t, k) for n, t in ranked for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
             shrunk = chosen is None
             intrudes = 0
             if shrunk:
-                n, t = ranked[0]
-                k = next((k for k in FILL_SHRINK if not blocks_walk(fm, t, x, z, k, ground, taken)), FILL_SHRINK[-1])
-                intrudes = len(reaches(fm, t, x, z, k, ground, taken))
-                chosen = (n, t, k)
+                chosen = next(((n, t, k) for n, t in ranked for k in FILL_SHRINK if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+                if chosen is None:
+                    out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
+                    continue
             name, t, k = chosen
-            add_taken(fm, t, x, z, k, ground, taken)
+            add_taken(fm, t, x, z, k, ground, taken, ways)
             p = t['parts'][0]
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],

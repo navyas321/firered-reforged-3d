@@ -16,6 +16,50 @@ def is_ground(name, cave=False):
     rock outside a cave (SF-10: in a cave walls and cliffs are never ground)."""
     return scenery_kinds.is_ground(name, cave)
 
+def cover(a, b, c, res, W, H):
+    """The grid samples (j, i, height) a triangle (points in tile units) covers: sample (i, j) is at tile coordinates
+    ((i + 0.5)/res - 0.5, (j + 0.5)/res - 0.5)."""
+    xs = (np.array([a[0], b[0], c[0]]) + 0.5) * res - 0.5
+    zs = (np.array([a[2], b[2], c[2]]) + 0.5) * res - 0.5
+    x0, x1 = max(0, int(math.floor(xs.min()))), min(W - 1, int(math.ceil(xs.max())))
+    z0, z1 = max(0, int(math.floor(zs.min()))), min(H - 1, int(math.ceil(zs.max())))
+    if x0 > x1 or z0 > z1:
+        return
+    d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
+    if abs(d) < 1e-9:
+        return
+    for j in range(z0, z1 + 1):
+        for i in range(x0, x1 + 1):
+            l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
+            l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+            l3 = 1 - l1 - l2
+            if l1 < -1e-4 or l2 < -1e-4 or l3 < -1e-4:
+                continue
+            yield j, i, l1 * a[1] + l2 * b[1] + l3 * c[1]
+
+
+def ground_footprint(m, root, width, height, res, where, cave=False):
+    """The samples covered by the model's ground triangles whose middle (tile coordinates) `where(x, z)` accepts: the
+    footprint of what the importer takes away there (a boolean grid, rows of the map's sample grid)."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    out = [[False] * W for _ in range(H)]
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        for poly in mesh['polys']:
+            if not is_ground(m['materials'][poly['material']]['name'] or '', cave):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                if where((a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3):
+                    for j, i, _ in cover(a, b, c, res, W, H):
+                        out[j][i] = True
+    return out
+
+
 def heightmap(m, root, width, height, res=4, holes=False, cave=False):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
@@ -34,26 +78,9 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False):
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
-                # tile-centre samples: grid cell (i, j) <-> tile coords ((j + 0.5)/res - 0.5, ...)
-                xs = (np.array([a[0], b[0], c[0]]) + 0.5) * res - 0.5
-                zs = (np.array([a[2], b[2], c[2]]) + 0.5) * res - 0.5
-                x0, x1 = max(0, int(math.floor(xs.min()))), min(W - 1, int(math.ceil(xs.max())))
-                z0, z1 = max(0, int(math.floor(zs.min()))), min(H - 1, int(math.ceil(zs.max())))
-                if x0 > x1 or z0 > z1:
-                    continue
-                d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
-                if abs(d) < 1e-9:
-                    continue
-                for j in range(z0, z1 + 1):
-                    for i in range(x0, x1 + 1):
-                        l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
-                        l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
-                        l3 = 1 - l1 - l2
-                        if l1 < -1e-4 or l2 < -1e-4 or l3 < -1e-4:
-                            continue
-                        y = l1 * a[1] + l2 * b[1] + l3 * c[1]
-                        if y > grid[j, i]:
-                            grid[j, i] = y
+                for j, i, y in cover(a, b, c, res, W, H):
+                    if y > grid[j, i]:
+                        grid[j, i] = y
     # Holes (no Let's Go ground, e.g. beyond the model edge): copy the nearest sample in the column,
     # then the row, so the map edge continues level instead of dropping to zero.
     hole = grid < -1e8

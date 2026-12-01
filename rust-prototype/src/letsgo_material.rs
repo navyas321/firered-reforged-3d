@@ -246,6 +246,7 @@ pub(super) fn swap(
         if eye { flags |= F_EYE; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
+        if kind == KIND_TREE && !tree_has_ramp(shader) { flags &= !(1 << 1); }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
@@ -298,6 +299,14 @@ pub(super) fn swap(
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
+}
+
+/// Whether a tree shader's second picture is a colour ramp (a narrow strip the canopy's light looks up, Let's Go's
+/// FieldTreeShader04 and 05: 64 x 256 in every area file). The conifers' FieldTreeShader02 has a full-size grey picture there
+/// (512 x 1024, the same size as its colour picture), which is not a ramp: read as one it drew every pine grey-white
+/// (S-6). A tree whose second picture is not a ramp is lit from its own colour, like the shader without one.
+fn tree_has_ramp(shader: &str) -> bool {
+    matches!(shader, "FieldTreeShader04" | "FieldTreeShader05")
 }
 
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.

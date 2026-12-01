@@ -639,7 +639,7 @@ def main(argv=None):
                                  porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.
-                                 ledges=ledges(m, heights_of[i], i not in lg or scenery[i].get('ground') == 'firered',
+                                 ledges=ledges(m, heights_of[i], True,
                                                ridge=i not in lg))
     # (b) seams: each connection between two outdoor maps, along the shared edge.
     seams = []

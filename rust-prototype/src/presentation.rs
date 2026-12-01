@@ -2266,7 +2266,7 @@ pub(super) fn rebuild(
                         piece(&mut c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
                     }
                 }
-                if let (true, Some(g)) = (own, ground) {
+                if let Some(g) = ground {
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
             }

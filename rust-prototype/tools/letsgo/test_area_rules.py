@@ -78,10 +78,21 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     # SF-6a: the nearest (wide) reaches into the path below head height: the next nearest (narrow), at full size.
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
     assert out[0]['scale'] == 1.0 and out[0]['source']['at'] == [9, 9] and not out[0]['shrunk'], out
-    # With none that clears it: the nearest at 0.75, and the cells it still reaches into counted.
+    # S-3: with none that clears it, even at 0.75: nothing is drawn there, never a fill on a cell one walks on.
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
-    assert out[0]['scale'] == 0.75 and out[0]['shrunk'], out
-    assert out[0]['intrudes'] == (1 if area_rules.blocks_walk(fm, wide, 0, 0, 0.75) else 0)
+    assert out[0]['source'] is None and out[0]['dropped'], out
+
+
+def test_nothing_covers_a_way_in():
+    # S-3: a crown above head height is fine over an ordinary path cell, not over the two cells before a door.
+    fm = made_map(['X..'], tree_metatiles=[5])
+    fm['cells'] = [5, 0, 0]
+    fm['warps'] = [dict(at=[2, 0], map='house')]
+    assert area_rules.ways_in(fm) == {(1, 0), (2, 0)}
+    crown = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
+    ground = lambda x, z: 0.0
+    out = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [crown])], [], ground)
+    assert out[0].get('source') is None or not area_rules.reaches(fm, crown, 0, 0, out[0]['scale'], ground, None, area_rules.ways_in(fm)), out
 
 
 def test_a_crown_above_head_height_stands_on_nothing():
@@ -93,9 +104,16 @@ def test_a_crown_above_head_height_stands_on_nothing():
 
 if __name__ == '__main__':
     test_a_fill_stays_off_the_cells_one_walks_on()
+    test_nothing_covers_a_way_in()
     test_a_crown_above_head_height_stands_on_nothing()
     test_seam_is_the_middle_of_the_overlap()
     test_entries_group_cells_and_take_kinds()
     test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays()
     test_fill_kind_reads_firered_tiles()
     print('ok')
+
+
+def test_a_patch_of_grass_is_cells_side_by_side():
+    # S-7: a diagonal touch is not a patch.
+    got = sorted(sorted(p) for p in area_rules.patches({(0, 0), (1, 0), (1, 1), (5, 5), (6, 6)}))
+    assert got == [[(0, 0), (1, 0), (1, 1)], [(5, 5)], [(6, 6)]]
