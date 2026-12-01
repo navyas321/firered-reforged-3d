@@ -1846,6 +1846,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     floor.spawn(c, meshes, look.floor.0.clone());
+    // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
+    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
+        let (mw, mh) = (m.width() as f32, m.height() as f32);
+        let mut marks = Quads::default();
+        for cell in &plan.marked {
+            let r = Rect::of_cell(*cell);
+            let p = [Vec3::new(r.lo[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.hi[1]), Vec3::new(r.lo[0], 0.012, r.hi[1])];
+            marks.quad(p, Vec3::Y, p.map(|v| [(v.x + 0.5) / mw, (v.z + 0.5) / mh]));
+        }
+        marks.spawn(c, meshes, picture.clone());
+    }
     let mut walls = Quads::default();
     for b in &plan.walls {
         walls.block(b.rect, b.height, look.wall.1);

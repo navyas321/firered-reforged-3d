@@ -273,6 +273,7 @@ class Model:
         for g in self.m["groups"]:
             self.meshes.setdefault(g["bone"], []).append(g["mesh"])
         self.decoded = {}
+        self.placed, self.rests = {}, {}
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
@@ -300,12 +301,55 @@ class Model:
             out += self.under(c)
         return out
 
-    def mesh(self, mi):
+    def mesh(self, mi, bone=None):
+        """A mesh's vertices, placed by its bone's rest offsets when its bone chain has any (the importer applies them
+        for every model that has them: Pewter Museum 2F's shuttle is the first case)."""
         if mi not in self.decoded:
             mesh = self.m["meshes"][mi]
             n, cols = gf2glb.decode_vertices(mesh)
             self.decoded[mi] = (n, cols, norms(cols, n))
-        return self.decoded[mi]
+        if bone is None or self.rest(bone) is None:
+            return self.decoded[mi]
+        key = (mi, bone)
+        if key not in self.placed:
+            n, cols, nr = self.decoded[mi]
+            m3, t3 = self.rest(bone)
+            c2 = dict(cols)
+            c2[0] = [tuple(sum(m3[i][k] * p[k] for k in range(3)) + t3[i] for i in range(3)) + tuple(p[3:]) for p in cols[0]]
+            nr2 = []
+            for v in nr:
+                x = [sum(m3[i][k] * v[k] for k in range(3)) for i in range(3)]
+                l = math.sqrt(sum(c * c for c in x)) or 1.0
+                nr2.append((x[0] / l, x[1] / l, x[2] / l))
+            self.placed[key] = (n, c2, nr2)
+        return self.placed[key]
+
+    def rest(self, bone):
+        """The bone chain's rest transform (3x3 matrix, translation), or None when every bone of the chain has none."""
+        if bone in self.rests:
+            return self.rests[bone]
+        chain = []
+        j = bone
+        while j >= 0:
+            chain.append(self.m["bones"][j])
+            j = self.m["bones"][j]["parent"]
+        if all(max(abs(v) for v in b["trans"]) < 1e-3 and max(abs(v) for v in b["rot"]) < 1e-6
+               and max(abs(v - 1) for v in b["scale"]) < 1e-6 for b in chain):
+            self.rests[bone] = None
+            return None
+        m3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        t3 = [0.0, 0.0, 0.0]
+        for b in chain:  # child first: world = parent * ... * child
+            rx, ry, rz = b["rot"]
+            cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
+            rot = [[cy * cz, sx * sy * cz - cx * sz, cx * sy * cz + sx * sz],
+                   [cy * sz, sx * sy * sz + cx * cz, cx * sy * sz - sx * cz],
+                   [-sy, sx * cy, cx * cy]]
+            local = [[rot[i][k] * b["scale"][k] for k in range(3)] for i in range(3)]
+            m3 = [[sum(local[i][k] * m3[k][j2] for k in range(3)) for j2 in range(3)] for i in range(3)]
+            t3 = [sum(local[i][k] * t3[k] for k in range(3)) + b["trans"][i] for i in range(3)]
+        self.rests[bone] = (m3, t3)
+        return self.rests[bone]
 
     def triangles(self, bones, drop=()):
         """[(material, (a, b, c), cols, normals)] of every mesh under these bones, but those under `drop`."""
@@ -320,7 +364,7 @@ class Model:
                     continue
                 for mi in self.meshes.get(j, []):
                     mesh = self.m["meshes"][mi]
-                    n, cols, nr = self.mesh(mi)
+                    n, cols, nr = self.mesh(mi, j)
                     for poly in mesh["polys"]:
                         if (self.m["materials"][poly["material"]]["shader"] or "") in gf2glb.SKIP_SHADERS:
                             continue
@@ -855,14 +899,68 @@ def doubled_bases(manifest):
     return out
 
 
+def level_faces(model):
+    """The model's level faces at its floor's height (RC-2a's rule for walls, applied to floors): upward faces whose
+    height is within 15 units of the height most of the upward area lies at. [(material, face, cols, area)]."""
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    ups, by_height = [], {}
+    for mi, f, cols, nr in model.triangles(roots):
+        pa, pb, pc = (cols[0][v] for v in f)
+        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        size = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if size < 1e-6 or abs(ny) / size < 0.95:
+            continue
+        y = (pa[1] + pb[1] + pc[1]) / 3
+        ups.append((mi, f, cols, size / 2, y))
+        by_height[round(y / 10)] = by_height.get(round(y / 10), 0.0) + size / 2
+    if not ups:
+        return []
+    floor_y = max(by_height, key=by_height.get) * 10
+    return [(mi, f, cols, a) for mi, f, cols, a, y in ups if abs(y - floor_y) <= 15]
+
+
 def room_box(model):
+
     if model.box is None:
         f = model.surface("floor")
         if f is None:
             f = model.surface("wall")
         e = model.extent([f]) if f is not None else None
-        model.box = ((e[0][0], e[0][1]), (e[2][0], e[2][1])) if e else ((-1e9, 1e9), (-1e9, 1e9))
+        if e is not None:
+            model.box = ((e[0][0], e[0][1]), (e[2][0], e[2][1]))
+        else:
+            # No floor or wall part by name: the bounds of its level faces at the floor's height.
+            pts = [t[2][0][v] for t in level_faces(model) for v in t[1]]
+            model.box = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[2] for p in pts), max(p[2] for p in pts))) if pts else ((-1e9, 1e9), (-1e9, 1e9))
     return model.box
+
+
+def floor_texture(model, texdir):
+    """The floor picture when the room has no floor part by name: the material with the most area among its level
+    faces at the floor's height, and how many cells one repeat covers."""
+    area, span = {}, {}
+    for mi, f, cols, a in level_faces(model):
+        mat = model.m["materials"][mi]
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        t = gf2glb.tex_name(model.m, mat, sh) if sh else None
+        if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
+            continue
+        area[t] = area.get(t, 0.0) + a
+        uv = cols.get(3)
+        if uv:
+            for x, y in ((f[0], f[1]), (f[1], f[2])):
+                d = math.dist(cols[0][x][:3], cols[0][y][:3])
+                du = math.dist(uv[x][:2], uv[y][:2])
+                if d > 1 and du > 1e-4:
+                    span.setdefault(t, []).append(du / d)
+    if not area:
+        return None, None
+    t = max(area, key=area.get)
+    rates = sorted(span.get(t, [0.01]))
+    per_unit = rates[len(rates) // 2]
+    return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0)
 
 
 def import_rooms(romfs, out, proto=PROTO, log=print):
@@ -890,6 +988,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     scaled = []
     whole = {}
     walls = []
+    left = []
     for room in rooms_data["rooms"]:
         name = room["map"]
         fr = world.get(name)
@@ -919,11 +1018,14 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         entry = {"letsgo": room["letsgo"], "pieces": {}}
         # RC-2: the room's own floor (its floor part's picture) and wall (by shape, wall_texture).
         bone = own.surface("floor")
-        t, cells = base_texture(own, texdir, bone) if bone is not None else (None, None)
+        t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
         if t:
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
-            entry["floor"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(bone)}"}
+            how = own.name(bone) if bone is not None else "level faces at the floor's height"
+            entry["floor"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{how}"}
+        else:
+            log(f"rooms: {name}: no floor picture (no floor part, no level faces)")
         t, cells, share = wall_texture(own, texdir)
         named = own.surface("wall")
         before = base_texture(own, texdir, named)[0] if named is not None else None
@@ -936,6 +1038,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
+        left_why = None
         for kind, want in sorted(kinds.items()):
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
@@ -1069,6 +1172,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     if best:
                         found = best[1:] + (place,)
                         break
+                if not found and nearest and info.get("near") and nearest[0][6] < 0.5:
+                    # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
+                    left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
+                    break
                 if not found and nearest:
                     item, place = nearest
                     if item[6] < 0.5:
@@ -1161,6 +1268,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 item["mirror"] = "letsgo/rooms/" + mfile
             entry["pieces"][kind] = item
             log(f"rooms: {name}: {kind} <- {item['source']} ({place}), {item['size']}")
+        if left_why:
+            log(f"rooms: {name}: left, not made: {left_why}")
+            left.append((name, left_why))
+            continue
         manifest["rooms"][name] = entry
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
@@ -1171,6 +1282,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         f"rooms with no part called wall: {[n for n, t, before in walls if not before]}")
     if doubled:
         raise SystemExit(f"rooms: a base is drawn twice in one room (RC-13a): {doubled}")
+    log(f"rooms: rooms left: {len(left)} {left}")
+    manifest["left"] = [{"map": n, "why": w} for n, w in left]
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
     return manifest

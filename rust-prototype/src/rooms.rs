@@ -106,7 +106,8 @@ pub struct Room {
     /// The Let's Go room of the same place, folder/model.
     pub letsgo: String,
     pub building: String,
-    /// "candidates": the Let's Go room and pieces are chosen, but the room is not built yet (RC-9 counts it).
+    /// Empty for a built room; otherwise why it is not built yet ("candidates", or "left: <fixture and reason>"),
+    /// named by RC-9's count.
     pub status: String,
 }
 
@@ -157,7 +158,7 @@ pub fn rooms() -> &'static Rooms {
 
 /// The room entry of a map, when it is one the builder makes (not one whose pieces are only chosen yet).
 pub fn room(map: &Map) -> Option<&'static Room> {
-    rooms().rooms.iter().find(|r| r.map == map.source && r.status != "candidates")
+    rooms().rooms.iter().find(|r| r.map == map.source && r.status.is_empty())
 }
 
 /// What stands on a cell, by the kind table.
@@ -295,6 +296,9 @@ pub struct Plan {
     pub openings: Vec<Cell>,
     /// RC-16: one mat per doorway: the cells of the room's row next to each run of opening cells.
     pub door_mats: Vec<Vec<Cell>>,
+    /// Floor cells whose behaviour the player must see (spin arrows, stop pads, warp pads): drawn with FireRed's own
+    /// picture of the cell until Let's Go has a part for them.
+    pub marked: Vec<Cell>,
     /// Fixture cells whose metatile has no row in the kind table (FA-5).
     pub missing: Vec<(Cell, u16)>,
     /// Cells of a kind not named yet (FA-11).
@@ -526,6 +530,7 @@ pub fn plan(map: &Map) -> Plan {
     }
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c)).collect();
+    out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     out
 }
 
@@ -744,6 +749,9 @@ mod tests {
             .filter(|m| m.indoor && !built(m))
             .map(|m| (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).filter(|&c| is_fixture(m, c)).count())
             .sum();
+        for r in rooms().rooms.iter().filter(|r| !r.status.is_empty()) {
+            println!("rooms: {} not built: {}", r.map, r.status);
+        }
         println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
         assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
         assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");

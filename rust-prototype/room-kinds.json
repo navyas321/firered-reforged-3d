@@ -260,7 +260,8 @@
    "letsgo": [
     "machine",
     "pc"
-   ]
+   ],
+   "near": true
   },
   "display case": {
    "class": "piece",
@@ -306,7 +307,8 @@
    "letsgo": [
     "machine",
     "pc"
-   ]
+   ],
+   "near": true
   },
   "drinks fridge": {
    "class": "piece",
