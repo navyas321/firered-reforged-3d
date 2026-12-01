@@ -1315,6 +1315,62 @@ mod tests {
         }
     }
 
+    /// BL-3199: FireRed wipes the temporary flags and variables at every map load (ClearTempFieldEventData), so the sign lady's
+    /// FLAG_TEMP_2 does not reach OAK in the lab. With the flag left alive OAK thanks the player for a complete POKeDEX; after the
+    /// map load he starts the parcel scene. A save that holds the stale flag, loaded, behaves the same.
+    #[test]
+    fn a_map_load_clears_the_temporary_flags_so_oak_gives_the_pokedex() {
+        let (field, core) = (Data::source(), crate::core::Data::source());
+        let first_text = |state: &mut State, label: &str| {
+            let mut vm = Vm::start(&field, label).unwrap();
+            for _ in 0..64 {
+                match vm.run(&field, &core, state, 64).unwrap() {
+                    Step::Host(Host::Message(a)) => return Some(a),
+                    Step::End => return None,
+                    _ => {}
+                }
+            }
+            None
+        };
+        let mut state = State::new(&core, 1, 2);
+        // The story at the lab door with the parcel: Oak's lab scene 5, the Mart's 1 (the parcel received).
+        state.events.var_set(0x4055, 5).unwrap();
+        state.events.var_set(0x4057, 1).unwrap();
+        // Talking to the sign lady (her script sets FLAG_TEMP_2) ...
+        let mut vm = Vm::start(&field, "PalletTown_EventScript_SignLady").unwrap();
+        for _ in 0..64 {
+            if let Step::End = vm.run(&field, &core, &mut state, 64).unwrap() {
+                break;
+            }
+        }
+        assert!(state.events.flag_get(2), "the sign lady sets FLAG_TEMP_2");
+        let thanks = field.label("PokedexRating_Text_ThankYouMadeDreamReality").unwrap();
+        let scene = field.label("PalletTown_ProfessorOaksLab_Text_OakHaveSomethingForMe").unwrap();
+        let stale = state.clone();
+        assert_eq!(first_text(&mut state.clone(), "PalletTown_ProfessorOaksLab_EventScript_ProfOak"), Some(thanks), "the fault: the flag lives on");
+        // ... and the map load into the lab: OAK starts the POKeDEX scene.
+        state.map_loaded();
+        assert!(!state.events.flag_get(2) && state.events.var_get(0x4055).unwrap() == 5, "only the temporary values go");
+        assert_eq!(first_text(&mut state, "PalletTown_ProfessorOaksLab_EventScript_ProfOak"), Some(scene));
+        // A save written with the stale flag, loaded (written, read, then the load's map_loaded), behaves the same.
+        let mut loaded: State = serde_json::from_str(&serde_json::to_string(&stale).unwrap()).unwrap();
+        assert!(loaded.events.flag_get(2));
+        loaded.map_loaded();
+        assert_eq!(first_text(&mut loaded, "PalletTown_ProfessorOaksLab_EventScript_ProfOak"), Some(scene));
+        // Exactly what ClearTempFieldEventData clears and no more: a flag and a variable just outside its ranges stay.
+        let mut s = State::new(&core, 1, 2);
+        for f in [0x1F, 0x20, 0x803, 0x804, 0x805, 0x806, 0x807, 0x842, 0x843] {
+            s.events.flag_set(f);
+        }
+        for v in [0x400F, 0x4010] {
+            s.events.var_set(v, 9).unwrap();
+        }
+        s.map_loaded();
+        let kept: Vec<u16> = [0x1F, 0x20, 0x803, 0x804, 0x805, 0x806, 0x807, 0x842, 0x843].into_iter().filter(|f| s.events.flag_get(*f)).collect();
+        assert_eq!(kept, [0x20, 0x806, 0x843]);
+        assert_eq!((s.events.var_get(0x400F).unwrap(), s.events.var_get(0x4010).unwrap()), (0, 9));
+    }
+
     /// S-2: trainerbattle_no_intro (mode 3, TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT): MIGUEL's battle in Mt. Moon starts
     /// with his loss text kept, and the script goes on after it.
     #[test]

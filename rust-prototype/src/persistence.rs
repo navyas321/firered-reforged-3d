@@ -442,6 +442,9 @@ impl Session {
             game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
         }
         self.state = saved.state;
+        // A loaded save is a map loaded: FireRed's ClearTempFieldEventData, so a temporary flag a 0.10.0 save kept past its map
+        // visit (OAK's SHOWED_OAK_COMPLETE_DEX, FLAG_TEMP_2) is repaired here.
+        self.state.map_loaded();
         // A save from before 0.6.0 has no rules: it moves to Modern, and says so once (RULES 2a).
         if self.state.rules.is_none() {
             self.state.rules = Some(firered_native_prototype::core::Rules::modern());
@@ -662,6 +665,11 @@ pub(super) fn update(
         let healed = !battle.active && !*in_battle && hp > *old_hp;
         if *map != game.map || battle_ended || healed {
             *due = true;
+        }
+        // Every map change, by any way (a warp, a door, a crossing from one area to the next, a script's warp, a whiteout):
+        // FireRed's ClearTempFieldEventData at a map load (overworld.c 762 and 797).
+        if *map != game.map {
+            session.state.map_loaded();
         }
     }
     *last = Some(now);
