@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const CANCELLED: &str = "Cancelled.";
+/// What a part says when its files were already added by this version of Setup: nothing was made.
+pub const ALREADY_ADDED: &str = "Already added from these files. Nothing to make.";
+/// The FireRed import's scripts in the order they run (recipes.json names each group's).
+pub const FIRERED_STAGES: [&str; 3] = ["import_battle_art.py", "import_music.py", "import_sound.py"];
 /// Room the unpacked Let's Go game needs besides the two program files copied out of the NSPs.
 const LETSGO_UNPACKED: u64 = 6 << 30;
 
@@ -22,6 +26,15 @@ pub struct LetsGo {
     pub keys: Keys,
 }
 
+/// The sources whose whole import the player asked for once more: a file chosen in the window ("Choose a file only
+/// to add it again"), or `--again` in a window-less run. A source not named here makes only the groups that are not
+/// current for its files (notes::to_make, D-424): handing Setup the same files again makes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Again {
+    pub firered: bool,
+    pub letsgo: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub dir: PathBuf,
@@ -29,6 +42,7 @@ pub struct Plan {
     pub desktop: bool,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
+    pub again: Again,
     pub fullscreen: Option<bool>,
     pub source: Source,
 }
@@ -169,9 +183,17 @@ struct Ctx<'a> {
     cancel: &'a AtomicBool,
     repaint: &'a (dyn Fn() + Send),
     log: Option<File>,
+    /// When the work began: the log's time marks count from here.
+    began: std::time::Instant,
 }
 
 impl Ctx<'_> {
+    /// A line in the log that says how far into the run a step began or ended ("[ 312 s] unpacked"): what took
+    /// the time in a long import can be read from the log (0.10.1's 16-minute update could not be).
+    fn mark(&mut self, what: &str) {
+        let line = format!("[{:>4} s] {what}", self.began.elapsed().as_secs());
+        self.log(&line);
+    }
     fn activity(&self, text: &str, fraction: Option<f32>) {
         let mut s = self.st.lock().unwrap();
         s.activity = text.into();
@@ -225,7 +247,7 @@ impl Drop for Updating {
 }
 
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
-    let mut cx = Ctx { st, cancel, repaint, log: None };
+    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now() };
     let mut index = 0;
     trail(&format!("install folder {}", plan.dir.display()));
     // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts). Decided before
@@ -259,20 +281,31 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     }
 
     let work = work_dir(plan);
-    let needs_tools = plan.rom.is_some() || plan.letsgo.is_some();
+    // D-424: what each source has to make for the files it is handed. A group made by the current recipe from these
+    // same files is left alone, so an import handed the files it already used makes nothing, and one raised recipe
+    // makes its own group, not the whole source again. (BL-2928: a note says what an import made and from which
+    // file: name, size, fingerprint; never the file. The keys file is never fingerprinted or named.)
+    let rom_sources: Vec<_> = plan.rom.iter().filter_map(|rom| crate::notes::fingerprint(&rom.path).ok()).collect();
+    let rom_groups = plan.rom.as_ref().map(|_| crate::notes::to_make(&plan.dir, "FireRed", &rom_sources, plan.again.firered)).unwrap_or_default();
+    let lg_sources: Vec<_> = plan
+        .letsgo
+        .iter()
+        .flat_map(|lg| std::iter::once(&lg.game.path).chain(lg.update.as_ref().map(|u| &u.path)))
+        .filter_map(|p| crate::notes::fingerprint(p).ok())
+        .collect();
+    let lg_groups = plan.letsgo.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
+    let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
+    let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty();
     let tools = if needs_tools { prepare_tools(plan, &work, &mut cx) } else { Ok(()) };
 
     if let Some(rom) = &plan.rom {
         cx.part(index, State::Running, "");
-        let result = tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx));
+        let nothing = rom_groups.is_empty();
+        cx.mark(&if nothing { "FireRed: already made from this file by this version; nothing to make".to_string() } else { format!("FireRed: making {}", names(&rom_groups)) });
+        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx, &rom_groups)) };
         if result.is_ok() {
-            // BL-2928: what this import made, from which file (name, size, fingerprint; never the file).
-            let sources: Vec<_> = crate::notes::fingerprint(&rom.path).into_iter().collect();
-            let written = crate::notes::write(&plan.dir, &[
-                crate::notes::note("firered_battle", sources.clone(), ""),
-                crate::notes::note("firered_music", sources, ""),
-            ]);
-            if let Err(e) = written {
+            let made: Vec<_> = rom_groups.iter().map(|g| crate::notes::note(&g.group, rom_sources.clone(), "")).collect();
+            if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
             }
             // D-58: where the file was, so an update can add from it again by itself.
@@ -280,32 +313,30 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
                 cx.log(&format!("file location not remembered: {e}"));
             }
         }
-        finish_part(&mut cx, index, result, "Battle sprites and music are ready.");
+        cx.mark("FireRed: ended");
+        finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "Battle sprites and music are ready." });
         index += 1;
     }
     if let Some(lg) = &plan.letsgo {
         cx.part(index, State::Running, "");
-        let result = tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx));
+        let nothing = lg_groups.is_empty();
+        cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
+        let result = if nothing { Ok(String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups)) };
         if let Ok(added) = &result {
-            // The game file and its update; the keys file is never fingerprinted or named.
-            let sources: Vec<_> = std::iter::once(&lg.game.path)
-                .chain(lg.update.as_ref().map(|u| &u.path))
-                .filter_map(|p| crate::notes::fingerprint(p).ok())
+            let made: Vec<_> = lg_groups
+                .iter()
+                .map(|g| crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" }))
                 .collect();
-            let written = crate::notes::write(&plan.dir, &[
-                crate::notes::note("letsgo_scenery", sources.clone(), ""),
-                crate::notes::note("letsgo_people", sources.clone(), ""),
-                crate::notes::note("letsgo_rooms", sources.clone(), ""),
-                crate::notes::note("letsgo_pokemon", sources, added.trim_end_matches('.')),
-            ]);
-            if let Err(e) = written {
+            if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
             }
             if let Err(e) = crate::choices::remember_letsgo(&plan.dir, lg) {
                 cx.log(&format!("file locations not remembered: {e}"));
             }
         }
+        cx.mark("Let's Go: ended");
         let ok = match &result {
+            _ if nothing => ALREADY_ADDED.to_string(),
             Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
         };
@@ -596,29 +627,43 @@ fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
     system::copy_dir(from, to).map(|_| ()).map_err(|e| cx_err("copying the imported files", &e.to_string()))
 }
 
-fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
+/// `groups`: the FireRed groups to make (notes::to_make); a group's scripts run and its folder is replaced, the
+/// other group's folder is not touched.
+fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe]) -> Result<(), String> {
     let repo = repo(work);
     // The importers read the player's file here (BL-2990: inside the project, not the third-party folder).
     let roms = repo.join("rust-prototype/rom");
     std::fs::create_dir_all(&roms).map_err(|e| e.to_string())?;
     let copy = roms.join("firered_usa.gba");
     std::fs::copy(&rom.path, &copy).map_err(|_| "Your FireRed file can't be read. Is it on a drive that's still connected?".to_string())?;
+    let stages = crate::notes::stages_of(groups, &FIRERED_STAGES);
     let result = (|| {
-        cx.activity("Reading battle sprites from your FireRed game", None);
-        run_tool(&mut python_cmd(work, "tools/import_battle_art.py"), cx, false)
-            .map_err(|e| if e == CANCELLED { e } else { "Setup couldn't read the battle sprites from your FireRed file.".to_string() })?;
-        cx.activity("Recording the music from your FireRed game", None);
-        run_tool(&mut python_cmd(work, "tools/import_music.py"), cx, false)
-            .map_err(|e| if e == CANCELLED { e } else { "Setup couldn't record the music from your FireRed file.".to_string() })?;
-        // W-3 (Z1, C1): FireRed's sound effects and fanfares, rendered, and its 388 cries, unpacked, into the music folder's
-        // `sound` folder, so the one copy below carries them.
-        cx.activity("Recording the sounds and cries from your FireRed game", None);
-        run_tool(&mut python_cmd(work, "tools/import_sound.py"), cx, false)
-            .map_err(|e| if e == CANCELLED { e } else { "Setup couldn't record the sounds from your FireRed file.".to_string() })?;
+        // What each script is to the player while it runs, and when it fails.
+        let says = |script: &str| match script {
+            "import_battle_art.py" => ("Reading battle sprites from your FireRed game", "Setup couldn't read the battle sprites from your FireRed file."),
+            "import_music.py" => ("Recording the music from your FireRed game", "Setup couldn't record the music from your FireRed file."),
+            // W-3 (Z1, C1): FireRed's sound effects and fanfares, rendered, and its 388 cries, unpacked, into the
+            // music folder's `sound` folder, so the one copy below carries them.
+            _ => ("Recording the sounds and cries from your FireRed game", "Setup couldn't record the sounds from your FireRed file."),
+        };
+        for script in &stages {
+            let (doing, failed) = says(script);
+            cx.mark(&format!("FireRed: {script} begins"));
+            cx.activity(doing, None);
+            run_tool(&mut python_cmd(work, &format!("tools/{script}")), cx, false).map_err(|e| if e == CANCELLED { e } else { failed.to_string() })?;
+        }
+        cx.mark("FireRed: copying what was made into the game's folder");
         let assets = repo.join("rust-prototype/assets");
-        replace_dir(&assets.join("battle"), &dir.join("assets/battle"))?;
-        replace_dir(&assets.join("music"), &dir.join("assets/music"))?;
-        system::set_config(dir, "music", "1")
+        let made = |group: &str| groups.iter().any(|g| g.group == group);
+        if made("firered_battle") {
+            replace_dir(&assets.join("battle"), &dir.join("assets/battle"))?;
+        }
+        if made("firered_music") {
+            replace_dir(&assets.join("music"), &dir.join("assets/music"))?;
+            // Music that has just been added plays: the setting is turned on with it, and left alone otherwise.
+            system::set_config(dir, "music", "1")?;
+        }
+        Ok(())
     })();
     let _ = std::fs::remove_file(&copy);
     result
@@ -654,9 +699,23 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Returns the importer's count line for the result, for example "148 of 151 Pokémon added."
-fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<String, String> {
+/// Returns the importer's count line for the result, for example "148 of 151 Pokémon added." (empty when the
+/// Pokémon were not among what was made).
+///
+/// `groups`: the Let's Go groups to make (notes::to_make). All of them: the six scripts run in a fresh work folder
+/// and their two folders replace the game's, as always. Some of them: the work folder starts as a copy of what the
+/// game has now, only those groups' scripts run over it, and the folders they write replace the game's. A script
+/// makes the same files either way: the scenery scripts read only the game's files and their own unpacked textures,
+/// the rooms read only the room models, the people list the trees and props already there, and the Pokémon read
+/// only their own packs.
+fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe]) -> Result<String, String> {
     let mut added = String::new();
+    let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
+    let whole = scripts.len() == LETSGO_SCRIPTS.len();
+    let made = |group: &str| groups.iter().any(|g| g.group == group);
+    // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
+    // Pokémon into models.
+    let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms"), made("letsgo_people") || made("letsgo_pokemon"));
     let need = letsgo_space(lg);
     if system::free_space(work).is_some_and(|free| free < need) {
         return Err(format!(
@@ -674,6 +733,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
     let update_nca = lgdir.join("update.nca");
     let romfs = lgdir.join("romfs");
     let result = (|| {
+        cx.mark("Let's Go: copying the game's program out of your files");
         cx.activity("Opening your Let's Go game", Some(0.));
         let total = lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size);
         let mut done = 0;
@@ -689,6 +749,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
         }
         std::fs::write(switch.join("title.keys"), keys).map_err(|e| e.to_string())?;
 
+        cx.mark("Let's Go: unpacking begins");
         cx.activity("Unpacking Let's Go (with its models, a quarter of an hour or more)", Some(0.0));
         // The unpacked game is about the size of the program files copied out of the NSPs, so
         // progress is the data written so far against that (held just below 100% until done).
@@ -717,19 +778,38 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
             return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
         }
 
-        cx.activity("Building Let's Go models: scenery (1 of 6)", Some(0.0));
+        cx.mark("Let's Go: unpacked");
+        let assets = repo(work).join("rust-prototype/assets");
+        if !whole {
+            // Some of the groups: the scripts run over a copy of what the game has now. The scenery's folder always
+            // (the people's script lists the trees and props in it); the models' folder when it is written to.
+            cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
+            cx.activity("Reading what the game already has", None);
+            for (folder, needed) in [("letsgo", true), ("models", writes_models)] {
+                let have = dir.join("assets").join(folder);
+                if needed && have.is_dir() {
+                    system::copy_dir(&have, &assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                }
+            }
+        }
+        let total = scripts.len();
+        let first = STAGES.iter().find(|(script, _)| Some(script) == scripts.first()).map_or("", |(_, name)| name);
+        cx.mark(&format!("Let's Go: making {}", scripts.join(", ")));
+        cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
         let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
         cmd.arg(&romfs);
+        if !whole {
+            cmd.arg("--only").arg(scripts.join(","));
+        }
         // import_all.py prints "== <script>" as it starts each of its stages.
         let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
-            if let Some((i, name)) = letsgo_stage(seen) {
+            if let Some((i, name)) = letsgo_stage(seen, &scripts) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind.
-                match pokemon_progress(seen).filter(|_| i == STAGES.len()) {
-                    Some((n, total)) => cx.activity(
-                        &format!("Building Let's Go models: Pokémon {n} of {total} ({i} of {i})"),
-                        Some((i as f32 - 1.0 + n as f32 / total as f32) / STAGES.len() as f32),
-                    ),
-                    None => cx.activity(&format!("Building Let's Go models: {name} ({i} of {})", STAGES.len()), Some((i - 1) as f32 / STAGES.len() as f32)),
+                match pokemon_progress(seen).filter(|_| name == POKEMON_STAGE) {
+                    Some((n, of)) => {
+                        cx.activity(&format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"), Some((i as f32 - 1.0 + n as f32 / of as f32) / total as f32))
+                    }
+                    None => cx.activity(&format!("Building Let's Go models: {name} ({i} of {total})"), Some((i - 1) as f32 / total as f32)),
                 }
             }
         })
@@ -738,9 +818,14 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
         })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
-        let assets = repo(work).join("rust-prototype/assets");
-        replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
-        replace_dir(&assets.join("models"), &dir.join("assets/models"))
+        cx.mark("Let's Go: copying what was made into the game's folder");
+        if writes_letsgo {
+            replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
+        }
+        if writes_models {
+            replace_dir(&assets.join("models"), &dir.join("assets/models"))?;
+        }
+        Ok(())
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
     result.map(|()| added)
@@ -797,10 +882,16 @@ const STAGES: [(&str, &str); 6] = [
     ("import_letsgo_pokemon.py", "Pokémon"),
 ];
 
-/// The Let's Go import stage the output has reached: (1-based index, plain name).
-fn letsgo_stage(output: &str) -> Option<(usize, &'static str)> {
+/// The scripts alone, in that order (recipes.json names each group's).
+pub const LETSGO_SCRIPTS: [&str; 6] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0];
+const POKEMON_STAGE: &str = "Pokémon";
+
+/// The Let's Go import stage the output has reached among the scripts this run makes (`running`, in their order):
+/// (1-based index among them, plain name).
+fn letsgo_stage(output: &str, running: &[&str]) -> Option<(usize, &'static str)> {
     let last = output.lines().rev().find(|l| l.starts_with("== "))?;
-    STAGES.iter().position(|(script, _)| last.contains(script)).map(|i| (i + 1, STAGES[i].1))
+    let i = running.iter().position(|script| last.contains(script))?;
+    STAGES.iter().find(|(script, _)| script == &running[i]).map(|(_, name)| (i + 1, *name))
 }
 
 fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
@@ -967,7 +1058,7 @@ mod tests {
         let st: super::Shared = Default::default();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None };
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_pokemon.py & echo pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"]);
         let mut ticks_saw_count = false;
@@ -997,12 +1088,18 @@ mod tests {
 
     #[test]
     fn lets_go_build_stage_is_read_from_the_importer_output() {
-        assert_eq!(letsgo_stage(""), None);
-        assert_eq!(letsgo_stage("model manifest: 16 keys\n== import_letsgo_field.py C:/romfs out\nPAL...\n"), Some((1, "scenery")));
+        let all = &super::LETSGO_SCRIPTS[..];
+        assert_eq!(letsgo_stage("", all), None);
+        assert_eq!(letsgo_stage("model manifest: 16 keys\n== import_letsgo_field.py C:/romfs out\nPAL...\n", all), Some((1, "scenery")));
         let later = "== import_letsgo_field.py r o\n...\n== import_letsgo_kit.py r o\n== import_letsgo_battle.py r o\nbattle ok\n";
-        assert_eq!(letsgo_stage(later), Some((4, "battle arenas")));
-        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n"), Some((6, "Pokémon")));
-        assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n"), Some((3, "rooms")));
+        assert_eq!(letsgo_stage(later, all), Some((4, "battle arenas")));
+        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((6, "Pokémon")));
+        assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
+        // D-424: when only some groups are made, a stage is counted among the scripts that run.
+        let some = ["import_letsgo_rooms.py", "import_letsgo_pokemon.py"];
+        assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", &some), Some((1, "rooms")));
+        assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n== import_letsgo_rooms.py took 9 s\n== import_letsgo_pokemon.py r\n", &some), Some((2, "Pokémon")));
+        assert_eq!(letsgo_stage("== import_letsgo_field.py r o\n", &some), None, "a script that is not run is not a stage");
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see
@@ -1029,7 +1126,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {

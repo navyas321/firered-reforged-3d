@@ -116,10 +116,15 @@ def main(romfs):
             failed.append((key, e))
             if os.path.exists(tmp): os.remove(tmp)
             continue
-        keep = os.path.join(os.path.dirname(dst), 'source', key + '_previous.glb')
-        os.makedirs(os.path.dirname(keep), exist_ok=True)
-        if os.path.exists(dst) and not os.path.exists(keep):
-            shutil.copy2(dst, keep)
+        # The model this one replaces is kept beside it once, for a developer to compare with: only in a developers'
+        # checkout (the repository's root holds .git). Setup's import keeps none: when Setup runs this stage alone
+        # over the game's own folder (import_all.py --only), the copy would double every person's model in the
+        # player's install.
+        if os.path.exists(os.path.join(os.path.dirname(ROOT), '.git')):
+            keep = os.path.join(os.path.dirname(dst), 'source', key + '_previous.glb')
+            os.makedirs(os.path.dirname(keep), exist_ok=True)
+            if os.path.exists(dst) and not os.path.exists(keep):
+                shutil.copy2(dst, keep)
         os.replace(tmp, dst)
         entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']),
                      clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],

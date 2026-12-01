@@ -15,6 +15,8 @@ pub struct Recipe {
     pub folder: String,
     pub from: String,
     pub recipe: u32,
+    /// The import scripts that make this group and nothing else, in the order they run.
+    pub stages: Vec<String>,
     /// One plain line per recipe number above 1: what that recipe added.
     pub changes: Vec<(u32, String)>,
     /// Per recipe number above 1: what adding the files again gets ("all 151 Pokémon").
@@ -32,6 +34,7 @@ pub fn recipes() -> Vec<Recipe> {
             folder: r["folder"].as_str().unwrap_or_default().into(),
             from: r["from"].as_str().unwrap_or_default().into(),
             recipe: r["recipe"].as_u64().unwrap_or(1) as u32,
+            stages: r["stages"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
             changes: r["changes"]
                 .as_object()
                 .into_iter()
@@ -270,6 +273,33 @@ pub fn status(dir: &Path) -> Vec<(Recipe, State, u32)> {
         .collect()
 }
 
+/// The groups an import from `from` ("FireRed", "Let's Go") has to make, given the files it is handed (D-424, the
+/// owner 2026-12-01: an update that was handed the same files made all of Let's Go again, 16 minutes for nothing).
+/// One rule for every case: a group is left alone when its note says it was made by the current recipe (or a newer
+/// one) from these same files; every other group is made: not added yet, made by an older recipe, made from other
+/// files, or without a note. `again`: the player asked for the whole import once more (a file chosen in the window,
+/// or `--again`), so every group is made.
+pub fn to_make(dir: &Path, from: &str, sources: &[Source], again: bool) -> Vec<Recipe> {
+    let notes = read(dir);
+    // The same files: the same sizes and fingerprints, whatever they are called now and in whatever order.
+    let key = |list: &[Source]| {
+        let mut k: Vec<(u64, String)> = list.iter().map(|s| (s.size, s.fingerprint.clone())).collect();
+        k.sort();
+        k
+    };
+    let given = key(sources);
+    recipes()
+        .into_iter()
+        .filter(|r| r.from == from)
+        .filter(|r| again || !notes.iter().any(|n| n.group == r.group && n.recipe >= r.recipe && !n.sources.is_empty() && key(&n.sources) == given))
+        .collect()
+}
+
+/// The import scripts for these groups, in the order `all` runs them (the order one whole import uses).
+pub fn stages_of<'a>(groups: &[Recipe], all: &[&'a str]) -> Vec<&'a str> {
+    all.iter().copied().filter(|s| groups.iter().any(|g| g.stages.iter().any(|x| x == s))).collect()
+}
+
 /// What Setup's row for one source ("FireRed", "Let's Go") says when an import from it was made by an
 /// older version, or None when nothing from it can be improved (BL-2928, the A2 slice of decision D-45).
 /// One sentence: "Added by an older version. Choose your files again to get all 151 Pokémon." Several
@@ -308,6 +338,7 @@ mod tests {
             folder: String::new(),
             from: from.into(),
             recipe,
+            stages: Vec::new(),
             changes: vec![(recipe, gain.into())],
             gains: vec![(recipe, gain.into())],
         };
@@ -380,6 +411,60 @@ mod tests {
         write(&dir, &[newer]).unwrap();
         assert_eq!(of_after(&dir, "letsgo_pokemon"), State::MadeByNewer);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D-424: an import makes only the groups that are not current for the files it is handed.
+    #[test]
+    fn an_import_makes_only_what_is_not_current_for_its_files() {
+        let dir = std::env::temp_dir().join(format!("fr3d-make-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let game = Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() };
+        let update = Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() };
+        let both = vec![game.clone(), update.clone()];
+        let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
+        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon"];
+        // Nothing added yet: everything from that source, and nothing from the other.
+        assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), all);
+        assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music"]);
+        // All four made by the current recipe from these files: nothing, also when the files are renamed or
+        // handed in the other order.
+        write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
+        let renamed = vec![Source { name: "u.nsp".into(), ..update.clone() }, Source { name: "g.nsp".into(), ..game.clone() }];
+        assert!(to_make(&dir, "Let's Go", &renamed, false).is_empty());
+        // The player asked for it again: everything.
+        assert_eq!(names(to_make(&dir, "Let's Go", &both, true)), all);
+        // One group made by an older recipe: that group alone.
+        let mut rooms = note("letsgo_rooms", both.clone(), "");
+        rooms.recipe -= 1;
+        write(&dir, &[rooms]).unwrap();
+        assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), ["letsgo_rooms"]);
+        // Other files (here: without the update): everything from that source.
+        assert_eq!(names(to_make(&dir, "Let's Go", &[game.clone()], false)), all);
+        // A group made by a newer version from these files is left alone; one whose note names no file is made.
+        let mut newer = note("letsgo_rooms", both.clone(), "");
+        newer.recipe += 5;
+        write(&dir, &[newer, note("letsgo_people", vec![], "")]).unwrap();
+        assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), ["letsgo_people"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every import script belongs to exactly one group, and the groups of a source name all of its scripts: a
+    /// script in no group would never run again, one in two groups would be run for the wrong reason.
+    #[test]
+    fn every_import_script_belongs_to_exactly_one_group() {
+        let table = recipes();
+        for (from, all) in [("FireRed", &crate::install::FIRERED_STAGES[..]), ("Let's Go", &crate::install::LETSGO_SCRIPTS[..])] {
+            let named: Vec<&String> = table.iter().filter(|r| r.from == from).flat_map(|r| &r.stages).collect();
+            for script in all {
+                assert_eq!(named.iter().filter(|s| s.as_str() == *script).count(), 1, "{script} must be in exactly one {from} group");
+            }
+            assert_eq!(named.len(), all.len(), "a {from} group names a script the import does not run");
+            assert_eq!(stages_of(&table.iter().filter(|r| r.from == from).cloned().collect::<Vec<_>>(), all), all.to_vec());
+        }
+        let rooms: Vec<Recipe> = table.iter().filter(|r| r.group == "letsgo_rooms").cloned().collect();
+        assert_eq!(stages_of(&rooms, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_rooms.py"]);
     }
 
     fn of_after(dir: &Path, g: &str) -> State {
