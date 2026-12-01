@@ -27,7 +27,7 @@ SCOPE_MAPS = [
     'pewter', 'pewter_gym', 'pewter_mart', 'pewter_center', 'pewter_center_2f', 'pewter_museum', 'pewter_museum_2f',
     'pewter_house1', 'pewter_house2',
 ]
-GRASS_MAPS = ['route1', 'route2', 'route22', 'viridian_forest', 'viridian', 'pewter']
+GRASS_MAPS = ['route1', 'route2', 'route22', 'viridian_forest', 'viridian_city', 'pewter_city']
 # The player's own models: RED walks and runs; the rival is a person like any other (he walks the same).
 EXTRA_PEOPLE = ['red', 'tr0023_00_green']
 WALK, RUN = S.WALK_CELLS_S, S.RUN_CELLS_S
