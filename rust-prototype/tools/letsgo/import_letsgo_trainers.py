@@ -82,12 +82,12 @@ def clips_for(pack_path, row, by_name=False):
 
 # A person's battle clips by Let's Go's own names (the pack config's), and the names the model file gives them.
 BATTLE_CLIPS = (('BattleIdle', 'ba0001_wait01_loop'), ('Throw', 'ba0030_ball01'), ('LoseStart', 'ba0060_lose01_start'),
-                ('Lose', 'ba0061_lose01_loop'))
+                ('Lose', 'ba0061_lose01_loop'), ('BattlePose', 'ba0002_wait02'))
 
 
 def battle_clips(pack_path):
     """{model clip name: clip} of the battle clips the pack has: the wait in a battle, the throw of a ball, the start of
-    a defeat and its loop. A pack without one has none of it."""
+    a defeat and its loop, and the pose the trainer first shows as a battle's picture comes in. A pack without one has none."""
     named = named_clips(pack_path)
     return {name: named[label] for name, label in BATTLE_CLIPS if label in named}
 

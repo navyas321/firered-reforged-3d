@@ -805,14 +805,16 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 10],
+    clips: [AnimationNodeIndex; 11],
     current: usize,
 }
-const MOTIONS: [&str; 10] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose"];
+const MOTIONS: [&str; 11] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose"];
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
 const LOSE_START: usize = 8;
 const LOSE: usize = 9;
+/// The foe's trainer's pose as a battle's picture first shows it (Let's Go's ba0002_wait02; its Idle where the model has none).
+const POSE: usize = 10;
 #[derive(Resource)]
 pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
@@ -1005,7 +1007,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 10])>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 11])>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1054,6 +1056,7 @@ fn attach_clips(
                 named("Throw").unwrap_or_else(|| base[0].clone()),
                 named("LoseStart").unwrap_or_else(|| base[0].clone()),
                 named("Lose").or_else(|| named("LoseStart")).unwrap_or_else(|| base[0].clone()),
+                named("BattlePose").unwrap_or_else(|| base[0].clone()),
             ];
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
             let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
@@ -1269,6 +1272,15 @@ pub(super) fn update(
                             }
                         }
                     }
+                    // The foe's trainer stands in its pose from the wipe until its throw begins (the throw sets its own clip).
+                    if side == 1 {
+                        let posing = director.player.pose;
+                        if posing && root.action.is_none() {
+                            root.action = Some((POSE, f32::MAX));
+                        } else if !posing && matches!(root.action, Some((POSE, _))) {
+                            root.action = None;
+                        }
+                    }
                     if side == 1 && director.player.beaten && !root.beaten_shown {
                         root.beaten_shown = true;
                         root.action = Some((LOSE_START, f32::MAX));
@@ -1365,7 +1377,7 @@ pub(super) fn update(
                 else if field_clips { Duration::from_millis(120) }
                 else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[root.motion], duration);
-            if root.motion < 3 || root.motion == LOSE { active.repeat(); }
+            if root.motion < 3 || root.motion == LOSE || root.motion == POSE { active.repeat(); }
             if (1..=2).contains(&root.motion) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[root.motion]));
             }
@@ -1406,29 +1418,42 @@ pub(super) fn update(
         }
     }
 }
+/// A model's head joint by its name, whatever its case or prefix: ends with "head", not an effect locator (loc_eff_head). The
+/// look report and the battle's shots both find the head by this one function.
+pub(super) fn is_head_joint(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with("head") && !n.contains("eff")
+}
 /// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
 /// where a pack has none), every frame (the stage's ball leaves from it).
 pub(super) fn hands(
     mut hands: ResMut<battle_stage::Hands>,
+    mut heads: ResMut<battle_stage::Heads>,
     roots: Query<(Entity, &Character)>,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
 ) {
     let mut found = [None; 2];
+    let mut tall = [None; 2];
     for (entity, root) in &roots {
         let Role::Trainer(side) = root.role else { continue };
         if !root.ready {
             continue;
         }
         let mut hand = None;
+        let mut located = false;
         for bone in children.iter_descendants(entity) {
             let Ok((name, at)) = bones.get(bone) else { continue };
             match name.as_str() {
                 "loc_ob_ball" => {
                     hand = Some(at.translation());
-                    break;
+                    located = true;
                 }
-                "RHand" => hand = Some(at.translation()),
+                "RHand" if !located => hand = Some(at.translation()),
+                // The head's height above the trainer's feet (the stage stands at height 0), for the shots.
+                n if is_head_joint(n) => {
+                    tall[side].get_or_insert(at.translation().y - battle_stage::STAGE.y);
+                }
                 _ => {}
             }
         }
@@ -1436,6 +1461,9 @@ pub(super) fn hands(
     }
     if hands.0 != found {
         hands.0 = found;
+    }
+    if heads.0 != tall {
+        heads.0 = tall;
     }
 }
 /// What the director has asked of the stage so far (W-1): the count of the last ask this module saw.
