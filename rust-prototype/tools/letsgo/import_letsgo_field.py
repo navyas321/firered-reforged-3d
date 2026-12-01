@@ -1,7 +1,7 @@
 """Import Let's Go field scenery into the Rust slice.
 
 usage: python import_letsgo_field.py <Let's Go RomFS root> <out assets dir> [map id ... | --all]
-With no map named it makes the maps the game draws today (MAPS and UPCOMING); --all makes every map of the table.
+With no map named it makes the fitted maps (MAPS: what a player's Setup imports); name maps of UPCOMING to make those; --all makes every map of the table.
 Reads bin/archive/field/<area>.gfpak (textures) and <area>/<model>.gfpak for every model of letsgo_roots.json (or of
 the maps named), writes <out>/<map>_<n>.glb, <out>/<map>_height.json and <out>/scenery.json. Nothing about an area is
 written here: which model draws which map, its root and its band are the table made by register_areas.py (SF-2);
@@ -51,21 +51,21 @@ PAIR_REACH = 8.0  # SF-4b
 MAPS = {
     'pallet': dict(released=True),
     'route1': dict(released=True),
+    'route22': dict(),
+    'route3': dict(),
+    'route4': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
 # A map moves from here to MAPS when its scenery is checked and shipped.
 UPCOMING = {
     'viridian': dict(),
-    'route22': dict(),
     'route2': dict(),
     'viridian_forest': dict(),
     'pewter': dict(),
-    'route3': dict(),
     'mt_moon_1f': dict(),
     'mt_moon_b1f': dict(),
     'mt_moon_b2f': dict(),
-    'route4': dict(),
 }
 
 
@@ -517,7 +517,7 @@ def place_building(models, cands, entry, fm, ground, log=print):
         if not cells:
             break
     return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=True)
-def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
+def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, later=()):
     """Import one map; kept_by_model holds what every model read so far keeps standing ({model: (area, things,
     rocks)}), from which SF-6 fills a blocking cell in RC-3's order."""
     fm = maps[mid]
@@ -536,7 +536,6 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
     firered = n_ledges > 0 and flat * 2 > n_ledges
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
-    later = set(plan()) - set(made)
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
     map_offset = 0.0
     if firered:
@@ -650,6 +649,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
     for patch in area_rules.patches(g_cells):
         if patch - grass_have:
             kit_grass |= patch
+    if cave:
+        kit_grass = set()       # S-14: a cave never shows the outdoor grass: its floor cells take the cave's own ground
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -869,7 +870,7 @@ def main(romfs, out, work, only=None, log=print):
         hp = os.path.join(out, mid + '_height.json')
         if os.path.exists(hp):
             made[mid] = json.load(open(hp, encoding='utf-8'))
-    want = None if only == ['--all'] else (only or list(MAPS) + list(UPCOMING))
+    want = None if only == ['--all'] else (only or list(MAPS))
     order = list(plan())
     for mid, rows in plan().items():
         if want and mid not in want:
@@ -879,7 +880,9 @@ def main(romfs, out, work, only=None, log=print):
         for k in [k for k in made if k in order and order.index(k) >= order.index(mid)]:
             del made[k]
         t0 = time.time()
-        manifest[mid] = import_map(mid, rows, maps, models, out, made, kept_by_model, log)
+        wanted = [k for k in order if not want or k in want]
+        later = set(wanted[wanted.index(mid) + 1:])   # made after this one in this run: levelled to this map
+        manifest[mid] = import_map(mid, rows, maps, models, out, made, kept_by_model, log, later)
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
 

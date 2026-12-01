@@ -82,6 +82,7 @@ const F_LOOK_LIGHT: u32 = 16384u;
 const F_CLASSIC_COLOUR: u32 = 32768u;
 const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
+const F_LIT_PICTURE: u32 = 262144u;
 const KIND_TREE: u32 = 3u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
@@ -183,6 +184,19 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(0.5, 0.5), 0.0).rgb;
         let detail = (col - mid) * 0.5;
         return max(ramp + detail, vec3<f32>(0.0)) * (l.full / lg.light_ref);
+    }
+    if (lg.kind == KIND_TREE && (lg.flags & F_LIT_PICTURE) != 0u) {
+        // A tree with a second colour picture (the conifers): the first is the shaded side's colour, the second the lit
+        // side's wherever it has any (its alpha), looked up by the same drawing.
+        var uv = vec2<f32>(0.0);
+#ifdef VERTEX_UVS_A
+        uv = in.uv;
+#endif
+        let side = textureSample(t1_tex, t1_smp, uv);
+        let litc = mix(col, side.rgb, step(0.5, side.a));
+        let k = 1.0 - smoothstep(0.3, 0.7, l.turn);
+        let shade = col * (lg.shadow.rgb / max(dot(lg.shadow.rgb, LUMA), 1e-4)) * FOLIAGE_SHADE;
+        return (litc * k + shade * (1.0 - k)) * (l.full / lg.light_ref * FOLIAGE_GAIN);
     }
     let lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
     let s = lg.shadow.rgb;

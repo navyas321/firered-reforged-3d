@@ -122,12 +122,12 @@ mod tests {
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one and Let's Go's scenery from Viridian City to Route 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one and Let's Go's scenery on Routes 22, 3 and 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery from Viridian City to Route 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Routes 22, 3 and 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":4}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);

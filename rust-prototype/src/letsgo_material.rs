@@ -36,6 +36,8 @@ const F_FOLIAGE: u32 = 65536;
 /// lighting's additions that do not scale with the colour (the specular highlight, the rim) must not grey them: such a
 /// material has no specular and no rim, and is lit by the same sun, ambient light and shadow as the body.
 const F_EYE: u32 = 131072;
+/// A tree whose second picture is the lit side's colour picture (S-11).
+const F_LIT_PICTURE: u32 = 262144;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -246,7 +248,14 @@ pub(super) fn swap(
         if eye { flags |= F_EYE; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
-        if kind == KIND_TREE && !tree_has_ramp(shader) { flags &= !(1 << 1); }
+        if kind == KIND_TREE {
+            // S-11: a tree's second picture is read as what it is (the importer says: `tex1`), never by the shader's name
+            // alone: a ramp is looked up by the light; another colour picture is the lit side's colour; the older files
+            // that do not say are judged by the shader as before.
+            let ramp = match lg["tex1"].as_str() { Some("ramp") => true, Some(_) => false, None => tree_has_ramp(shader) };
+            if !ramp { flags &= !(1 << 1); }
+            if lg["tex1"].as_str() == Some("picture") && tex[1].is_some() { flags |= F_LIT_PICTURE; }
+        }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();

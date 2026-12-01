@@ -62,6 +62,7 @@ mod walk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
+mod walk_check;
 mod world_shots;
 mod world_fill;
 mod portraits;
@@ -1203,6 +1204,9 @@ fn main() {
         .insert_resource(world_shots::WorldShots::from_args(&args))
         .init_resource::<world_shots::ViewOverride>()
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
+        // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
+        .insert_resource(walk_check::Walk::from_args(&args))
+        .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
@@ -2278,9 +2282,9 @@ fn max_fps(cap: Res<MaxFps>, mut last: Local<Option<std::time::Instant>>) {
     *last = Some(std::time::Instant::now());
 }
 
-fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>) {
-    // With --shots the capture folder takes a sheet of pictures (world_shots), not the one picture.
-    if c.path.is_none() || shots.active() {
+fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>, walk: Res<walk_check::Walk>) {
+    // With --shots the capture folder takes a sheet of pictures (world_shots), with --walk the walk's log, not the one picture.
+    if c.path.is_none() || shots.active() || walk.active() {
         return;
     }
     c.frame += 1;

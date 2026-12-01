@@ -194,6 +194,23 @@ def lg_kind(shader):
     if shader.startswith('FieldWaterShader'): return KIND_WATER
     return KIND_PLAIN
 
+def picture_kind(slots, g):
+    """S-11: what a material's second picture is, from the picture itself: a 'ramp' (a narrow strip a shader looks a
+    colour up in: at most an eighth of the first picture's width) or a 'picture' (as large as the first: another colour
+    picture laid over the same drawing), or None. The game draws a material with the picture kinds it really has."""
+    from PIL import Image
+    import io
+    def size(i):
+        if i < 0:
+            return None
+        k = next((k for k, v in g.img_index.items() if v == i), None)
+        return Image.open(io.BytesIO(read_file(k))).size if k else None
+    a, c = size(slots[0]), size(slots[1])
+    if not a or not c:
+        return None
+    return 'ramp' if c[0] * 8 <= a[0] else 'picture'
+
+
 def lg_extras(g, m, mat, shader, texdir, base_tex):
     """Material description for the runtime Let's Go field shader (texture slots are glTF
     texture indices, -1 = unused)."""
@@ -214,7 +231,7 @@ def lg_extras(g, m, mat, shader, texdir, base_tex):
     v, c = mat['values'], mat['colors']
     side_uv = 1 if v.get('Tex01_UV', 0) == 1 else 0
     rim = [v.get('RimLight_Min', 0.5), v.get('RimLight_Max', 1.0), v.get('RimLight_Strength', 0.0) if mat['switches'].get('RimLight', kind == KIND_TREE) else 0.0]
-    return dict(kind=kind, shader=shader, tex=slots, cloud=tex('LightProjMap'),
+    return dict(kind=kind, shader=shader, tex=slots, tex1=picture_kind(slots, g), cloud=tex('LightProjMap'),
                 discard=v.get('DiscardValuie', 0.5) if mat['switches'].get('DiscardEnable') else 0.0,
                 blend5=v.get('BlendMode', 0) == 5, side_uv=side_uv, rim=rim,
                 shadow=list(c.get('Shadow_Color', (0.235, 0.361, 0.391))),
