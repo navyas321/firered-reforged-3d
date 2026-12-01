@@ -46,6 +46,7 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+mod battle_start;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -1138,6 +1139,11 @@ fn main() {
         .add_systems(Startup, mosaic::setup)
         .add_systems(Update, mosaic::update.after(roaming::update))
         .init_resource::<mosaic::Mosaic>()
+        // A battle's start over the field's picture (BL-3233).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
+        .add_systems(Startup, battle_start::setup)
+        .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
+        .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
@@ -1364,7 +1370,8 @@ fn input(
         s.free_vector = [0., 0.];
         return;
     }
-    if keys.just_pressed(KeyCode::Tab) {
+    // No panel opens from a battle's start until its buttons are up (BL-3233: the opening never freezes over one).
+    if keys.just_pressed(KeyCode::Tab) && !director.opening() {
         p.menu = !p.menu;
         p.reset_pending = false;
     }

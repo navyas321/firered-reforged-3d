@@ -4121,6 +4121,35 @@ mod trainer_battle_tests {
         assert!(!log.iter().any(|l| l == TEAM_SHARE_LINE));
     }
 
+    /// BL-3234: a team member that did not battle and grows a level from the team's share is told of, in FireRed's own
+    /// line, after the one line for the rest of the team.
+    #[test]
+    fn a_level_gained_from_the_teams_share_has_its_line() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        for level in [8, 8] {
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, level, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+        }
+        // One point short of level 9.
+        let growth = session.data.species[&4].growth;
+        session.state.party[1].experience = session.data.experience[growth][9] - 1;
+        session.state.rules = Some(firered_native_prototype::core::Rules::modern());
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        team_in_battle(&mut field, &mut screen, &mut session);
+        (screen.battle.exp_share, screen.battle.exp_share_holder, screen.battle.exp_items) = (10, 0, true);
+        screen.battle.winner = Some(0);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        let log = screen.battle.log.clone();
+        assert_eq!(session.state.party[1].level, 9, "{log:?}");
+        let shared = log.iter().position(|l| l == TEAM_SHARE_LINE).expect("the one line for the rest of the team");
+        let grew = log.iter().position(|l| l == "CHARMANDER grew to\nLV. 9!").unwrap_or_else(|| panic!("no line for the level: {log:?}"));
+        assert!(shared < grew, "{log:?}");
+    }
+
     /// BATTLE STYLE SHIFT (N-7): with another healthy Pokémon, FireRed's question and the chooser come
     /// first and the trainer's next one waits; B (no pick) brings it in. With one Pokémon, no question.
     #[test]
