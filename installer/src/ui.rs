@@ -1244,8 +1244,7 @@ mod tests {
         let at = readme.find(super::OTHER_GAMES).unwrap();
         // The rule is where the sentence stands, not how the line before it ends: that line's words may be improved
         // (0.10.1's release check failed here when "or music." became "music or sounds.").
-        let before = readme[..at].trim_end().rsplit('
-').next().unwrap_or_default();
+        let before = readme[..at].trim_end().lines().last().unwrap_or_default();
         assert!(before.starts_with("Without any of them you can still play"), "the line before it: {before}");
     }
 
