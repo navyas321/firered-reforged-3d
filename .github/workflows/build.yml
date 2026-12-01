@@ -152,7 +152,7 @@ jobs:
             $release = $true
           } elseif ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and ("$env:GITHUB_HEAD_REF".StartsWith('release/') -or ("$env:GITHUB_BASE_REF" -eq 'main' -and -not (git ls-remote --tags origin "refs/tags/v$version")))) {
             # A release pull request builds the file that will be published: the release's own version,
-            # built clean (no cache, below). Its SHA-256 goes into the run's summary and the tag's message.
+            # built with its own code compiled fresh (the cache step below). Its SHA-256 goes into the run's summary and the tag's message.
             "Release pull request ($env:GITHUB_HEAD_REF into $env:GITHUB_BASE_REF): building $version as it will be published"
             $release = $true
           } else {
@@ -187,9 +187,14 @@ jobs:
       # This keeps both build folders and the crate downloads between runs, keyed on the exact Rust
       # version and the lock files; an older entry is used as a starting point when they change, and
       # cargo rebuilds only what differs. (Swatinem/rust-cache cleaned the game's folder out of its
-      # cache, so the game still rebuilt in full; a plain cache keeps it.) Release builds (a tag, or a
-      # release pull request as the Version step defines one) skip it and build clean: about 26 minutes
-      # where a cached run takes about 9, so a release's timetable counts that.
+      # cache, so the game still rebuilt in full; a plain cache keeps it.)
+      # A release build (a tag, or a release pull request as the Version step defines one) built
+      # everything from scratch: on 0.10.0 the game's build step took 1015 s and Setup's 154 s, against
+      # 323 s and 26 s for an everyday check with the cache. Now a release keeps the third-party crates
+      # (Bevy and the rest) from the cache and compiles the project's own code fresh: it restores the
+      # cache but never saves one (only the everyday step below saves), then cleans the project's own
+      # packages in both build folders, so no object of the project's own code comes from a cache.
+      # When no cache entry is found, or the restore fails, it builds from scratch as before.
       - name: Cache compiled Rust builds
         if: ${{ steps.version.outputs.release != 'true' }}
         uses: actions/cache@v6
@@ -203,6 +208,40 @@ jobs:
           key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Restore the third-party crates for a release build (restore only, never saved)
+        id: release-cache
+        if: ${{ steps.version.outputs.release == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Compile the project's own code fresh in a release build
+        if: ${{ steps.version.outputs.release == 'true' }}
+        run: |
+          # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          cargo clean --release -p firered-native-prototype
+          if ($LASTEXITCODE) { throw 'cargo clean of the game package failed' }
+          Push-Location ../installer
+          cargo clean --release -p firered-setup
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code) { throw 'cargo clean of the setup package failed' }
+          $matched = '${{ steps.release-cache.outputs.cache-matched-key }}'
+          if ($matched) { $line = "Release build: third-party crates came from the build cache ($matched); the game and Setup compiled fresh." }
+          else { $line = 'Release build: no build cache entry was restored; everything compiled from scratch.' }
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Fetch the pinned pret/pokefirered decomp
         run: ./tools/fetch-reference.ps1
