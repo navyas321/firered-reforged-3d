@@ -226,6 +226,7 @@ pub(super) fn drive(
     if kind == Kind::Person && ws.steps_left > 0 && !field.actors.moving(ws.walker) {
         field.actors.approach(ws.walker, 1);
         ws.steps_left -= 1;
+        eprintln!("[walk-stills] step given at {:.3} s, {} left", time.elapsed_secs(), ws.steps_left);
     }
     // RED walks (or runs, with the run key held) down the line, and back at its end.
     if matches!(kind, Kind::RedWalk | Kind::RedRun) && !s.game.busy() {
