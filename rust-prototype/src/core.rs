@@ -2205,9 +2205,8 @@ mod friendship_tests {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
-            // The code before the file's tests.
-            let code = text.split("#[cfg(test)]").next().unwrap_or("");
-            for (n, line) in code.lines().enumerate() {
+            // The whole file outside its test items, wherever they stand (not only the code before the first one).
+            for (n, line) in outside_tests(&text) {
                 let line = line.trim();
                 if line.starts_with("//") {
                     continue;
@@ -2222,6 +2221,66 @@ mod friendship_tests {
             }
         }
         assert!(found.is_empty(), "friendship written outside the core rule: {found:?}");
+    }
+
+    /// The lines of a source file outside its test items, with their 0-based numbers: an item marked `#[cfg(test)]` (a
+    /// `mod tests { .. }`, a test-only `fn`, a `use`) is passed over to its end, wherever it stands in the file.
+    fn outside_tests(text: &str) -> Vec<(usize, &str)> {
+        let mut out = Vec::new();
+        // Inside a test item: its brace depth, and whether its body has opened yet.
+        let mut skipping: Option<(i32, bool)> = None;
+        for (n, line) in text.lines().enumerate() {
+            let Some((depth, opened)) = skipping else {
+                if line.trim() == "#[cfg(test)]" {
+                    skipping = Some((0, false));
+                } else {
+                    out.push((n, line));
+                }
+                continue;
+            };
+            let depth = depth + braces(line);
+            let opened = opened || line.contains('{');
+            // A body that closed, or an item with no body (`use ..;`), ends the test item.
+            let ended = (opened && depth <= 0) || (!opened && line.trim_end().ends_with(';'));
+            skipping = (!ended).then_some((depth, opened));
+        }
+        out
+    }
+
+    /// The braces a line opens less those it closes, outside string and character literals and after no `//`.
+    fn braces(line: &str) -> i32 {
+        let chars: Vec<char> = line.chars().collect();
+        let (mut depth, mut in_str, mut i) = (0, false, 0);
+        while i < chars.len() {
+            let c = chars[i];
+            if in_str {
+                if c == '\\' {
+                    i += 1;
+                } else if c == '"' {
+                    in_str = false;
+                }
+            } else if c == '"' {
+                in_str = true;
+            } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+                break;
+            } else if c == '\'' && chars.get(i + 2) == Some(&'\'') {
+                i += 2;
+            } else if c == '{' {
+                depth += 1;
+            } else if c == '}' {
+                depth -= 1;
+            }
+            i += 1;
+        }
+        depth
+    }
+
+    /// The search sees game code after a test item, and none of the test item itself.
+    #[test]
+    fn the_search_covers_the_whole_file_outside_its_tests() {
+        let text = "fn a() {}\n#[cfg(test)]\nfn helper() {\n    let s = \"}\";\n    x.friendship = 1;\n}\nfn b() { y.friendship = 2; }\n#[cfg(test)]\nuse z;\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() { '{'; }\n}\nfn d() {}\n";
+        let kept: Vec<&str> = outside_tests(text).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(kept, ["fn a() {}", "fn b() { y.friendship = 2; }", "fn c() {}", "fn d() {}"]);
     }
 }
 
