@@ -900,7 +900,12 @@ pub(super) fn drive(
                         if said.as_deref() != Some("REPEL is selected.") || battle.team.is_some() {
                             sm.failures.push(format!("{tag}: choosing a REPEL in a battle said {said:?}, FireRed says \"REPEL is selected.\""));
                         }
+                        // The picture is taken now, a step before the POTION is chosen, so it shows the BAG with FireRed's line.
                         shot(&mut c, sm, format!("{tag}-bag"));
+                        sm.sub = 5;
+                        return;
+                    }
+                    (Case::Red, 5) if battle.bag.is_some() => {
                         let potion = session.data.ids["ITEM_POTION"];
                         let row = battle_screen::battle_items(&session, 0).iter().position(|(id, _)| *id == potion);
                         sm.sub = 2;
