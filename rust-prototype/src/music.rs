@@ -91,15 +91,32 @@ pub(super) fn map_song(song: u16) -> &'static str {
     MAP_SONGS.iter().find(|(n, _)| *n == song).map_or("pallet", |(_, f)| f)
 }
 
+/// No song at all: the silence FireRed makes under the catch's fanfare.
+pub(super) const NO_SONG: &str = "";
+
 /// The theme for what is on screen: the map's own song on the field; in battle the wild or trainer battle
-/// theme, then the matching victory theme once you win or catch, until you return. `ball_in_play`: a ball
+/// theme, then the matching victory theme once you win, until you return. `ball_in_play`: a ball
 /// is still flying or rocking, so a catch the battle already knows about has not been seen yet and the
 /// battle theme goes on (owner, 2026-11-29: the catch music played during the ball's animation).
-pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prototype::battle::Battle, ball_in_play: bool, win_reached: bool) -> &'static str {
+///
+/// A catch has its own music (BL-3203; FireRed never plays the wild victory theme for one, which starts only with
+/// the experience, battle_script_commands.c 3219): the battle's song until the click stops every song
+/// (`songs_stopped`: SpriteCB_ThrowBall_DoClick's m4aMPlayAllStop, with the fanfare MUS_CAUGHT_INTRO over the
+/// silence), then, once the ball is done, the song under "Gotcha!" and the lines after it (battle_message.c 475,
+/// PLAY_BGM MUS_CAUGHT) until you return.
+pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prototype::battle::Battle, ball_in_play: bool, win_reached: bool, songs_stopped: bool) -> &'static str {
+    if battle_active && battle.caught {
+        return match (ball_in_play, songs_stopped) {
+            (false, _) => "caught",
+            (true, true) => NO_SONG,
+            (true, false) if battle.is_wild => "battle_wild",
+            (true, false) => "battle_trainer",
+        };
+    }
     if battle_active {
         // The win music is an event of the show at FireRed's own place in its script (the director's `win_music`), not the
         // battle's state: the engine knows the win while the screen still shows the last turn.
-        let won = ((battle.winner == Some(0) && win_reached) || battle.caught) && !ball_in_play;
+        let won = battle.winner == Some(0) && win_reached && !ball_in_play;
         return match (battle.is_wild, won) {
             (true, false) => "battle_wild",
             (true, true) => "victory_wild",
@@ -121,13 +138,25 @@ pub(super) fn update(
 ) {
     let song = s.world.map(&s.game.map).music;
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
-    let mut theme = theme(song, battle.active, &battle.battle, director.player.ball_in_play(), director.win_music() || !battle.integrated);
+    let mut theme = theme(song, battle.active, &battle.battle, director.player.ball_in_play(), director.win_music() || !battle.integrated, director.player.songs_stopped);
+    // An import from before the catch had its own song (FireRed music recipe 5 and older, when the player's file has
+    // moved and the update could not add it): the wild victory theme, as before.
+    if theme == "caught" && !music.base.join("music").join("caught.wav").exists() {
+        theme = "victory_wild";
+    }
     // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
     if !battle.active && !music.base.join("music").join(format!("{theme}.wav")).exists() {
         theme = if song == 291 { "route1" } else { "pallet" };
     }
     music.wanted = Some(theme);
+    if theme == NO_SONG {
+        // Every song stops (the catch's fanfare plays over the silence; it is an effect, sound_hooks.rs).
+        if music.current.is_some() || music.reading.is_some() {
+            music.stop(&mut sound);
+        }
+        return;
+    }
     let Some(_gate) = SoundGate::check(music.silent, window.visible, window.focused).filter(|_| p.music) else {
         // Music switched off, or a test run: silence. The window hidden or behind another: the song is kept where
         // it is (the sound device is closed, so nothing of it is played), to go on from there when the player
@@ -182,7 +211,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{SoundGate, read_song, theme};
+    use super::{NO_SONG, SoundGate, read_song, theme};
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
     fn wav(frames: usize) -> Vec<u8> {
@@ -259,25 +288,42 @@ mod tests {
     fn music_follows_the_field_and_battles() {
         let data = Data::source();
         let mut b = Battle::new(&data, 1);
-        assert_eq!(theme(300, false, &b, false, true), "pallet");
-        assert_eq!(theme(291, false, &b, false, true), "route1");
+        assert_eq!(theme(300, false, &b, false, true, false), "pallet");
+        assert_eq!(theme(291, false, &b, false, true, false), "route1");
         // Each map's own song by its number: Cerulean City's is the one FireRed calls "Fuchsia" (308).
-        assert_eq!(theme(308, false, &b, false, true), "song-308");
-        assert_eq!(theme(9999, false, &b, false, true), "pallet", "a song this game does not render");
+        assert_eq!(theme(308, false, &b, false, true, false), "song-308");
+        assert_eq!(theme(9999, false, &b, false, true, false), "pallet", "a song this game does not render");
         b.is_wild = true;
-        assert_eq!(theme(291, true, &b, false, true), "battle_wild");
+        assert_eq!(theme(291, true, &b, false, true, false), "battle_wild");
+        // BL-3203, a catch as FireRed plays it: the battle's song while the ball flies and rocks; silence from the
+        // click's fanfare on; the catch's own song once the ball is done, never the wild victory theme.
         b.caught = true;
-        assert_eq!(theme(291, true, &b, false, true), "victory_wild", "a catch plays the victory theme");
-        assert_eq!(theme(291, true, &b, true, true), "battle_wild", "not while the ball is still flying or rocking");
+        assert_eq!(theme(291, true, &b, true, true, false), "battle_wild", "the ball is still flying or rocking");
+        assert_eq!(theme(291, true, &b, true, true, true), NO_SONG, "the click has stopped every song: the fanfare plays over silence");
+        assert_eq!(theme(291, true, &b, false, true, true), "caught", "the ball is done: the catch's own song");
+        assert_eq!(theme(291, true, &b, false, true, false), "caught", "a battle with no show of the ball: the catch's song at once");
         b.caught = false;
+        assert_eq!(theme(291, true, &b, true, true, true), "battle_wild", "no catch: nothing stops the battle's song");
+        b.winner = Some(0);
+        assert_eq!(theme(291, true, &b, false, true, false), "victory_wild", "a win by the experience line");
+        assert_eq!(theme(291, true, &b, false, false, false), "battle_wild", "not before the show reaches it");
         b.winner = Some(2); // ran away
-        assert_eq!(theme(291, true, &b, false, true), "battle_wild");
+        assert_eq!(theme(291, true, &b, false, true, false), "battle_wild");
         b.is_wild = false;
         b.winner = None;
-        assert_eq!(theme(300, true, &b, false, true), "battle_trainer");
+        assert_eq!(theme(300, true, &b, false, true, false), "battle_trainer");
         b.winner = Some(0);
-        assert_eq!(theme(300, true, &b, false, true), "victory_trainer");
-        assert_eq!(theme(291, false, &b, false, true), "route1", "back on the field after the battle");
+        assert_eq!(theme(300, true, &b, false, true, false), "victory_trainer");
+        assert_eq!(theme(291, false, &b, false, true, false), "route1", "back on the field after the battle");
+    }
+
+    /// Setup's recorder renders the catch's song under the name the game asks for (BL-3203).
+    #[test]
+    fn the_catch_s_song_is_rendered_under_its_name() {
+        let script = include_str!("../tools/import_music.py");
+        assert!(script.contains("(322,'caught','mus_caught',3)"), "import_music.py does not render MUS_CAUGHT (322) as caught.wav");
+        assert_eq!(firered_native_prototype::sound::song_number("MUS_CAUGHT"), Some(322));
+        assert_eq!(firered_native_prototype::sound::song_number("MUS_CAUGHT_INTRO"), Some(319));
     }
 }
 

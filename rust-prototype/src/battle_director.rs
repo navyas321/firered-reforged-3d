@@ -304,6 +304,16 @@ pub(super) const OPEN_SECS: f32 = 21. / 60.;
 pub(super) const FALL_SECS: f32 = 85. / 60.;
 pub(super) const ROCK_SECS: [f32; 3] = [65. / 60., 71. / 60., 79. / 60.];
 pub(super) const CLICK_SECS: f32 = 25. / 60.;
+/// The click as FireRed times it (SpriteCB_ThrowBall_DoClick, battle_anim_special.c 1175-1205, in frames from its
+/// start): the click sounds on frame 40; on frame 95 every song stops and the catch's fanfare begins
+/// (m4aMPlayAllStop, PlaySE(MUS_CAUGHT_INTRO)); on frame 315 the click is over and "Gotcha!" follows (220 frames for
+/// the fanfare, which lasts about three and a half seconds). Here the click sounds as the ball's own clip ends; the
+/// fanfare and the end keep FireRed's distance from the click's sound. m4aMPlayAllStop stops the low-HP beep too
+/// (se_low_health is a song of its own player, sound/song_table.inc 85), and the fanfare is a sound: it lasts its
+/// own time whatever the game's speed.
+const CLICK_AT_SECS: f32 = CLICK_SECS * 0.99;
+const CATCH_FANFARE_SECS: f32 = CLICK_AT_SECS + (95. - 40.) / 60.;
+const CLICK_DONE_SECS: f32 = CLICK_AT_SECS + (315. - 40.) / 60.;
 /// A Pokemon goes into its ball (the lid opens on it, then the ball is gone), or comes out of one: the ball flies from
 /// its trainer for the first half, and its lid opens in the second.
 const RECALL_SECS: f32 = 0.45;
@@ -559,6 +569,13 @@ pub(super) struct Player {
     /// The victory music has been asked for (`Beat::WinMusic`, at FireRed's own place in the script); the battle's win
     /// does not start it by itself.
     pub win_music: bool,
+    /// A catch's click has stopped every song (FireRed's m4aMPlayAllStop on the click's 95th frame): the battle's song
+    /// is over; the catch's own song starts once the ball is done (music.rs).
+    pub songs_stopped: bool,
+    /// What is left of the catch's fanfare, in real seconds: the click ends only when it has played.
+    fanfare_left: f32,
+    /// The game's speed the steps are multiplied by (1 when not set): a sound's own length is not.
+    pub speed: f32,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
@@ -853,12 +870,23 @@ impl Player {
                 }
             }
             Beat::Click => {
-                // SpriteCB_ThrowBall_DoClick: SE_BALL_CLICK on its 40th frame, or as the click ends if that is sooner.
-                self.at(before, (40.0_f32 / 60.0).min(CLICK_SECS * 0.99), Ask::Hook("ball.click"));
+                // SpriteCB_ThrowBall_DoClick: SE_BALL_CLICK as the ball's clip ends; then every song stops and the
+                // catch's fanfare plays; the ball rests shut until FireRed's click is over (BL-3203).
+                self.at(before, CLICK_AT_SECS, Ask::Hook("ball.click"));
+                self.at(before, CATCH_FANFARE_SECS, Ask::Hook("catch.fanfare"));
+                if self.songs_stopped {
+                    self.fanfare_left -= dt / self.speed.max(1.);
+                } else if self.t >= CATCH_FANFARE_SECS {
+                    self.songs_stopped = true;
+                    self.fanfare_left = CLICK_DONE_SECS - CATCH_FANFARE_SECS;
+                    if std::mem::take(&mut self.low_hp) {
+                        self.sounds.push(Ask::Stop("hp.low"));
+                    }
+                }
                 self.ball = Some(Ball::Resting(0.));
                 self.ball_clip = Some((BallClip::Click, self.t.min(CLICK_SECS)));
                 self.inside[1] = 1.;
-                self.t >= CLICK_SECS
+                self.t >= CLICK_DONE_SECS && self.fanfare_left <= 0.
             }
             // The stage was asked to play something; it says when it is done. With no stage to ask (no model on it),
             // the wait is short.
@@ -1101,7 +1129,8 @@ pub(super) fn run(
             // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
             d.player.snap(&screen.battle);
         }
-        let dt = time.delta_secs().min(0.1) * f32::from(p.game_speed.max(1));
+        d.player.speed = f32::from(p.game_speed.max(1));
+        let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
         if !p.menu {
@@ -1461,7 +1490,9 @@ mod tests {
     #[test]
     fn the_catch_s_ball_sounds_at_its_moments() {
         let caught = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick], [None, None]);
-        assert_eq!(hooks(&caught), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.rock", "ball.rock", "ball.click"]);
+        // BL-3203: after the click the catch's fanfare (FireRed's MUS_CAUGHT_INTRO, 55 frames later), before "Gotcha!".
+        assert_eq!(hooks(&caught), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.rock", "ball.rock", "ball.click", "catch.fanfare"]);
+        assert_eq!(firered_native_prototype::sound_hooks::lookup("catch.fanfare"), Some(firered_native_prototype::sound_hooks::Sound::Effect("MUS_CAUGHT_INTRO")));
         let free = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut], [None, None]);
         assert_eq!(hooks(&free), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.open"]);
         assert_eq!(hooks(&sounds_of(vec![ShowEvent::ReturnToBall { side: 0, ball: 4 }], [None, None])), ["recall"]);
@@ -1853,6 +1884,38 @@ mod tests {
         assert!(p.showing_line() && !p.ball_in_play(), "the line after the click is on screen and the ball is done ({steps} steps)");
     }
 
+    /// BL-3203: the click as FireRed times it. Every song stops with the catch's fanfare, 55 frames after the click's
+    /// sound, and "Gotcha!" comes 275 frames after it, when the fanfare has played.
+    #[test]
+    fn the_click_stops_the_songs_and_waits_for_the_fanfare() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into())]);
+        let (mut t, mut clicked, mut fanfare, mut stopped, mut line) = (0.0_f32, None, None, None, None);
+        while line.is_none() && t < 20. {
+            p.step(1. / 60., false, false);
+            t += 1. / 60.;
+            for ask in p.sounds.drain(..) {
+                match ask {
+                    Ask::Hook("ball.click") => clicked = Some(t),
+                    Ask::Hook("catch.fanfare") => fanfare = Some(t),
+                    _ => {}
+                }
+            }
+            if p.songs_stopped && stopped.is_none() {
+                stopped = Some(t);
+            }
+            if p.showing_line() {
+                line = Some(t);
+            }
+        }
+        let (clicked, fanfare, stopped, line) = (clicked.unwrap(), fanfare.unwrap(), stopped.unwrap(), line.unwrap());
+        let frames = |a: f32, b: f32| ((b - a) * 60.).round() as i32;
+        assert_eq!(frames(clicked, fanfare), 55, "the fanfare after the click's sound");
+        assert_eq!(stopped, fanfare, "the songs stop as the fanfare begins");
+        assert!((274..=277).contains(&frames(clicked, line)), "\"Gotcha!\" after the click's sound: {} frames", frames(clicked, line));
+        assert!(!p.ball_in_play() && p.songs_stopped, "the catch's own song may start: the ball is done");
+    }
+
     #[test]
     fn a_catch_throws_rocks_once_per_shake_then_breaks_out_or_clicks() {
         let line = |t: &str| ShowEvent::Line { text: t.into(), id: None };
@@ -1895,6 +1958,30 @@ mod tests {
         // A move turn cleared it: the whole list, shorter or longer than before.
         assert_eq!(new_since(&l(&["d"]), 2, 3, 1), Some(l(&["d"])));
         assert_eq!(new_since(&l(&["d", "e", "f", "g"]), 2, 3, 1), Some(l(&["d", "e", "f", "g"])));
+    }
+
+    /// #225's read: at four times the game's speed the fanfare still has its own time before "Gotcha!" (the caught
+    /// song must not start over it), and the low-HP beep stops with the songs.
+    #[test]
+    fn the_fanfare_keeps_its_time_at_any_speed_and_the_beep_stops_with_the_songs() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into())]);
+        (p.speed, p.low_hp) = (4., true);
+        let (mut t, mut fanfare, mut beep_stopped) = (0.0_f32, None, None);
+        while !p.showing_line() && t < 20. {
+            p.step(4. / 60., false, false);
+            t += 1. / 60.;
+            for ask in p.sounds.drain(..) {
+                match ask {
+                    Ask::Hook("catch.fanfare") => fanfare = Some(t),
+                    Ask::Stop("hp.low") => beep_stopped = Some(t),
+                    _ => {}
+                }
+            }
+        }
+        let fanfare = fanfare.unwrap();
+        assert_eq!(beep_stopped, Some(fanfare), "the beep stops as the fanfare begins");
+        assert!(t - fanfare >= 219. / 60., "the fanfare's own {:.2} s, at any speed", t - fanfare);
     }
 
     #[test]

@@ -171,6 +171,14 @@ pub(super) fn check(timeline: &[Moment], kind: impl Fn(&str) -> Option<u16>) -> 
             if !in_order || rocks != want_rocks {
                 p.fault(*frame, text, format!("throw, pull-in, landing at {order:?}, {rocks} SE_BALL for {want_rocks} shakes, ending at {ending:?}"));
             }
+            if shakes == 4 {
+                // SpriteCB_ThrowBall_DoClick: the click on frame 40, MUS_CAUGHT_INTRO on frame 95, the line after frame 315.
+                p.rule("a catch: the fanfare MUS_CAUGHT_INTRO after the click and before \"Gotcha!\"");
+                let fanfare = place(&before, "MUS_CAUGHT_INTRO");
+                if !matches!((ending, fanfare), (Some(click), Some(f)) if click < f) {
+                    p.fault(*frame, text, format!("the click at {ending:?}, MUS_CAUGHT_INTRO at {fanfare:?}"));
+                }
+            }
         }
     }
     // The low-HP beep: every start has its stop later in the case (out of the red, or the battle's end).
@@ -270,13 +278,17 @@ mod tests {
     fn a_catch_and_a_break_out_follow_their_shakes() {
         let throw = |f: u32| vec![fx(f, "SE_BALL_THROW"), fx(f + 1, "SE_BALL_TRADE"), fx(f + 2, "SE_BALL_BOUNCE_1")];
         let mut caught = throw(1);
-        caught.extend([fx(4, "SE_BALL"), fx(5, "SE_BALL"), fx(6, "SE_BALL"), fx(7, "SE_BALL_CLICK"), line(8, "Gotcha! PIDGEY was caught!")]);
-        assert!(check(&caught, kind).faults.is_empty());
+        caught.extend([fx(4, "SE_BALL"), fx(5, "SE_BALL"), fx(6, "SE_BALL"), fx(7, "SE_BALL_CLICK"), fx(8, "MUS_CAUGHT_INTRO"), line(9, "Gotcha! PIDGEY was caught!")]);
+        assert!(check(&caught, kind).faults.is_empty(), "{:?}", check(&caught, kind).faults);
+        // The catch's fanfare missing, or before the click: named (BL-3203).
+        let mut quiet = throw(1);
+        quiet.extend([fx(4, "SE_BALL"), fx(5, "SE_BALL"), fx(6, "SE_BALL"), fx(7, "SE_BALL_CLICK"), line(9, "Gotcha! PIDGEY was caught!")]);
+        assert_eq!(check(&quiet, kind).faults.len(), 1, "{:?}", check(&quiet, kind).faults);
         let mut broke = throw(1);
         broke.extend([fx(4, "SE_BALL"), fx(5, "SE_BALL_OPEN"), line(6, "Aww! It appeared to be caught!")]);
         assert!(check(&broke, kind).faults.is_empty(), "{:?}", check(&broke, kind).faults);
         let mut short = throw(1);
-        short.extend([fx(4, "SE_BALL_CLICK"), line(5, "Gotcha! PIDGEY was caught!")]);
+        short.extend([fx(4, "SE_BALL_CLICK"), fx(5, "MUS_CAUGHT_INTRO"), line(6, "Gotcha! PIDGEY was caught!")]);
         assert_eq!(check(&short, kind).faults.len(), 1);
     }
 }

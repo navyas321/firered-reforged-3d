@@ -60,7 +60,9 @@ provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revis
 # (song id from include/constants/songs.h, file name, symbol, shortest believable render in seconds)
 SONGS=[(300,'pallet','mus_pallet',10),(291,'route1','mus_route1',10),
        (298,'battle_wild','mus_vs_wild',10),(297,'battle_trainer','mus_vs_trainer',10),
-       (311,'victory_wild','mus_victory_wild',3),(310,'victory_trainer','mus_victory_trainer',3)]
+       (311,'victory_wild','mus_victory_wild',3),(310,'victory_trainer','mus_victory_trainer',3),
+       # The song under "Gotcha! ... was caught!" and the lines after it (battle_message.c 475, PLAY_BGM MUS_CAUGHT).
+       (322,'caught','mus_caught',3)]
 # U1: every song today's maps play, by its number in the song table (never by FireRed's name for it), as
 # music.rs MAP_SONGS names them; Pallet Town's and Route 1's are the two above.
 MAP_SONGS=[264,273,274,275,280,287,288,289,292,293,294,301,303,304,306,308,309,313,314]

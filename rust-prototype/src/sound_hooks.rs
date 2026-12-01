@@ -49,6 +49,10 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("ball.bounce.3", Sound::Effect("SE_BALL_BOUNCE_3")),
     ("ball.bounce.4", Sound::Effect("SE_BALL_BOUNCE_4")),
     ("ball.click", Sound::Effect("SE_BALL_CLICK")),
+    // The catch's fanfare, 55 frames after the click (SpriteCB_ThrowBall_DoClick, frame 95: m4aMPlayAllStop, then
+    // PlaySE(MUS_CAUGHT_INTRO)): FireRed plays it as an effect over silence, so it is one here; the battle's song is
+    // stopped by the music (music.rs), not held as under a fanfare.
+    ("catch.fanfare", Sound::Effect("MUS_CAUGHT_INTRO")),
     // The ball pulls the Pokemon in (battle_anim_special.c SpriteCB_ThrowBall_ShrinkMon, frame 11) and each shake
     // (SpriteCB_ThrowBall_InitShake / DoShake).
     ("ball.absorb", Sound::Effect("SE_BALL_TRADE")),
@@ -135,7 +139,10 @@ mod tests {
             match sound {
                 Sound::Effect(name) => {
                     let n = song_number(name).unwrap_or_else(|| panic!("{hook}: FireRed has no {name}"));
-                    assert!(name.starts_with("SE_"), "{hook}: {name} is not an effect");
+                    // One of FireRed's songs is played as an effect: the catch's fanfare (PlaySE(MUS_CAUGHT_INTRO),
+                    // battle_anim_special.c 1200 and pokeball.c 900). It is not on the music player, so Setup
+                    // records it with the effects.
+                    assert!(name.starts_with("SE_") || *name == "MUS_CAUGHT_INTRO", "{hook}: {name} is not an effect");
                     assert_eq!(song_name(n), Some(*name));
                 }
                 Sound::Fanfare(name) => assert!(FANFARES.iter().any(|(f, _)| f == name), "{hook}: {name} is not one of FireRed's 14 fanfares"),

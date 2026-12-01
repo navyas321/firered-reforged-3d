@@ -234,8 +234,8 @@ mod tests {
         let rom = dir.join("fr.gba");
         std::fs::write(&rom, vec![1u8; 4096]).unwrap();
         remember_firered(&dir, &rom).unwrap();
-        // Current: nothing to do.
-        firered_import(&dir, 5);
+        // Current, whatever number the recipe has reached (the test broke when it was raised to 6): nothing to do.
+        firered_import(&dir, notes::note("firered_music", vec![], "").recipe);
         assert_eq!(ready(&dir), Ready::default());
         // Older recipe, same file: ready, no line.
         firered_import(&dir, 1);
@@ -246,7 +246,9 @@ mod tests {
         std::fs::write(&rom, vec![2u8; 4096]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.firered, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the missing music, each place's own music, music that repeats without a gap and FireRed's sounds, fanfares and every Pokémon's cry."]);
+        // One plain line; what it lists grows with the recipe and is notes.rs's own test.
+        assert_eq!(r.missing.len(), 1);
+        assert!(r.missing[0].starts_with("Added by an older version. Choose your files again to get the missing music, each place's own music,"), "{:?}", r.missing);
         // The file is gone: the same line.
         std::fs::remove_file(&rom).unwrap();
         assert_eq!(ready(&dir).missing.len(), 1);

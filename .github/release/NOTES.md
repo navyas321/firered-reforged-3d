@@ -36,7 +36,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - People walking look as if they glide, and pressing A while standing between two squares can move you.
 - In Pallet Town you can step onto the pond's edge and onto one building.
 - A Pokémon coming out of its ball, and the healing at a Pokémon Center, are plain for now.
-- A catch plays the wild victory music; FireRed has music of its own for it.
 
 **Not yet:**
 - The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
