@@ -357,13 +357,14 @@ pub(super) fn drive(
                 s.place("route1", FIELD_SPOT, Some(Cell(FIELD_SPOT.0, FIELD_SPOT.1 - 1)));
                 if field_screen::begin_wild_battle(&species, 5, 0, &mut field, &mut s, &mut session, &mut battle).is_err() {
                     // A kind the battles have no data for yet: a battle against Pidgey with the kind's
-                    // model in the foe's place (the stage draws the foe by its name).
+                    // model in the foe's place (the stage draws the foe by its kind).
                     if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 5, 0, &mut field, &mut s, &mut session, &mut battle) {
                         sheet.notes.push(format!("{key}: the battle did not start: {e}"));
                         sheet.index += 1;
                         return;
                     }
                     battle.battle.mons[1].name = species.clone();
+                    battle.battle.mons[1].species = species.clone();
                     sheet.notes.push(format!("{key}: no battle data yet; drawn in the foe's place of a battle against Pidgey"));
                 }
                 sheet.sub = 1;

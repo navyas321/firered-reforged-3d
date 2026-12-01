@@ -34,7 +34,7 @@ pub fn rival_trainer(data: &Data, state: &State) -> Option<u16> {
 
 /// The flag that hides a starter's ball in the lab: its object's flag, the object found by its script's name.
 pub fn ball_flag(actors: &Actors, kind: &str) -> Option<u16> {
-    let mut name = kind.to_ascii_lowercase();
+    let mut name = kind.to_ascii_lowercase(); // not-a-kind-key: the script label's spelling (BulbasaurBall)
     name[..1].make_ascii_uppercase();
     let script = format!("PalletTown_ProfessorOaksLab_EventScript_{name}Ball");
     actors.maps.get(LAB)?.objects.iter().find(|o| o.script == script).map(|o| o.flag).filter(|f| *f != 0)

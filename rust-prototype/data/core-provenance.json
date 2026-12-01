@@ -16,6 +16,7 @@
     "src/data/items.json": "d962ec3ea31391f9a30fa7d12bfb47f6519407bc2aad395c99baec52430c1489",
     "src/data/pokemon/experience_tables.h": "9a236761640676e251b76b7950b86e5881ee23dfe920ca27bbe47b4541542731",
     "src/data/pokemon/item_effects.h": "d249420ab4751c60b1ae246895dcee5bdfb5bae18f52a9c37975c6f7fb5d0d25",
+    "src/data/pokemon/tmhm_learnsets.h": "92bf603f90469ccae0398902db943770e2cb12cb910883b42a552cff07cff31f",
     "src/data/pokemon/pokedex_entries.h": "c4103cfd5ceed94603e60462028970201fedea0faeae68037da9987ac992220b",
     "src/data/pokemon/evolution.h": "a7d05352fb5b7039b8851049bc9575dc8eaa4450bf9964d03b7857db98c32d3c",
     "include/constants/opponents.h": "01ae04c7fd3837c818f1b9ef082313cfeee4c9d3907441b4e192865a626247ee",

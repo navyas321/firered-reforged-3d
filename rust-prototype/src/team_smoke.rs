@@ -855,7 +855,7 @@ pub(super) fn drive(
         }
         314 => {
             keys.press(KeyCode::Space);
-            sm.step = 73;
+            sm.step = 320;
             sm.wait = 20;
         }
         306 => {
@@ -905,6 +905,217 @@ pub(super) fn drive(
             shot(sm, &mut c, "team-use-healed");
             sm.step = 314;
             sm.wait = 15;
+        }
+        // 0.10.0 S-7 piece 4: the TM CASE from the key items. HM01 (CUT) is learned into a free slot; then TM06 (TOXIC) with four
+        // moves: the question, YES, which move: CUT (an HM's) is refused, GROWL is forgotten; the TM is used up.
+        320 => {
+            let ids = session.data.ids.clone();
+            let persistence::Session { data, state, .. } = &mut *session;
+            for name in ["ITEM_HM01", "ITEM_TM06"] {
+                let firered_native_prototype::core::State { bag, events, .. } = state;
+                bag.add(data, events, ids[name], 1);
+            }
+            if let Some(b) = state.party.iter_mut().find(|m| m.species == ids["SPECIES_BULBASAUR"]) {
+                b.moves = [ids["MOVE_TACKLE"], ids["MOVE_GROWL"], 0, 0];
+            }
+            keys.press(KeyCode::KeyE);
+            sm.step = 321;
+            sm.wait = 10;
+        }
+        321 => {
+            let h = bag_shown.shown.highlighted.clone().unwrap_or_default();
+            if h != "TM CASE" && sm.step_frames < 8 {
+                sm.step_frames += 1;
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+            } else {
+                sm.check("the KEY ITEMS pocket holds the TM CASE the first TM brought", bag_shown.shown.pocket == "KEY ITEMS" && h == "TM CASE", format!("{} {:?}", bag_shown.shown.pocket, bag_shown.shown.rows));
+                sm.step_frames = 0;
+                keys.press(KeyCode::Space);
+                sm.step = 322;
+                sm.wait = 10;
+            }
+        }
+        322 => {
+            keys.press(KeyCode::Space);
+            sm.step = 323;
+            sm.wait = 20;
+        }
+        323 => {
+            let b = &bag_shown.shown;
+            let names: Vec<&str> = b.rows.iter().map(|r| r.0.as_str()).collect();
+            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["No.1 CUT", "No.06 TOXIC"], format!("{} {names:?}", b.pocket));
+            let wide = overflow(bag_shown.root);
+            sm.check("the TM CASE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "team-case-list");
+            sm.step = 324;
+            sm.wait = 10;
+        }
+        324 => {
+            keys.press(KeyCode::Space);
+            sm.step = 325;
+            sm.wait = 10;
+        }
+        325 => {
+            keys.press(KeyCode::Space);
+            sm.step = 326;
+            sm.wait = 20;
+        }
+        326 => {
+            sm.check("a machine asks who: Teach which POKéMON?", team.open && team.item.is_some() && shown.help == "Teach which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
+            sm.step = 327;
+        }
+        327 => {
+            let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
+            if team.cursor != target && sm.step_frames < 8 {
+                sm.step_frames += 1;
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+            } else {
+                sm.step_frames = 0;
+                keys.press(KeyCode::Space);
+                sm.step = 328;
+                sm.wait = 10;
+            }
+        }
+        328 => {
+            let b = session.state.party.iter().find(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).cloned();
+            let cut = session.data.ids["MOVE_CUT"];
+            sm.check("HM01 is learned into a free slot, and an HM is not used up", b.as_ref().is_some_and(|m| m.moves.contains(&cut)) && shown.help.ends_with("learned CUT!") && session.state.bag.has(&session.data, session.data.ids["ITEM_HM01"], 1), format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
+            keys.press(KeyCode::Space);
+            sm.step = 329;
+            sm.wait = 20;
+        }
+        329 => {
+            sm.check("A closes the lines: the TM CASE is back", !team.open && bag.open && !bag.hidden && bag_shown.shown.pocket == "TM CASE", format!("team {}, bag {}, {}", team.open, bag.open, bag_shown.shown.pocket));
+            let ids = session.data.ids.clone();
+            if let Some(b) = session.state.party.iter_mut().find(|m| m.species == ids["SPECIES_BULBASAUR"]) {
+                b.moves = [ids["MOVE_TACKLE"], ids["MOVE_CUT"], ids["MOVE_GROWL"], ids["MOVE_VINE_WHIP"]];
+            }
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 330;
+            sm.wait = 10;
+        }
+        330 => {
+            keys.press(KeyCode::Space);
+            sm.step = 331;
+            sm.wait = 10;
+        }
+        331 => {
+            keys.press(KeyCode::Space);
+            sm.step = 332;
+            sm.wait = 20;
+        }
+        332 => {
+            let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
+            if team.cursor != target && sm.step_frames < 8 {
+                sm.step_frames += 1;
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+            } else {
+                sm.step_frames = 0;
+                keys.press(KeyCode::Space);
+                sm.step = 333;
+                sm.wait = 10;
+            }
+        }
+        333 => {
+            sm.check("with four moves FireRed says it wants to learn the move", shown.help.ends_with("wants to learn the move TOXIC."), shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 334;
+            sm.wait = 10;
+        }
+        334 => {
+            keys.press(KeyCode::Space);
+            sm.step = 335;
+            sm.wait = 10;
+        }
+        335 => {
+            sm.check("then asks: should a move be deleted and replaced", team.mode == team_screen::Mode::TeachAsk(true) && shown.help == "Should a move be deleted and replaced with TOXIC?", format!("{:?} {:?}", team.mode, shown.help));
+            keys.press(KeyCode::Space);
+            sm.step = 336;
+            sm.wait = 10;
+        }
+        336 => {
+            sm.check("YES: which move should be forgotten", shown.help == "Which move should be forgotten?", shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 337;
+            sm.wait = 10;
+        }
+        337 => {
+            sm.check("the four moves are offered", matches!(team.mode, team_screen::Mode::Teach(_, 0)), format!("{:?}", team.mode));
+            shot(sm, &mut c, "team-case-forget");
+            sm.step = 338;
+            sm.wait = 10;
+        }
+        338 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 339;
+            sm.wait = 10;
+        }
+        339 => {
+            keys.press(KeyCode::Space);
+            sm.step = 340;
+            sm.wait = 10;
+        }
+        340 => {
+            sm.check("an HM's move (CUT) cannot be forgotten", shown.help == "HM moves can't be forgotten now.", shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 341;
+            sm.wait = 10;
+        }
+        341 => {
+            sm.check("and the moves are offered again", matches!(team.mode, team_screen::Mode::Teach(_, 1)), format!("{:?}", team.mode));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 342;
+            sm.wait = 10;
+        }
+        342 => {
+            keys.press(KeyCode::Space);
+            sm.step = 343;
+            sm.wait = 10;
+        }
+        343 => {
+            sm.check("GROWL is forgotten with FireRed's Poof", shown.help.contains("Poof!"), shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 344;
+            sm.wait = 10;
+        }
+        344 => {
+            sm.check("said as it forgot how to use GROWL", shown.help.ends_with("forgot how to use GROWL."), shown.help.clone());
+            keys.press(KeyCode::Space);
+            sm.step = 345;
+            sm.wait = 10;
+        }
+        345 => {
+            keys.press(KeyCode::Space);
+            sm.step = 346;
+            sm.wait = 10;
+        }
+        346 => {
+            let b = session.state.party.iter().find(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).cloned();
+            let toxic = session.data.ids["MOVE_TOXIC"];
+            sm.check("TOXIC is learned in GROWL's place and the TM is used up", shown.help.ends_with("learned TOXIC!") && b.as_ref().is_some_and(|m| m.moves[2] == toxic) && !session.state.bag.has(&session.data, session.data.ids["ITEM_TM06"], 1), format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
+            shot(sm, &mut c, "team-case-learned");
+            sm.step = 347;
+            sm.wait = 15;
+        }
+        347 => {
+            keys.press(KeyCode::Space);
+            sm.step = 348;
+            sm.wait = 20;
+        }
+        348 => {
+            let names: Vec<String> = bag_shown.shown.rows.iter().map(|r| r.0.clone()).collect();
+            sm.check("back on the TM CASE with only the HM left", !team.open && bag_shown.shown.pocket == "TM CASE" && names == ["No.1 CUT"], format!("{} {names:?}", bag_shown.shown.pocket));
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 349;
+            sm.wait = 10;
+        }
+        349 => {
+            sm.check("B leaves the TM CASE for the KEY ITEMS", bag_shown.shown.pocket == "KEY ITEMS", bag_shown.shown.pocket.clone());
+            sm.step = 73;
+            sm.wait = 5;
         }
         73 => {
             keys.press(KeyCode::ShiftLeft);
@@ -1145,7 +1356,7 @@ pub(super) fn drive(
         }
         132 => {
             let b = &boxes.shown;
-            let ok = boxes.open && team.open && b.box_name == "BOX 1" && b.party.len() == session.state.party.len() && b.slots.len() == 30;
+            let ok = boxes.open && team.open && b.box_name == "BOX1" && b.party.len() == session.state.party.len() && b.slots.len() == 30;
             sm.check("X on the POKeMON screen opens the BOXES: the party and BOX 1's 30 slots", ok, format!("open {}, {b:?}", boxes.open));
             let wide = overflow(boxes.root);
             sm.check("the BOXES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));

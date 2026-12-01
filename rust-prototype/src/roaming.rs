@@ -69,9 +69,9 @@ impl Roamers {
 #[derive(Component)]
 pub(super) struct Marker(pub u32);
 
-/// The model key of a kind (the catalogue uses lower-case names, as the battle stage does).
+/// The model key of a kind, by the one key rule the battle and the models use (battle::kind_key_of).
 pub(super) fn model_key(species: &str) -> String {
-    species.to_lowercase()
+    firered_native_prototype::battle::kind_key_of(species)
 }
 
 #[allow(clippy::too_many_arguments)]

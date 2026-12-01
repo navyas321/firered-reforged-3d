@@ -11,6 +11,7 @@ use super::team_screen::{Mode, Press, Team};
 use firered_native_prototype::core::{Data, Pokemon, State};
 use firered_native_prototype::item_use as iu;
 use firered_native_prototype::learn;
+use firered_native_prototype::tm_case;
 use std::collections::HashSet;
 
 /// What the screen's keys mean while an item is being used; how to tell the caller what happened.
@@ -50,6 +51,8 @@ fn leave(team: &mut Team) {
     team.note = None;
     team.pages.clear();
     team.waiting.clear();
+    team.teaching = None;
+    team.after_note = None;
 }
 
 /// One line is said and waits for A or B; the lines after it follow one by one.
@@ -66,6 +69,10 @@ fn finish_note(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
         return Then::Stay;
     }
     team.note = None;
+    if let Some(mode) = team.after_note.take() {
+        team.mode = mode;
+        return Then::Stay;
+    }
     if let Some((_, mv)) = team.waiting.front().copied() {
         team.mode = Mode::Teach(mv, 0);
         return Then::Stay;
@@ -171,10 +178,15 @@ fn sacred_ash(team: &mut Team, state: &mut State, data: &Data, item: u16) {
 /// A on a card.
 fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, slot: usize) -> Then {
     let Some(item) = team.item else { return Then::Stay };
-    let Some(row) = iu::row(data, item) else { return Then::Stay };
     if state.party.get(slot).is_none_or(|m| m.species == 0) {
         return Then::Stay;
     }
+    // A TM or HM is taught (ItemUseCB_TMHM), not worked out by the effect table.
+    if data.tm_hm_move(item).is_some() {
+        teach_begin(team, state, data, runnable, item, slot);
+        return Then::Stay;
+    }
+    let Some(row) = iu::row(data, item) else { return Then::Stay };
     if iu::asks_move(row) {
         // FireRed asks which move for the items that restore or boost one move's PP; an ELIXIR (all moves) asks none.
         team.mode = Mode::UseMove(0);
@@ -218,6 +230,72 @@ fn forget(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, 
     say(team, lines);
 }
 
+/// A word of FireRed's as pages, the Pokemon's name and the move's put in.
+fn words(data: &Data, label: &str, name: &str, mv: &str) -> Vec<String> {
+    iu::pages(iu::word(data, label), name, mv)
+}
+
+/// ItemUseCB_TMHM (party_menu.c 4762): not compatible, knows it already, learns it at once into a free slot, or asks.
+fn teach_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, item: u16, slot: usize) {
+    let Some((verdict, mv)) = tm_case::check(data, &state.party[slot], item) else { return };
+    let name = name_of(data, &state.party[slot]);
+    let move_name = super::pokemon_screen::move_name(data, mv);
+    match verdict {
+        tm_case::Teach::Cannot => say(team, words(data, "gText_PkmnCantLearnMove", &name, &move_name)),
+        tm_case::Teach::Knows => say(team, words(data, "gText_PkmnAlreadyKnows", &name, &move_name)),
+        tm_case::Teach::Can(_) if !runnable.contains(&mv) => {
+            // A move the battles cannot run yet is not learned (learn.rs): said, and the TM kept.
+            say(team, vec![format!("{name} can't learn {move_name} in this version yet.")]);
+        }
+        tm_case::Teach::Can(_) => {
+            team.teaching = Some((slot, item, mv));
+            if state.party[slot].moves.contains(&0) {
+                finish_teach(team, state, data, None);
+            } else {
+                // "{1} wants to learn the move {2}. However, {1} already knows four moves." and then the question.
+                let mut pages = replace_pages(team, state, data);
+                pages.pop();
+                team.after_note = Some(Mode::TeachAsk(true));
+                say(team, pages);
+            }
+        }
+    }
+}
+
+/// The three pages of gText_PkmnNeedsToReplaceMove: the first two are said, the last is the question, asked on YES / NO.
+fn replace_pages(team: &Team, state: &State, data: &Data) -> Vec<String> {
+    let Some((slot, _, mv)) = team.teaching else { return Vec::new() };
+    let name = state.party.get(slot).map_or_else(String::new, |m| name_of(data, m));
+    words(data, "gText_PkmnNeedsToReplaceMove", &name, &super::pokemon_screen::move_name(data, mv))
+}
+
+/// Task_LearnedMove (party_menu.c 4807): the move is learned into the free slot, or in place of the one the player chose
+/// (Task_ReplaceMoveWithTMHM: its PP Ups go, the new move has full PP), friendship rises, a TM is used up and an HM is not.
+fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option<usize>) {
+    let Some((slot, item, mv)) = team.teaching.take() else { return };
+    let Some(mon) = state.party.get_mut(slot) else { return };
+    let name = name_of(data, mon);
+    let move_name = super::pokemon_screen::move_name(data, mv);
+    let mut lines = Vec::new();
+    match replace {
+        None => {
+            let _ = learn::give_move(data, mon, mv);
+        }
+        Some(c) => {
+            let old = super::pokemon_screen::move_name(data, mon.moves[c]);
+            let _ = learn::answer(data, mon, mv, Some(c));
+            lines.extend(words(data, "gText_12PoofForgotMove", &name, &old).into_iter().map(|p| p.replace("{STR_VAR_1}", &name)));
+        }
+    }
+    mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LearnTmhm);
+    if !tm_case::is_hm_item(data, item) {
+        state.bag.remove(data, item, 1);
+    }
+    lines.push(iu::expand(iu::word(data, "gText_PkmnLearnedMove3"), &name, &move_name));
+    team.mode = Mode::UseItem;
+    say(team, lines);
+}
+
 fn step(c: usize, n: usize, back: bool) -> usize {
     if n == 0 {
         0
@@ -254,6 +332,48 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
         (Mode::UseMove(c), Press::Down) => team.mode = Mode::UseMove(step(c, moves, false)),
         (Mode::UseMove(c), Press::Confirm) => return choose_move(team, state, data, runnable, c),
         (Mode::UseMove(_), Press::Back) => team.mode = Mode::UseItem,
+        // A TM or HM with four moves known: YES / NO, which move to forget (never an HM's), "Stop trying to teach?".
+        (Mode::TeachAsk(y), Press::Up | Press::Down | Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::TeachAsk(!y),
+        (Mode::TeachAsk(true), Press::Confirm) => {
+            let Some((slot, _, mv)) = team.teaching else { return Then::Stay };
+            let name = state.party.get(slot).map_or_else(String::new, |m| name_of(data, m));
+            team.after_note = Some(Mode::Teach(mv, 0));
+            say(team, words(data, "gText_WhichMoveToForget", &name, ""));
+        }
+        (Mode::TeachAsk(_), _) => team.mode = Mode::TeachStop(true),
+        (Mode::TeachStop(y), Press::Up | Press::Down | Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::TeachStop(!y),
+        (Mode::TeachStop(true), Press::Confirm) => {
+            let Some((slot, _, mv)) = team.teaching.take() else { return Then::Stay };
+            let name = state.party.get(slot).map_or_else(String::new, |m| name_of(data, m));
+            team.mode = Mode::UseItem;
+            say(team, words(data, "gText_MoveNotLearned", &name, &super::pokemon_screen::move_name(data, mv)));
+        }
+        (Mode::TeachStop(_), _) => {
+            // No: the question comes back (party_menu.c 5001-5008).
+            let mut pages = replace_pages(team, state, data);
+            pages.pop();
+            team.mode = Mode::TeachAsk(true);
+            if !pages.is_empty() {
+                team.after_note = Some(Mode::TeachAsk(true));
+                say(team, pages);
+            }
+        }
+        (Mode::Teach(mv, c), Press::Up) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 4, true)),
+        (Mode::Teach(mv, c), Press::Down) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 4, false)),
+        (Mode::Teach(_, c), Press::Confirm) if team.teaching.is_some() => {
+            let Some((slot, _, _)) = team.teaching else { return Then::Stay };
+            let Some(old) = state.party.get(slot).map(|m| m.moves[c]).filter(|m| *m != 0) else { return Then::Stay };
+            if tm_case::is_hm_move(data, old) {
+                // The summary's move choice refuses an HM's move (gText_PokeSum_HmMovesCantBeForgotten).
+                if let Mode::Teach(mv, _) = team.mode {
+                    team.after_note = Some(Mode::Teach(mv, c));
+                }
+                say(team, words(data, "gText_PokeSum_HmMovesCantBeForgotten", "", ""));
+            } else {
+                finish_teach(team, state, data, Some(c));
+            }
+        }
+        (Mode::Teach(..), Press::Back | Press::Close) if team.teaching.is_some() => team.mode = Mode::TeachStop(true),
         (Mode::Teach(mv, c), Press::Up) => team.mode = Mode::Teach(mv, step(c, 4, true)),
         (Mode::Teach(mv, c), Press::Down) => team.mode = Mode::Teach(mv, step(c, 4, false)),
         (Mode::Teach(..), Press::Confirm) => {
@@ -418,5 +538,125 @@ mod tests {
         let then = press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert_eq!(then, Then::Evolve(2, data.ids["SPECIES_NINETALES"]));
         assert!(!state.bag.has(&data, stone, 1));
+    }
+
+    fn geodude(data: &Data, state: &mut State) -> usize {
+        let mut rng = firered_native_prototype::core::Rng { state: 5, calls: 0 };
+        let mut m = Pokemon::create(data, &mut rng, data.ids["SPECIES_GEODUDE"], 20, 15, Some(9), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        m.moves = [data.ids["MOVE_TACKLE"], 0, 0, 0];
+        m.friendship = 70;
+        state.party.push(m);
+        state.party.len() - 1
+    }
+    fn teach(team: &mut Team, state: &mut State, data: &Data, run: &Runnable, item: u16, slot: usize) {
+        begin(team, state, data, item);
+        team.cursor = slot;
+        press(team, Press::Confirm, state, data, run);
+    }
+    fn dismiss(team: &mut Team, state: &mut State, data: &Data, run: &Runnable) {
+        while team.note.is_some() {
+            press(team, Press::Confirm, state, data, run);
+        }
+    }
+
+    /// TM39 (Brock's) taught to a GEODUDE with a free slot: the move is learned with its PP, friendship rises, the TM is
+    /// used up, and FireRed's line is said.
+    #[test]
+    fn a_tm_is_learned_into_a_free_slot_and_used_up() {
+        let (data, mut state, run) = setup();
+        let tm = give(&mut state, &data, "ITEM_TM39", 2);
+        let slot = geodude(&data, &mut state);
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert_eq!(lines(&team), vec!["GEODUDE learned ROCK TOMB!".to_string()]);
+        let m = &state.party[slot];
+        assert_eq!((m.moves[1], m.friendship), (data.ids["MOVE_ROCK_TOMB"], 71));
+        assert!(state.bag.has(&data, tm, 1) && !state.bag.has(&data, tm, 2), "one TM39 left");
+        dismiss(&mut team, &mut state, &data, &run);
+        assert!(!team.open);
+    }
+
+    /// Not compatible, and already known: FireRed's words, the TM kept.
+    #[test]
+    fn a_tm_a_kind_cannot_learn_or_knows_says_so_and_is_kept() {
+        let (data, mut state, run) = setup();
+        let tm = give(&mut state, &data, "ITEM_TM39", 1);
+        // PIDGEY (slot 1) cannot learn ROCK TOMB.
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, 1);
+        assert_eq!(lines(&team), vec!["PIDGEY and ROCK TOMB are not compatible.".to_string(), "ROCK TOMB can't be learned.".to_string()]);
+        assert!(state.bag.has(&data, tm, 1));
+        dismiss(&mut team, &mut state, &data, &run);
+        let slot = geodude(&data, &mut state);
+        state.party[slot].moves[1] = data.ids["MOVE_ROCK_TOMB"];
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert_eq!(lines(&team), vec!["GEODUDE already knows ROCK TOMB.".to_string()]);
+        assert!(state.bag.has(&data, tm, 1));
+    }
+
+    /// Four moves: the question, YES, which move, never an HM's, then "forgot" and "learned"; a TM is gone and the old
+    /// move can be remembered (learn::answer).
+    #[test]
+    fn with_four_moves_it_asks_which_to_forget_and_an_hm_move_is_never_forgotten() {
+        let (data, mut state, run) = setup();
+        let tm = give(&mut state, &data, "ITEM_TM39", 1);
+        let slot = geodude(&data, &mut state);
+        state.party[slot].moves = [data.ids["MOVE_TACKLE"], data.ids["MOVE_CUT"], data.ids["MOVE_DEFENSE_CURL"], data.ids["MOVE_ROCK_THROW"]];
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        let said = lines(&team);
+        assert_eq!(said[0], "GEODUDE wants to learn the move ROCK TOMB.");
+        dismiss(&mut team, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::TeachAsk(true));
+        // YES: "Which move should be forgotten?", then the four moves.
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["Which move should be forgotten?".to_string()]);
+        dismiss(&mut team, &mut state, &data, &run);
+        assert!(matches!(team.mode, Mode::Teach(_, 0)));
+        // The second is CUT, an HM's: refused, and the picker is back.
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["HM moves can't be forgotten now.".to_string()]);
+        dismiss(&mut team, &mut state, &data, &run);
+        assert!(matches!(team.mode, Mode::Teach(_, 1)));
+        // The third: forgotten, with FireRed's lines.
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        let said = lines(&team);
+        assert!(said.iter().any(|l| l == "GEODUDE forgot how to use DEFENSE CURL."), "{said:?}");
+        assert_eq!(said.last().unwrap(), "GEODUDE learned ROCK TOMB!");
+        assert_eq!(state.party[slot].moves[2], data.ids["MOVE_ROCK_TOMB"]);
+        assert!(!state.bag.has(&data, tm, 1), "the TM is used up");
+    }
+
+    /// An HM is not used up; "Stop trying to teach?" and NO asks again, YES says it was not learned.
+    #[test]
+    fn an_hm_is_kept_and_stopping_says_the_move_was_not_learned() {
+        let (data, mut state, run) = setup();
+        let hm = give(&mut state, &data, "ITEM_HM04", 1);
+        let slot = geodude(&data, &mut state);
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, hm, slot);
+        assert_eq!(lines(&team), vec!["GEODUDE learned STRENGTH!".to_string()]);
+        assert!(state.bag.has(&data, hm, 1), "an HM is not used up");
+        dismiss(&mut team, &mut state, &data, &run);
+        // Four moves, then NO and "Stop trying to teach?": NO asks again; YES: not learned.
+        let tm = give(&mut state, &data, "ITEM_TM39", 1);
+        state.party[slot].moves = [data.ids["MOVE_TACKLE"], data.ids["MOVE_DEFENSE_CURL"], data.ids["MOVE_ROCK_THROW"], data.ids["MOVE_MUD_SPORT"]];
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        dismiss(&mut team, &mut state, &data, &run);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::TeachAsk(false));
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::TeachStop(true));
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::TeachAsk(true), "NO: the question again");
+        dismiss(&mut team, &mut state, &data, &run);
+        press(&mut team, Press::Back, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::TeachStop(true));
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["GEODUDE did not learn the move ROCK TOMB.".to_string()]);
+        assert!(state.bag.has(&data, tm, 1) && state.party[slot].moves[0] == data.ids["MOVE_TACKLE"]);
     }
 }

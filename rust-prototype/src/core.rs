@@ -110,6 +110,10 @@ pub struct Data {
     /// PokemonUseItemEffects reads them. An item with no row has no effect (`item_use`).
     #[serde(default)]
     pub item_effects: HashMap<u16, Vec<u8>>,
+    /// Which TMs and HMs a kind can learn (sTMHMLearnsets, tmhm_learnsets.h): a bit per machine, the first 32 in the first
+    /// word. A kind with no bit has no entry.
+    #[serde(default)]
+    pub tmhm_learnsets: HashMap<u16, [u32; 2]>,
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
@@ -167,6 +171,11 @@ impl Text {
     }
 }
 impl Data {
+    /// CanMonLearnTMHM (pokemon.c 5722): whether the kind can learn machine `tm` (0 is TM01, 50 is HM01).
+    pub fn can_learn_tmhm(&self, species: u16, tm: usize) -> bool {
+        let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
+        tm < 64 && words[tm / 32] & (1 << (tm % 32)) != 0
+    }
     /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
     pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
         let first = *self.ids.get("ITEM_TM01")?;
@@ -405,7 +414,58 @@ pub struct Pokemon {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten: Vec<u16>,
 }
+/// The events of pokemon.c's AdjustFriendship (include/constants/pokemon.h 215-224), whose numbers are sFriendshipEventDeltas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FriendshipEvent {
+    GrowLevel,
+    Vitamin,
+    BattleItem,
+    LeagueBattle,
+    LearnTmhm,
+    Walking,
+    Massage,
+    FaintSmall,
+    FaintOutsideBattle,
+    FaintLarge,
+}
+impl FriendshipEvent {
+    /// sFriendshipEventDeltas (pokemon.c 1618-1630): the change for a friendship below 100, 100 to 199, and 200 and over.
+    pub fn deltas(self) -> [i16; 3] {
+        match self {
+            Self::GrowLevel | Self::Vitamin => [5, 3, 2],
+            Self::BattleItem | Self::LearnTmhm => [1, 1, 0],
+            Self::LeagueBattle => [3, 2, 1],
+            Self::Walking => [1, 1, 1],
+            Self::Massage => [3, 3, 3],
+            Self::FaintSmall => [-1, -1, -1],
+            Self::FaintOutsideBattle | Self::FaintLarge => [-5, -5, -10],
+        }
+    }
+}
+/// A SOOTHE BELL's half again (HOLD_EFFECT_FRIENDSHIP_UP; pokemon.c 5484-5486 and the item macro 3982): a gain x1.5 rounded
+/// down, a loss as it is. The one place the bell changes a friendship change.
+pub fn soothe_bell_delta(delta: i16, bell: bool) -> i16 {
+    if delta > 0 && bell { 150 * delta / 100 } else { delta }
+}
 impl Pokemon {
+    /// AdjustFriendship (pokemon.c 5440-5506) for `event`: the band's number from the table, then `add_friendship`.
+    /// (The events that need a condition, WALKING's coin and the LEAGUE BATTLE's trainer, are the caller's to check first.)
+    pub fn adjust_friendship(&mut self, data: &Data, event: FriendshipEvent) {
+        let band = if self.friendship >= 200 { 2 } else if self.friendship >= 100 { 1 } else { 0 };
+        self.add_friendship(data, event.deltas()[band]);
+    }
+    /// A friendship change as pokemon.c applies it, for an event's number or an item's own (UPDATE_FRIENDSHIP_FROM_ITEM):
+    /// a SOOTHE BELL's half again, a LUXURY BALL's one more on a gain, between 0 and 255. (FireRed's one more for the place it
+    /// was met is not kept: the save has no met place.)
+    pub fn add_friendship(&mut self, data: &Data, delta: i16) {
+        let bell = data.items.get(&self.held_item).and_then(|i| i.fields.get("holdEffect")).and_then(serde_json::Value::as_str) == Some("HOLD_EFFECT_FRIENDSHIP_UP");
+        let delta = soothe_bell_delta(delta, bell);
+        let mut friendship = i16::from(self.friendship) + delta;
+        if delta > 0 && data.ids.get("ITEM_LUXURY_BALL") == Some(&self.poke_ball) {
+            friendship += 1;
+        }
+        self.friendship = friendship.clamp(0, 255) as u8;
+    }
     /// Evolves into `into` (BL-3010): the kind changes, stats are worked out again and HP rises by the gain
     /// (recalculate, as FireRed's CalculateMonStats); a nickname is kept, and one that is only the old
     /// kind's name goes so the new kind's name shows (N-13); the Pokédex sees and catches the new kind.
@@ -1223,7 +1283,7 @@ impl State {
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
-    pub fn field_poison_step(&mut self, secret_base: bool) -> Result<FieldPoison, String> {
+    pub fn field_poison_step(&mut self, data: &Data, secret_base: bool) -> Result<FieldPoison, String> {
         if secret_base {
             return Ok(FieldPoison::default());
         }
@@ -1241,9 +1301,8 @@ impl State {
             mon.hp = mon.hp.saturating_sub(1);
             result.poisoned += 1;
             if mon.hp == 0 {
-                // FRIENDSHIP_EVENT_FAINT_OUTSIDE_BATTLE = {-5, -5, -10}.
-                let loss = if mon.friendship >= 200 { 10 } else { 5 };
-                mon.friendship = mon.friendship.saturating_sub(loss);
+                // FRIENDSHIP_EVENT_FAINT_OUTSIDE_BATTLE ({-5, -5, -10}): the one rule.
+                mon.adjust_friendship(data, FriendshipEvent::FaintOutsideBattle);
                 mon.status = 0;
                 result.fainted.push(index);
             }
@@ -1729,10 +1788,10 @@ mod repel_tests {
             state.party.push(mon);
         }
         for expected in 1..=4 {
-            assert_eq!(state.field_poison_step(false).unwrap(), Default::default());
+            assert_eq!(state.field_poison_step(&data, false).unwrap(), Default::default());
             assert_eq!(state.events.var_get(0x4022).unwrap(), expected);
         }
-        let result = state.field_poison_step(false).unwrap();
+        let result = state.field_poison_step(&data, false).unwrap();
         assert_eq!(result.poisoned, 2);
         assert_eq!(result.fainted, [1]);
         assert_eq!(state.events.var_get(0x4022).unwrap(), 0);
@@ -1744,7 +1803,7 @@ mod repel_tests {
         assert_eq!(state.party[2].hp, 3);
 
         state.events.var_set(0x4022, 4).unwrap();
-        assert_eq!(state.field_poison_step(true).unwrap(), Default::default());
+        assert_eq!(state.field_poison_step(&data, true).unwrap(), Default::default());
         assert_eq!(state.events.var_get(0x4022).unwrap(), 4);
     }
 
@@ -2067,6 +2126,102 @@ mod pickup_tests {
                 assert_eq!(state.party[0].held_item, item);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod friendship_tests {
+    use super::*;
+
+    fn mon(data: &Data, friendship: u8) -> Pokemon {
+        let mut rng = Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(data, &mut rng, data.ids["SPECIES_PIDGEY"], 10, 15, Some(1), OtId::Player, 1).unwrap();
+        m.friendship = friendship;
+        m
+    }
+
+    /// AdjustFriendship gives sFriendshipEventDeltas' numbers for every event, in each band (below 100, 100 to 199, 200
+    /// and over): the table of pokemon.c 1618-1630, entry by entry.
+    #[test]
+    fn each_event_gives_firered_s_numbers_per_band() {
+        let data = Data::source();
+        let table = [
+            (FriendshipEvent::GrowLevel, [5, 3, 2]),
+            (FriendshipEvent::Vitamin, [5, 3, 2]),
+            (FriendshipEvent::BattleItem, [1, 1, 0]),
+            (FriendshipEvent::LeagueBattle, [3, 2, 1]),
+            (FriendshipEvent::LearnTmhm, [1, 1, 0]),
+            (FriendshipEvent::Walking, [1, 1, 1]),
+            (FriendshipEvent::Massage, [3, 3, 3]),
+            (FriendshipEvent::FaintSmall, [-1, -1, -1]),
+            (FriendshipEvent::FaintOutsideBattle, [-5, -5, -10]),
+            (FriendshipEvent::FaintLarge, [-5, -5, -10]),
+        ];
+        for (event, deltas) in table {
+            for (band, start) in [(0, 50u8), (1, 150), (2, 220)] {
+                let mut m = mon(&data, start);
+                m.adjust_friendship(&data, event);
+                assert_eq!(i16::from(m.friendship), i16::from(start) + deltas[band], "{event:?}, band {band}");
+            }
+        }
+    }
+
+    /// The SOOTHE BELL and the LUXURY BALL change it in one place: x1.5 rounded down on a gain only, one more on a gain in a
+    /// LUXURY BALL; never past 255 or below 0.
+    #[test]
+    fn the_soothe_bell_and_the_luxury_ball_modify_it_in_one_place() {
+        let data = Data::source();
+        let mut bell = mon(&data, 50);
+        bell.held_item = data.ids["ITEM_SOOTHE_BELL"];
+        bell.adjust_friendship(&data, FriendshipEvent::Massage);
+        assert_eq!(bell.friendship, 54, "3 x 1.5 = 4");
+        bell.adjust_friendship(&data, FriendshipEvent::FaintLarge);
+        assert_eq!(bell.friendship, 49, "a loss is as it is");
+        let mut luxury = mon(&data, 50);
+        luxury.poke_ball = data.ids["ITEM_LUXURY_BALL"];
+        luxury.adjust_friendship(&data, FriendshipEvent::Massage);
+        assert_eq!(luxury.friendship, 54);
+        luxury.adjust_friendship(&data, FriendshipEvent::FaintLarge);
+        assert_eq!(luxury.friendship, 49);
+        let mut top = mon(&data, 254);
+        top.add_friendship(&data, 5);
+        assert_eq!(top.friendship, 255);
+        let mut low = mon(&data, 2);
+        low.add_friendship(&data, -10);
+        assert_eq!(low.friendship, 0);
+        assert_eq!([3, 5, 2, -5].map(|d| soothe_bell_delta(d, true)), [4, 7, 3, -5]);
+    }
+
+    /// No place outside the core rule writes a friendship number: every change goes through `adjust_friendship` (an event's
+    /// numbers) or `add_friendship` (an item's own), which hold the SOOTHE BELL, the LUXURY BALL and the limits once.
+    /// Searches the game's source, outside its tests, for an assignment to a `.friendship` field. (A `--check`'s starting value
+    /// says so on its line.)
+    #[test]
+    fn no_place_outside_the_core_rule_writes_a_friendship_number() {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir("src").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            // The code before the file's tests.
+            let code = text.split("#[cfg(test)]").next().unwrap_or("");
+            for (n, line) in code.lines().enumerate() {
+                let line = line.trim();
+                if line.starts_with("//") {
+                    continue;
+                }
+                let Some(at) = line.find(".friendship") else { continue };
+                let rest = line[at + ".friendship".len()..].trim_start();
+                let writes = rest.starts_with("+=") || rest.starts_with("-=") || (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"));
+                // A battle Mon's copy of the party's value, set when it is made (`friendship = Some(..)`), is not a change.
+                if writes && !rest.contains("Some(") && !line.contains("self.friendship = friendship.clamp(0, 255)") && !line.contains("a check's starting value") {
+                    found.push(format!("{}:{}: {line}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(found.is_empty(), "friendship written outside the core rule: {found:?}");
     }
 }
 

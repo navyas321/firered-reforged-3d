@@ -13,11 +13,28 @@ use firered_native_prototype::core::Data;
 /// The pockets shown, in FireRed's order (TM Case and Berry Pouch are their own screens later, E-11).
 pub(super) const POCKETS: [&str; 3] = ["ITEMS", "KEY ITEMS", "POKé BALLS"];
 
+/// The title of a pocket's screen: the three pockets by name, and the TM CASE (3) and the BERRY POUCH (4), the key items
+/// that open their own list (item.c: the first TM or berry puts the case or the pouch among the key items).
+pub(super) fn pocket_title(pocket: usize) -> &'static str {
+    match pocket {
+        3 => "TM CASE",
+        4 => "BERRY POUCH",
+        p => POCKETS[p],
+    }
+}
+
+/// A pouch's list (the TM CASE or the BERRY POUCH) is shown, not one of the three pockets.
+pub(super) fn in_pouch(pocket: usize) -> bool {
+    pocket >= POCKETS.len()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Use,
     Toss,
     Cancel,
+    /// The TM CASE's own word for leaving the context menu (gOtherText_Exit).
+    Exit,
 }
 impl Action {
     pub fn label(self) -> &'static str {
@@ -25,13 +42,19 @@ impl Action {
             Action::Use => "USE",
             Action::Toss => "TOSS",
             Action::Cancel => "CANCEL",
+            Action::Exit => "EXIT",
         }
     }
 }
 
 /// The actions for an item in a pocket: Key Items cannot be tossed (D-61).
 pub(super) fn actions(pocket: usize) -> Vec<Action> {
-    if pocket == 1 { vec![Action::Use, Action::Cancel] } else { vec![Action::Use, Action::Toss, Action::Cancel] }
+    match pocket {
+        1 => vec![Action::Use, Action::Cancel],
+        // The TM CASE's context menu: USE and EXIT (tm_case.c sMenuActions; GIVE waits for held items, D-61).
+        3 => vec![Action::Use, Action::Exit],
+        _ => vec![Action::Use, Action::Toss, Action::Cancel],
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -52,7 +75,7 @@ pub(super) struct BagScreen {
     pub open: bool,
     pub pocket: usize,
     /// The cursor in each pocket (FireRed keeps one per pocket).
-    pub cursors: [usize; 3],
+    pub cursors: [usize; 5],
     pub mode: Mode,
     /// Closed this frame: the key that closed it must not also act on the field or the menu.
     pub just_closed: bool,
@@ -108,6 +131,10 @@ pub(super) fn item_description(data: &Data, id: u16, team_share: bool) -> String
 
 /// The items in a pocket, as (item, quantity), in the bag's order.
 pub(super) fn items(session: &persistence::Session, pocket: usize) -> Vec<(u16, u16)> {
+    // The two pouches are listed in the order their screens sort them (tm_case::listed).
+    if in_pouch(pocket) {
+        return firered_native_prototype::tm_case::listed(&session.data, &session.state, pocket);
+    }
     session
         .state
         .bag
@@ -129,7 +156,7 @@ pub(super) const NOT_YET: &str = "This can't be used yet.";
 /// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
     // An item for a Pokemon (medicine, PP, RARE CANDY, stones, SACRED ASH) opens the chooser: no line (item_flow.rs).
-    if firered_native_prototype::item_use::field_use(data, id) == firered_native_prototype::item_use::FieldUse::Party {
+    if matches!(firered_native_prototype::item_use::field_use(data, id), firered_native_prototype::item_use::FieldUse::Party | firered_native_prototype::item_use::FieldUse::Pouch(_)) {
         return String::new();
     }
     match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
@@ -153,6 +180,8 @@ impl BagScreen {
         let step = |c: usize, back: bool| if len == 0 { 0 } else if back { (c + len - 1) % len } else { (c + 1) % len };
         // The pocket: LB / RB in the list or the actions, left / right in the list.
         let tab = match (&self.mode, press) {
+            // A pouch is one list: no tabs (B goes back to the key items).
+            _ if in_pouch(pocket) => None,
             (Mode::List, Press::Left) | (Mode::List | Mode::Actions(_), Press::PrevTab) => Some(POCKETS.len() - 1),
             (Mode::List, Press::Right) | (Mode::List | Mode::Actions(_), Press::NextTab) => Some(1),
             _ => None,
@@ -166,6 +195,8 @@ impl BagScreen {
             (Mode::List, Press::Up) => self.cursors[pocket] = step(self.cursor(), true),
             (Mode::List, Press::Down) => self.cursors[pocket] = step(self.cursor(), false),
             (Mode::List, Press::Confirm) if item.is_some() => self.mode = Mode::Actions(0),
+            // B on a pouch's list closes the pouch: the KEY ITEMS list is back, on the TM CASE or the BERRY POUCH.
+            (Mode::List, Press::Back) if in_pouch(pocket) => self.pocket = 1,
             (Mode::List, Press::Back) => {
                 self.open = false;
                 self.just_closed = true;
@@ -184,7 +215,7 @@ impl BagScreen {
                     self.mode = Mode::Message(use_says.to_string());
                 }
                 Action::Toss => self.mode = Mode::TossCount(1),
-                Action::Cancel => self.mode = Mode::List,
+                Action::Cancel | Action::Exit => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
             // How many: up and down by one, right and left by ten (FireRed's quantity box), 1 to the count.
@@ -277,7 +308,12 @@ pub(super) fn controls(
         }
         if let (Effect::Choose, Some((id, _))) = (effect, current) {
             // The POKéMON screen opens as the chooser; the BAG waits behind it (item_flow.rs).
-            if session.state.party.is_empty() {
+            if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
+                // The TM CASE and the BERRY POUCH open their own list (FieldUseFunc_TmCase, _BerryPouch).
+                bag.pocket = pouch;
+                bag.mode = Mode::List;
+                bag.cursors[pouch] = 0;
+            } else if session.state.party.is_empty() {
                 bag.mode = Mode::Message(cant_use_line("RED"));
             } else {
                 let persistence::Session { data, state, .. } = &mut *session;

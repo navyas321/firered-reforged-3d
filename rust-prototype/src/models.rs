@@ -104,12 +104,13 @@ pub(super) fn asset_root() -> std::path::PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into())
 }
 
-/// A kind's model key: its FireRed name, lower case (nidoran_f, mr_mime), whatever the player named it.
+/// A kind's model key: its FireRed name by the one key rule (battle::kind_key_of: nidoran_f, mr_mime), whatever the
+/// player named it.
 pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: u16) -> String {
     data.ids
         .iter()
         .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
-        .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").to_lowercase())
+        .map_or_else(|| format!("#{species}"), |(k, _)| firered_native_prototype::battle::kind_key_of(k.trim_start_matches("SPECIES_")))
 }
 impl Catalog {
     /// Every imported Pokémon, in Pokédex order (the look report's list).
@@ -142,7 +143,7 @@ impl Catalog {
     pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
         self.0.get(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
     }
-    fn scene(&self, key: &str) -> Handle<Scene> {
+    pub(super) fn scene(&self, key: &str) -> Handle<Scene> {
         self.1.load(GltfAssetLabel::Scene(0).from_asset(self.path(key)))
     }
     /// The model file's asset path. Every caller checks `has` first or takes the key from the catalog; a
@@ -156,7 +157,7 @@ impl Catalog {
             }
         }
     }
-    fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
+    pub(super) fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
         self.1.load(self.path(key))
     }
     /// How a roaming Pokémon with this model gets around (BL-2866), at its base-Speed pace (D-17).
@@ -268,7 +269,7 @@ pub(super) fn cache(
     if cache.species.is_empty() {
         for (name, id) in &session.data.ids {
             if let Some(kind) = name.strip_prefix("SPECIES_") {
-                cache.species.entry(*id).or_insert_with(|| kind.to_lowercase());
+                cache.species.entry(*id).or_insert_with(|| firered_native_prototype::battle::kind_key_of(kind));
             }
         }
     }
@@ -280,7 +281,7 @@ pub(super) fn cache(
         cache.wild.clear();
         if let Some(land) = field.encounter_data.encounters.get(&s.game.map).and_then(|m| m.land.as_ref()) {
             for slot in &land.slots {
-                let key = slot.species.to_lowercase();
+                let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                 if !cache.queue.contains(&key) {
                     cache.queue.push_back(key.clone());
                 }
@@ -458,6 +459,9 @@ pub(super) struct Scenery {
     /// north edge is). Filled once the world is loaded (`spread`).
     pub bases: HashMap<String, f32>,
     bases_done: bool,
+    /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
+    /// x1, z1) and the height one stands at. Filled with the bases.
+    pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
@@ -521,8 +525,104 @@ impl Scenery {
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
-        self.heights.get(map).map_or_else(|| self.bases.get(map).copied().unwrap_or(0.), |h| h.at(x, z))
+        let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);
+        stand + self.heights.get(map).map_or_else(|| self.bases.get(map).copied().unwrap_or(0.), |h| h.at(x, z))
     }
+}
+
+/// The rooms built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1, RC-2, RC-3): per FireRed
+/// map (pret's name), the Let's Go room's floor and wall and the piece of each kind, from
+/// assets/letsgo/rooms/rooms.json (tools/letsgo/import_letsgo_rooms.py, Setup's rooms recipe). Empty without it.
+#[derive(Resource, Default)]
+pub(super) struct RoomArt {
+    pub rooms: HashMap<String, RoomLook>,
+}
+pub(super) struct RoomLook {
+    /// A material and how many cells one repeat of its picture covers.
+    pub floor: (Handle<StandardMaterial>, f32),
+    pub wall: (Handle<StandardMaterial>, f32),
+    pub pieces: HashMap<String, RoomPiece>,
+}
+pub(super) struct RoomPiece {
+    /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
+    pub scene: Option<Handle<Scene>>,
+    /// RC-13: the kind whose cells this piece also covers, its mirror image, and where the part that reacts lies
+    /// across the piece (-1 left, +1 right, facing it).
+    pub joins: Option<String>,
+    pub mirror: Option<Handle<Scene>>,
+    pub react: f32,
+    /// RC-11k: one piece over a group's bounding box, with its squeeze (width, depth; height kept).
+    pub whole: Option<(f32, f32)>,
+    /// Width, height, depth in cells, made facing south.
+    pub size: Vec3,
+    /// FA-8: the height one stands at on it.
+    pub stand: Option<f32>,
+}
+impl RoomArt {
+    /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
+    /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
+    /// look (RC-9).
+    pub fn look(&self, map: &firered_native_prototype::Map) -> Option<(&RoomLook, firered_native_prototype::rooms::Plan)> {
+        use firered_native_prototype::rooms;
+        let look = self.rooms.get(&map.source)?;
+        if !map.indoor || rooms::room(map).is_none() {
+            return None;
+        }
+        let plan = rooms::plan(map);
+        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind))).then_some((look, plan))
+    }
+}
+fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
+    let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+    let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/rooms/rooms.json");
+    let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
+        return RoomArt::default();
+    };
+    let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            ..bevy::image::ImageSamplerDescriptor::linear()
+        })
+    };
+    let mut out = RoomArt::default();
+    for (map, r) in v["rooms"].as_object().into_iter().flatten() {
+        let mut surface = |key: &str| {
+            let t = r[key]["texture"].as_str()?;
+            let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
+            Some((materials.add(StandardMaterial {
+                base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
+                perceptual_roughness: 1.,
+                reflectance: 0.,
+                ..default()
+            }), cells))
+        };
+        let (Some(floor), Some(wall)) = (surface("floor"), surface("wall")) else { continue };
+        let pieces = r["pieces"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, p)| {
+                let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
+                if p["joined_into"].is_string() {
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None }));
+                }
+                let size = p["size"].as_array()?;
+                let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
+                Some((kind.clone(), RoomPiece {
+                    scene: Some(scene("path")?),
+                    joins: p["joins"].as_str().map(String::from),
+                    mirror: scene("mirror"),
+                    react: p["react"].as_f64().unwrap_or(0.) as f32,
+                    whole: p["whole"].as_bool().filter(|w| *w).and_then(|_| Some((p["squeeze"][0].as_f64()? as f32, p["squeeze"][1].as_f64()? as f32))),
+                    size: Vec3::new(f(0), f(1), f(2)),
+                    stand: p["stand"].as_f64().map(|s| s as f32),
+                }))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces });
+    }
+    out
 }
 
 /// The base heights of S2a: each map with a height map gives the maps beside it the mean height of the edge
@@ -592,11 +692,28 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
 }
 
 /// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>) {
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
     if scenery.bases_done {
         return;
     }
     scenery.bases = spread_bases(&s.world, &scenery.heights);
+    // FA-8: the pieces one stands on in the built rooms.
+    let mut built = 0;
+    for m in s.world.maps.iter().filter(|m| m.indoor) {
+        let Some((look, plan)) = rooms.look(m) else { continue };
+        built += 1;
+        let stands: Vec<([f32; 4], f32)> = plan
+            .pieces
+            .iter()
+            .filter(|p| p.stand)
+            .filter_map(|p| Some(([p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]], look.pieces.get(&p.kind)?.stand?)))
+            .collect();
+        if !stands.is_empty() {
+            scenery.stands.insert(m.id.clone(), stands);
+        }
+    }
+    let indoor = s.world.maps.iter().filter(|m| m.indoor).count();
+    eprintln!("rooms: {built} of {indoor} indoor maps built to FireRed's plan with Let's Go's pieces; the rest keep today's look");
     scenery.bases_done = true;
 }
 /// Let's Go kit pieces (tree, grass, flowers, ground textures) present in assets/letsgo/kit.
@@ -780,6 +897,7 @@ pub(super) fn setup(
     c.insert_resource(previews);
     c.insert_resource(catalog);
     c.insert_resource(load_scenery(&server));
+    c.insert_resource(load_rooms(&server, &mut materials));
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
@@ -1000,11 +1118,9 @@ pub(super) fn update(
                 p.pokemon_models && !battle.active
             }
             Role::Battle(i) => {
-                // The Pokemon the director shows on this side: a switch changes it where the ball opens, not before.
-                let key = match (directed, director.player.box_of(i)) {
-                    (true, Some(b)) => b.species.to_lowercase(),
-                    _ => battle.battle.mons[i].species.to_lowercase(),
-                };
+                // The Pokemon the director shows on this side (a switch changes it where the ball opens, not before), by
+                // its kind, never the name shown: a nicknamed Pokémon (SKY) has its kind's model.
+                let key = director.player.kind_on(i, directed, &battle.battle);
                 if root.key != key {
                     c.entity(entity).despawn();
                     continue;
@@ -1111,10 +1227,7 @@ pub(super) fn update(
     }
     if battle.active && p.pokemon_models {
         for (i, present) in previews.into_iter().enumerate() {
-            let key = match (directed, director.player.box_of(i)) {
-                (true, Some(b)) => b.species.to_lowercase(),
-                _ => battle.battle.mons[i].species.to_lowercase(),
-            };
+            let key = director.player.kind_on(i, directed, &battle.battle);
             if !present && catalog.0.contains_key(&key) {
                 spawn(&mut c, &catalog, &key, Role::Battle(i), preview_origin(i));
             }
@@ -1204,6 +1317,62 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{spread_bases, Heights, portrait_moment, turn_envelope};
+
+    /// One key rule for a kind's model (the planner's ruling after #172): for all 151 kinds of the battle data, the
+    /// key from the kind's name (battle::kind_key_of, what the battle, the show, the wild warming and the roaming
+    /// models use) is the models' key from its SPECIES_ constant (species_key); MR. MIME, FARFETCH'D and both
+    /// NIDORANs included. Every wild slot's kind (the wild warming's key) and roaming model key is a kind's key too.
+    #[test]
+    fn every_kind_s_name_gives_the_models_key() {
+        use firered_native_prototype::battle::kind_key_of;
+        let core = firered_native_prototype::core::Data::source();
+        let battle = firered_native_prototype::battle::Data::source();
+        let mut ids = std::collections::BTreeSet::new();
+        for kind in &battle.species {
+            let id = core.ids[&format!("SPECIES_{}", kind.name.to_ascii_uppercase())];
+            assert_eq!(kind_key_of(&kind.name), super::species_key(&core, id), "{}", kind.name);
+            ids.insert(id);
+        }
+        assert_eq!(ids, (1..=151).collect(), "the 151 kinds of Kanto");
+        for (name, key) in [("Mr_Mime", "mr_mime"), ("Farfetchd", "farfetchd"), ("Nidoran_F", "nidoran_f"), ("Nidoran_M", "nidoran_m")] {
+            assert_eq!(kind_key_of(name), key);
+        }
+        // The wild tables hold kinds past Kanto's 151 (the Sevii Islands' SLUGMA): every kind's key.
+        let keys: std::collections::BTreeSet<String> =
+            core.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")).map(|(_, &id)| super::species_key(&core, id)).collect();
+        let wild = firered_native_prototype::encounter::Data::source();
+        for map in wild.encounters.values() {
+            for slot in map.land.iter().flat_map(|l| &l.slots) {
+                assert!(keys.contains(&kind_key_of(&slot.species)), "wild {}", slot.species);
+                assert!(keys.contains(&super::super::roaming::model_key(&slot.species)), "roaming {}", slot.species);
+            }
+        }
+    }
+
+    /// No place lower-cases a kind's name to make a key: every one calls battle::kind_key_of. A line that does is
+    /// allowed only when marked kind-key-source (the rule itself, a test's own expected key), or not-a-kind-key when
+    /// the lower case makes something else than a model key (a script label's spelling).
+    #[test]
+    fn no_kind_s_name_is_lower_cased_into_a_key_by_hand() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let lower = line.to_ascii_lowercase();
+                let lowers = ["to_lowercase()", "to_ascii_lowercase()"].iter().any(|l| line.contains(l));
+                let kind = ["species", "kind"].iter().any(|k| lower.contains(k));
+                if lowers && kind && !["kind-key-source", "not-a-kind-key"].iter().any(|m| line.contains(m)) && !line.trim_start().starts_with("//") {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a kind's name lower-cased by hand: {found:?}");
+    }
     /// FT-9: the turning envelope comes from the import; an older import, or one that is not a cylinder, has none.
     #[test]
     fn the_turning_envelope_comes_from_the_import() {

@@ -3,6 +3,7 @@
 //! big disc with its name, FireRed's description and USE / TOSS / CANCEL. Toss's questions and the
 //! messages come up as a centred dialog. What was drawn is kept in `Shown` for the Team smoke.
 use super::bag_screen::{self, BagScreen, Mode, POCKETS};
+use firered_native_prototype::tm_case;
 use super::persistence;
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, Kit, Portrait};
@@ -36,6 +37,7 @@ fn icon_for(data: &Data, id: u16, pocket: usize) -> Icon {
     match pocket {
         1 => Icon::KeyItem,
         2 => Icon::Ball,
+        3 => Icon::Tm,
         _ => match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
             Some("FieldUseFunc_Medicine") => Icon::Potion,
             _ => Icon::Item,
@@ -51,6 +53,7 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
         (super::prompt_keys::OK, super::prompt_keys::BACK, "Q", "E")
     };
     match bag.mode {
+        _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Message(_) => vec![p(a, "OK")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
         Mode::TossConfirm(..) => vec![p(a, "OK"), p(b, "NO")],
@@ -68,6 +71,7 @@ pub(super) fn draw(
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
+    shops: Res<super::shop_screen::ShopScreen>,
 ) {
     let draw = &mut *draw;
     if !bag.open || bag.hidden {
@@ -84,7 +88,8 @@ pub(super) fn draw(
     let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
     let current = list.get(cursor).copied();
     let actions = bag_screen::actions(bag.pocket);
-    let name_of = |id: u16| bag_screen::item_name(data, id);
+    // A TM as the TM CASE writes it ("No.39 ROCK TOMB"); every other item by its name.
+    let name_of = |id: u16| if bag.pocket == tm_case::TM_POCKET { tm_case::line(data, &shops.shops, id) } else { bag_screen::item_name(data, id) };
     let dialog = match &bag.mode {
         Mode::TossCount(_) => current.map(|(id, _)| format!("Toss out how many {}(s)?", name_of(id))),
         Mode::TossConfirm(n, _) => Some(format!("Throw away {n} of this item?")),
@@ -92,10 +97,16 @@ pub(super) fn draw(
         _ => None,
     };
     let shown = Shown {
-        pocket: POCKETS[bag.pocket].to_string(),
+        pocket: bag_screen::pocket_title(bag.pocket).to_string(),
         rows: list.iter().map(|(id, q)| (name_of(*id), *q)).collect(),
         highlighted: current.map(|(id, _)| name_of(id)),
-        description: current.map(|(id, _)| bag_screen::item_description(data, id, session.state.rules().exp_share())).unwrap_or_default(),
+        description: current
+            .map(|(id, _)| match data.tm_hm_move(id).filter(|_| bag.pocket == tm_case::TM_POCKET) {
+                // A machine says its move's own line.
+                Some(mv) => data.text.move_description(mv).unwrap_or_default().to_string(),
+                None => bag_screen::item_description(data, id, session.state.rules().exp_share()),
+            })
+            .unwrap_or_default(),
         actions: actions.iter().map(|a| a.label().to_string()).collect(),
         dialog,
         prompts: prompts(&bag, pad.shows_pad(), &pad),
@@ -119,9 +130,12 @@ pub(super) fn draw(
         ))
         .with_children(|root| {
             parts::screen_backdrop(root);
-            parts::header(root, &kit, accent, Icon::Bag, "BAG", |r| {
-                let (l, rr) = if tab_glyphs.len() == 2 { (tab_glyphs[0], tab_glyphs[1]) } else { ("Q", "E") };
-                parts::tabs(r, &kit, accent, &POCKETS, bag.pocket, l, rr);
+            parts::header(root, &kit, accent, Icon::Bag, if bag_screen::in_pouch(bag.pocket) { bag_screen::pocket_title(bag.pocket) } else { "BAG" }, |r| {
+                // A pouch is one list: no tabs.
+                if !bag_screen::in_pouch(bag.pocket) {
+                    let (l, rr) = if tab_glyphs.len() == 2 { (tab_glyphs[0], tab_glyphs[1]) } else { ("Q", "E") };
+                    parts::tabs(r, &kit, accent, &POCKETS, bag.pocket, l, rr);
+                }
             });
             let _ = &rb;
             root.spawn(Node {

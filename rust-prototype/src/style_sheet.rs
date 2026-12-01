@@ -319,7 +319,7 @@ pub(super) fn drive(
                 sheet.frames = 0;
                 return;
             }
-            let keys: Vec<String> = team_kinds().iter().map(|k| k.to_lowercase()).collect();
+            let keys: Vec<String> = team_kinds().iter().map(|k| firered_native_prototype::battle::kind_key_of(k)).collect();
             portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
             sheet.stage = Stage::Portraits;
             sheet.frames = 0;

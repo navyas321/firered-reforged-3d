@@ -142,6 +142,9 @@ def main(romfs):
     for key, why in failed:
         print(key, 'not imported (drawn as the stand-in):', why)
     print('people: %d of %d models made' % (made, len(wanted(table))))
+    # The real Poke Ball (0.11.0 W-2): the people's step also makes the balls, as things of the same folder.
+    import import_letsgo_balls
+    import_letsgo_balls.main(romfs)
 
 
 if __name__ == '__main__':

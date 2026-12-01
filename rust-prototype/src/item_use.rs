@@ -238,21 +238,6 @@ pub fn stone_target(data: &Data, species: u16, item: u16) -> Option<u16> {
 /// Pokedex: party_menu.c MonCanEvolve, 5318).
 pub const KANTO_DEX_COUNT: u16 = 151;
 
-/// The friendship an item gives (UPDATE_FRIENDSHIP_FROM_ITEM, pokemon.c 3983-4005), without the met-place +1.
-fn friendship_after(mon: &Pokemon, change: i8, data: &Data) -> u8 {
-    let held_up = data.items.get(&mon.held_item).and_then(|i| i.fields.get("holdEffect")).and_then(serde_json::Value::as_str) == Some("HOLD_EFFECT_FRIENDSHIP_UP");
-    let mut friendship = i32::from(mon.friendship);
-    if change > 0 && held_up {
-        friendship += 150 * i32::from(change) / 100;
-    } else {
-        friendship += i32::from(change);
-    }
-    if change > 0 && data.ids.get("ITEM_LUXURY_BALL") == Some(&mon.poke_ball) {
-        friendship += 1;
-    }
-    friendship.clamp(0, MAX_FRIENDSHIP) as u8
-}
-
 /// CalculatePPWithBonus (pokemon.c 3898).
 pub fn pp_with_bonus(data: &Data, mon: &Pokemon, slot: usize) -> u8 {
     let base = data.moves.get(&mon.moves[slot]).map_or(0, |m| m.pp);
@@ -533,7 +518,7 @@ pub fn apply(data: &Data, item: u16, mon: &mut Pokemon, slot: usize, mut battler
                     // friendship change has been made yet.
                     if in_band && !no_effect && change == 0 {
                         change = b(idx) as i8;
-                        mon.friendship = friendship_after(mon, change, data);
+                        mon.add_friendship(data, i16::from(change));
                     }
                     idx += 1;
                 }
@@ -562,12 +547,19 @@ pub fn word<'a>(data: &'a Data, name: &str) -> &'a str {
 /// FireRed's string with its names put in: {STR_VAR_1}, {STR_VAR_2}; the line breaks become spaces and the wait for a
 /// press is dropped (the screens wait for A themselves).
 pub fn expand(text: &str, var1: &str, var2: &str) -> String {
-    text.replace("{STR_VAR_1}", var1)
-        .replace("{STR_VAR_2}", var2)
-        .replace("{PAUSE_UNTIL_PRESS}", "")
-        .replace("\\n", " ")
-        .replace("\\p", " ")
-        .replace("\\l", " ")
+    pages(text, var1, var2).join(" ")
+}
+
+/// The same, one string a page (FireRed's \p), each page's line breaks as spaces: the lines a message says one by one.
+/// The pauses and the sound in the text are dropped; the ellipsis is the three dots the game's other lines use.
+pub fn pages(text: &str, var1: &str, var2: &str) -> Vec<String> {
+    let mut text = text.replace("{STR_VAR_1}", var1).replace("{STR_VAR_2}", var2).replace("{PAUSE_UNTIL_PRESS}", "").replace('\u{2025}', "...");
+    // {PAUSE 0x0F}, {PLAY_SE SE_BALL_BOUNCE_1}: codes that only pace or sound the text.
+    while let Some(start) = text.find("{PAUSE ").or_else(|| text.find("{PLAY_SE ")) {
+        let Some(end) = text[start..].find('}') else { break };
+        text.replace_range(start..start + end + 1, "");
+    }
+    text.split("\\p").map(|page| page.replace("\\n", " ").replace("\\l", " ").split_whitespace().collect::<Vec<_>>().join(" ")).filter(|p| !p.is_empty()).collect()
 }
 
 /// What the screen says when the item was used and it was not an HP item (GetMedicineItemEffectMessage, party_menu.c 4339).
@@ -649,6 +641,8 @@ pub fn stat_booster_lines(data: &Data, item: u16, name: &str, stages: i32) -> Ve
 pub enum FieldUse {
     /// FieldUseFunc_Medicine, _Ether, _PpUp, _RareCandy, _EvoItem, _SacredAsh: the chooser, then the effect.
     Party,
+    /// The TM CASE or the BERRY POUCH (a key item): its own list, the BAG's pocket 3 or 4.
+    Pouch(usize),
     /// Not this family.
     Other,
 }
@@ -657,6 +651,10 @@ pub enum FieldUse {
 pub fn field_use(data: &Data, item: u16) -> FieldUse {
     match data.items.get(&item).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
         Some("FieldUseFunc_Medicine" | "FieldUseFunc_Ether" | "FieldUseFunc_PpUp" | "FieldUseFunc_RareCandy" | "FieldUseFunc_EvoItem" | "FieldUseFunc_SacredAsh") => FieldUse::Party,
+        Some("FieldUseFunc_TmCase") => FieldUse::Pouch(3),
+        Some("FieldUseFunc_BerryPouch") => FieldUse::Pouch(4),
+        // A TM or HM (the TM CASE's pocket) is taught to a Pokemon (ItemUseCB_TMHM).
+        _ if data.tm_hm_move(item).is_some() => FieldUse::Party,
         _ => FieldUse::Other,
     }
 }

@@ -105,6 +105,13 @@ pub(super) struct BoxMon {
     pub status: u32,
 }
 
+impl BoxMon {
+    /// The kind's key by the one rule (battle::kind_key_of), never the name the box shows.
+    pub fn kind_key(&self) -> String {
+        firered_native_prototype::battle::kind_key_of(&self.species)
+    }
+}
+
 /// Where the ball is, for the stage to draw (W3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Ball {
@@ -123,13 +130,30 @@ pub(super) enum View {
     Side(usize),
 }
 
+/// The ball's flight; then the ball's own fall clip (85 frames of 60 a second) settles it on the ground.
 const THROW_SECS: f32 = 0.7;
-const ROCK_SECS: f32 = 0.55;
-const BREAK_SECS: f32 = 0.3;
-const CLICK_SECS: f32 = 0.4;
-/// A Pokemon goes into its ball, or comes out of one.
+/// The lengths of the ball's own clips (Let's Go's capture01 clips of the Poke Ball's pack, in frames of 60 a second;
+/// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts is what its clip lasts.
+pub(super) const ABSORB_SECS: f32 = 20. / 60.;
+pub(super) const OPEN_SECS: f32 = 21. / 60.;
+pub(super) const FALL_SECS: f32 = 85. / 60.;
+pub(super) const ROCK_SECS: [f32; 3] = [65. / 60., 71. / 60., 79. / 60.];
+pub(super) const CLICK_SECS: f32 = 25. / 60.;
+/// A Pokemon goes into its ball (the lid opens on it, then the ball is gone), or comes out of one: the ball flies from
+/// its trainer for the first half, and its lid opens in the second.
 const RECALL_SECS: f32 = 0.45;
 const SEND_OUT_SECS: f32 = 0.7;
+
+/// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum BallClip {
+    Absorb,
+    Open,
+    Fall,
+    /// The shake's number, 0 to 2.
+    Rock(u8),
+    Click,
+}
 /// The longest the stage is given for a clip it was asked to play; and how long a beat waits to learn that there is
 /// no stage (no model on it) to wait for.
 const ACT_MAX_SECS: f32 = 4.0;
@@ -319,12 +343,17 @@ pub(super) struct Player {
     pub fading_in: bool,
     /// The player has chosen at least once: the opening is over and lines take `line_secs`.
     turns_begun: bool,
-    /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`) and who throws it.
+    /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`), who throws it, its item
+    /// number (`ball_item`: which model), and the clip it plays with how many seconds in (`ball_clip`).
     pub ball: Option<Ball>,
     pub ball_side: usize,
     pub ball_from: usize,
+    pub ball_item: u16,
+    pub ball_clip: Option<(BallClip, f32)>,
     /// The ball each side's Pokemon came out of.
     pub balls: [u16; 2],
+    /// Shakes of the ball seen in this catch.
+    rocks: u8,
     /// How far each side's Pokemon is inside its ball (0 out, 1 in).
     pub inside: [f32; 2],
     /// Each side's Pokemon has fainted and is gone from the stage.
@@ -389,7 +418,16 @@ impl Player {
     /// The kind of Pokemon on `side` as the director shows it, lower case: the model that stands on that side's spot
     /// (never the nickname the box shows).
     pub fn model_kind(&self, side: usize) -> Option<String> {
-        self.boxes[side].as_ref().map(|b| b.species.to_lowercase())
+        self.boxes[side].as_ref().map(BoxMon::kind_key)
+    }
+    /// The kind on `side`'s spot, by the one key rule (battle::kind_key_of): the director's box while it plays a turn
+    /// (`directed`: a switch changes it where the ball opens, not before), else the battle's battler. The battle
+    /// model and the camera's height both read it.
+    pub fn kind_on(&self, side: usize, directed: bool, battle: &firered_native_prototype::battle::Battle) -> String {
+        match self.box_of(side).filter(|_| directed) {
+            Some(b) => b.kind_key(),
+            None => battle.mons[side].kind_key(),
+        }
     }
     /// The boxes show what the battle has now (the buttons are up, or a battle begins): the turn has been seen.
     pub fn snap(&mut self, battle: &firered_native_prototype::battle::Battle) {
@@ -403,16 +441,20 @@ impl Player {
     fn come_out(&mut self, side: usize, k: f32) {
         self.ball_side = side;
         self.ball_from = side;
+        self.ball_item = self.balls[side];
         if k < 0.5 {
             self.ball = Some(Ball::Flying(k / 0.5));
+            self.ball_clip = None;
             self.inside[side] = 1.;
         } else {
             let o = (k - 0.5) / 0.5;
             self.ball = Some(Ball::Opening(o));
+            self.ball_clip = Some((BallClip::Open, o * OPEN_SECS));
             self.inside[side] = 1. - o;
         }
         if k >= 1. {
             self.ball = None;
+            self.ball_clip = None;
             self.inside[side] = 0.;
         }
     }
@@ -508,29 +550,51 @@ impl Player {
             }
             Beat::Wait(secs) => confirm || self.t >= *secs,
             Beat::Choose => false,
-            Beat::Throw(_) => {
-                let k = (self.t / THROW_SECS).min(1.);
+            Beat::Throw(item) => {
                 self.ball_side = 1;
                 self.ball_from = 0;
-                self.ball = Some(Ball::Flying(k));
-                // The Pokemon shrinks into the ball over the last third of the flight.
-                self.inside[1] = ((k - 0.66) / 0.34).clamp(0., 1.);
-                self.t >= THROW_SECS
+                self.ball_item = *item;
+                self.rocks = 0;
+                if self.t < THROW_SECS {
+                    let k = self.t / THROW_SECS;
+                    self.ball = Some(Ball::Flying(k));
+                    // The lid opens on the Pokemon as the ball reaches it, and the Pokemon shrinks into the ball over
+                    // the last third of the flight.
+                    self.ball_clip = (self.t > THROW_SECS - ABSORB_SECS).then(|| (BallClip::Absorb, self.t - (THROW_SECS - ABSORB_SECS)));
+                    self.inside[1] = ((k - 0.66) / 0.34).clamp(0., 1.);
+                } else {
+                    // The ball falls to the ground and settles (its own clip).
+                    self.ball = Some(Ball::Resting(0.));
+                    self.ball_clip = Some((BallClip::Fall, (self.t - THROW_SECS).min(FALL_SECS)));
+                    self.inside[1] = 1.;
+                }
+                self.t >= THROW_SECS + FALL_SECS
             }
             Beat::Rock => {
-                let k = (self.t / ROCK_SECS).min(1.);
-                // One rock: tip one way and back, then a short rest.
+                // One shake of the ball: the first, second and third clips in turn (round again past three).
+                let n = self.rocks % 3;
+                let secs = ROCK_SECS[usize::from(n)];
+                let k = (self.t / secs).min(1.);
+                // The drawn ball (no model): tip one way and back, then a short rest.
                 let tilt = if k < 0.7 { (k / 0.7 * std::f32::consts::TAU).sin() * 0.4 } else { 0. };
                 self.ball = Some(Ball::Resting(tilt));
+                self.ball_clip = Some((BallClip::Rock(n), self.t.min(secs)));
                 self.inside[1] = 1.;
-                self.t >= ROCK_SECS
+                if self.t >= secs {
+                    self.rocks = self.rocks.saturating_add(1);
+                    true
+                } else {
+                    false
+                }
             }
             Beat::BreakOut => {
-                let k = (self.t / BREAK_SECS).min(1.);
+                let k = (self.t / OPEN_SECS).min(1.);
                 self.ball = Some(Ball::Opening(k));
+                self.ball_clip = Some((BallClip::Open, self.t.min(OPEN_SECS)));
                 self.inside[1] = 1. - k;
-                if self.t >= BREAK_SECS {
+                if self.t >= OPEN_SECS {
                     self.ball = None;
+                    self.ball_clip = None;
                     self.inside[1] = 0.;
                     true
                 } else {
@@ -539,6 +603,7 @@ impl Player {
             }
             Beat::Click => {
                 self.ball = Some(Ball::Resting(0.));
+                self.ball_clip = Some((BallClip::Click, self.t.min(CLICK_SECS)));
                 self.inside[1] = 1.;
                 self.t >= CLICK_SECS
             }
@@ -565,14 +630,18 @@ impl Player {
                 }
                 hp == *to
             }
-            Beat::Recall(side, _) => {
+            Beat::Recall(side, ball) => {
                 let k = (self.t / RECALL_SECS).min(1.);
                 self.ball_side = *side;
                 self.ball_from = *side;
+                self.ball_item = *ball;
+                self.balls[*side] = *ball;
                 self.ball = Some(Ball::Opening(1. - k));
+                self.ball_clip = Some((BallClip::Absorb, self.t.min(ABSORB_SECS)));
                 self.inside[*side] = k;
                 if k >= 1. {
                     self.ball = None;
+                    self.ball_clip = None;
                 }
                 k >= 1.
             }
