@@ -206,7 +206,7 @@ pub(super) fn drive(
             p.hud_hidden = sound.sounds.heal_frame().is_some_and(|f| !(118..=130).contains(&f));
             if let Some(f) = sound.sounds.heal_frame() {
                 let said = s.game.dialogue.as_ref().is_some_and(|d| d.1.iter().any(|l| l.contains("I'll take your")));
-                sm.line_up |= said && f >= 100;
+                sm.line_up |= said && f >= 100 && field_hud.shown.prompts.is_empty();
                 if said && (122..=130).contains(&f) && !sm.line_shot {
                     c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("heal-line.png")));
                     sm.shots.push("heal-line.png".into());

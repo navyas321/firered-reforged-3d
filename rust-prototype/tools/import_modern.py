@@ -32,6 +32,21 @@ PINNED = {
     'data/mods/gen8bdsp/moves.ts': '8c292719fa5d2ea310608f8c63831495821e74ae9871a54e114534c0917958f5',
     'data/mods/gen8/moves.ts': 'd75a2e25ce019c8619a71bd271ebb3521d8ed54b33540a0961f67320f5231f2e',
     'data/mods/gen7/moves.ts': 'd043fc23b4a812ba8734d3520c8f4d7ee629b42b24d005382a447b050db9f8bc',
+    # D-457 (ST-1): the newest main games' level-up entries ("9L12"), for the nine kinds of NEWEST_LEVEL_UP only.
+    'data/learnsets.ts': 'cdab542e58b6d276122cce4ee2ff5597123f773cd1d053ecbfd4b81a54d1bafb',
+}
+# D-457 (ST-1, the owner: "Do 1 A"): under MODERN the three Kanto starter lines learn by the newest main games' list
+# (Scarlet and Violet's, "9L" in the pinned data; Sword and Shield's is the same for them), not Let's Go's. A rule as
+# data: the kinds that take it; a move of it the game does not ship is left out and listed, never replaced by hand.
+NEWEST_LEVEL_UP = ('SPECIES_BULBASAUR', 'SPECIES_IVYSAUR', 'SPECIES_VENUSAUR',
+                   'SPECIES_CHARMANDER', 'SPECIES_CHARMELEON', 'SPECIES_CHARIZARD',
+                   'SPECIES_SQUIRTLE', 'SPECIES_WARTORTLE', 'SPECIES_BLASTOISE')
+# D-457 (ST-2): one override on top, with its reason: the CHARMANDER line learns METAL CLAW at level 10 (FireRed gave it
+# at 13, Radical Red at 10), so a level-13 CHARMANDER stands up to BROCK.
+LEVEL_UP_OVERRIDES = {
+    'SPECIES_CHARMANDER': [[10, 'MOVE_METAL_CLAW']],
+    'SPECIES_CHARMELEON': [[10, 'MOVE_METAL_CLAW']],
+    'SPECIES_CHARIZARD': [[10, 'MOVE_METAL_CLAW']],
 }
 # FireRed's last move (MOVE_PSYCHO_BOOST, include/constants/moves.h): the moves Modern adds are numbered above it.
 FIRERED_LAST = 354
@@ -227,6 +242,30 @@ def letsgo_level_up(src, dex, species, fire_moves, added):
     return out
 
 
+def newest_level_up(src, dex, species, fire_moves, added):
+    """D-457 (ST-1, ST-2): the level-up list of each kind of NEWEST_LEVEL_UP from the pinned main learn list ("9L12":
+    level 12; "9L0" on evolving is level 1, as Let's Go's), as [[level, move constant], ...] by level, then by the
+    source's order, then LEVEL_UP_OVERRIDES laid over. A move the game does not ship (neither FireRed's nor an added
+    one) is left out: returned second as [kind, move id] pairs, never replaced by hand."""
+    table = learnsets((src / 'data/learnsets.ts').read_text(encoding='utf-8'))
+    to_id = {a['showdown']: k for k, a in added.items()}
+    out, left_out = {}, []
+    for kind in NEWEST_LEVEL_UP:
+        rows_ = []
+        for mid, ways in table[species[kind]['showdown']].items():
+            levels = sorted({max(1, int(w[2:])) for w in ways if re.fullmatch(r'9L\d+', w)})
+            if not levels:
+                continue
+            const = to_id.get(mid) or fire_move_id(mid, fire_moves)
+            if const is None:
+                left_out.append([kind, mid])
+                continue
+            rows_ += [[lv, const] for lv in levels]
+        rows_ += LEVEL_UP_OVERRIDES.get(kind, [])
+        out[kind] = sorted(rows_, key=lambda r: r[0])
+    return out, left_out
+
+
 def fire_move_row(sid, row):
     """One of FireRed's moves in Modern's table: its newest power, accuracy (None: never misses), PP, category and
     priority, and its type by name with the number of TYPES. A move the newest games made FAIRY (CHARM, SWEET KISS,
@@ -329,6 +368,9 @@ def main():
     added = added_moves(src, dex, species)
     for kind, level_up in letsgo_level_up(src, dex, species, fr['moves'], added).items():
         species[kind]['letsgo_level_up'] = level_up
+    newest, left_out = newest_level_up(src, dex, species, fr['moves'], added)
+    for kind, level_up in newest.items():
+        species[kind]['newest_level_up'] = level_up
     # MA-2: the added moves that are FireRed effects with numbers, as rows of FireRed's move table (Modern only).
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from modern_class_a import class_a, document
@@ -344,8 +386,10 @@ def main():
                    'added_abilities': len(abilities),
                    'added_with_code': sum(1 for a in added.values() if a['code']),
                    'letsgo_level_up_kinds': sum(1 for s in species.values() if 'letsgo_level_up' in s),
+                   'newest_level_up_kinds': len(newest), 'newest_level_up_left_out': left_out,
                    'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},
     }, indent=1, sort_keys=True))
+    print(f'newest level-up lists: {len(newest)} kinds; left out (not in the game): {left_out}')
     print(f'{len(moves)} moves, {len(species)} kinds, {len(chart)} type-chart rows, {len(added)} added moves')
     if untyped(moves) or untyped(added):
         print(f'type with no number yet (EM-15): {", ".join(untyped(moves) + untyped(added))}')
