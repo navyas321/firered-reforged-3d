@@ -669,11 +669,6 @@ pub(super) fn update(
         if *map != game.map || battle_ended || healed {
             *due = true;
         }
-        // Every map change, by any way (a warp, a door, a crossing from one area to the next, a script's warp, a whiteout):
-        // FireRed's ClearTempFieldEventData at a map load (overworld.c 762 and 797).
-        if *map != game.map {
-            session.state.map_loaded();
-        }
     }
     *last = Some(now);
     if *due && quiet(battle.active, game) {
