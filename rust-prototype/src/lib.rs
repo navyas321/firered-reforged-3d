@@ -92,11 +92,27 @@ impl Npc {
         self.flag.is_empty() || self.flag == "0"
     }
 }
-/// Money as the player reads it, everywhere (decision D-43): "$40". FireRed writes its own currency
-/// sign, which the bundled font lacks; this is the one place to change for amounts the game formats.
-/// The sign inside original texts ("It cost ¥500!") is swapped by the game's font_safe in main.rs.
+/// FireRed's own money character, the one sign every text of the game carries (its texts have it: "It cost ¥500!").
+/// The UI font has no Poke Dollar; the game draws it where a text is shown (money_sign.rs, BL-3245).
+pub const POKE_DOLLAR: char = '¥';
+
+/// 1240 -> "1,240": a number of money grouped by thousands, the one way (shop prices and totals, the pills, the cards).
+pub fn thousands(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Money as the player reads it, everywhere: the Poke Dollar and the grouped number ("¥1,240"). The one function: the
+/// pills, the trainer card, the shop, the battle's prize and pay-out lines all call it.
 pub fn money(amount: u32) -> String {
-    format!("${amount}")
+    format!("{POKE_DOLLAR}{}", thousands(amount))
 }
 
 /// A counter tile (metatile_behaviors.h MB_COUNTER): the person behind it is talked to across it.
@@ -1015,6 +1031,13 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn money_is_the_sign_and_the_grouped_number() {
+        assert_eq!(thousands(1240), "1,240");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_000_000), "1,000,000");
+        assert_eq!((money(0), money(3608), money(999_999)), ("¥0".to_string(), "¥3,608".to_string(), "¥999,999".to_string()));
+    }
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
     }

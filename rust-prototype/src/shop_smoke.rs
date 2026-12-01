@@ -173,7 +173,7 @@ pub(super) fn drive(
                         press(&mut keys, KeyCode::ArrowUp);
                     }
                     76 => {
-                        sm.check("how many: two POTIONs come to $600", sh.quantity.as_deref() == Some("×02   ¥600"), format!("{:?}", sh.quantity));
+                        sm.check("how many: two POTIONs come to ¥600", sh.quantity.as_deref() == Some("×02   ¥600"), format!("{:?}", sh.quantity));
                         shot(sm, &mut c, "shop-count");
                     }
                     84 => press(&mut keys, KeyCode::Space),
@@ -215,7 +215,7 @@ pub(super) fn drive(
                     228 => press(&mut keys, KeyCode::ArrowUp),
                     240 => press(&mut keys, KeyCode::Space),
                     252 => {
-                        sm.check("SELL asks: I can pay $300", dialog == "I can pay ¥300.\nWould that be okay?", format!("{dialog:?}"));
+                        sm.check("SELL asks: I can pay ¥300", dialog == "I can pay ¥300.\nWould that be okay?", format!("{dialog:?}"));
                         shot(sm, &mut c, "shop-sell-confirm");
                     }
                     260 => press(&mut keys, KeyCode::Space),

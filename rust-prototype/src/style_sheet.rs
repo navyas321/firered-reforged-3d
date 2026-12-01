@@ -644,7 +644,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                             x.spawn(kit.text(t::HEADER_INFO, "SEEN 23   OWN 9", on_fill(Accent::Leaf)));
                         });
                         parts::header(h, kit, Accent::Gold, Icon::Trainer, firered_native_prototype::core::DEFAULT_PLAYER_NAME, |x| {
-                            parts::info_chip(x, kit, Icon::Coin, "$1,240", None);
+                            parts::info_chip(x, kit, Icon::Coin, "¥1,240", None);
                         });
                         parts::header(h, kit, Accent::Teal, Icon::Save, "SAVE", |_| {});
                         parts::header(h, kit, Accent::Slate, Icon::Options, "OPTION", |x| parts::tabs(x, kit, Accent::Slate, &["GAME", "SOUND", "CONTROLS"], 1, "Q", "E"));
@@ -666,7 +666,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                 });
                 section(col, kit, "Chips: place and time, money; status; gender; the eighteen types", |r| {
                     parts::info_chip(r, kit, Icon::Place, "ROUTE 1", Some("3:42"));
-                    parts::info_chip(r, kit, Icon::Coin, "$1,240", None);
+                    parts::info_chip(r, kit, Icon::Coin, "¥1,240", None);
                     for w in ["PSN", "PAR", "SLP", "BRN", "FRZ", "FNT"] {
                         parts::status_badge(r, kit.fonts, w, t::CARD_BADGE_H);
                     }
@@ -709,7 +709,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
 /// help line and the prompt bar.
 fn spawn_start_menu(c: &mut Commands, kit: &Kit, session: &persistence::Session, pictures: &[Portrait]) -> Entity {
     let cards = card_infos(session, pictures);
-    let money = format!("${}", group_thousands(session.state.money));
+    let money = firered_native_prototype::money(session.state.money);
     c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
         .with_children(|root| {
             parts::dim(root);
@@ -752,19 +752,6 @@ fn spawn_start_menu(c: &mut Commands, kit: &Kit, session: &persistence::Session,
         .id()
 }
 
-/// 1240 -> "1,240".
-fn group_thousands(n: u32) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 /// Loads the menu font once (Startup) and makes Poppins Medium the game's default font, so every text
 /// in the game (text box, battle, HUD) writes é and the ellipsis (BL-2961 U-3).
 pub(super) fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>) {
@@ -787,12 +774,5 @@ mod tests {
         assert_eq!(j["fill"], 0.898);
         let j = super::dex_check("y", "y.png", &[Some([0, 0, 100, 100])]);
         assert!(j["off_centre"].as_f64().unwrap() > 0.3);
-    }
-
-    #[test]
-    fn money_is_grouped_by_thousands() {
-        assert_eq!(super::group_thousands(1240), "1,240");
-        assert_eq!(super::group_thousands(999), "999");
-        assert_eq!(super::group_thousands(1_000_000), "1,000,000");
     }
 }

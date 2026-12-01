@@ -335,12 +335,12 @@ impl Shop {
             Mode::BuyCount { item, .. } => Some(shops.say("gText_Var1CertainlyHowMany", &[&item_name(data, *item)])),
             Mode::BuyConfirm { item, n, .. } => {
                 let total = price(data, *item) * u32::from(*n);
-                Some(shops.say("gText_Var1AndYouWantedVar2", &[&item_name(data, *item), &n.to_string(), &total.to_string()]))
+                Some(shops.say("gText_Var1AndYouWantedVar2", &[&item_name(data, *item), &n.to_string(), &crate::thousands(total)]))
             }
             Mode::SellCount { item, .. } => Some(shops.say("gText_HowManyWouldYouLikeToSell", &[&item_name(data, *item)])),
             Mode::SellConfirm { item, n, .. } => {
                 let pay = sell_price(data, shops, *item) * u32::from(*n);
-                Some(shops.say("gText_ICanPayThisMuch_WouldThatBeOkay", &["", "", &pay.to_string()]))
+                Some(shops.say("gText_ICanPayThisMuch_WouldThatBeOkay", &["", "", &crate::thousands(pay)]))
             }
             Mode::Message(line, _) => Some(line.clone()),
             _ => None,
@@ -446,7 +446,7 @@ impl Shop {
                             self.sold += u32::from(n);
                             // item_menu.c 1931: the same sound for a sale.
                             crate::sound::ask("shop");
-                            Mode::Message(shops.say("gText_TurnedOverItemsWorthYen", &[&item_name(data, item), "", &pay.to_string()]), Then::Sell)
+                            Mode::Message(shops.say("gText_TurnedOverItemsWorthYen", &[&item_name(data, item), "", &crate::thousands(pay)]), Then::Sell)
                         }
                         Err(SellError::CantBuy) => {
                             Mode::Message(shops.say("gText_OhNoICantBuyThat", &[&item_name(data, item)]), Then::Sell)

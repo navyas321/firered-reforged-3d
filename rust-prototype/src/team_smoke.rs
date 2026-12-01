@@ -402,13 +402,19 @@ pub(super) fn drive(
         13 => {
             sm.check("Esc closes", !team.open, format!("open = {}", team.open));
             // Not during text.
-            s.game.dialogue = Some(("SIGN".into(), vec!["A test line.".into()], 0));
+            s.game.dialogue = Some(("SIGN".into(), vec!["RED got ¥3,608\nfor winning!".into()], 0));
             keys.press(KeyCode::KeyT);
             sm.step = 14;
             sm.wait = 6;
         }
         14 => {
             sm.check("does not open during text", !team.open, format!("open = {}", team.open));
+            // BL-3245: FireRed's money character in a running line of the field's box is drawn as the Poke Dollar.
+            shot(sm, &mut c, "money-field-box");
+            sm.step = 141;
+            sm.wait = 10;
+        }
+        141 => {
             s.game.dialogue = None;
             sm.position = Some((s.game.position, s.free.position));
             sm.step_frames = 0;
@@ -1286,7 +1292,7 @@ pub(super) fn drive(
         76 => {
             let rows = &card.shown.rows;
             let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
-            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with(crate::money_sign::SIGN) && !label("TIME").is_empty() && card.shown.badges == [false; 8];
             sm.check("the player's name in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));

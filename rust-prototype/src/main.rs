@@ -74,6 +74,7 @@ mod ui_parts;
 mod ui_tokens;
 mod name_entry;
 mod mon_pic;
+mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
 mod welcome;
 mod stage_scale;
@@ -1190,6 +1191,7 @@ fn main() {
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
         .add_systems(PostUpdate, motion_probe::record)
+        .add_plugins(money_sign::MoneySignPlugin)
         .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, grass_mode, base.join("grass-smoke-result.json")))
         .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
         .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
@@ -1285,6 +1287,7 @@ fn main() {
                 (battle_screen::draw, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
+                    font_safe_spans,
                     // After every system that shows or hides UI panels, before the capture.
                     screenshot_without_ui.run_if(|| std::env::args().any(|a| a == "--no-hud")),
                     capture_frame,
@@ -1958,7 +1961,7 @@ fn hud(
     // The Team screen's slots and PC line follow, each in its own colour.
     let lines: Vec<(String, bool)> = Vec::new();
     for (line, mut span, mut color) in &mut spans {
-        let (want, grey) = lines.get(line.0).map_or((String::new(), false), |(t, g)| (format!("\n{t}"), *g));
+        let (want, grey) = lines.get(line.0).map_or((String::new(), false), |(t, g)| (font_safe(&format!("\n{t}")), *g));
         if span.0 != want {
             span.0 = want;
         }
@@ -2031,6 +2034,16 @@ fn speed_badge(
     }
 }
 /// The bundled UI font has no accented glyphs; show "Pokemon" instead of a missing box.
+fn font_safe_spans(mut q: Query<&mut TextSpan, Changed<TextSpan>>) {
+    for mut t in &mut q {
+        if t.0.contains(['¥', '\u{2640}', '\u{2642}']) {
+            let fixed = font_safe(&t.0);
+            if fixed != t.0 {
+                t.0 = fixed;
+            }
+        }
+    }
+}
 fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
     for mut t in &mut q {
         if t.0.contains(['¥', '\u{2640}', '\u{2642}']) {
@@ -2048,8 +2061,8 @@ fn font_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
-            // Money in the original texts reads like the game's own (D-43, see money()).
-            '¥' => out.push('$'),
+            // FireRed's money character becomes the Poke Dollar the game draws (money_sign.rs, BL-3245).
+            '¥' => out.push_str(money_sign::SIGN),
             // No glyph in Poppins: "NIDORAN F", "NIDORAN M".
             '\u{2640}' => out.push_str(" F"),
             '\u{2642}' => out.push_str(" M"),
@@ -2255,7 +2268,7 @@ mod font_safe_tests {
         assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKé BALLS.");
         assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKéMON and Pokémon…");
         assert_eq!(super::font_safe("“Hi” ‘there’"), "“Hi” ‘there’");
-        assert_eq!(super::font_safe("It cost ¥500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost $500! NIDORAN F and NIDORAN M");
+        assert_eq!(super::font_safe("It cost ¥500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost P\u{a0}500! NIDORAN F and NIDORAN M");
     }
 }
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the

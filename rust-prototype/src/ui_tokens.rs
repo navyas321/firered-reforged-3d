@@ -755,7 +755,7 @@ mod tests {
         // é, the ellipsis, "$", digits, capitals and the quote marks of the game's texts (design U-3).
         let face = ttf_parser::Face::parse(POPPINS_BOLD, 0).expect("Poppins Bold parses");
         let medium = ttf_parser::Face::parse(POPPINS_MEDIUM, 0).expect("Poppins Medium parses");
-        let needed = "POKéMON Pokémon … $0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz .,!?'-/:()“”‘’×";
+        let needed = "POKéMON Pokémon … 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz .,!?'-/:()“”‘’×";
         for c in needed.chars().filter(|c| *c != ' ') {
             assert!(face.glyph_index(c).is_some(), "Poppins Bold has no {c:?}");
             assert!(medium.glyph_index(c).is_some(), "Poppins Medium has no {c:?}");
