@@ -87,6 +87,8 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("door", Sound::Effect("SE_DOOR")),
     ("bump", Sound::Effect("SE_WALL_HIT")),
     ("ledge", Sound::Effect("SE_LEDGE")),
+    // fldeff_poison.c FldEffPoison_Start: PlaySE(SE_FIELD_POISON) each time a step's poison acts.
+    ("field.poison", Sound::Effect("SE_FIELD_POISON")),
 ];
 
 /// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.

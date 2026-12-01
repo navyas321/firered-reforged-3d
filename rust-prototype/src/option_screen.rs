@@ -42,6 +42,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F25, "EXP. SHARE", "ON: Pokémon in your team that did not battle get half the EXP. OFF: as in FireRed, only a Pokémon holding the EXP. SHARE."),
         // BL-3151 (AB-1): each ability in the form it has in today's games, or FireRed's own.
         row(KeyCode::F26, "ABILITIES", "MODERN: abilities work as in today's games. FIRERED: as in FireRed."),
+        // BL-3217: FireRed's poison on the field (every fifth step, with its sound and mosaic), or none.
+        row(KeyCode::F28, "POISON IN THE FIELD", "ON: as in FireRed, a poisoned POKéMON loses 1 HP every few steps, with a sound and a screen flicker, and may faint. OFF: walking never hurts."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "FULLSCREEN", "Fill the screen, or play in a window."),
@@ -285,6 +287,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "CATCH FORMULA" => Some(if rules.catch_formula() { "MODERN" } else { "FIRERED" }.into()),
         "EXP. SHARE" => Some(on_off(rules.exp_share())),
         "ABILITIES" => Some(if rules.abilities() { "MODERN" } else { "FIRERED" }.into()),
+        "POISON IN THE FIELD" => Some(on_off(rules.poison_in_field())),
         _ => None,
     }
 }
@@ -454,20 +457,23 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 10, ABILITIES the last: BL-3151): up from its first row wraps to its last; it shows the
+        // RULES (rows 3 to 11, POISON IN THE FIELD the last: BL-3217): up from its first row wraps to its last; it shows the
         // preset's name.
-        assert_eq!(step(3, -1), 10);
-        assert_eq!(step(10, 1), 3);
-        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("ABILITIES"));
-        assert_eq!(GROUPS[1].1[GROUPS[1].1.len() - 2].label, "EXP. SHARE");
+        assert_eq!(step(3, -1), 11);
+        assert_eq!(step(11, 1), 3);
+        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("POISON IN THE FIELD"));
+        assert_eq!(GROUPS[1].1[GROUPS[1].1.len() - 2].label, "ABILITIES");
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
-        let m = shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
-        assert_eq!(m.rows[6], ("ABILITIES".to_string(), "MODERN".to_string(), true));
+        let m = shown(11, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
+        assert_eq!(m.rows[5], ("ABILITIES".to_string(), "MODERN".to_string(), false));
+        // POISON IN THE FIELD shows ON or OFF: OFF in Modern, ON in FireRed original (BL-3217).
+        assert_eq!(m.rows[6], ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
         let r = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
-        let f = shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
-        assert_eq!(f.rows[6], ("ABILITIES".to_string(), "FIRERED".to_string(), true));
+        let f = shown(11, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(f.rows[5], ("ABILITIES".to_string(), "FIRERED".to_string(), false));
+        assert_eq!(f.rows[6], ("POISON IN THE FIELD".to_string(), "ON".to_string(), true));
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
         assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
@@ -489,7 +495,7 @@ mod tests {
         assert!(!first.more_above);
         assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
         assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
-        // RULES has 8 rows where 7 are shown: its last row (ABILITIES) hides the first.
+        // RULES has 9 rows where 7 are shown: its last row (POISON IN THE FIELD) hides the first two.
         assert!(f.more_above && !f.more_below && f.hidden_mark() == Some("More above"));
         assert!(!r.more_above && r.more_below);
         let both = Shown { more_above: true, more_below: true, ..Default::default() };

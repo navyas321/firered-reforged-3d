@@ -368,6 +368,10 @@ pub(super) fn draw(
                                     if let Some(g) = start_menu::gender(data, m) {
                                         parts::gender_chip(n, &kit, g);
                                     }
+                                    // FireRed's summary shows the status icon beside the name (shorter than the name's line: no move).
+                                    if let Some(word) = if m.hp == 0 { Some("FNT") } else { start_menu::status_word(m.status) } {
+                                        parts::status_badge(n, kit.fonts, word, t::CARD_BADGE_H);
+                                    }
                                     n.spawn(kit.text(t::DETAIL_NUMBER, format!("Lv{}", m.level), t::INK_SOFT));
                                 });
                                 id.spawn(Node { column_gap: px(t::CHIP_GAP), ..default() }).with_children(|ty| {

@@ -945,19 +945,7 @@ pub(super) fn portraits_for_team(
 
 /// FireRed's battle-box word for a status (D-51).
 pub(super) fn status_word(status: u32) -> Option<&'static str> {
-    if status & 7 != 0 {
-        Some("SLP")
-    } else if status & (1 << 3) != 0 || status & (1 << 7) != 0 {
-        Some("PSN")
-    } else if status & (1 << 4) != 0 {
-        Some("BRN")
-    } else if status & (1 << 5) != 0 {
-        Some("FRZ")
-    } else if status & (1 << 6) != 0 {
-        Some("PAR")
-    } else {
-        None
-    }
+    firered_native_prototype::battle::status_label_of(status)
 }
 
 /// 1240 -> "1,240".

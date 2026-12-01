@@ -668,7 +668,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                     parts::info_chip(r, kit, Icon::Place, "ROUTE 1", Some("3:42"));
                     parts::info_chip(r, kit, Icon::Coin, "$1,240", None);
                     for w in ["PSN", "PAR", "SLP", "BRN", "FRZ", "FNT"] {
-                        parts::small_chip(r, kit, w, parts::status_colour(w));
+                        parts::status_badge(r, kit.fonts, w, t::CARD_BADGE_H);
                     }
                     parts::gender_chip(r, kit, Gender::Male);
                     parts::gender_chip(r, kit, Gender::Female);
