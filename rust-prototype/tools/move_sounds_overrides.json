@@ -1,0 +1,123 @@
+{
+ "MOVE_BULLET_SEED": {
+  "reason": "FireRed's script holds no sound: each seed sprite (AnimBulletSeed, battle_anim_effects_2.c 1819-1836) flies 20 frames to the target and plays SE_M_HORN_ATTACK at the target as it lands (AnimBulletSeed_Step1). The ten seeds are created at script frames 0, 7 ... 63 (nine `delay 5`, 7 frames each); each sound is 21 frames after its seed. Estimated: the sprite's own step count is not read by rule.",
+  "turns": [
+   {
+    "cues": [
+     {
+      "frame": 21,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 28,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 35,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 42,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 49,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 56,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 63,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 70,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 77,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     },
+     {
+      "frame": 84,
+      "se": "SE_M_HORN_ATTACK",
+      "pan": 63
+     }
+    ]
+   }
+  ],
+  "sprite_sounds_read": true
+ },
+ "MOVE_LOCK_ON": {
+  "reason": "FireRed's script holds no sound: the five lock-on sprites (AnimLockOnTarget, battle_anim_effects_1.c 4272-4310) each wait 20 frames, step once more, then play SE_M_LOCK_ON at the target (all five in the same frame, one cue). Estimated: the sprite's own step count is not read by rule.",
+  "turns": [
+   {
+    "cues": [
+     {
+      "frame": 22,
+      "se": "SE_M_LOCK_ON",
+      "pan": 63,
+      "simultaneous": 5
+     }
+    ]
+   }
+  ],
+  "sprite_sounds_read": true
+ },
+ "MOVE_SHARPEN": {
+  "reason": "FireRed's script holds no sound: the sharpen sphere (AnimSharpenSphere_Step, battle_anim_effects_1.c 4856-4880) toggles visible and hidden at a slowing rate and plays SE_M_SWAGGER2 at the attacker on every second time it shows; its code run frame by frame gives these seven frames. Estimated: the first frame of the sprite's callback is taken as frame 0.",
+  "turns": [
+   {
+    "cues": [
+     {
+      "frame": 9,
+      "se": "SE_M_SWAGGER2",
+      "pan": -64
+     },
+     {
+      "frame": 27,
+      "se": "SE_M_SWAGGER2",
+      "pan": -64
+     },
+     {
+      "frame": 53,
+      "se": "SE_M_SWAGGER2",
+      "pan": -64
+     },
+     {
+      "frame": 87,
+      "se": "SE_M_SWAGGER2",
+      "pan": -64
+     },
+     {
+      "frame": 129,
+      "se": "SE_M_SWAGGER2",
+      "pan": -64
+     },
+     {
+      "frame": 179,
+      "se": "SE_M_SWAGGER2",
+      "pan": -64
+     },
+     {
+      "frame": 237,
+      "se": "SE_M_SWAGGER2",
+      "pan": -64
+     }
+    ]
+   }
+  ],
+  "sprite_sounds_read": true
+ }
+}
