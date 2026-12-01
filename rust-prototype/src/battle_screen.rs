@@ -353,6 +353,9 @@ impl Screen {
             // A battle use FireRed has and the engine does not carry out yet: FireRed's "not the time" line (item_use.c
             // PrintNotTheTimeToUseThat); nothing is used.
             iu::BattleBag::NotBuilt => super::bag_screen::cant_use_line(session.state.player_name()),
+            // In the BERRY POUCH FireRed offers USE on every berry, and one with no battle function runs FieldUseFunc_OakStopsYou
+            // (berry_pouch.c 1003-1008, 1071-1076): Oak's line, nothing used, no turn.
+            iu::BattleBag::NoUse if self.bag.as_ref().is_some_and(|b| super::bag_screen::in_pouch(b.pocket)) => super::bag_screen::cant_use_line(session.state.player_name()),
             // No battle use: FireRed's menu has only CANCEL, after "{item} is selected." (item_menu.c OpenContextMenu).
             iu::BattleBag::NoUse => iu::expand(iu::word(&session.data, "gText_Var1IsSelected"), &super::bag_screen::item_name(&session.data, item), ""),
         };
@@ -2191,7 +2194,8 @@ mod tests {
         assert_eq!(screen.bag.as_ref().map(|b| b.pocket), Some(4), "the pouch's own list");
         assert_eq!(super::battle_items(&s, 4).len(), 2);
         pick(&mut screen, &mut s, 4, "ITEM_POMEG_BERRY");
-        assert_eq!(note(&screen).as_deref(), Some("POMEG BERRY is selected."));
+        assert_eq!(note(&screen).as_deref(), Some("OAK: RED! This isn't the time to use that!"), "inside the pouch a berry with no battle use is Oak's line");
+        assert_eq!((held(&s, "ITEM_POMEG_BERRY"), screen.battle.turn, screen.team.is_none()), (1, turn, true));
         // B goes back to the KEY ITEMS, not out of the BAG; the pouch is never the pocket the BAG opens on.
         screen.act(Action::BagBack, &mut s);
         assert_eq!(screen.bag.as_ref().map(|b| b.pocket), Some(1));
