@@ -227,7 +227,7 @@ pub(super) fn drive(
                     keys.press(KeyCode::Space);
                 }
                 120 => {
-                    sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == "BOX 1", format!("open {}", boxes.open));
+                    sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == firered_native_prototype::core::firered_box_name(1), format!("open {}", boxes.open));
                     keys.press(KeyCode::Space);
                 }
                 // The actions are open: the picture, and every action above the help line (the release review).
