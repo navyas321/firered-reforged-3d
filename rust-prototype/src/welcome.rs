@@ -327,7 +327,10 @@ mod tests {
         assert!(w.on_controls());
         w.press(Key::A).unwrap();
         assert!(w.line.starts_with("In the world which you are about to"), "{}", w.line);
-        w.press(Key::A).unwrap();
+        // The adventure pages scroll two lines at a time (Y-16): on to the second page, B back to the first.
+        while !w.line.starts_with("New paths") {
+            w.press(Key::A).unwrap();
+        }
         w.press(Key::B).unwrap();
         assert!(w.line.starts_with("In the world"), "B goes back a page");
         let mut seen = Vec::new();

@@ -42,6 +42,8 @@ pub(super) struct ServiceSmoke {
     shot_taken: bool,
     /// The nurse's question with its answers in the prompt bar, as shown (D-103 follow-up).
     choice_bar: Option<String>,
+    /// The frame the Route 1 sign's text was put up (Y-16's picture of a sign in the field's text box).
+    sign_at: Option<u32>,
     lines: Vec<String>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
@@ -381,13 +383,28 @@ pub(super) fn drive(
             // Through the whiteout's lines and the nurse's scene; the picture on her first line, on a frame
             // with no key press.
             let ended = sm.lines.iter().any(|l| l.contains("hope to see you again")) && !talking;
-            if !ended && sm.t < 2400 {
+            if !ended && sm.sign_at.is_none() && sm.t < 6000 {
                 if sm.t % 20 == 10 && sm.lines.last().is_some_and(|l| l.contains("restore your")) {
                     shot(sm, &mut c, "service-wake");
                 }
                 converse(&mut *keys, &*field, sm.t);
                 return;
             }
+            // The Route 1 sign in the same box (Y-16, Y-17): its text put up, a picture once it is drawn.
+            if sm.sign_at.is_none() {
+                let pages = field_screen::decode_pages("ROUTE 1\\nPALLET TOWN - VIRIDIAN CITY$", &[], &[String::new(), String::new()]).unwrap_or_default();
+                s.game.dialogue = Some(("SIGN".into(), pages, 0));
+                sm.sign_at = Some(sm.t);
+                sm.shot_taken = false;
+                return;
+            }
+            if sm.t < sm.sign_at.unwrap_or(0) + 60 {
+                if sm.t == sm.sign_at.unwrap_or(0) + 40 {
+                    shot(sm, &mut c, "service-sign");
+                }
+                return;
+            }
+            s.game.dialogue = None;
             let lines = sm.lines.join(" | ");
             sm.check(
                 "a loss wakes the player at the last Center used",
@@ -396,7 +413,7 @@ pub(super) fn drive(
             );
             sm.check(
                 "then the nurse plays FireRed's after-whiteout scene",
-                lines.contains("restore your") && ended && healed(&session),
+                lines.contains("restore your") && (ended || sm.sign_at.is_some()) && healed(&session),
                 lines.clone(),
             );
             let passed = sm.checks.iter().all(|c| c["passed"] == true);
