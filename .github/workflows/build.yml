@@ -230,15 +230,25 @@ jobs:
         run: |
           # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          $failed = $false
           cargo clean --release -p firered-native-prototype
-          if ($LASTEXITCODE) { throw 'cargo clean of the game package failed' }
+          if ($LASTEXITCODE) { $failed = $true }
           Push-Location ../installer
           cargo clean --release -p firered-setup
-          $code = $LASTEXITCODE
+          if ($LASTEXITCODE) { $failed = $true }
           Pop-Location
-          if ($code) { throw 'cargo clean of the setup package failed' }
           $matched = '${{ steps.release-cache.outputs.cache-matched-key }}'
-          if ($matched) { $line = "Release build: third-party crates came from the build cache ($matched); the game and Setup compiled fresh." }
+          if ($failed) {
+            # A clean that fails falls back to a build from scratch: both build folders go, whole.
+            foreach ($dir in 'target', '../installer/target') {
+              if (Test-Path $dir) {
+                Remove-Item -Recurse -Force $dir
+                if (Test-Path $dir) { throw "could not remove the build folder $dir" }
+              }
+            }
+            $line = 'Release build: a clean failed; both build folders removed; everything compiled from scratch.'
+          }
+          elseif ($matched) { $line = "Release build: third-party crates came from the build cache ($matched); the game and Setup compiled fresh." }
           else { $line = 'Release build: no build cache entry was restored; everything compiled from scratch.' }
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
