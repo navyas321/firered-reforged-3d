@@ -10,7 +10,7 @@ use crate::battle_data::BattleData;
 /// One kind at a level with four of its own released moves (the `set`-th four of its list, wrapping round, as
 /// a Pokemon in a battle never has more), perfect IVs, no EVs, its first ability.
 fn fighter(data: &battle::Data, index: usize, level: u16, set: usize) -> Mon {
-    let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+    let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0).unwrap();
     let n = m.moves.len();
     if n > 4 {
         let picked: Vec<usize> = (0..4).map(|k| (set * 4 + k) % n).collect();

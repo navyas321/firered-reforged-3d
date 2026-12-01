@@ -6295,7 +6295,7 @@ fn end_turn_order(b: &mut Battle, data: &BattleData) -> [usize; 2] {
 #[cfg(test)]
 fn mon(data: &battle::Data, species: &str, level: u16, moves: &[&str], all: &BattleData) -> battle::Mon {
     let index = data.species.iter().position(|s| s.name == species).unwrap();
-    let mut m = battle::Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+    let mut m = battle::Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0).unwrap();
     m.moves = moves.iter().map(|s| s.to_string()).collect();
     m.pp = moves.iter().map(|s| all.moves[*s].pp as u8).collect();
     m

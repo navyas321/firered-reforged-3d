@@ -688,6 +688,16 @@ mod tests {
         w.maps.iter().filter(|m| built(m)).collect()
     }
 
+    /// 0.9.1's notes name the rooms built: Red's two floors, a house in Viridian City and Viridian's Pokemon Center,
+    /// four and no more. A room built later changes this list and the notes with it.
+    #[test]
+    fn the_built_rooms_are_the_four_the_notes_name() {
+        let w = world();
+        let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
+        built.sort_unstable();
+        assert_eq!(built, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
+    }
+
     #[test]
     fn every_listed_room_is_imported_and_built() {
         let w = world();
