@@ -14,8 +14,6 @@ use std::path::PathBuf;
 
 pub(super) const STILLS: u32 = 20;
 pub(super) const STILL_EVERY_S: f32 = 0.075;
-/// The model has moved this long (seconds) before its run of pictures starts.
-const MOVING_FOR_S: f32 = 0.15;
 /// Longest wait (seconds) for each run before it is given up.
 const GIVE_UP_S: f32 = 45.;
 
@@ -53,9 +51,9 @@ pub(super) struct WalkStills {
     frame: u32,
     /// Index into ORDER of the run being waited for or taken.
     at: usize,
-    /// Seconds the run has been waited for, and the model has been moving.
+    /// Seconds the run has been waited for, and the model the pictures follow.
     waited: f32,
-    moving_for: f32,
+    following: Option<Entity>,
     taken: u32,
     last_shot: f32,
     set_up: bool,
@@ -236,7 +234,7 @@ pub(super) fn drive(
 fn next(ws: &mut WalkStills) {
     ws.at += 1;
     ws.waited = 0.;
-    ws.moving_for = 0.;
+    ws.following = None;
     ws.taken = 0;
     ws.set_up = false;
 }
@@ -253,16 +251,18 @@ fn finish(ws: &mut WalkStills, exit: &mut MessageWriter<AppExit>) {
     exit.write(if ok { AppExit::Success } else { AppExit::error() });
 }
 
-/// Takes the run of pictures once the model asked for has moved for a moment.
+/// Takes the run of pictures: it starts at the first frame the model asked for is seen moving in view, and follows that
+/// one model for its `STILLS` pictures whatever clip it plays meanwhile (a model that flickers between Idle and Walk
+/// shows it).
 pub(super) fn capture(
     mut ws: ResMut<WalkStills>,
     mut c: Commands,
-    chars: Query<(&Character, &GlobalTransform)>,
+    chars: Query<(Entity, &Character, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     s: Res<Simulation>,
     time: Res<Time>,
 ) {
-    if !ws.enabled() || ws.done || !ws.set_up || ws.at >= ORDER.len() {
+    if !ws.enabled() || ws.done || !ws.set_up || ws.at >= ORDER.len() || (ORDER[ws.at] == Kind::Person && !ws.prepared) {
         return;
     }
     let kind = ORDER[ws.at];
@@ -278,42 +278,39 @@ pub(super) fn capture(
         }
         return;
     };
+    let size = cam.logical_viewport_size().or_else(|| cam.logical_target_size()).unwrap_or(Vec2::ONE);
+    let place = |gt: &GlobalTransform| cam.world_to_viewport(cam_at, gt.translation() + Vec3::Y * 0.6).ok();
     let mut found = None;
-    let mut moving_seen = 0;
-    for (ch, gt) in &chars {
-        let Some((fk, motion)) = ch.field_clip() else { continue };
-        if fk != kind.field() || motion == 0 {
-            continue;
+    if let Some(e) = ws.following {
+        // Going on with the model the run started with.
+        if let Ok((_, ch, gt)) = chars.get(e) {
+            found = place(gt).map(|p| (e, p, ch.field_clip().map_or(0, |(_, m)| m), ch.key.clone()));
         }
-        moving_seen += 1;
-        if matches!(kind, Kind::RedWalk) && run || matches!(kind, Kind::RedRun) && !run {
-            continue;
-        }
-        let head = gt.translation() + Vec3::Y * 0.6;
-        if let Ok(p) = cam.world_to_viewport(cam_at, head) {
-            let size = cam.logical_viewport_size().or_else(|| cam.logical_target_size()).unwrap_or(Vec2::ONE);
-            if p.x > 0. && p.y > 0. && p.x < size.x && p.y < size.y {
-                found = Some((p, size, motion, ch.key.clone()));
+    } else {
+        let mut moving_seen = 0;
+        for (e, ch, gt) in &chars {
+            let Some((fk, motion)) = ch.field_clip() else { continue };
+            if fk != kind.field() || motion == 0 {
+                continue;
+            }
+            moving_seen += 1;
+            if matches!(kind, Kind::RedWalk) && run || matches!(kind, Kind::RedRun) && !run {
+                continue;
+            }
+            if let Some(p) = place(gt).filter(|p| p.x > 0. && p.y > 0. && p.x < size.x && p.y < size.y) {
+                found = Some((e, p, motion, ch.key.clone()));
                 break;
             }
         }
-    }
-    let Some((p, size, motion, key)) = found else {
-        if moving_seen > 0 && (now * 2.) as u32 != ((now - time.delta_secs()) * 2.) as u32 {
-            eprintln!("[walk-stills] {}: {} moving, none in view", kind.name(), moving_seen);
+        if found.is_none() && moving_seen > 0 && (now * 2.) as u32 != ((now - time.delta_secs()) * 2.) as u32 {
+            eprintln!("[walk-stills] {}: {} moving, none to take", kind.name(), moving_seen);
         }
-        if ws.taken == 0 {
-            ws.moving_for = 0.;
-        }
-        return;
-    };
-    ws.moving_for += time.delta_secs();
-    if ws.taken == 0 && ws.moving_for < MOVING_FOR_S {
-        return;
     }
+    let Some((entity, p, motion, key)) = found else { return };
     if ws.taken > 0 && now - ws.last_shot < STILL_EVERY_S {
         return;
     }
+    ws.following = Some(entity);
     let Some(dir) = ws.dir.clone() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let file = format!("{}-{:02}.png", kind.name(), ws.taken);
