@@ -996,7 +996,7 @@ mod tests {
             ready: &|_| true,
         };
         // Placed ones, the player far off (nothing is noticed): every pause is looked at.
-        let far = ctx(Cell(17, 5), false);
+        let far = ctx(Cell(16, 5), false);
         let (mut pauses, mut out_pauses, mut worst_run) = (0u32, 0u32, 0u8);
         for seed in 1..=8 {
             let mut st = RoamState::new(seed);
