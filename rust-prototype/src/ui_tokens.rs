@@ -275,6 +275,16 @@ pub const TEXT_BOX_W: f32 = 552.;
 pub const KEY_W: f32 = 54.;
 /// A question panel's least height (the shop's and the BAG's own text box).
 pub const QUESTION_BOX_H: f32 = 132.;
+/// The button cue of a line that waits for it (BL-3226), as Let's Go's message window shows its cursor: its
+/// message_cursor_00 is 40 by 40 in the window's 160 high (read from bin/app/message_window), at the right end below the
+/// middle; here that share of the dialogue box's height, in the corner, bobbing a few pixels up and down.
+pub const CUE_SHARE: f32 = 40. / 160.;
+pub const CUE_H: f32 = TEXT_BOX_H * CUE_SHARE;
+pub const CUE_RIGHT: f32 = PANEL_PAD * 0.25;
+pub const CUE_BOTTOM: f32 = TEXT_BOX_H * 0.1;
+/// How far the cue travels and how long a cycle takes (seconds).
+pub const CUE_BOB: f32 = 4.;
+pub const CUE_BOB_SECS: f32 = 0.6;
 /// Space inside capsules: left (beside the disc), right.
 pub const PAD_DISC: f32 = 8.;
 pub const PAD_END: f32 = 22.;

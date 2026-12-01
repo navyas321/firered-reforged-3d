@@ -275,13 +275,15 @@ pub(super) fn draw(
             });
             // How many, the questions and the clerk's lines, in the middle of the screen.
             if let Some(question) = shown.dialog.clone().filter(|_| shown.mode != "menu") {
+                // A clerk's line that waits for the button (not a choice) shows it in the box's corner.
+                let cue = matches!(shop.mode, Mode::Message(..)).then(|| shown.prompts.first().map(|(g, _)| g.as_str())).flatten();
                 // The screen dims behind the question, so no line the player is reading shows through it.
                 parts::dim(root);
                 root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
                     .with_children(|q| match &shop.mode {
                         Mode::BuyCount { n, .. } | Mode::SellCount { n, .. } => count_dialog(q, &kit, &question, *n, shown.quantity.as_deref().unwrap_or("")),
                         Mode::BuyConfirm { yes, .. } | Mode::SellConfirm { yes, .. } => parts::dialog(q, &kit, &question, *yes, None, accent),
-                        _ => parts::question_box(q, &kit, &question, t::DIALOG_W),
+                        _ => parts::question_box(q, &kit, &question, t::DIALOG_W, cue),
                     });
             }
             let help = match shown.mode.as_str() {

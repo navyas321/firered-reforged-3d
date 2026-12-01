@@ -119,6 +119,11 @@ strings = {sid: texts[t] for sid, t in table if t in texts}
 for oak in ('gText_ForPetesSake', 'gText_TheTrainerThat', 'gText_TryBattling', 'gText_InflictingDamageIsKey', 'gText_LoweringStats',
             'gText_KeepAnEyeOnHP', 'gText_OakNoRunningFromATrainer', 'gText_WinEarnsPrizeMoney', 'gText_HowDissapointing'):
     strings[oak] = texts[oak]
+# The battle's opening lines (battle_message.c 380, 388: BufferStringBattle's wild and trainer starts): not in the table either; kept so the
+# game asks the text, not a list, whether the line waits for a button (BL-3226).
+OPENING = ('sText_WildPkmnAppeared', 'sText_Trainer1WantsToBattle')
+for name in OPENING:
+    strings[name] = texts[name]
 # Each id table by index: an entry is either designated ("[B_MSG_LEECH_SEED_SET] = STRINGID_PKMNSEEDED", its index
 # the constant's value) or by position (gWrappedStringIds lists one per trapping move); comments are dropped first.
 def uncommented(text):
@@ -197,7 +202,7 @@ assert all(m['effect'] in effect_names for m in moves.values())
 assert len(abilities) == 78, len(abilities)
 assert len(hold_effects) == 67, len(hold_effects)
 # 386 string ids, of which the table (from STRINGID_TRAINER1LOSETEXT on) holds 374: each has its text.
-assert len(strings) == len(table) + 9 and len(table) >= 370, (len(strings), len(table), [t for _, t in table if t not in texts][:5])
+assert len(strings) == len(table) + 9 + len(OPENING) and len(table) >= 370, (len(strings), len(table), [t for _, t in table if t not in texts][:5])
 # Texts keep FireRed's own control codes as written (\n, \p, \l).
 assert strings['STRINGID_ATTACKMISSED'] == "{B_ATK_NAME_WITH_PREFIX}'s\\nattack missed!", strings.get('STRINGID_ATTACKMISSED')
 assert string_tables['gMissStringIds'][0] == 'STRINGID_ATTACKMISSED'
