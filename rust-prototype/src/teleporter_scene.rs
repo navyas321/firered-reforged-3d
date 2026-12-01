@@ -328,6 +328,7 @@ impl Actors {
             trainer_type: 0,
             trainer_sight: 0,
             range: [0, 0],
+            when: Vec::new(),
         };
         self.push_actor(object, true, false);
     }
