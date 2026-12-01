@@ -94,6 +94,17 @@ pub fn lookup(hook: &str) -> Option<Sound> {
 
 impl Sounds {
     /// Plays what a hook is in FireRed; a hook the table does not have is ignored (a test finds those).
+    /// A hook's effect at a pan (a battle sound on its side: PlaySE12WithPanning); a fanfare has no pan.
+    pub fn hook_at(&mut self, hook: &str, pan: i32) {
+        match lookup(hook) {
+            Some(Sound::Effect(name)) => {
+                if let Some(n) = song_number(name) {
+                    self.effect_number_at(n, pan);
+                }
+            }
+            _ => self.hook(hook),
+        }
+    }
     pub fn hook(&mut self, hook: &str) {
         match lookup(hook) {
             Some(Sound::Effect(name)) => self.effect(name),
