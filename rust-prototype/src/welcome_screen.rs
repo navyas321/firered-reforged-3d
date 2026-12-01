@@ -270,12 +270,14 @@ pub(super) fn draw(
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
             // FireRed's blue behind the controls guide and the adventure pages (its background tiles).
-            BackgroundColor(if w.on_controls() || w.pikachu_shown() { super::controls_screen::BLUE } else { t::INK }),
+            BackgroundColor(if w.on_controls() || w.pikachu_shown() || w.exiting() { super::controls_screen::BLUE } else { t::INK }),
             GlobalZIndex(t::MENU_Z),
         ))
         .with_children(|root| {
             if let Some(page) = w.guide_page() {
                 super::controls_screen::page(root, &kit, w.intro(), &pad, page);
+            } else if w.exiting() {
+                // The exit jingle: FireRed's blue alone while it plays (PIKACHU_INTRO_EXIT fades the page out).
             } else if let Some(entry) = &w.entry {
                 name_entry(root, &kit, w.entry_title().unwrap_or_default(), entry);
             } else {
