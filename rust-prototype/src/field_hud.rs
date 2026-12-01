@@ -8,6 +8,7 @@
 //! ("Game speed 2x...") shows in the text box; saving, "I'm stuck" and errors show in the text box as
 //! notices; the starter choice and the start question are things to read, so they use the text box.
 use super::gamepad::Pad;
+use firered_native_prototype::choice_list::ChoiceList;
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Fonts};
@@ -66,26 +67,25 @@ pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool) -> Vec<(String, Strin
     v
 }
 
-/// A line the text box shows while someone speaks: the text without its answers, and the prompt bar's
-/// items for it: Continue, or the answers of a yes / no ("1: Yes    2: No") or of a multiple choice B may
-/// cancel (with field_screen::MULTI_CANCEL), named for the device in use (D-103).
-pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad) -> (String, Vec<(String, String)>) {
+/// The prompt bar's items while a list is open (LP-6): Choose, and Back only when B is allowed, read from the list's own
+/// state and named for the device in use (D-103). None while no list takes input.
+pub(super) fn list_items(choice: Option<&ChoiceList>, pad_ui: bool, pad: &Pad) -> Option<Vec<(String, String)>> {
+    let hints = choice.map(ChoiceList::hints).filter(|h| h.choose)?;
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
-    let multi = format!("1: Yes    2: No{}", super::field_screen::MULTI_CANCEL);
-    let (text, items) = if let Some(t) = line.strip_suffix(multi.as_str()) {
-        let items = if pad_ui {
-            vec![p(pad.name(Gb::South), "YES"), p(pad.name(Gb::West), "NO"), p(pad.name(Gb::East), "CANCEL")]
-        } else {
-            vec![p("1", "YES"), p("2", "NO"), p("Esc", "CANCEL")]
-        };
-        (t, items)
-    } else if let Some(t) = line.strip_suffix("1: Yes    2: No") {
-        let items = if pad_ui { vec![p(pad.name(Gb::South), "YES"), p(pad.name(Gb::East), "NO")] } else { vec![p("1", "YES"), p("2", "NO")] };
-        (t, items)
-    } else {
-        (line, vec![if pad_ui { p(pad.name(Gb::South), "CONTINUE") } else { p("Space", "CONTINUE") }])
-    };
-    (text.trim_end().to_string(), items)
+    let (a, b) = if pad_ui { (pad.name(Gb::South), pad.name(Gb::East)) } else { (super::prompt_keys::OK, super::prompt_keys::BACK) };
+    let mut items = vec![p(a, "CHOOSE")];
+    if hints.back {
+        items.push(p(b, "BACK"));
+    }
+    Some(items)
+}
+
+/// A line the text box shows while someone speaks, and the prompt bar's items for it: Continue, or, while a list is open
+/// under the text, the list's own (`list_items`), named for the device in use (D-103).
+pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad, choice: Option<&ChoiceList>) -> (String, Vec<(String, String)>) {
+    let items = list_items(choice, pad_ui, pad)
+        .unwrap_or_else(|| vec![if pad_ui { (pad.name(Gb::South).to_string(), "CONTINUE".to_string()) } else { ("Space".to_string(), "CONTINUE".to_string()) }]);
+    (line.trim_end().to_string(), items)
 }
 
 /// Draws the chip, the bar and the hint over the field.
@@ -116,7 +116,13 @@ pub(super) fn draw(
     let box_up = super::text_box_needed(&p, &s, &session, &field);
     let pad_ui = pad.shows_pad();
     // While someone speaks the bar carries Continue or the answers, under the box, even with F1.
-    let speaking = s.game.dialogue.as_ref().filter(|_| !screen_over).map(|(_, lines, i)| reading(&lines[*i], pad_ui, &pad).1);
+    let speaking = s
+        .game
+        .dialogue
+        .as_ref()
+        .filter(|_| !screen_over)
+        .map(|(_, lines, i)| reading(&lines[*i], pad_ui, &pad, field.choice()).1)
+        .or_else(|| list_items(field.choice(), pad_ui, &pad).filter(|_| !screen_over));
     let shown = Shown {
         visible,
         place: super::start_menu::place(&s),
@@ -181,15 +187,35 @@ mod tests {
         }
     }
 
+    /// LP-6: the bar's items come from the open list's state: Choose, and Back only where B answers; Continue when no list
+    /// is open (or one is suspended); never read from a text's tail.
     #[test]
-    fn a_speaking_line_puts_continue_or_its_answers_in_the_bar() {
+    fn a_speaking_line_puts_continue_or_the_open_lists_hints_in_the_bar() {
+        use firered_native_prototype::choice_list::{ChoiceList, Lists, Opened, Press, Request, Row};
         let pad = Pad::default();
-        let (text, items) = reading("Take it?\n\n1: Yes    2: No", true, &pad);
-        assert_eq!(text, "Take it?");
-        assert_eq!(items, [("A".to_string(), "YES".to_string()), ("B".into(), "NO".into())]);
-        let (text, items) = reading("Heal?\n\n1: Yes    2: No    Esc: Cancel", true, &pad);
+        let rows = |n: usize| (0..n).map(|i| Row { left: format!("row {i}"), right: String::new() }).collect::<Vec<_>>();
+        let lists = Lists { multichoice: vec![firered_native_prototype::choice_list::Set { id: 0, name: "X".into(), rows: rows(2) }], list_menu: vec![] };
+        let open = |flag| match ChoiceList::open(&Request::Multichoice { left: 0, top: 0, id: 0, default: 0, flag }, &lists).unwrap() {
+            Opened::List(l) => l,
+            Opened::Answer(_) => unreachable!(),
+        };
+        let b_ok = open(2);
+        let (text, items) = reading("Heal?\n", true, &pad, Some(&b_ok));
         assert_eq!(text, "Heal?");
-        assert_eq!(items.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["A", "X", "B"]);
-        assert_eq!(reading("Hello!", false, &pad), ("Hello!".to_string(), vec![("Space".to_string(), "CONTINUE".to_string())]));
+        assert_eq!(items, [("A".to_string(), "CHOOSE".to_string()), ("B".into(), "BACK".into())]);
+        let (_, items) = reading("Heal?", false, &pad, Some(&b_ok));
+        assert_eq!(items.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["CHOOSE", "BACK"]);
+        let (_, items) = reading("Which?", true, &pad, Some(&open(1)));
+        assert_eq!(items, [("A".to_string(), "CHOOSE".to_string())]);
+        // Controller prompts name no keyboard key.
+        for (g, _) in reading("x", true, &pad, Some(&b_ok)).1 {
+            assert!(super::super::gamepad::keyboard_keys_named(&g).is_empty(), "{g}");
+        }
+        // A suspended list takes no input: the text is read on.
+        let mut stopped = b_ok.clone();
+        stopped.phase = firered_native_prototype::choice_list::Phase::Suspended;
+        let _ = Press::Confirm;
+        assert_eq!(reading("Hello!", false, &pad, Some(&stopped)), ("Hello!".to_string(), vec![("Space".to_string(), "CONTINUE".to_string())]));
+        assert_eq!(reading("Hello!", false, &pad, None), ("Hello!".to_string(), vec![("Space".to_string(), "CONTINUE".to_string())]));
     }
 }

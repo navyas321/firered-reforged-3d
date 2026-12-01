@@ -3,6 +3,7 @@ use super::{persistence::Session, Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     actors::{Actors, Data as ActorData},
+    choice_list::{ChoiceList, Opened, Request},
     core::State,
     field::{Data, Host, Step, Vm},
 };
@@ -53,6 +54,10 @@ pub(super) struct Field {
     before: Option<State>,
     name: String,
     waiting: Option<Host>,
+    /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
+    choice: Option<ChoiceList>,
+    /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
+    choice_answer: Option<(u16, bool)>,
     remaining: f64,
     message_ack: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
@@ -121,6 +126,8 @@ impl Field {
             before: None,
             name: String::new(),
             waiting: None,
+            choice: None,
+            choice_answer: None,
             remaining: 0.,
             message_ack: false,
             last_page: String::new(),
@@ -180,16 +187,20 @@ impl Field {
     pub fn sighting_focus(&self) -> Option<(u16, bool)> {
         self.sighting.as_ref().map(|s| (s.id, s.walking))
     }
-    /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
-    /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
-    pub fn multichoice_b_cancels(&self) -> Option<bool> {
-        match self.waiting {
-            Some(Host::Multichoice { ignore_b, .. }) => Some(!ignore_b),
-            _ => None,
-        }
-    }
+    /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
+        matches!(self.waiting, Some(Host::Choice(_))) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+    }
+    /// The script's list, open or suspended, for the part that draws it and the prompt bar.
+    pub fn choice(&self) -> Option<&ChoiceList> {
+        self.choice.as_ref()
+    }
+    pub(super) fn choice_mut(&mut self) -> Option<&mut ChoiceList> {
+        self.choice.as_mut()
+    }
+    /// The player answered the open list: the value to write into VAR_RESULT and whether the list closes.
+    pub(super) fn answer_choice(&mut self, value: u16, closes: bool) {
+        self.choice_answer = Some((value, closes));
     }
     pub fn reset_world(&mut self, simulation: &mut Simulation) {
         if let Some(world) = self.fixture.take() {
@@ -203,6 +214,8 @@ impl Field {
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
+        self.choice = None;
+        self.choice_answer = None;
         self.before = None;
         self.before_game = None;
         self.before_actors = None;
@@ -1131,9 +1144,6 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
-/// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
-pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
-
 pub(super) fn begin_wild_battle(
     species_name: &str,
     level: u8,
@@ -1770,37 +1780,17 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
-                Host::YesNo(_, _) => {
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(1)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(0)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
+                // A list a script asked for (LP-12): choice_screen::controls takes the player's presses and leaves the
+                // answer; the script goes on with it in VAR_RESULT. A list that stays open (BADGES) is suspended, not closed.
+                Host::Choice(_) => {
+                    let Some((value, closes)) = field.choice_answer.take() else {
                         return Ok(());
                     };
-                    session.state.events.var_set(0x800d, choice)?;
+                    session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
                     simulation.game.dialogue = None;
-                }
-                Host::Multichoice { ignore_b, .. } => {
-                    // B cancels (MULTI_B_PRESSED) unless the choice ignores B, as in FireRed (D-103).
-                    let cancel = !ignore_b && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Backspace));
-                    let choice = if keys.just_pressed(KeyCode::Digit1) {
-                        Some(0)
-                    } else if keys.just_pressed(KeyCode::Digit2) {
-                        Some(1)
-                    } else if cancel {
-                        Some(0x7f)
-                    } else {
-                        None
-                    };
-                    let Some(choice) = choice else {
-                        return Ok(());
-                    };
-                    session.state.events.var_set(0x800d, choice)?;
-                    simulation.game.dialogue = None;
+                    if closes {
+                        field.choice = None;
+                    }
                 }
                 Host::TrainerBattle {
                     mode,
@@ -2099,38 +2089,40 @@ pub(super) fn update(
                         field.waiting = Some(Host::Delay(frames));
                         return Ok(());
                     }
-                    Host::YesNo(x, y) => {
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { "1: Yes    2: No".to_string() } else { format!("{}\n\n1: Yes    2: No", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    // The lists a script asks (LP-12): one part for all of them. The page that is open stays shown under it,
+                    // unchanged (the last page a script's message left, when the box was closed to wait for a key).
+                    Host::Choice(Request::ReturnToListMenu) => {
+                        // Task_SuspendListMenu gives the list its input back at the same row and scroll; with no list
+                        // suspended the script just goes on (ReturnToListMenu, field_specials.c 1469-1482).
+                        if field.choice.as_mut().is_some_and(ChoiceList::resume) {
+                            field.choice_answer = None;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.waiting = Some(Host::Choice(Request::ReturnToListMenu));
+                            return Ok(());
                         }
-                        field.waiting = Some(Host::YesNo(x, y));
-                        return Ok(());
                     }
-                    Host::Multichoice {
-                        left,
-                        top,
-                        multichoice_id,
-                        ignore_b,
-                    } => {
-                        let answers = format!("1: Yes    2: No{}", if ignore_b { "" } else { MULTI_CANCEL });
-                        if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n{answers}", pages[*index]);
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
-                        } else {
-                            let text = if field.last_page.is_empty() { answers } else { format!("{}\n\n{answers}", field.last_page) };
-                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                    Host::Choice(request) => {
+                        if !matches!(request, Request::ListMenu { .. }) {
+                            // gSpecialVar_Result = SCR_MENU_UNSET (script_menu.c 700, 727).
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
                         }
-                        field.waiting = Some(Host::Multichoice {
-                            left,
-                            top,
-                            multichoice_id,
-                            ignore_b,
-                        });
-                        return Ok(());
+                        match ChoiceList::open(&request, &session.data.choice_lists)? {
+                            // A list FireRed does not know answers 127 at once (Task_CreateScriptListMenu's default).
+                            Opened::Answer(value) => {
+                                session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, value)?;
+                            }
+                            Opened::List(list) => {
+                                if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                    simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                                }
+                                field.choice = Some(list);
+                                field.choice_answer = None;
+                                field.waiting = Some(Host::Choice(request));
+                                return Ok(());
+                            }
+                        }
                     }
                     Host::Door { .. } => {}
                     Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),

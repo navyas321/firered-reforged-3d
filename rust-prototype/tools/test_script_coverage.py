@@ -54,8 +54,6 @@ NOT_YET = {
     'Script_HasEnoughBerryPowder': "Cerulean's berry powder vendor (House 5)",
     'Script_TakeBerryPowder': "Cerulean's berry powder vendor (House 5)",
     'ShowBerryCrushRankings': "Cerulean House 5's BERRY CRUSH rankings (link play)",
-    'ListMenu': "the list menu: Cerulean House 1's badge guide and House 5's vendor",
-    'ReturnToListMenu': "the list menu: Cerulean House 1's badge guide",
 }
 
 
