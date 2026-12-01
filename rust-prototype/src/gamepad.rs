@@ -886,7 +886,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 52;
+const EXPECTED_CHECKS: usize = 60;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
