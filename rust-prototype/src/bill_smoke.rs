@@ -1,0 +1,246 @@
+//! `--bill-smoke --actor-scenes` (0.12.0), hidden and silent: BILL's scene in the Sea Cottage on Route 25 played as a player
+//! plays it, by presses of A through the runner's own parts. The player stands in front of BILL the Pokemon and talks to
+//! him (help me out: yes), he walks into the right machine; the player reads the computer; the cell separator runs (the
+//! camera leaves the player and pans to the machines, the lamps and doors of both machines change, the cable's ball runs,
+//! BILL steps out of the left machine as himself, the camera comes back); the player talks to him and is given the
+//! S.S. TICKET. Where the player stands is set between the three parts (the way there is a walk of the map's own, which
+//! other smokes walk); nothing the scene does is set by hand.
+//!
+//! Pictures bill-1-pokemon.png (BILL the Pokemon), bill-2-machine.png (him at the machine, its door sliding open),
+//! bill-3-cable.png (the cable's ball), bill-4-housing.png (a machine's housing pulsing), bill-5-man.png (BILL the man)
+//! and bill-6-ticket.png (the ticket's line); the result to bill-smoke-result.json; exit 1 on failure.
+use super::{field_screen, persistence, Simulation};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use firered_native_prototype::teleporter_scene::{DoorGlow, Lamp, LOCALID_CAMERA};
+use firered_native_prototype::{Cell, NORTH};
+use std::path::PathBuf;
+
+const MAP: &str = "route25_sea_cottage";
+/// Where the player stands for each part: in front of the Pokemon BILL, at the computer, in front of BILL the man.
+const BY_CLEFAIRY: Cell = Cell(10, 7);
+const AT_COMPUTER: Cell = Cell(4, 6);
+const BY_BILL: Cell = Cell(7, 7);
+/// The two people (the map's own local ids).
+const BILL_MAN: u16 = 1;
+const BILL_POKEMON: u16 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+enum Stage {
+    #[default]
+    Enter,
+    Talk,
+    Computer,
+    Man,
+    Ticket,
+    Done,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct BillSmoke {
+    result: Option<PathBuf>,
+    stage: Stage,
+    /// Frames in this stage and in all.
+    t: u32,
+    frames: u32,
+    /// A is pressed once to begin a part (the talk); then only to read on.
+    begun: bool,
+    last_press: u32,
+    lines: Vec<String>,
+    checks: Vec<serde_json::Value>,
+    shots: Vec<String>,
+    /// The pictures asked for (index into SHOTS) and the frame of each.
+    taken: [bool; 6],
+    camera_cells: Vec<[f32; 2]>,
+}
+
+const SHOTS: [&str; 6] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket"];
+
+impl BillSmoke {
+    pub fn new(enabled: bool, result: PathBuf) -> Self {
+        Self { result: enabled.then_some(result), ..default() }
+    }
+    fn check(&mut self, name: &str, ok: bool, detail: String) {
+        if !ok {
+            eprintln!("[bill-smoke] FAIL {name}: {detail}");
+        }
+        self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
+    }
+    fn next(&mut self, stage: Stage) {
+        self.stage = stage;
+        self.t = 0;
+        self.begun = false;
+    }
+}
+
+/// Frames between presses of A: the line is read and drawn between them.
+const GAP: u32 = 14;
+/// Frames the scene may take before the run says where it stopped (the run draws at up to 240 a second).
+const STAGE_FRAMES: u32 = 40_000;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut c: Commands,
+    mut sm: ResMut<BillSmoke>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut s: ResMut<Simulation>,
+    session: Res<persistence::Session>,
+    field: Res<field_screen::Field>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(path) = sm.result.clone() else { return };
+    let sm = &mut *sm;
+    if sm.stage == Stage::Done {
+        return;
+    }
+    sm.frames += 1;
+    sm.t += 1;
+    keys.release(KeyCode::Space);
+    let text = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|l| l.replace('\n', " ").to_lowercase());
+    if let Some(line) = &text {
+        if sm.lines.last() != Some(line) {
+            sm.lines.push(line.clone());
+        }
+    }
+    let shot = |sm: &mut BillSmoke, c: &mut Commands, n: usize| {
+        if !sm.taken[n] {
+            sm.taken[n] = true;
+            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{}.png", SHOTS[n]))));
+            sm.shots.push(format!("{}.png", SHOTS[n]));
+        }
+    };
+    if sm.t > STAGE_FRAMES {
+        let stage = sm.stage;
+        sm.check("each part finishes in time", false, format!("stopped in {stage:?}: waiting {} {:?}", field.waiting_on(), sm.lines.last()));
+        finish(sm, &path, &session, &mut exit);
+        return;
+    }
+    if let Some(at) = field.actors.camera_at() {
+        if sm.camera_cells.last() != Some(&at) {
+            sm.camera_cells.push(at);
+        }
+    }
+    let idle = !field.active() && !field.entering() && s.game.map == MAP && s.game.dialogue.is_none() && !s.game.script_locked && s.game.pending_script.is_none();
+    let scene = &field.teleporter;
+    // A is pressed to read on, to answer a question YES (its cursor starts there) and, once, to begin a talk.
+    let reading = s.game.dialogue.is_some() || field.wants_choice();
+    let press = |sm: &mut BillSmoke, keys: &mut ButtonInput<KeyCode>| {
+        keys.press(KeyCode::Space);
+        sm.last_press = sm.frames;
+    };
+    let ready = sm.frames >= sm.last_press + GAP;
+    let person = |id: u16| field.actors.actors.iter().find(|a| a.object.local_id == id);
+    match sm.stage {
+        // The cottage, entered as a player enters it: BILL the Pokemon by the machines.
+        Stage::Enter => {
+            if sm.t == 20 {
+                s.place(MAP, BY_CLEFAIRY, Some(NORTH));
+            }
+            if sm.t > 150 && idle {
+                sm.check("BILL the Pokemon is in the cottage and BILL the man is not", person(BILL_POKEMON).is_some_and(|a| a.present) && person(BILL_MAN).is_some_and(|a| !a.present), String::new());
+                shot(sm, &mut c, 0);
+                sm.next(Stage::Talk);
+            }
+        }
+        // The first talk: yes, help me out; he walks to the machine, the door slides, he steps in and is gone.
+        Stage::Talk => {
+            if sm.t < 60 {
+                return;
+            }
+            // The door of the right machine, open, and him standing by it.
+            if scene.door_open(Cell(10, 3)) >= 0.66 && person(BILL_POKEMON).is_some_and(|a| a.present) {
+                shot(sm, &mut c, 1);
+            }
+            if ready && (reading || (idle && !sm.begun)) {
+                sm.begun |= idle;
+                press(sm, &mut keys);
+            }
+            if sm.begun && idle && person(BILL_POKEMON).is_some_and(|a| !a.present) && sm.t > 200 {
+                sm.check("he asked for help and walked into the machine, the door slid open and shut", sm.lines.iter().any(|l| l.contains("help me out")) && scene.seen.doors_opened == 0b10 && scene.seen.doors_closed == 0b10, format!("{:?} {:?}", scene.seen, sm.lines));
+                s.place(MAP, AT_COMPUTER, Some(NORTH));
+                sm.next(Stage::Computer);
+            }
+        }
+        // The computer: the cell separator.
+        Stage::Computer => {
+            if sm.t < 60 {
+                return;
+            }
+            // The cable's ball on its second cell; a machine's housing red over a fully glowing door.
+            if scene.ball() == Some(2) {
+                shot(sm, &mut c, 2);
+            }
+            if scene.lamp(0) == Lamp::Red && scene.door_glow(0) == DoorGlow::Full && field.actors.camera_at().is_some_and(|at| at[0] > 5.) {
+                shot(sm, &mut c, 3);
+            }
+            if ready && (reading || (idle && !sm.begun)) {
+                sm.begun |= idle;
+                press(sm, &mut keys);
+            }
+            if sm.begun && idle && person(BILL_MAN).is_some_and(|a| a.present) {
+                let seen = &scene.seen;
+                let looks = [Lamp::Green.bit() | Lamp::Yellow.bit() | Lamp::Red.bit(); 2];
+                sm.check("both machines' lamps went yellow and red and back to green", seen.lamps == looks, format!("{:?}", seen.lamps));
+                sm.check("their doors glowed half and full", seen.glows == [DoorGlow::Plain.bit() | DoorGlow::Half.bit() | DoorGlow::Full.bit(); 2], format!("{:?}", seen.glows));
+                sm.check("the cable's ball ran its four cells", seen.ball_cells == 0b1111, format!("{:#b}", seen.ball_cells));
+                sm.check("both doors opened and shut", seen.doors_opened == 0b11 && seen.doors_closed == 0b11, format!("{:?}", seen));
+                let pan = sm.camera_cells.iter().any(|c| c[0] > 5.9 && c[1] < 4.1);
+                sm.check("the camera left the player, panned to the machines and came back", pan && field.actors.camera_at().is_none(), format!("{:?}", sm.camera_cells));
+                sm.check("the camera object began on the player's cell", sm.camera_cells.first() == Some(&[AT_COMPUTER.0 as f32, AT_COMPUTER.1 as f32]), format!("{:?}", sm.camera_cells.first()));
+                sm.check("no camera object is left", field.actors.actors.iter().all(|a| a.object.local_id != LOCALID_CAMERA), String::new());
+                sm.next(Stage::Man);
+            }
+        }
+        // BILL the man stands in the middle of the room.
+        Stage::Man => {
+            if sm.t == 80 {
+                sm.check("BILL the man stands at (7, 6)", person(BILL_MAN).is_some_and(|a| a.present && a.at == Cell(7, 6)), String::new());
+                shot(sm, &mut c, 4);
+            }
+            if sm.t == 150 {
+                s.place(MAP, BY_BILL, Some(NORTH));
+                sm.next(Stage::Ticket);
+            }
+        }
+        // He gives the ticket.
+        Stage::Ticket => {
+            if sm.t < 60 {
+                return;
+            }
+            // The ticket's line is held a moment, for its picture, before it is read on.
+            if !sm.taken[5] && text.as_deref().is_some_and(|l| l.contains("s.s. ticket") && l.contains("received")) {
+                shot(sm, &mut c, 5);
+                sm.last_press = sm.frames + 40;
+            }
+            if ready && (reading || (idle && !sm.begun)) {
+                sm.begun |= idle;
+                press(sm, &mut keys);
+            }
+            if sm.begun && idle {
+                let ticket = session.data.ids.get("ITEM_SS_TICKET").copied();
+                let in_key_items = ticket.is_some_and(|id| session.data.pocket(id).is_some_and(|p| session.state.bag.pockets[p].iter().any(|slot| slot.item == id && slot.quantity == 1)));
+                sm.check("the S.S. TICKET is in the BAG", in_key_items, String::new());
+                sm.check("the ticket's flags are set", [0x234, 0x235, 0x031].iter().all(|f| session.state.events.flag_get(*f)), String::new());
+                sm.check("his line says the ticket", sm.lines.iter().any(|l| l.contains("s.s. ticket")), format!("{:?}", sm.lines));
+                sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
+                finish(sm, &path, &session, &mut exit);
+            }
+        }
+        Stage::Done => {}
+    }
+}
+
+fn finish(sm: &mut BillSmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
+    let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 10;
+    let json = serde_json::json!({
+        "passed": passed,
+        "checks": sm.checks,
+        "pictures": sm.shots,
+        "frames": sm.frames,
+        "error": (!session.error.is_empty()).then(|| session.error.clone()),
+    });
+    let _ = crate::smoke_report::write(path, serde_json::to_string_pretty(&json).unwrap_or_default());
+    println!("bill smoke: {}", if passed { "PASS" } else { "FAIL" });
+    sm.stage = Stage::Done;
+    exit.write(if passed { AppExit::Success } else { AppExit::error() });
+}

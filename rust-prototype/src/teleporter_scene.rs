@@ -1,0 +1,568 @@
+//! Bill's teleporter scene in the Sea Cottage on Route 25 (0.12.0): the four specials FireRed's script
+//! (data/maps/Route25_SeaCottage/scripts.inc) calls, the machines' lights and door, the cable's travelling light and the
+//! camera object, as pure rules. teleporter_screen.rs draws them; field_screen.rs runs the specials.
+//!
+//! FireRed's own frames (src/special_field_anim.c, in sixtieths of a second):
+//! - `AnimateTeleporterHousing` (Task_DrawTeleporterHousing): the machine named by VAR_0x8004 (0 the right one, 1 the left)
+//!   draws, every 16 frames, a yellow lamp over a half-glowing door and then a red lamp over a fully glowing one, 13 times
+//!   (13 states, 0 to 12, an even one yellow), and in the frame the 13th state ends it draws the green lamp and the plain
+//!   door again and the task ends: 207 frames in all.
+//! - `AnimateTeleporterCable` (Task_DrawTeleporterCable): a ball runs along the cable's four cells from the right machine
+//!   to the left one, 4 frames on each, the cell it leaves drawn as plain cable again; it is gone at frame 16.
+//! - `SpawnCameraObject` / `RemoveCameraObject` (field_specials.c): an invisible object appears on the player's cell and the
+//!   camera follows it; the script walks it (Movement_CameraPanToTeleporters, ...PanBackFromTeleporters); at the end the
+//!   camera follows the player again and the object goes.
+//! - `opendoor` / `closedoor` on the teleporter's door (field_door.c: METATILE_SeaCottage_Teleporter_Door, a sliding
+//!   door, SE_SLIDING_DOOR): four pictures of 5 frames, 20 frames to open or close.
+//!
+//! Where the lights and the door are is read from the map's own metatiles (the machine's green lamp, the door two
+//! cells below it, the cable's top and bottom pieces), never listed: FireRed finds them from the cell the player stands
+//! on at the computer (PlayerGetDestCoords + 6 / -1 / 4, -5): a test holds the two to each other. A room built later from
+//! other pieces draws the same looks on its own pieces by the same cells.
+use crate::actors::{Actors, Object};
+use crate::{Cell, Map};
+
+/// FireRed's LOCALID_CAMERA (include/constants/event_objects.h).
+pub const LOCALID_CAMERA: u16 = 127;
+
+/// The teleporter's metatiles (include/constants/metatile_labels.h, METATILE_SeaCottage_Teleporter_*).
+pub mod metatile {
+    pub const LIGHT_GREEN: u16 = 0x28a;
+    pub const LIGHT_YELLOW: u16 = 0x2b5;
+    pub const LIGHT_RED: u16 = 0x2b6;
+    pub const DOOR: u16 = 0x296;
+    pub const DOOR_HALF_GLOWING: u16 = 0x2b7;
+    pub const DOOR_FULL_GLOWING: u16 = 0x2b8;
+    pub const CABLE_TOP: u16 = 0x285;
+    pub const CABLE_BOTTOM: u16 = 0x2b4;
+    pub const CABLE_BALL_TOP: u16 = 0x2b9;
+    pub const CABLE_BALL_BOTTOM: u16 = 0x2ba;
+}
+
+/// A task step is 16 frames; the housing task ends when its state reaches 13 (Task_DrawTeleporterHousing).
+pub const HOUSING_STEP: u32 = 16;
+pub const HOUSING_STATES: u32 = 13;
+/// The frame the housing task draws its last look (the green lamp and the plain door) and ends: 13 * 16 - 1.
+pub const HOUSING_FRAMES: u32 = HOUSING_STATES * HOUSING_STEP - 1;
+/// The cable's ball stays on a cell 4 frames, over 4 cells; the task ends at frame 16 (Task_DrawTeleporterCable).
+pub const CABLE_STEP: u32 = 4;
+pub const CABLE_CELLS: usize = 4;
+pub const CABLE_FRAMES: u32 = CABLE_STEP * CABLE_CELLS as u32;
+/// A door's four pictures last 4 frames and a counter tick each (AnimateDoorFrame: 5 ticks), 20 frames in all.
+pub const DOOR_PICTURE: u32 = 5;
+pub const DOOR_FRAMES: u32 = 4 * DOOR_PICTURE;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lamp {
+    Green,
+    Yellow,
+    Red,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoorGlow {
+    Plain,
+    Half,
+    Full,
+}
+impl Lamp {
+    /// The metatile FireRed draws for this look.
+    pub fn metatile(self) -> u16 {
+        match self {
+            Lamp::Green => metatile::LIGHT_GREEN,
+            Lamp::Yellow => metatile::LIGHT_YELLOW,
+            Lamp::Red => metatile::LIGHT_RED,
+        }
+    }
+    pub fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+impl DoorGlow {
+    pub fn metatile(self) -> u16 {
+        match self {
+            DoorGlow::Plain => metatile::DOOR,
+            DoorGlow::Half => metatile::DOOR_HALF_GLOWING,
+            DoorGlow::Full => metatile::DOOR_FULL_GLOWING,
+        }
+    }
+    /// How strongly it glows, 0 to 1.
+    pub fn level(self) -> f32 {
+        match self {
+            DoorGlow::Plain => 0.,
+            DoorGlow::Half => 0.5,
+            DoorGlow::Full => 1.,
+        }
+    }
+    pub fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// What a machine's housing shows at `frame` of its task: the yellow lamp over the half-glowing door on an even state,
+/// the red one over the full glow on an odd one, the green lamp over the plain door once the task has ended.
+pub fn housing_look(frame: u32) -> (Lamp, DoorGlow) {
+    if frame >= HOUSING_FRAMES {
+        return (Lamp::Green, DoorGlow::Plain);
+    }
+    if (frame / HOUSING_STEP) % 2 == 0 {
+        (Lamp::Yellow, DoorGlow::Half)
+    } else {
+        (Lamp::Red, DoorGlow::Full)
+    }
+}
+
+/// Which of the cable's cells the ball is on at `frame` of its task (0 is the cell by the right machine); None once it is gone.
+pub fn cable_ball(frame: u32) -> Option<usize> {
+    (frame < CABLE_FRAMES).then(|| (frame / CABLE_STEP) as usize)
+}
+
+/// A door's openness (0 shut, 1 open) `frame` frames into its animation: the pictures at 0, 1/3, 2/3 and 1 (the closing
+/// ones run the other way), the last one kept.
+pub fn door_openness(opening: bool, frame: u32) -> f32 {
+    let picture = (frame / DOOR_PICTURE).min(3) as f32 / 3.;
+    if opening { picture } else { 1. - picture }
+}
+
+/// One machine: its lamp's cell and its door's cell (two cells below the lamp).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Machine {
+    pub light: Cell,
+    pub door: Cell,
+}
+/// The cottage's two machines and the cable between them, found by the map's metatiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machines {
+    /// VAR_0x8004 = 0 of AnimateTeleporterHousing: the machine Bill the Pokemon walks into.
+    pub right: Machine,
+    /// VAR_0x8004 = 1: the machine Bill comes out of.
+    pub left: Machine,
+    /// The cable's cells from the right machine to the left one (the top piece's cell; the bottom piece is the cell below).
+    pub cable: Vec<Cell>,
+}
+
+fn mid(map: &Map, c: Cell) -> u16 {
+    if map.in_bounds(c) { map.cell(c) & 0x3ff } else { u16::MAX }
+}
+
+impl Machines {
+    /// The machines of `map` (a lamp with a door two cells below it, twice, and the cable between them in the lamps' row),
+    /// None for any other map.
+    pub fn find(map: &Map) -> Option<Machines> {
+        let (w, h) = (map.width() as i32, map.height() as i32);
+        let mut found = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let light = Cell(x, y);
+                let door = Cell(x, y + 2);
+                if mid(map, light) == metatile::LIGHT_GREEN && mid(map, door) == metatile::DOOR {
+                    found.push(Machine { light, door });
+                }
+            }
+        }
+        let [left, right] = <[Machine; 2]>::try_from(found).ok()?;
+        if left.light.1 != right.light.1 || left.light.0 >= right.light.0 {
+            return None;
+        }
+        let row = right.light.1;
+        let cable: Vec<Cell> = (left.light.0 + 1..right.light.0)
+            .rev()
+            .map(|x| Cell(x, row))
+            .filter(|c| mid(map, *c) == metatile::CABLE_TOP && mid(map, c.offset(Cell(0, 1))) == metatile::CABLE_BOTTOM)
+            .collect();
+        (cable.len() == CABLE_CELLS).then_some(Machines { right, left, cable })
+    }
+    /// A machine by VAR_0x8004: 0 the right, anything else the left (Task: `if (gSpecialVar_0x8004 == 0) ... else`).
+    pub fn machine(&self, which: u16) -> Machine {
+        if which == 0 { self.right } else { self.left }
+    }
+}
+
+/// What the scene has shown so far, for the tests and the hidden run's report: each machine's lamps and door looks (a
+/// bit set of Lamp::bit / DoorGlow::bit, index 0 the right machine), the cable cells the ball stood on, and how open
+/// each door got and how shut it got after.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub lamps: [u8; 2],
+    pub glows: [u8; 2],
+    pub ball_cells: u8,
+    pub doors_opened: u32,
+    pub doors_closed: u32,
+    pub camera_moved: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct DoorTask {
+    cell: Cell,
+    opening: bool,
+    frame: u32,
+}
+
+/// The running tasks of the scene: each machine's housing, the cable's ball and the doors, each a count of frames.
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    housing: [Option<u32>; 2],
+    cable: Option<u32>,
+    doors: Vec<DoorTask>,
+    /// The cells of the machines of the map the tasks run in (found when the first one starts).
+    machines: Option<Machines>,
+    pub seen: Seen,
+}
+
+impl Scene {
+    /// The scene's specials: `AnimateTeleporterHousing` (the machine in VAR_0x8004), `AnimateTeleporterCable`,
+    /// `SpawnCameraObject` (on the player's cell) and `RemoveCameraObject`. Ok(false) is a special that is not one of them.
+    pub fn special(&mut self, name: &str, map: &Map, actors: &mut Actors, player: Cell, var_0x8004: u16) -> Result<bool, String> {
+        match name {
+            "AnimateTeleporterHousing" | "AnimateTeleporterCable" => {
+                let machines = Machines::find(map).ok_or("no teleporter in this map")?;
+                self.machines = Some(machines);
+                if name == "AnimateTeleporterHousing" {
+                    self.housing[usize::from(var_0x8004 != 0)] = Some(0);
+                } else {
+                    self.cable = Some(0);
+                }
+                self.look();
+            }
+            "SpawnCameraObject" => actors.spawn_camera(player),
+            "RemoveCameraObject" => actors.remove_camera(),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    /// `opendoor` / `closedoor` at `cell`: the teleporter's door slides (every other door is the field's own). The frames
+    /// the animation takes, None for a cell that is no teleporter door.
+    pub fn door(&mut self, open: bool, cell: Cell, map: &Map) -> Option<u32> {
+        if mid(map, cell) != metatile::DOOR {
+            return None;
+        }
+        self.doors.retain(|d| d.cell != cell);
+        self.doors.push(DoorTask { cell, opening: open, frame: 0 });
+        Some(DOOR_FRAMES)
+    }
+    /// One frame of every task (60 a second).
+    pub fn tick(&mut self) {
+        for h in &mut self.housing {
+            if let Some(f) = h {
+                *f += 1;
+                if *f > HOUSING_FRAMES {
+                    *h = None;
+                }
+            }
+        }
+        if let Some(f) = &mut self.cable {
+            *f += 1;
+            if *f >= CABLE_FRAMES {
+                self.cable = None;
+            }
+        }
+        for d in &mut self.doors {
+            d.frame = (d.frame + 1).min(DOOR_FRAMES);
+        }
+        self.look();
+    }
+    /// The scene is over (the player left the map, or the script ended early).
+    pub fn clear(&mut self) {
+        *self = Self { seen: std::mem::take(&mut self.seen), ..Self::default() };
+    }
+    /// A machine's lamp now (0 the right machine, 1 the left): the green one when no task runs.
+    pub fn lamp(&self, machine: usize) -> Lamp {
+        self.housing[machine.min(1)].map_or(Lamp::Green, |f| housing_look(f).0)
+    }
+    pub fn door_glow(&self, machine: usize) -> DoorGlow {
+        self.housing[machine.min(1)].map_or(DoorGlow::Plain, |f| housing_look(f).1)
+    }
+    /// The cable's cell the ball is on, None when no ball runs.
+    pub fn ball(&self) -> Option<usize> {
+        self.cable.and_then(cable_ball)
+    }
+    /// How open the door at `cell` is now: 0 for one that never opened.
+    pub fn door_open(&self, cell: Cell) -> f32 {
+        self.doors.iter().find(|d| d.cell == cell).map_or(0., |d| door_openness(d.opening, d.frame))
+    }
+    /// A door is still sliding.
+    pub fn door_busy(&self) -> bool {
+        self.doors.iter().any(|d| d.frame < DOOR_FRAMES)
+    }
+    /// Something is running (the field keeps drawing it).
+    pub fn running(&self) -> bool {
+        self.housing.iter().any(Option::is_some) || self.cable.is_some() || self.door_busy()
+    }
+    /// The machines the tasks found.
+    pub fn machines(&self) -> Option<&Machines> {
+        self.machines.as_ref()
+    }
+    fn look(&mut self) {
+        for m in 0..2 {
+            self.seen.lamps[m] |= self.lamp(m).bit();
+            self.seen.glows[m] |= self.door_glow(m).bit();
+        }
+        if let Some(b) = self.ball() {
+            self.seen.ball_cells |= 1 << b;
+        }
+        for d in &self.doors {
+            if d.opening && d.frame >= DOOR_FRAMES {
+                self.seen.doors_opened |= 1 << (u32::from(d.cell.0 > 6));
+            }
+            if !d.opening && d.frame >= DOOR_FRAMES {
+                self.seen.doors_closed |= 1 << (u32::from(d.cell.0 > 6));
+            }
+        }
+    }
+}
+
+impl Actors {
+    /// SpawnCameraObject (field_specials.c): an invisible object on `at` (the player's cell) that the camera follows.
+    pub fn spawn_camera(&mut self, at: Cell) {
+        self.remove_camera();
+        let object = Object {
+            local_id: LOCALID_CAMERA,
+            at,
+            elevation: 3,
+            flag: 0,
+            movement: 0,
+            graphics: "OBJ_EVENT_GFX_YOUNGSTER".into(),
+            script: String::new(),
+            trainer_type: 0,
+            trainer_sight: 0,
+            range: [0, 0],
+        };
+        self.push_actor(object, true, false);
+    }
+    /// RemoveCameraObject: the camera follows the player again.
+    pub fn remove_camera(&mut self) {
+        self.actors.retain(|a| a.object.local_id != LOCALID_CAMERA);
+    }
+    /// Where the camera object is on screen (map cells, between two while it steps), when there is one.
+    pub fn camera_at(&self) -> Option<[f32; 2]> {
+        self.displayed_even_hidden(LOCALID_CAMERA)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actors::{Actors, Data as ActorData, Around};
+    use crate::core::{Data as CoreData, State};
+    use crate::field::{Data as Field, Host, Step, Vm};
+    use crate::{Game, World};
+
+    const MAP: &str = "route25_sea_cottage";
+    /// The cell in front of the computer FireRed's script is run from (the sign at (4, 5), read facing north).
+    const AT_COMPUTER: Cell = Cell(4, 6);
+
+    fn world() -> World {
+        World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+
+    /// FireRed finds the machines from the cell the player stands on (special_field_anim.c): housing 0 at +6, -5, housing 1
+    /// at -1, -5, the cable's first cell at +4, -5, each door two cells below its lamp, the cable four cells to the left
+    /// of there. The map's own metatiles give the same.
+    #[test]
+    fn the_machines_are_found_by_their_metatiles_where_firered_draws_them() {
+        let world = world();
+        let m = Machines::find(world.map(MAP)).expect("the cottage has its machines");
+        let (px, py) = (AT_COMPUTER.0, AT_COMPUTER.1);
+        assert_eq!(m.right, Machine { light: Cell(px + 6, py - 5), door: Cell(px + 6, py - 3) });
+        assert_eq!(m.left, Machine { light: Cell(px - 1, py - 5), door: Cell(px - 1, py - 3) });
+        assert_eq!(m.cable, (0..4).map(|i| Cell(px + 4 - i, py - 5)).collect::<Vec<_>>());
+        // The doors FireRed opens by hand are these two (`opendoor 10, 3` and `opendoor 3, 3`).
+        assert_eq!((m.right.door, m.left.door), (Cell(10, 3), Cell(3, 3)));
+        // No other map has them.
+        assert!(world.maps.iter().filter(|x| x.id != MAP).all(|x| Machines::find(x).is_none()));
+    }
+
+    /// special_field_anim.c's frames: a yellow lamp over a half-glowing door and a red one over a full glow, 16 frames each, 13
+    /// times, then the green lamp and the plain door in frame 207; the cable's ball on each of four cells for 4 frames.
+    #[test]
+    fn the_housing_and_the_cable_draw_firered_s_frames() {
+        assert_eq!(housing_look(0), (Lamp::Yellow, DoorGlow::Half));
+        assert_eq!(housing_look(15), (Lamp::Yellow, DoorGlow::Half));
+        assert_eq!(housing_look(16), (Lamp::Red, DoorGlow::Full));
+        assert_eq!(housing_look(192), (Lamp::Yellow, DoorGlow::Half), "state 12 is the last, an even one");
+        assert_eq!(housing_look(206), (Lamp::Yellow, DoorGlow::Half));
+        assert_eq!(housing_look(207), (Lamp::Green, DoorGlow::Plain));
+        assert_eq!((Lamp::Red.metatile(), DoorGlow::Full.metatile()), (0x2b6, 0x2b8));
+        let balls: Vec<Option<usize>> = [0, 3, 4, 8, 12, 15, 16, 17].iter().map(|f| cable_ball(*f)).collect();
+        assert_eq!(balls, [Some(0), Some(0), Some(1), Some(2), Some(3), Some(3), None, None]);
+        // A door: four pictures, 20 frames, shut to open and back.
+        assert_eq!([0, 5, 10, 15, 19, 20].map(|f| door_openness(true, f)), [0., 1. / 3., 2. / 3., 1., 1., 1.]);
+        assert_eq!(door_openness(false, 0), 1.);
+        assert_eq!(door_openness(false, 20), 0.);
+    }
+
+    /// What one run of a script of the cottage did: the texts said (by address), FireRed's sounds in order (song number,
+    /// fanfare), the cells the camera object stood on, and the frames it took.
+    #[derive(Default)]
+    struct Played {
+        said: Vec<u32>,
+        sounds: Vec<(u16, bool)>,
+        camera: Vec<[f32; 2]>,
+        frames: u32,
+    }
+
+    struct Rig {
+        field: Field,
+        core: CoreData,
+        world: World,
+        actors: Actors,
+        game: Game,
+        state: State,
+        scene: Scene,
+    }
+
+    impl Rig {
+        /// A new game's flags (EventScript_ResetAllMapFlags), the cottage entered as FireRed enters it: its OnTransition
+        /// script, then its people made from what that script set.
+        fn enter(&mut self) {
+            self.run("EventScript_ResetAllMapFlags", false);
+            let data = ActorData::source();
+            self.actors.load(&data, MAP, &self.state, &[]).unwrap();
+            self.run("Route25_SeaCottage_OnTransition", false);
+            self.actors.make_from_templates(&self.state);
+            self.actors.sync(&mut self.world, &self.state);
+        }
+        fn frame(&mut self, played: &mut Played) {
+            let around = Around { world: &self.world, frozen: true, selected: 0 };
+            self.actors.tick(&self.field, &mut self.game, &around).unwrap();
+            self.scene.tick();
+            played.frames += 1;
+            if let Some(at) = self.actors.camera_at() {
+                if played.camera.last() != Some(&at) {
+                    played.camera.push(at);
+                }
+            }
+        }
+        fn actor(&self, id: u16) -> &crate::actors::Actor {
+            self.actors.actors.iter().find(|a| a.object.local_id == id).unwrap()
+        }
+        fn run(&mut self, label: &str, talk: bool) -> Played {
+            let mut played = Played::default();
+            if talk {
+                self.game.facing = crate::NORTH;
+            }
+            // The field's own VAR_FACING (2 = north) and VAR_LAST_TALKED.
+            self.state.events.var_set(0x800c, 2).unwrap();
+            let mut vm = Vm::start(&self.field, label).unwrap();
+            for _ in 0..4096 {
+                let host = match vm.run(&self.field, &self.core, &mut self.state, 64).unwrap() {
+                    Step::End => break,
+                    Step::Budget => continue,
+                    Step::Host(h) => h,
+                };
+                match host {
+                    Host::ApplyMovement { id, address, .. } => self.actors.apply(id, address, &self.game),
+                    Host::WaitMovement { id, .. } => {
+                        for _ in 0..4096 {
+                            if self.actors.finished(id) {
+                                break;
+                            }
+                            self.frame(&mut played);
+                        }
+                    }
+                    Host::Delay(n) => (0..n).for_each(|_| self.frame(&mut played)),
+                    Host::Object { command, id, values, .. } if id != 0xff => {
+                        assert!(self.actors.command(&mut self.state, &command, id, &values).unwrap(), "{command}");
+                    }
+                    Host::Door { open, x, y } => {
+                        let wait = self.scene.door(open, Cell(i32::from(x), i32::from(y)), self.world.map(MAP));
+                        (0..wait.unwrap_or(0)).for_each(|_| self.frame(&mut played));
+                    }
+                    Host::Special { name, destination } => {
+                        let which = self.state.events.var_get(0x8004).unwrap();
+                        let (map, at) = (self.world.map(MAP), self.game.position);
+                        if !self.scene.special(&name, map, &mut self.actors, at, which).unwrap() {
+                            self.state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                        }
+                    }
+                    Host::Sound(n, fanfare) => played.sounds.push((n, fanfare)),
+                    Host::Message(a) => played.said.push(a),
+                    Host::PlayerGender => drop(self.state.events.var_set(0x800d, 0).unwrap()),
+                    Host::Choice(_) => drop(self.state.events.var_set(0x800d, 1).unwrap()),
+                    _ => {}
+                }
+            }
+            assert!(vm.pc.is_none() || vm.fault.is_none(), "{label}: {:?}", vm.fault);
+            played
+        }
+    }
+
+    fn rig() -> Rig {
+        let (field, core, world) = (Field::source(), CoreData::source(), world());
+        let state = State::new(&core, 42, 1234);
+        let mut game = Game::new(&world, MAP);
+        game.position = AT_COMPUTER;
+        game.facing = crate::NORTH;
+        let mut rig = Rig { field, core, world, actors: Actors::default(), game, state, scene: Scene::default() };
+        rig.enter();
+        rig
+    }
+
+    /// FireRed's scene from the first talk to the ticket, played through the runner's own parts (the script's commands, the
+    /// actors' movement, the four specials, the doors): BILL the Pokemon asks for help and walks into the right machine; at
+    /// the computer the cell separation runs (the camera pans to the machines and back, the lamps and doors change, the
+    /// ball runs the cable, the left door opens, BILL the man comes out and walks to the middle of the room); talked to,
+    /// he gives the S.S. TICKET (KEY ITEMS) and sets the flags the later scripts read; talked to again he sends the player
+    /// to the S.S. ANNE, and on the next visit to his PC.
+    #[test]
+    fn the_scene_runs_from_the_first_talk_to_the_ticket() {
+        let mut rig = rig();
+        let (clefairy, bill) = (2, 1);
+        let text = |rig: &Rig, label: &str| rig.field.labels[&format!("Route25_SeaCottage_Text_{label}")];
+        let flag = |rig: &Rig, number: u16| rig.state.events.flag_get(number);
+        // include/constants/flags.h
+        let (hide_clefairy, hide_bill, helped, ticket) = (0x032, 0x033, 0x233, 0x234);
+        let (in_teleporter, ticket_dup, hide_rocket, not_someones_pc) = (0x002, 0x235, 0x031, 0x834);
+        // Before: BILL the Pokemon stands by the machines, BILL the man is not there, nothing is done yet.
+        assert!(rig.actor(clefairy).present && !rig.actor(bill).present);
+        assert_eq!(rig.actor(bill).object.at, Cell(3, 3), "the OnTransition script puts him in the left machine");
+        assert!(!flag(&rig, helped) && !flag(&rig, ticket));
+        // 1. The first talk: help me out (answered yes), the walk to the machine, the door, BILL gone.
+        let talk = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        assert_eq!(talk.said[..2], [text(&rig, "ImBillHelpMeOutPal"), text(&rig, "RunCellSeparationOnPC")]);
+        assert!(!rig.actor(clefairy).present && flag(&rig, hide_clefairy), "he walked into the machine and is gone");
+        assert!(flag(&rig, in_teleporter), "FLAG_TEMP_2 (BILL_IN_TELEPORTER): the computer will run the cell separator");
+        assert_eq!(talk.sounds, [(91, false)], "SE_CONTEST_CURTAIN_FALL as the door closes");
+        assert_eq!((rig.scene.seen.doors_opened, rig.scene.seen.doors_closed), (0b10, 0b10));
+        // 2. The computer: the cell separator.
+        let run = rig.run("Route25_SeaCottage_EventScript_Computer", false);
+        assert_eq!(run.said[0], text(&rig, "InitiatedTeleportersCellSeparator"));
+        assert!(flag(&rig, helped) && !flag(&rig, in_teleporter));
+        // FireRed's sounds in its order: the pin, seven beeps, the warp, five beeps, the fanfare, the curtain.
+        let ids: Vec<(u16, bool)> = run.sounds.clone();
+        assert_eq!(ids.iter().filter(|s| **s == (23, false)).count(), 12, "SE_BALL twelve times");
+        assert_eq!(ids.iter().filter(|s| s.0 == 21 || s.0 == 39 || s.0 == 91).map(|s| s.0).collect::<Vec<_>>(), [21, 39, 91]);
+        assert_eq!(ids.iter().filter(|s| s.1).count(), 1, "one fanfare, MUS_LEVEL_UP, as he steps out");
+        // The camera left the player (4, 6), panned up two and right two, held, and came back; the object is gone.
+        assert_eq!(run.camera.first(), Some(&[4., 6.]));
+        assert!(run.camera.contains(&[6., 4.]), "the pan ends over the machines: {:?}", run.camera);
+        assert_eq!(run.camera.last(), Some(&[4., 6.]), "and comes back");
+        assert!(rig.actors.camera_at().is_none(), "RemoveCameraObject");
+        // Both machines went yellow, red and back to green; the ball ran all four cells; both doors opened and the left one shut.
+        let seen = &rig.scene.seen;
+        assert_eq!(seen.lamps, [Lamp::Green.bit() | Lamp::Yellow.bit() | Lamp::Red.bit(); 2]);
+        assert_eq!(seen.glows, [DoorGlow::Plain.bit() | DoorGlow::Half.bit() | DoorGlow::Full.bit(); 2]);
+        assert_eq!(seen.ball_cells, 0b1111);
+        assert_eq!((seen.doors_opened, seen.doors_closed), (0b11, 0b11));
+        // BILL the man stands in the middle of the room (7, 6) and the flags let him be seen.
+        assert!(rig.actor(bill).present && !flag(&rig, hide_bill));
+        assert_eq!(rig.actor(bill).at, Cell(7, 6));
+        // 3. Talked to: the ticket.
+        let ticket_id = rig.core.ids["ITEM_SS_TICKET"];
+        assert!(!rig.state.bag.has(&rig.core, ticket_id, 1));
+        let give = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        assert_eq!(give.said[0], text(&rig, "ThanksBudTakeThis"));
+        assert!(give.said.contains(&text(&rig, "ReceivedSSTicketFromBill")));
+        assert!(rig.state.bag.has(&rig.core, ticket_id, 1));
+        assert_eq!(rig.core.pocket(ticket_id), Some(1), "KEY ITEMS");
+        for f in [ticket, ticket_dup, hide_rocket, not_someones_pc] {
+            assert!(flag(&rig, f), "{f:#x}");
+        }
+        assert_eq!(give.said.last(), Some(&text(&rig, "SSAnnePartyYouGoInstead")), "and he sends him to the S.S. ANNE");
+        // 4. Talked to again, then on a later visit.
+        let again = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        assert_eq!(again.said, [text(&rig, "SSAnnePartyYouGoInstead")]);
+        rig.run("Route25_SeaCottage_OnTransition", false);
+        let later = rig.run("Route25_SeaCottage_EventScript_Bill", true);
+        assert_eq!(later.said, [text(&rig, "CheckOutRareMonsOnPC")]);
+    }
+}

@@ -44,10 +44,6 @@ NOT_YET = {
     'TryBattleLinkup': "the Centers' Cable Club rooms (link play)",
     'TryTradeLinkup': "the Centers' Cable Club rooms (link play)",
     # 0.12.0's stretch (G-3): what is beyond the CASCADEBADGE or off the way to it, and not built.
-    'AnimateTeleporterCable': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
-    'AnimateTeleporterHousing': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
-    'SpawnCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
-    'RemoveCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
     'DisplayBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
     'PrintPlayerBerryPowderAmount': "Cerulean's berry powder vendor (House 5)",
     'RemoveBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
