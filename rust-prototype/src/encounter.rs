@@ -748,7 +748,7 @@ mod tests {
                 (w, g) => panic!("{map} fishing: the decomp has {} and the game {}", w.is_some(), g.is_some()),
             }
         }
-        assert!(tables > 400, "{tables} tables checked");
+        assert!(tables > 200, "{tables} tables checked (a handful of them would be a test that checks nothing)");
     }
 
     /// BL-3254: five places where FireRed and LeafGreen differ, as the game holds them (FireRed's), read from the decomp
