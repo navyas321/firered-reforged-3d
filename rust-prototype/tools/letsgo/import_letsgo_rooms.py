@@ -38,7 +38,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 1
+RECIPE = 2
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
@@ -1236,6 +1236,12 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
                                 continue
+                            if info["class"] == "wall":
+                                # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
+                                # much wider than its cells (the Route 22 gate's, 6.3 wide for two cells) is passed over.
+                                across = (ext_m[2][1] - ext_m[2][0] if q % 2 else ext_m[0][1] - ext_m[0][0]) / UNIT
+                                if across > 0.05 and cells[0] / across < 0.75:
+                                    continue
                             sq = squeeze(ext_m, q, cells)
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
@@ -1279,7 +1285,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             lowest = e[1][0]
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
             chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
-                                part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered)
+                                part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
         # RC-13a: a base is never drawn twice: two parts on one base whose pieces are not one go with the larger part;
@@ -1294,6 +1300,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 if k != keep:
                     chosen[k]["floor"] = chosen[k]["mdl"].extent([chosen[k]["bone"]])[1][0]
                     chosen[k]["under"] = None
+                    # The squeeze counted for the piece is the one of the piece as cut: without the base it gave away.
+                    _, e_a, q_a, _ = made(chosen[k]["mdl"], [chosen[k]["bone"]], chosen[k]["stairs"], False)
+                    if e_a:
+                        chosen[k]["counted"] = squeeze(e_a, q_a, chosen[k]["want"])[:2]
                     log(f"rooms: {name}: {k} stands on the floor; its base goes with {keep} (RC-13a)")
         for kind, ch in sorted(chosen.items()):
             mdl, bone, e, place, stairs, info = ch["mdl"], ch["bone"], ch["e"], ch["place"], ch["stairs"], ch["info"]

@@ -2266,7 +2266,7 @@ pub(super) fn rebuild(
             for cell in steps.iter().filter(|c| m.warps.iter().any(|w| w.at == **c && s.world.maps.iter().any(|n| n.id == w.map))) {
                 // The first step: a low block of the stairs' own wood across the whole cell, with its nosing.
                 block(&mut c, &a, Vec3::new(cell.0 as f32, 0.04, cell.1 as f32), Vec3::new(0.96, 0.08, 0.96), WOOD);
-                block(&mut c, &a, Vec3::new(cell.0 as f32, 0.09, cell.1 as f32), Vec3::new(0.84, 0.02, 0.84), DARK);
+                block(&mut c, &a, Vec3::new(cell.0 as f32, 0.09, cell.1 as f32), Vec3::new(0.84, 0.02, 0.84), STONE);
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),

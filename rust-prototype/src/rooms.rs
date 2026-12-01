@@ -698,24 +698,54 @@ mod tests {
 
     /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
     /// released rooms are in the game's import since 0.10.0's map import brought the last five (Pewter Museum 2F, the
-    /// Pokemon Centers' upper floors, the Route 22 gate); none of those five is built yet, so they are counted here.
-    const RELEASED_NOT_BUILT: usize = 21;
+    /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
+    /// view and from above, shows every planned fixture in place and nothing wrong by the rulings; the four left
+    /// (the Museum's ground floor and the three Centers' upper floors) are named by rooms.json's status.
+    const RELEASED_NOT_BUILT: usize = 4;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 18_145;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 16_960;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
     }
 
-    /// 0.9.1's notes name the rooms built: Red's two floors, a house in Viridian City and Viridian's Pokemon Center,
-    /// four and no more. A room built later changes this list and the notes with it.
+    /// The rooms built, as the release's notes name them: the 25 released rooms but the four whose pictures still show
+    /// faults (rooms.json's status says which and why). A room built later changes this list and the notes with it.
     #[test]
-    fn the_built_rooms_are_the_four_the_notes_name() {
+    fn the_built_rooms_are_the_ones_whose_pictures_pass() {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        assert_eq!(built, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
+        assert_eq!(
+            built,
+            [
+                "PalletTown_PlayersHouse_1F",
+                "PalletTown_PlayersHouse_2F",
+                "PalletTown_ProfessorOaksLab",
+                "PalletTown_RivalsHouse",
+                "PewterCity_Gym",
+                "PewterCity_House1",
+                "PewterCity_House2",
+                "PewterCity_Mart",
+                "PewterCity_Museum_2F",
+                "PewterCity_PokemonCenter_1F",
+                "Route22_NorthEntrance",
+                "Route2_EastBuilding",
+                "Route2_House",
+                "Route2_ViridianForest_NorthEntrance",
+                "Route2_ViridianForest_SouthEntrance",
+                "Route4_PokemonCenter_1F",
+                "ViridianCity_Gym",
+                "ViridianCity_House",
+                "ViridianCity_Mart",
+                "ViridianCity_PokemonCenter_1F",
+                "ViridianCity_School",
+            ]
+        );
+        for r in rooms().rooms.iter().filter(|r| !r.status.is_empty()) {
+            assert!(!built_maps(&w).iter().any(|m| m.source == r.map), "{} has a status and is built", r.map);
+        }
     }
 
     #[test]

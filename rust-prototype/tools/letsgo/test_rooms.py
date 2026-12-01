@@ -32,6 +32,16 @@ def squeeze_mismatches(rooms):
     return bad, checked
 
 
+def last_import():
+    """The rooms of the last room import here (rooms.json of the import), or the test is skipped: ROOMS_MANIFEST, else the
+    assets folder of this clone."""
+    for path in (os.environ.get("ROOMS_MANIFEST"), os.path.join(PROTO, "assets", "letsgo", "rooms", "rooms.json")):
+        if path and os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)["rooms"]
+    raise unittest.SkipTest("no room import here")
+
+
 class KindTable(unittest.TestCase):
     def test_every_row_exists_and_has_a_class(self):
         t = load("room-kinds.json")
@@ -150,11 +160,7 @@ class Rules(unittest.TestCase):
     def test_every_piece_is_made_for_the_side_the_plan_lays_it(self):
         # RC-11n: over the last room import (if there is one here), the squeeze each piece was counted with is the
         # squeeze its made size needs on the plan's size in the plan's frame; a width and depth swapped turns it red.
-        manifest = os.environ.get("ROOMS_MANIFEST", os.path.join(PROTO, "..", "..", "rooms-target", "import-all", "letsgo", "rooms", "rooms.json"))
-        if not os.path.exists(manifest):
-            self.skipTest("no room import here")
-        with open(manifest, encoding="utf-8") as f:
-            rooms = json.load(f)["rooms"]
+        rooms = last_import()
         bad, checked = squeeze_mismatches(rooms)
         self.assertEqual(bad, [])
         self.assertGreater(checked, 50)  # 90 pieces and stairs over the 20 rooms
@@ -212,6 +218,59 @@ class Rules(unittest.TestCase):
         # the selection reads a part's shape without its triangles, and the cut gets them
         self.assertIsNone(R.made(mdl, [1], False, False)[0])
         self.assertEqual(len(R.made(mdl, [1], False)[0]), 1)
+
+    def test_rc16_what_stands_on_the_floor_touches_it(self):
+        # RC-16, over the last import: no floor piece (not hung on a wall, not stairs, not a hole) floats or sinks. Run
+        # on the 0.10.2 import it names the six floor cushions (0.375 up) and the Pewter rock (0.2).
+        classes = load("room-kinds.json")["kinds"]
+        bad = []
+        for room, entry in last_import().items():
+            for kind, item in entry["pieces"].items():
+                if "y" not in item or classes.get(kind, {}).get("class") not in ("piece", "cushion", "cover"):
+                    continue
+                if abs(item["y"][0]) > 0.03:
+                    bad.append((room, kind, item["y"][0]))
+        self.assertEqual(bad, [])
+
+    def test_rc12_the_parts_on_one_support_are_one_piece(self):
+        # A PC's tower, monitor and keyboard stand on one desk and are unlike: one piece. Copies of one object (four TVs)
+        # and objects with no support stay rivals.
+        import tempfile
+        R = self.R
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "bin", "field", "model", "a_house"))
+            open(os.path.join(romfs, "bin", "field", "model", "a_house", "a_house01.gfbmdl"), "wb").close()
+            real = R.gfbmdl.load
+            R.gfbmdl.load = lambda data: {"bones": [{"name": "root", "parent": -1}, {"name": "bm_desk01", "parent": 0}, {"name": "bm_pc01", "parent": 0}], "groups": [], "meshes": [], "materials": []}
+            try:
+                mdl = R.Model(romfs, "a_house/a_house01")
+            finally:
+                R.gfbmdl.load = real
+
+        def tris(x0, x1, y0, y1, n):
+            pts = [(x0, y0, 0.0), (x1, y0, 0.0), (x0, y1, 40.0)]
+            return [(0, (0, 1, 2), {0: pts}, [(0.0, 1.0, 0.0)] * 3) for _ in range(n)]
+        desk = tris(0.0, 200.0, 0.0, 65.0, 1)
+        parts = {3: tris(10.0, 40.0, 65.0, 120.0, 1), 4: tris(50.0, 130.0, 65.0, 135.0, 3), 5: tris(60.0, 100.0, 65.0, 70.0, 2)}
+        real_triangles = mdl.triangles
+        mdl.triangles = lambda bones, drop=(): desk if list(bones) == [1] else sum((real_triangles([b]) for b in bones), [])
+        for i, t in parts.items():
+            mdl.objects[i] = (2, t, i - 3)
+        together = mdl.together([3, 4, 5])
+        self.assertEqual(len(together), 1)
+        self.assertEqual(len(mdl.objects[together[0]][1]), 6)
+        # copies of one object are rivals
+        for i in (6, 7):
+            mdl.objects[i] = (2, tris(10.0 + 60 * (i - 6), 40.0 + 60 * (i - 6), 65.0, 120.0, 2), i - 6)
+        self.assertEqual(mdl.together([6, 7]), [6, 7])
+
+    def test_rc13a_a_joined_kind_joins_only_where_every_piece_has_its_partner(self):
+        groups = {"plant": [{(1, 1)}, {(5, 5)}], "counter": [{(1, 2), (2, 2)}]}
+        self.assertFalse(self.R.partnered(groups, "plant", "counter"), "the plant at (5, 5) has no counter")
+        groups["plant"] = [{(1, 1)}]
+        self.assertTrue(self.R.partnered(groups, "plant", "counter"))
+        groups["counter"].append({(8, 8)})
+        self.assertFalse(self.R.partnered(groups, "plant", "counter"), "the counter at (8, 8) would be drawn nowhere")
 
 
 if __name__ == "__main__":
