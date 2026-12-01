@@ -999,6 +999,21 @@ impl Default for Events {
     }
 }
 impl Events {
+    /// ClearTempFieldEventData (event_data.c 49-58), exactly: the temporary flags (0x00 to 0x1F, TEMP_FLAGS_SIZE bytes from
+    /// TEMP_FLAGS_START), the temporary variables (0x4000 to 0x400F) and the five system flags it names: the white and black
+    /// flutes, STRENGTH in use, the special wild battle and the informed-of-a-local-wireless-player mark. FireRed calls it at every
+    /// map load (overworld.c 762 and 797); this game at every map change and when a save is loaded (`State::map_loaded`).
+    pub fn clear_temp(&mut self) {
+        for byte in self.flags.iter_mut().take(TEMP_FLAGS / 8) {
+            *byte = 0;
+        }
+        for var in self.vars.iter_mut().take(TEMP_VARS) {
+            *var = 0;
+        }
+        for flag in [0x803, 0x804, 0x805, 0x807, 0x842] {
+            self.flag_clear(flag);
+        }
+    }
     /// wild_encounter.c:UpdateRepelCounter. Return true requests RepelWoreOff.
     /// Union Room and quest-log playback suppress both decrement and script.
     pub fn update_repel_counter(
@@ -1076,6 +1091,9 @@ impl Events {
         Ok(true)
     }
 }
+/// NUM_TEMP_FLAGS and NUM_TEMP_VARS (event_data.c 11-14; constants/flags.h 10-, vars.h 7-): flags 0x00 to 0x1F, vars 0x4000 to 0x400F.
+const TEMP_FLAGS: usize = 0x20;
+const TEMP_VARS: usize = 0x10;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct State {
     pub version: u32,
@@ -1276,6 +1294,11 @@ pub const DEFAULT_PLAYER_NAME: &str = "RED"; // name-source: FireRed's default p
 pub const DEFAULT_RIVAL_NAME: &str = "BLUE"; // name-source: FireRed's default rival name
 
 impl State {
+    /// A map has been loaded (a warp, a door, a crossing from one area to the next) or a save has: FireRed's
+    /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
+    pub fn map_loaded(&mut self) {
+        self.events.clear_temp();
+    }
     /// event_data.c:EnableNationalPokedex/IsNationalPokedexEnabled keeps three
     /// redundant markers and requires all of them when reading the state.
     pub fn enable_national_pokedex(&mut self) -> Result<(), String> {
