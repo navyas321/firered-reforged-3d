@@ -47,6 +47,14 @@ pub struct Pic {
     pub drawn: [u32; 4],
 }
 
+impl Pic {
+    /// The model's height in metres as drawn (the drawn box's height against the view's span): the figure's own size,
+    /// as its picture shows it, whatever a table says of it.
+    pub fn height_m(&self) -> f32 {
+        (self.drawn[3] - self.drawn[1]) as f32 / SIZE as f32 * self.span_m
+    }
+}
+
 /// Where a model's origin falls in the picture of an orthographic view aimed at `aim`, `span` metres across, seen
 /// along `eye_dir` (from the model toward the camera).
 pub fn foot_px(origin: Vec3, aim: Vec3, span: f32, eye_dir: Vec3) -> Vec2 {
@@ -164,6 +172,12 @@ mod tests {
         let b = Pic { span_m: 1.0, foot: Vec2::new(256., 400.), drawn: [100, 56, 400, 400] };
         let (pa, pb) = (place(&a, 200., 0., 0.), place(&b, 200., 0., 0.));
         assert!((pa.side / pb.side - 2.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_drawn_picture_tells_its_models_height() {
+        let pic = Pic { span_m: 2., foot: Vec2::new(256., 400.), drawn: [100, 56, 400, 456] };
+        assert!((pic.height_m() - 1.5625).abs() < 1e-4);
     }
 
     #[test]

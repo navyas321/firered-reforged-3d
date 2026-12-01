@@ -280,13 +280,17 @@ pub(super) fn draw(
                 if oak.is_some() || nidoran.is_some() {
                     let person = w.figure().and_then(|f| WelcomeScreen::figure_key(f, catalog.as_deref()));
                     let height = |key: &str, stand_in: f32| if installed(key) { catalog.as_deref().map_or(stand_in, |c| c.height(key)) } else { stand_in };
-                    let people = person.map(|k| Fig { kind: Kind::Person, height_m: height(k, stage_scale::PERSON_STAND_IN_M) });
-                    let mon = w.nidoran_shown().then(|| Fig { kind: Kind::Pokemon, height_m: height(NIDORAN_F, stage_scale::NIDORAN_F_STAND_IN_M) });
+                    // A drawn figure's own height is the one its picture shows; else the catalog's, else the stand-in's.
+                    let sized = |key: &str, pic: &Option<Pic>, stand_in: f32| pic.as_ref().map_or_else(|| height(key, stand_in), Pic::height_m);
+                    let person_shown = person.map(|k| (k, person_pic(&pictures, k, oak.is_some())));
+                    let mon_pic = person_pic(&pictures, NIDORAN_F, nidoran.is_some());
+                    let people = person_shown.as_ref().map(|(k, pic)| Fig { kind: Kind::Person, height_m: sized(k, pic, stage_scale::PERSON_STAND_IN_M) });
+                    let mon = w.nidoran_shown().then(|| Fig { kind: Kind::Pokemon, height_m: sized(NIDORAN_F, &mon_pic, stage_scale::NIDORAN_F_STAND_IN_M) });
                     let figures: Vec<Fig> = people.into_iter().chain(mon).collect();
                     let stage = Stage {
                         view,
-                        person: people.zip(person).map(|(f, k)| (f, oak.clone(), person_pic(&pictures, k, oak.is_some()))),
-                        mon: mon.map(|f| (f, nidoran.clone(), person_pic(&pictures, NIDORAN_F, nidoran.is_some()))),
+                        person: people.zip(person_shown).map(|(f, (_, pic))| (f, oak.clone(), pic)),
+                        mon: mon.map(|f| (f, nidoran.clone(), mon_pic)),
                     };
                     stage.draw(root, &kit, &figures);
                 }
