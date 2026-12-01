@@ -181,11 +181,12 @@ pub(super) fn draw(
             });
             // Toss's questions and the messages, in the middle of the screen.
             if let Some(question) = &shown.dialog {
+                let cue = matches!(bag.mode, Mode::Message(_)).then(|| shown.prompts.first().map(|(g, _)| g.as_str())).flatten();
                 root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
                     .with_children(|q| match &bag.mode {
                         Mode::TossCount(n) => parts::dialog(q, &kit, question, true, Some(*n), accent),
                         Mode::TossConfirm(_, yes) => parts::dialog(q, &kit, question, *yes, None, accent),
-                        _ => parts::question_box(q, &kit, question, t::DIALOG_W),
+                        _ => parts::question_box(q, &kit, question, t::DIALOG_W, cue),
                     });
             }
             let help = match &bag.mode {

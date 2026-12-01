@@ -286,7 +286,7 @@ pub(super) fn draw(
             } else {
                 stage(root, &kit, view, (person_model, oak.clone()), (mon_model, nidoran.clone()));
                 root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
-                    .with_children(|b| parts::text_box(b, &kit, None, &w.line, t::TEXT_BOX_W));
+                    .with_children(|b| parts::text_box(b, &kit, None, &w.line, t::TEXT_BOX_W, w.answers().is_empty().then_some(ok)));
                 let answers = w.answers();
                 if !answers.is_empty() {
                     // FireRed's answer box stands at the right, above the text box: its right edge on the box's.

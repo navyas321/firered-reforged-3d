@@ -280,8 +280,12 @@ impl BoxMon {
 /// Where the ball is, for the stage to draw (W3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Ball {
+    /// In the trainer's hand, before the throw lets it go.
+    Held,
     /// In flight, 0 at the thrower to 1 at the Pokemon.
     Flying(f32),
+    /// Back from the Pokemon it took in to the trainer's hand, 0 to 1.
+    Returning(f32),
     /// On the ground, tilted by this many radians.
     Resting(f32),
     /// Bursting open, 0 to 1.
@@ -317,7 +321,11 @@ const CLICK_DONE_SECS: f32 = CLICK_AT_SECS + (315. - 40.) / 60.;
 /// A Pokemon goes into its ball (the lid opens on it, then the ball is gone), or comes out of one: the ball flies from
 /// its trainer for the first half, and its lid opens in the second.
 const RECALL_SECS: f32 = 0.45;
-const SEND_OUT_SECS: f32 = 0.7;
+/// A recall's ball takes the Pokemon in for this long, then goes back to its trainer's hand for the rest of RECALL_SECS.
+const RECALL_ABSORB_SECS: f32 = 0.3;
+/// A send-out is the trainer's throw: the ball leaves the hand at the Throw clip's release time (`Player::release`),
+/// flies this long to the Pokemon's spot, and opens there (OPEN_SECS); the Pokemon stands when it has opened.
+const FLIGHT_SECS: f32 = 0.45;
 
 /// Which clip of the ball the stage plays, and (in `Player::ball_clip`) how far into it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -349,12 +357,13 @@ pub(super) fn catch_shakes(line: &str) -> Option<u8> {
 const FLASH_SECS: f32 = 0.1;
 /// A line stays long enough to be read (owner, 2026-11-29: "Battles are still a bit too fast maybe add a
 /// delay between each action"): a base time plus a little per letter, up to a limit. Confirm still moves
-/// on at once. It was 0.85 s for every line.
+/// on at once. It was 0.85 s for every line. A tenth quicker since 2026-12-01 (BL-3226: the lines that pass by themselves
+/// were 1.0 s + 0.03 s a letter, at most 2.4 s) now that the lines FireRed holds for a button hold for it.
 /// The opening's two lines keep the old time, so the start stays about 2.5 s (design A5).
 const OPENING_LINE_SECS: f32 = 0.85;
-const LINE_BASE_SECS: f32 = 1.0;
-const LINE_SECS_PER_LETTER: f32 = 0.03;
-const LINE_MAX_SECS: f32 = 2.4;
+const LINE_BASE_SECS: f32 = 0.9;
+const LINE_SECS_PER_LETTER: f32 = 0.027;
+const LINE_MAX_SECS: f32 = 2.16;
 pub(super) fn line_secs(line: &str) -> f32 {
     (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
 }
@@ -381,6 +390,17 @@ pub(super) fn opening_lines(trainer: Option<&str>, foe: &str) -> Vec<String> {
     }
 }
 
+/// Whether opening line `i` waits for a button: FireRed's own string for it holds a page break (sText_WildPkmnAppeared,
+/// sText_Trainer1WantsToBattle end in "\\p"; the trainer's "sent out" line has a pause instead), asked of the text.
+fn opening_waits(trainer: bool, i: usize) -> bool {
+    let id = match (trainer, i) {
+        (false, 0) => "sText_WildPkmnAppeared",
+        (true, 0) => "sText_Trainer1WantsToBattle",
+        _ => return false,
+    };
+    firered_native_prototype::engine::waits_for_button(id)
+}
+
 /// The opening (design A2): two flashes and a fade to black, the stage fades in, the opening lines (`opening`, FireRed's:
 /// opening_lines), "Go! {mon}!" (sText_GoPkmn, battle_message.c 399) with the Pokemon coming out of its ball, then
 /// `after` (OAK in the first battle), then the buttons. A trainer's last opening line has its Pokemon come out of its
@@ -393,7 +413,13 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
         beats.push(Beat::Cry(1, CryMode::Normal));
     }
     for (i, l) in opening.iter().enumerate() {
-        beats.push(if trainer && i + 1 == opening.len() { Beat::LineOut(l.clone(), 1) } else { Beat::Line(l.clone()) });
+        beats.push(if trainer && i + 1 == opening.len() {
+            Beat::LineOut(l.clone(), 1)
+        } else if opening_waits(trainer, i) {
+            Beat::Page(l.clone())
+        } else {
+            Beat::Line(l.clone())
+        });
     }
     beats.push(Beat::LineOut(format!("Go! {}!", own.to_uppercase()), 0));
     beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
@@ -538,10 +564,21 @@ pub(super) struct Player {
     pub ball: Option<Ball>,
     pub ball_side: usize,
     pub ball_from: usize,
+    /// The side whose trainer's hand the ball is thrown from (a send-out) or returns to (a recall); None for a catch's ball.
+    pub ball_hand: Option<usize>,
     pub ball_item: u16,
     pub ball_clip: Option<(BallClip, f32)>,
     /// The ball each side's Pokemon came out of.
     pub balls: [u16; 2],
+    /// Seconds into a side's Throw clip at which its trainer's hand lets the ball go, from the trainer's model (the game
+    /// sets it every frame; a model without a Throw clip takes RED's, and none at all lets go at once).
+    pub release: [f32; 2],
+    /// Counts up each time a side's trainer starts a send-out (its Throw clip plays once), and the seconds into that
+    /// send-out while it plays (the stage poses the clip at them, so the hand and the ball agree).
+    pub throw_serial: [u32; 2],
+    pub throw_t: [Option<f32>; 2],
+    /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
+    pub beaten: bool,
     /// Shakes of the ball seen in this catch.
     rocks: u8,
     /// How far each side's Pokemon is inside its ball (0 out, 1 in).
@@ -654,25 +691,49 @@ impl Player {
             self.balls[side] = m.poke_ball;
         }
     }
-    /// How a Pokemon comes out of its ball over `k` (0 to 1): the ball flies from the trainer, then opens.
-    fn come_out(&mut self, side: usize, k: f32) {
+    /// How long a send-out on `side` lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
+    /// moment the trainer's hand lets the ball go, the ball's flight, and the opening of its lid.
+    pub fn send_out_secs(&self, side: usize) -> f32 {
+        self.release[side] + FLIGHT_SECS + OPEN_SECS
+    }
+    /// How a Pokemon comes out of its ball `t` seconds into its send-out: the ball is in the trainer's hand until the
+    /// release, flies from there, then opens on the Pokemon's spot.
+    fn come_out(&mut self, side: usize, t: f32) {
+        let release = self.release[side];
+        let opens = release + FLIGHT_SECS;
         self.ball_side = side;
         self.ball_from = side;
+        self.ball_hand = Some(side);
         self.ball_item = self.balls[side];
-        if k < 0.5 {
-            self.ball = Some(Ball::Flying(k / 0.5));
+        self.throw_t[side] = Some(t);
+        if t < release {
+            self.ball = Some(Ball::Held);
+            self.ball_clip = None;
+            self.inside[side] = 1.;
+        } else if t < opens {
+            self.ball = Some(Ball::Flying((t - release) / FLIGHT_SECS));
             self.ball_clip = None;
             self.inside[side] = 1.;
         } else {
-            let o = (k - 0.5) / 0.5;
+            let o = ((t - opens) / OPEN_SECS).min(1.);
             self.ball = Some(Ball::Opening(o));
             self.ball_clip = Some((BallClip::Open, o * OPEN_SECS));
             self.inside[side] = 1. - o;
         }
-        if k >= 1. {
+        if t >= self.send_out_secs(side) {
             self.ball = None;
             self.ball_clip = None;
+            self.ball_hand = None;
             self.inside[side] = 0.;
+            self.throw_t[side] = None;
+        }
+    }
+    /// A send-out cut short (a press, a held button): the ball's sound and the cry still come, and the Pokemon stands.
+    fn finish_send_out(&mut self, side: usize) {
+        let total = self.send_out_secs(side);
+        if self.t < total {
+            self.send_out_sounds(side, self.t, total);
+            self.come_out(side, total);
         }
     }
     fn apply(&mut self, beat: Beat) {
@@ -706,7 +767,10 @@ impl Player {
             Beat::Gone(side) => self.gone[side] = true,
             // A wild battle's victory music starts only while the player's own Pokemon stands (Cmd_getexp, battle_script_commands.c
             // 3216-3220: gBattleMons[0].hp != 0); a trainer's defeat line always starts the trainer's.
-            Beat::WinMusic { wild } => self.win_music |= if wild { self.wild && !self.gone[0] } else { true },
+            Beat::WinMusic { wild } => {
+                self.win_music |= if wild { self.wild && !self.gone[0] } else { true };
+                self.beaten |= !wild;
+            }
             Beat::Sound(ask, after) => {
                 if after <= 0. {
                     self.sounds.push(ask);
@@ -733,8 +797,9 @@ impl Player {
     /// SE_BALL_OPEN) and the Pokemon cries (pokeball.c 680-701, Task_PlayCryWhenReleasedFromBall: NORMAL, or WEAK by
     /// ShouldPlayNormalMonCry), as it comes out. No throw: SE_BALL_THROW is the ball thrown at a wild Pokemon
     /// (battle_anim_special.c 794) and an unused branch (pokeball.c 435), never a send-out.
-    fn send_out_sounds(&mut self, side: usize, k_before: f32, k: f32) {
-        if k_before < 0.5 && k >= 0.5 {
+    fn send_out_sounds(&mut self, side: usize, before: f32, t: f32) {
+        let opens = self.release[side] + FLIGHT_SECS;
+        if before < opens && t >= opens {
             self.sounds.push(Ask::Hook("ball.open"));
             if let Some(b) = self.boxes[side].as_ref() {
                 self.sounds.push(Ask::Cry { species: b.species.clone(), mode: send_out_cry(b.hp, b.max, b.status), pan: side_pan(side) });
@@ -768,8 +833,11 @@ impl Player {
                 self.shown.push(l.to_owned());
             }
             match self.current.clone() {
+                // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
+                Some(Beat::LineOut(_, side)) => self.throw_serial[side] = self.throw_serial[side].wrapping_add(1),
                 Some(Beat::SendOut(b, ball)) => {
                     let side = b.side;
+                    self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
                     self.gone[side] = false;
@@ -784,7 +852,7 @@ impl Player {
             return None;
         };
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Flash | Beat::Fade(..) => 2., Beat::Bar { .. } | Beat::Wait(_) => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Flash | Beat::Fade(..) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
@@ -802,9 +870,11 @@ impl Player {
                 let line = Self::text(&beat).unwrap_or_default();
                 let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
                 let stay = if self.turns_begun { line_secs(line).max(floor) } else { OPENING_LINE_SECS };
+                // The line a Pokemon comes out with stays until the throw is done and the Pokemon stands.
+                let stay = if let Beat::LineOut(_, side) = &beat { stay.max(self.send_out_secs(*side)) } else { stay };
                 if let Beat::LineOut(_, side) = &beat {
-                    self.send_out_sounds(*side, (before / SEND_OUT_SECS).min(1.), (self.t / SEND_OUT_SECS).min(1.));
-                    self.come_out(*side, (self.t / SEND_OUT_SECS).min(1.));
+                    self.send_out_sounds(*side, before, self.t);
+                    self.come_out(*side, self.t);
                 }
                 confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
@@ -821,6 +891,7 @@ impl Player {
                 self.at(before, THROW_SECS, Ask::Hook("ball.bounce.1"));
                 self.ball_side = 1;
                 self.ball_from = 0;
+                self.ball_hand = None;
                 self.ball_item = *item;
                 self.rocks = 0;
                 if self.t < THROW_SECS {
@@ -946,23 +1017,32 @@ impl Player {
             Beat::Recall(side, ball) => {
                 self.at(before, 0., Ask::Hook("recall"));
                 let k = (self.t / RECALL_SECS).min(1.);
+                let absorbed = (self.t / RECALL_ABSORB_SECS).min(1.);
                 self.ball_side = *side;
                 self.ball_from = *side;
+                self.ball_hand = Some(*side);
                 self.ball_item = *ball;
                 self.balls[*side] = *ball;
-                self.ball = Some(Ball::Opening(1. - k));
-                self.ball_clip = Some((BallClip::Absorb, self.t.min(ABSORB_SECS)));
-                self.inside[*side] = k;
+                // The lid takes the Pokemon in, then the ball goes back to its trainer's hand (where its line ends).
+                if self.t < RECALL_ABSORB_SECS {
+                    self.ball = Some(Ball::Opening(1. - absorbed));
+                    self.ball_clip = Some((BallClip::Absorb, self.t.min(ABSORB_SECS)));
+                } else {
+                    self.ball = Some(Ball::Returning((self.t - RECALL_ABSORB_SECS) / (RECALL_SECS - RECALL_ABSORB_SECS)));
+                    self.ball_clip = None;
+                }
+                self.inside[*side] = absorbed;
                 if k >= 1. {
                     self.ball = None;
                     self.ball_clip = None;
+                    self.ball_hand = None;
                 }
                 k >= 1.
             }
             Beat::SendOut(b, _) => {
-                self.send_out_sounds(b.side, (before / SEND_OUT_SECS).min(1.), (self.t / SEND_OUT_SECS).min(1.));
-                self.come_out(b.side, (self.t / SEND_OUT_SECS).min(1.));
-                self.t >= SEND_OUT_SECS
+                self.send_out_sounds(b.side, before, self.t);
+                self.come_out(b.side, self.t);
+                self.t >= self.send_out_secs(b.side)
             }
             Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
             Beat::Return => {
@@ -982,6 +1062,11 @@ impl Player {
             }
         };
         if done {
+            match &beat {
+                Beat::LineOut(_, side) => self.finish_send_out(*side),
+                Beat::SendOut(b, _) => self.finish_send_out(b.side),
+                _ => {}
+            }
             // HandleLowHpMusicChange (battle_gfx_sfx_util.c 810-830) for the player's Pokemon: after its bar
             // (CompleteOnHealthbarDone), as it comes out (Intro_WaitForShinyAnimAndHealthbox, SwitchIn_HandleSoundAndEnd)
             // and as it faints (PlayerHandleFaintAnimation); BattleStopLowHpSound as the battle ends.
@@ -1091,6 +1176,7 @@ pub(super) fn run(
     p: Res<Preferences>,
     session: Res<super::persistence::Session>,
     time: Res<Time>,
+    (catalog, stages): (Res<super::models::Catalog>, Res<super::battle_stage::Stages>),
     sound: Option<ResMut<super::sound_device::SoundPlayer>>,
     mut black: Query<&mut BackgroundColor, (With<Black>, Without<White>)>,
     mut white: Query<&mut BackgroundColor, (With<White>, Without<Black>)>,
@@ -1112,6 +1198,7 @@ pub(super) fn run(
         };
         let trainer = opening.len() > 1;
         d.player.begin(start_beats_from(&opening, &own, &after));
+        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref()));
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
@@ -1139,6 +1226,7 @@ pub(super) fn run(
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
+        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref()));
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
@@ -1166,6 +1254,22 @@ pub(super) fn run(
     for mut bg in &mut white {
         bg.0 = Color::srgba(1., 1., 1., d.player.white * 0.85);
     }
+}
+
+/// Where each side's throw lets the ball go: its trainer's own model's release time (RED's for the player's side, the person
+/// the battle is with for the foe's); a model with no Throw clip, or none at all, takes RED's, and with none of that the
+/// ball leaves at once.
+/// A side whose trainer is not on the stage with a model (`on`) has no hand to wait for: its ball leaves at once.
+pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: Option<&str>, on: [bool; 2]) -> [f32; 2] {
+    let red = catalog.throw_release("red");
+    let foe = super::models::foe_trainer_key(catalog, foe_spec).and_then(|k| catalog.throw_release(k));
+    [if on[0] { red.unwrap_or(0.) } else { 0. }, if on[1] { foe.or(red).unwrap_or(0.) } else { 0. }]
+}
+/// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
+/// battle has a model, both only on the 3D stage.
+fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: Option<&str>) -> [bool; 2] {
+    let stage = super::battle_stage::enabled(p, stages);
+    [stage && p.red_model && catalog.has("red"), stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
 }
 
 /// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.
@@ -1241,7 +1345,7 @@ mod tests {
         p.boxes = boxes;
         let mut asked = Vec::new();
         for _ in 0..2400 {
-            p.step(1. / 60., false, false);
+            p.step(1. / 60., p.waiting_for_button(), false);
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing());
@@ -1571,14 +1675,21 @@ mod tests {
     }
 
     /// The first battle's OAK, through the real path (the strings of FireRed's table, the opening's beats, the director's
-    /// steps): his first talk does not pass by itself, only the button passes a page (one a press); and the plain lines of a
-    /// turn ("CHARMANDER used SCRATCH!", the foe's reply) still pass by themselves.
+    /// steps): his first talk does not pass by itself, only the button passes a page (one a press); so does every narrated
+    /// line whose FireRed string holds a page wait (BL-3226); and the plain lines of a turn ("CHARMANDER used SCRATCH!", the
+    /// foe's reply) still pass by themselves, in the quicker time.
     #[test]
     fn oak_waits_for_the_button_and_a_plain_line_does_not() {
         let after = oak_first_battle_start("RED");
         assert!(after.len() >= 7, "FireRed's three strings have seven pages: {after:?}");
         let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &after));
+        // "Wild PIDGEY appeared!" waits too (its FireRed string holds a page wait): one press passes it.
+        for _ in 0..3600 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button() && p.shown == vec!["Wild PIDGEY appeared!".to_string()], "the opening line waits for a press");
+        p.step(1. / 60., true, false);
         for _ in 0..3600 {
             p.step(1. / 60., false, false);
         }
@@ -1593,18 +1704,38 @@ mod tests {
             p.step(1. / 60., false, true);
         }
         assert_eq!((p.shown.len(), p.waiting_for_button()), (4, true), "holding the button passes nothing");
-        // What the battle narrates passes by itself also where FireRed's string has a page break: the wild battle's pace stays.
+        // A narrated line waits as OAK's words do wherever FireRed's own string holds a page break (BL-3226): "fainted!", the
+        // experience line, "Got away safely!", the learned move. Nothing passes it by itself, a held button does not, a new
+        // press does; the plain line behind it then passes by itself in its time, and the buttons come.
         let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
-        for id in ["STRINGID_ATTACKERFAINTED", "STRINGID_PKMNGAINEDEXP", "STRINGID_GOTAWAYSAFELY"] {
-            assert!(!firered_native_prototype::engine::waits_for_button(id), "{id} is narration");
+        for id in ["STRINGID_ATTACKERFAINTED", "STRINGID_PKMNGAINEDEXP", "STRINGID_GOTAWAYSAFELY", "STRINGID_PKMNLEARNEDMOVE", "STRINGID_ANDELLIPSIS"] {
+            assert!(firered_native_prototype::engine::waits_for_button(id), "{id}: FireRed's string holds a page wait");
             let mut w = Player::default();
-            w.begin(turn_beats(&[said(id, "a narrated line")], false, "PIDGEY", true));
-            for _ in 0..1200 {
+            w.begin(turn_beats(&[said(id, "a held line"), said("STRINGID_ATTACKMISSED", "a plain line")], false, "PIDGEY", true));
+            for _ in 0..3600 {
                 w.step(1. / 60., false, false);
             }
-            assert!(!w.waiting_for_button() && w.shown == vec!["a narrated line".to_string()], "{id} passed by itself");
+            assert!(w.waiting_for_button() && w.shown == vec!["a held line".to_string()], "{id} did not pass by itself");
+            for _ in 0..3600 {
+                w.step(1. / 60., false, true);
+            }
+            assert!(w.waiting_for_button() && w.shown.len() == 1, "{id}: holding the button passes nothing");
+            w.step(1. / 60., true, false);
+            w.step(1. / 60., false, false);
+            assert_eq!(w.shown.last().map(String::as_str), Some("a plain line"), "{id}: one press passes it");
+            // The plain line (no wait in its string) goes by itself in the quicker time: its 12 letters take 0.9 s + 0.027 s each.
+            assert!(!firered_native_prototype::engine::waits_for_button("STRINGID_ATTACKMISSED"));
+            for _ in 0..80 {
+                w.step(1. / 60., false, false);
+            }
+            assert!(w.choosing() && !w.waiting_for_button(), "{id}: the plain line passed by itself");
         }
         assert!(firered_native_prototype::engine::waits_for_button("gText_ForPetesSake"), "OAK's own words wait");
+        // The opening's own lines wait where FireRed's do (sText_WildPkmnAppeared, sText_Trainer1WantsToBattle), the trainer's
+        // "sent out" line does not.
+        let waiting = |beats: &[Beat]| beats.iter().filter(|b| matches!(b, Beat::Page(_))).count();
+        assert_eq!(waiting(&start_beats("Pidgey", "Charmander")), 1, "Wild PIDGEY appeared!");
+        assert_eq!(waiting(&start_beats_from(&opening_lines(Some("RIVAL BLUE"), "Squirtle"), "Charmander", &[])), 1, "would like to battle!");
         // A turn's lines with no string that waits pass on their own to the buttons.
         let line = |t: &str| ShowEvent::Line { text: t.into(), id: None };
         let mut q = Player::default();
@@ -1614,6 +1745,95 @@ mod tests {
         }
         assert!(q.choosing() && !q.waiting_for_button());
         assert_eq!(q.shown, vec!["CHARMANDER used SCRATCH!".to_string(), "Wild PIDGEY used TACKLE!".to_string()]);
+    }
+
+    /// A trainer's send-out is a throw (BL-3231, BL-3189), through the real path (the opening's beats, the director's steps):
+    /// from the line's start its trainer throws, the ball is in the hand until the clip's release time, flies for
+    /// FLIGHT_SECS, and the Pokemon stands only once the lid has opened there (Let's Go: the throw, then the landing); the
+    /// ball's open sound comes as the ball arrives. A wild battle's foe has no trainer and so no throw.
+    #[test]
+    fn a_trainer_s_send_out_waits_for_its_throw_and_a_wild_pokemon_has_none() {
+        let (red, foe) = (1.27_f32, 1.0_f32);
+        let dt = 1. / 60.;
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        p.release = [red, foe];
+        p.inside = [1., 1.];
+        let (mut now, mut began, mut opened, mut next) = (0_f32, None, None, None);
+        // The opening's "would like to battle!" waits for the button (BL-3226): pressed as it shows.
+        for _ in 0..2000 {
+            let before_serial = p.throw_serial;
+            p.step(dt, p.waiting_for_button(), false);
+            now += dt;
+            if before_serial[1] == 0 && p.throw_serial[1] == 1 {
+                began = Some(now - dt);
+            }
+            if p.sounds.iter().any(|a| *a == Ask::Hook("ball.open")) && p.throw_serial[0] == 0 {
+                opened = Some(now - began.expect("the ball opens after the throw began"));
+            }
+            p.sounds.clear();
+            let Some(t0) = began else { continue };
+            if p.throw_serial[0] == 1 {
+                next = Some(now - dt - t0);
+                break;
+            }
+            let t = now - t0;
+            let total = foe + FLIGHT_SECS + OPEN_SECS;
+            if t < foe - 2. * dt {
+                assert_eq!((p.ball, p.ball_hand), (Some(Ball::Held), Some(1)), "in the hand until the release, at {t}");
+            } else if t > foe + 2. * dt && t < foe + FLIGHT_SECS - 2. * dt {
+                assert!(matches!(p.ball, Some(Ball::Flying(_))), "in the air between the release and the Pokemon's spot, at {t}");
+            }
+            if t < foe + FLIGHT_SECS - 2. * dt {
+                assert_eq!(p.inside[1], 1., "the Pokemon is still in its ball at {t}");
+            }
+            if t > total + 2. * dt {
+                assert_eq!((p.inside[1], p.ball), (0., None), "the Pokemon stands once the lid has opened, at {t}");
+            }
+        }
+        let (opened, next) = (opened.expect("the ball opened"), next.expect("the player's send-out followed"));
+        assert!((opened - (foe + FLIGHT_SECS)).abs() < 2. * dt, "the ball opens as it arrives: {opened}");
+        assert!(next >= foe + FLIGHT_SECS + OPEN_SECS - dt, "the line stays for the whole throw: {next}");
+        assert_eq!(p.send_out_secs(0), red + FLIGHT_SECS + OPEN_SECS);
+
+        // A wild battle: only the player's own send-out is a throw.
+        let mut w = Player::default();
+        w.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &[]));
+        w.release = [red, foe];
+        w.inside = [1., 0.];
+        let (mut foe_ball, mut own_held) = (false, false);
+        for _ in 0..2000 {
+            w.step(dt, w.waiting_for_button(), false);
+            foe_ball |= w.ball.is_some() && w.ball_side == 1;
+            own_held |= w.ball == Some(Ball::Held) && w.ball_hand == Some(0);
+            if w.choosing() {
+                break;
+            }
+        }
+        assert_eq!(w.throw_serial, [1, 0]);
+        assert!(own_held && !foe_ball);
+    }
+
+    /// Holding the button hurries a switch's or a replacement's send-out the way it hurries the bars; a new press does not
+    /// skip it (the Pokemon stands when the ball has opened).
+    #[test]
+    fn holding_hurries_a_send_out_and_a_press_does_not_skip_it() {
+        let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
+        let steps = |held: bool, press: bool| {
+            let mut p = Player::default();
+            p.begin(vec![Beat::SendOut(mon.clone(), 4)]);
+            p.release = [1.27, 1.27];
+            let mut n = 0;
+            while !p.idle() && n < 10_000 {
+                p.step(1. / 60., press && n == 30, held);
+                n += 1;
+            }
+            n
+        };
+        let (plain, held, pressed) = (steps(false, false), steps(true, false), steps(false, true));
+        assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
+        assert!(held * 3 < plain, "held {held} against {plain}");
+        assert_eq!(pressed, plain, "a press does not skip it");
     }
 
     /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then
@@ -1641,7 +1861,8 @@ mod tests {
         let mut saw_black = false;
         let mut secs = 0.;
         while !p.choosing() {
-            p.step(1. / 60., false, false);
+            // "Wild PIDGEY appeared!" waits for the button (its FireRed string holds a page wait): pressed as soon as it shows.
+            p.step(1. / 60., p.waiting_for_button(), false);
             saw_white |= p.white > 0.5;
             saw_black |= p.black > 0.99;
             secs += 1. / 60.;
@@ -1688,7 +1909,7 @@ mod tests {
         let mut p = Player::default();
         p.begin(start_beats("Pidgey", "Charmander"));
         for _ in 0..10 {
-            p.step(1. / 60., false, false);
+            p.step(1. / 60., p.waiting_for_button(), false);
             assert!(!p.choosing());
         }
         play_until_choose(&mut p);
@@ -1716,8 +1937,8 @@ mod tests {
     /// moves on at once (owner, 2026-11-29).
     #[test]
     fn a_line_stays_by_its_length_and_confirm_moves_on() {
-        assert!((line_secs("Go! SKY!") - 1.24).abs() < 0.001);
-        assert!(line_secs("Bulbasaur used TACKLE!") > 1.6 && line_secs("Bulbasaur used TACKLE!") < 1.7);
+        assert!((line_secs("Go! SKY!") - 1.116).abs() < 0.001);
+        assert!(line_secs("Bulbasaur used TACKLE!") > 1.49 && line_secs("Bulbasaur used TACKLE!") < 1.55);
         assert_eq!(line_secs(&"x".repeat(200)), LINE_MAX_SECS);
         let turn = || {
             let mut p = Player::default();
@@ -2020,7 +2241,7 @@ mod tests {
             p.begin(start_beats("Pidgey", "Charmander"));
             let mut secs = 0.;
             while !p.choosing() {
-                p.step(speed / 60., false, false);
+                p.step(speed / 60., p.waiting_for_button(), false);
                 secs += 1. / 60.;
             }
             secs
@@ -2028,5 +2249,43 @@ mod tests {
         let one = time_to_choose(1.);
         let four = time_to_choose(4.);
         assert!(four < one / 3., "1x {one:.2} s, 4x {four:.2} s");
+    }
+
+    /// BL-3226, pages: a string is shown page by page and a page waits exactly when FireRed's text has a page break after it,
+    /// so the eleven strings with a break only in the middle keep their last page free: "Will RED change POKéMON?" opens the
+    /// chooser at once. Read from the strings by name; the shift question's two lines go through the director.
+    #[test]
+    fn a_page_waits_only_where_a_page_break_follows_it() {
+        use firered_native_prototype::engine::{page_waits, waits_for_button};
+        let all = firered_native_prototype::engine::active().expect("the engine's data");
+        let middle = [
+            "STRINGID_ENEMYABOUTTOSWITCHPKMN", "STRINGID_PKMNOBTAINEDXYOBTAINEDZ", "STRINGID_POKEFLUTECATCHY", "STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER",
+            "STRINGID_PLAYERWHITEOUT2", "STRINGID_PLAYERPAIDPRIZEMONEY", "STRINGID_PKMNTRANSFERREDSOMEONESPC", "STRINGID_PKMNTRANSFERREDBILLSPC",
+            "STRINGID_PKMNBOXSOMEONESPCFULL", "STRINGID_PKMNBOXBILLSPCFULL",
+        ];
+        for id in middle {
+            let pages = page_waits(&all.strings[id]);
+            assert!(pages.len() >= 2, "{id} has several pages");
+            assert!(pages[..pages.len() - 1].iter().all(|(_, waits)| *waits), "{id}: each page before the last waits");
+            assert!(!waits_for_button(id), "{id}: its last page has no page break after it");
+        }
+        // sText_GhostWasMarowak is "The GHOST was MAROWAK!\\p\\n": its one page is followed by the break, so it waits.
+        assert!(waits_for_button("STRINGID_GHOSTWASMAROWAK"));
+        // The shift question as the field says it: the first page waits (its id carries the page mark), the question does not.
+        let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
+        let events = [said("STRINGID_ENEMYABOUTTOSWITCHPKMN#", "BUG CATCHER RICK is about to use CATERPIE."), said("STRINGID_ENEMYABOUTTOSWITCHPKMN", "Will RED change POKéMON?")];
+        let mut p = Player::default();
+        p.begin(turn_beats(&events, false, "PIDGEY", true));
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button() && p.shown.len() == 1, "the first page holds for the button");
+        p.step(1. / 60., true, false);
+        for _ in 0..200 {
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.choosing() && p.shown.len() == 2, "the question passed by itself to the buttons");
+        // A person's words from the field's script wait, every page.
+        assert!(waits_for_button(firered_native_prototype::engine::SPEECH_ID));
     }
 }

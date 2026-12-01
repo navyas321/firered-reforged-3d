@@ -29,6 +29,9 @@ pub struct Species {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Trainer {
     pub key: String,
+    /// FireRed's trainerPic (TRAINER_PIC_BUG_CATCHER): the picture that draws the trainer in a battle.
+    #[serde(default)]
+    pub pic: String,
     pub cls: String,
     pub name: String,
     pub double: bool,

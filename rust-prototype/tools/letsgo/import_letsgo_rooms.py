@@ -22,6 +22,7 @@ By rule, nothing named:
 This is a new kind of import (MR-8): it reads room models only and changes nothing the other importers make.
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
+import bisect
 import json
 import math
 import os
@@ -293,7 +294,7 @@ class Model:
         # search looks at the same parts for every kind of every room. A part's triangles never change once made.
         self.extents = {}
         self.surfaces = {}
-        self.lump_cache = {}
+        self.lump_cache = {}   # read-only once made: lumps(), lump_tops() and the centres are shared, never changed
         self.near_cache = {}
         self.cand_cache = {}
         self.narrow_pairs = set()
@@ -425,7 +426,7 @@ class Model:
                 self.extents[key] = None
             else:
                 xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
-                self.extents[key] = ([min(xs), max(xs)], [min(ys), max(ys)], [min(zs), max(zs)])
+                self.extents[key] = ((min(xs), max(xs)), (min(ys), max(ys)), (min(zs), max(zs)))
         return self.extents[key]
 
     def surface(self, word):
@@ -584,8 +585,8 @@ class Model:
                 continue
             members, b = [i], list(box)
             # Add the nearest lumps while the outline stays within the cells, until it covers half of them.
-            near, dist = self.nearest_lumps(bone, i)
             reach = (wmax * wmax + dmax * dmax) * (1 + 1e-9) + 1e-6
+            near, dist = self.nearest_lumps(bone, i, reach)
             joined = {i}
             bx0, bx1, bz0, bz1 = b
             filled = (bx1 - bx0) * (bz1 - bz0) >= need
@@ -632,20 +633,25 @@ class Model:
             self.near_cache[key] = [max(t[2][0][v][1] for t in tris for v in t[1]) for _, tris in self.lumps(bone)]
         return self.near_cache[key]
 
-    def nearest_lumps(self, bone, i):
-        """The part's lumps by distance of their middles from lump i's (the same order for every size asked for), with
-        the squared distances in that order."""
-        if (bone, i) not in self.near_cache:
-            lumps = self.lumps(bone)
-            ckey = ("centres", bone)
-            if ckey not in self.near_cache:
-                self.near_cache[ckey] = [((b[0] + b[1]) / 2, (b[2] + b[3]) / 2) for b, _ in lumps]
-            cs = self.near_cache[ckey]
-            cx, cz = cs[i]
-            d2 = [(c[0] - cx) ** 2 + (c[1] - cz) ** 2 for c in cs]
-            order = sorted(range(len(lumps)), key=d2.__getitem__)
-            self.near_cache[(bone, i)] = (order, [d2[j] for j in order])
-        return self.near_cache[(bone, i)]
+    def nearest_lumps(self, bone, i, reach):
+        """The part's lumps whose middles lie within sqrt(reach) of lump i's, nearest first (ties by index), with the
+        squared distances in that order. Memory stays linear in the part's lumps: only the middles, and their order
+        along x, are kept; the window of an x-range is cut out of that order and sorted for the one lump asked."""
+        ckey = ("centres", bone)
+        if ckey not in self.near_cache:
+            cs = [((b[0] + b[1]) / 2, (b[2] + b[3]) / 2) for b, _ in self.lumps(bone)]
+            along = sorted(range(len(cs)), key=lambda j: cs[j][0])
+            self.near_cache[ckey] = (cs, along, [cs[j][0] for j in along])
+        cs, along, xs = self.near_cache[ckey]
+        cx, cz = cs[i]
+        r = math.sqrt(reach) * (1 + 1e-9) + 1e-6   # a lump farther along x than this is farther than the reach
+        out = []
+        for j in along[bisect.bisect_left(xs, cx - r):bisect.bisect_right(xs, cx + r)]:
+            d2 = (cs[j][0] - cx) ** 2 + (cs[j][1] - cz) ** 2
+            if d2 <= reach:
+                out.append((d2, j))
+        out.sort()
+        return [j for _, j in out], [d for d, _ in out]
 
     def candidates(self, words, stairs, names=(), device=False):
         """Parts whose name has one of the words (the topmost bone of each match), or that the kind table names for
@@ -736,14 +742,14 @@ def made(mdl, bones, stairs, tris_wanted=True):
     set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
     key = (tuple(bones), bool(stairs))
     if key not in mdl.made_cache:
-        drop = wall_parts(mdl, bones[0]) if stairs else []
+        drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
         tris = mdl.triangles(bones, drop)
         pts = [t[2][0][v] for t in tris for v in t[1]]
         if not pts:
             mdl.made_cache[key] = (None, 0, drop)
         else:
-            e = ([min(p[0] for p in pts), max(p[0] for p in pts)], [min(p[1] for p in pts), max(p[1] for p in pts)],
-                 [min(p[2] for p in pts), max(p[2] for p in pts)])
+            e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
+                 (min(p[2] for p in pts), max(p[2] for p in pts)))
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]

@@ -364,9 +364,9 @@ mod tests {
         assert_eq!(d.species["SPECIES_BULBASAUR"]["baseHP"], 45);
         assert!(d.learnsets["Bulbasaur"].contains(&(1, "MOVE_TACKLE".to_string())));
         assert_eq!(d.item_holds["ITEM_LEFTOVERS"].0, "HOLD_EFFECT_LEFTOVERS");
-        // Every line a script prints is there: 374 in the table and OAK's nine (battle_message.c 507-515, by their own
-        // names), and every id an id table names.
-        assert_eq!(d.strings.len(), 374 + 9);
+        // Every line a script prints is there: 374 in the table, OAK's nine (battle_message.c 507-515, by their own
+        // names) and the two opening lines the game asks for a page wait (380, 388), and every id an id table names.
+        assert_eq!(d.strings.len(), 374 + 9 + 2);
         assert_eq!(d.strings["STRINGID_ATTACKMISSED"], r"{B_ATK_NAME_WITH_PREFIX}'s\nattack missed!", "control codes as written");
         assert_eq!(d.string_tables["gMissStringIds"][0], "STRINGID_ATTACKMISSED");
         // The commands M2 has to build: the original has 249; the scripts use most of them.
