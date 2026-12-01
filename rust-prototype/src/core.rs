@@ -1305,6 +1305,24 @@ impl Rules {
     pub fn next_preset(self) -> Self {
         if self.preset() == Preset::Modern { Self::firered() } else { Self::modern() }
     }
+    /// The PRESET row moved one place (BL-3218): it reads MODERN, FIRERED ORIGINAL, CUSTOM in that order. Moving onto MODERN
+    /// or FIRERED ORIGINAL sets every rule to it; moving onto CUSTOM, or off either end, changes nothing (CUSTOM is only
+    /// ever what the row shows). `dir` 0 (the A button) is `next_preset`.
+    pub fn step_preset(self, dir: i32) -> Self {
+        if dir == 0 {
+            return self.next_preset();
+        }
+        let at = match self.preset() {
+            Preset::Modern => 0,
+            Preset::FireRed => 1,
+            Preset::Custom => 2,
+        };
+        match (at + dir.signum()).clamp(0, 2) {
+            0 => Self::modern(),
+            1 => Self::firered(),
+            _ => self,
+        }
+    }
 }
 /// fldeff_poison.c Task_FieldPoisonEffect (REVISION 0): what AdjustBgMosaic sets on each frame the task runs, from the
 /// one FldEffPoison_Start gives. The state 0 adds 1 up to above 4, state 1 takes 1 down to 0, state 2 destroys the task
@@ -2294,6 +2312,18 @@ mod rules_tests {
         assert_eq!(Rules { remember_moves: true, ..one }.preset(), Preset::Modern);
         assert_eq!(Rules::modern().next_preset(), Rules::firered());
         assert_eq!(one.next_preset(), Rules::modern());
+        // BL-3218: the PRESET row in order MODERN, FIRERED ORIGINAL, CUSTOM. Each preset round-trips through the row, a
+        // rule changed by hand shows CUSTOM, and moving onto CUSTOM (or off an end) changes no rule.
+        let (m, f) = (Rules::modern(), Rules::firered());
+        assert_eq!(m.step_preset(1), f);
+        assert_eq!(f.step_preset(-1), m);
+        assert_eq!(m.step_preset(1).step_preset(-1), m);
+        assert_eq!((m.step_preset(-1), f.step_preset(1)), (m, f), "off an end, or onto CUSTOM: nothing changes");
+        assert_eq!(one.step_preset(1), one, "CUSTOM has nothing to the right");
+        assert_eq!(one.step_preset(-1), f);
+        assert_eq!(one.step_preset(0), m);
+        assert_eq!(Rules { poison_field: Some(true), ..m }.preset(), Preset::Custom, "one rule off Modern's value shows CUSTOM");
+        assert_eq!(Rules { split: false, ..f }.preset(), Preset::Custom);
         // A new game is Modern; a save without rules reads as Modern.
         let data = Data::source();
         let mut state = State::new(&data, 1, 1);

@@ -47,6 +47,8 @@ pub(super) struct TeamSmoke {
     strip: bool,
     strip_case: usize,
     strip_shot: usize,
+    /// The RULES page's layout the pictures are at (BL-3218): 0 A, 1 B, 2 C.
+    rules_layout: usize,
 }
 
 impl TeamSmoke {
@@ -1319,11 +1321,87 @@ pub(super) fn drive(
             let wide = overflow(option.root);
             sm.check(&format!("OPTION {}: no text wider than its box", option_screen::GROUPS[g].0), wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, &format!("option-{}", option_screen::GROUPS[g].0.to_lowercase()));
+            // RULES (BL-3218): the three layouts, each in three pictures, before the next group.
+            if option_screen::GROUPS[g].0 == "RULES" {
+                sm.rules_layout = 0;
+                sm.step = 600;
+                sm.wait = 10;
+                return;
+            }
             // GAME's last row, GAME SPEED (BL-3025 point 10): Up wraps to it, Right steps 1x -> 2x.
             if g == 0 {
                 keys.press(KeyCode::ArrowUp);
                 sm.step = 114;
             } else {
+                sm.step = 112;
+            }
+            sm.wait = 10;
+        }
+        // The RULES page in each layout (BL-3218): 1 PRESET highlighted on MODERN; 2 one rule changed, PRESET on CUSTOM and
+        // highlighted; 3 the list scrolled to its end. The rule changed is put back (A on PRESET) before the next layout.
+        600 => {
+            use option_screen::RulesLayout::{A, B, C};
+            option_screen::set_rules_layout([A, B, C][sm.rules_layout]);
+            sm.step = 601;
+            sm.wait = 15;
+        }
+        601 => {
+            let letter = ["A", "B", "C"][sm.rules_layout];
+            let first = option.shown.rows.first().cloned().unwrap_or_default();
+            sm.check(&format!("RULES {letter}: PRESET on top, highlighted, MODERN"), first == ("PRESET".to_string(), "MODERN".to_string(), true) && option.shown.differs.iter().all(|d| !d), format!("{:?}", option.shown));
+            let wide = overflow(option.root);
+            sm.check(&format!("RULES {letter}: no text wider than its box"), wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, &format!("rules-{letter}-1"));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 602;
+            sm.wait = 10;
+        }
+        602 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 603;
+            sm.wait = 10;
+        }
+        603 => {
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 604;
+            sm.wait = 10;
+        }
+        604 => {
+            let letter = ["A", "B", "C"][sm.rules_layout];
+            let first = option.shown.rows.first().cloned().unwrap_or_default();
+            sm.check(&format!("RULES {letter}: one rule changed shows CUSTOM on PRESET, one dot"), first == ("PRESET".to_string(), "CUSTOM".to_string(), true) && option.shown.differs.iter().filter(|d| **d).count() == 1, format!("{:?}", option.shown));
+            let wide = overflow(option.root);
+            sm.check(&format!("RULES {letter}: CUSTOM, no text wider than its box"), wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, &format!("rules-{letter}-2"));
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 605;
+            sm.wait = 15;
+        }
+        605 => {
+            let letter = ["A", "B", "C"][sm.rules_layout];
+            let on = option.shown.rows.iter().find(|r| r.2).map(|r| r.0.clone()).unwrap_or_default();
+            sm.check(&format!("RULES {letter}: up from PRESET is the last rule, AUTOSAVE, with rules hidden above"), on == "AUTOSAVE" && option.shown.more_above && !option.shown.more_below, format!("{:?}", option.shown));
+            let wide = overflow(option.root);
+            sm.check(&format!("RULES {letter}: the list's end, no text wider than its box"), wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, &format!("rules-{letter}-3"));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 606;
+            sm.wait = 10;
+        }
+        606 => {
+            keys.press(KeyCode::Space);
+            sm.step = 607;
+            sm.wait = 10;
+        }
+        607 => {
+            let letter = ["A", "B", "C"][sm.rules_layout];
+            let first = option.shown.rows.first().cloned().unwrap_or_default();
+            sm.check(&format!("RULES {letter}: A on PRESET puts every rule back to MODERN"), first.1 == "MODERN" && first.2 && option.shown.differs.iter().all(|d| !d), format!("{:?}", option.shown));
+            sm.rules_layout += 1;
+            if sm.rules_layout < 3 {
+                sm.step = 600;
+            } else {
+                option_screen::set_rules_layout(option_screen::RulesLayout::A);
                 sm.step = 112;
             }
             sm.wait = 10;
