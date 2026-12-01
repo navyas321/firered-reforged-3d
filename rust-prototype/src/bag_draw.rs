@@ -185,7 +185,7 @@ pub(super) fn draw(
                     .with_children(|q| match &bag.mode {
                         Mode::TossCount(n) => parts::dialog(q, &kit, question, true, Some(*n), accent),
                         Mode::TossConfirm(_, yes) => parts::dialog(q, &kit, question, *yes, None, accent),
-                        _ => parts::text_box(q, &kit, None, question, t::DIALOG_W),
+                        _ => parts::question_box(q, &kit, question, t::DIALOG_W),
                     });
             }
             let help = match &bag.mode {

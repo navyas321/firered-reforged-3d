@@ -80,6 +80,11 @@ const BEATS: &[Beat] = &[
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
+/// The story's moments the smoke pictures (the README's set, 0.10.0), and the frames each must have stood on screen
+/// first (the run is at 240 a second): a welcome page shows 12 frames between presses; the choosing panel slides in
+/// over a quarter of a second (mon_pic::SLIDE_SECONDS); a trainer's "!" shows while it turns.
+const MOMENTS: [&str; 4] = ["story-welcome-nidoran", "story-naming", "story-choosing", "story-trainer-sees"];
+const MOMENT_FRAMES: [u32; 4] = [10, 6, 100, 30];
 
 fn pokedex(session: &persistence::Session) -> bool {
     session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)
@@ -118,6 +123,9 @@ pub(super) struct StorySmoke {
     lead_level: u8,
     /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
     finish_at: Option<u32>,
+    /// The moments' pictures (MOMENTS): frames each has stood on screen, and whether it is taken.
+    moment_wait: [u32; 4],
+    moment_taken: [bool; 4],
 }
 
 impl StorySmoke {
@@ -248,7 +256,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome, roamers): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>),
+    (field, battle, welcome, roamers, fade): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
 ) {
@@ -260,6 +268,38 @@ pub(super) fn drive(
     }
     if sm.done {
         return;
+    }
+    // The story's moments, one picture each the first time it has stood on screen a few frames: Oak's welcome with
+    // NIDORAN out, the name entry, the choosing panel slid in, a trainer's "!" over its sighting. With
+    // FR3D_STORY_MOMENTS set (a capture run), the run ends once all four are taken.
+    let w = welcome.welcome.as_ref();
+    let ready = [
+        w.is_some_and(|w| w.nidoran_shown() && w.entry.is_none()),
+        w.is_some_and(|w| w.entry.is_some()),
+        field.mon_pic.is_some(),
+        field.sighting(),
+    ];
+    for (i, now) in ready.into_iter().enumerate() {
+        if sm.moment_taken[i] {
+            continue;
+        }
+        sm.moment_wait[i] = if now { sm.moment_wait[i] + 1 } else { 0 };
+        if sm.moment_wait[i] == MOMENT_FRAMES[i] {
+            sm.moment_taken[i] = true;
+            let shot = format!("{}.png", MOMENTS[i]);
+            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+            sm.note(format!("MOMENT {} (frame {})", MOMENTS[i], sm.frames));
+            sm.shots.push(shot);
+        }
+    }
+    // The choosing card is pictured where it stands: while it is up and its picture is not taken, no key is pressed
+    // (a run's presses every 12 frames moved on before the card had slid in and stood).
+    if field.mon_pic.is_some() && !sm.moment_taken[2] {
+        return;
+    }
+    if sm.finish_at.is_none() && sm.moment_taken.iter().all(|t| *t) && std::env::var_os("FR3D_STORY_MOMENTS").is_some() {
+        sm.note("all four moments taken: the capture run ends here".to_string());
+        sm.finish_at = Some(sm.frames + 30);
     }
     if let Some(at) = sm.finish_at {
         if sm.frames >= at {
@@ -308,7 +348,9 @@ pub(super) fn drive(
     let beat = &BEATS[sm.beat];
     let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
-    if !busy && (beat.reached)(&seen) {
+    // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
+    // arrival was pictured black in the dark of the way through).
+    if !busy && fade.alpha() == 0. && (beat.reached)(&seen) {
         let name = beat.name;
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
@@ -369,8 +411,9 @@ pub(super) fn drive(
     }
     if field.active() && field.wants_choice() {
         if sm.frames % 20 == 0 {
-            // YES, except to a nickname (the name stays the kind's).
-            keys.press(if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
+            // YES, except to a nickname (the name stays the kind's); a list of more rows is chosen where its cursor is.
+            let two_rows = field.choice().is_some_and(|l| l.direct_keys());
+            keys.press(if !two_rows { KeyCode::Space } else if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
         }
         return;
     }

@@ -49,6 +49,8 @@ pub(super) struct LauncherSmoke {
     /// Frames in this step, and in all.
     t: u32,
     frames: u32,
+    /// Frames the first screen's picture has waited for its place to be drawn.
+    fresh_wait: u32,
     /// SAVE 1 as game A saved it, and game A's place then.
     save1: Vec<u8>,
     place1: String,
@@ -63,6 +65,8 @@ pub(super) struct LauncherSmoke {
     hold: u32,
     /// The welcome's pictures already waited for.
     waited: Vec<&'static str>,
+    /// The welcome's own page with the longest line (Y-16's picture), found when the welcome opens.
+    longest: String,
 }
 
 impl LauncherSmoke {
@@ -89,31 +93,62 @@ impl LauncherSmoke {
 /// The check that Oak's welcome named the player and the rival.
 const WELCOME_NAMES: &str = "Oak's welcome names the player (typed) and the rival (GARY, the second preset)";
 
+/// The page of the welcome's own texts (OAK's and the adventure pages; none with a name in it) whose longest line has the
+/// most letters.
+fn longest_page(w: &super::welcome::Welcome) -> String {
+    let intro = w.intro();
+    let letters = |p: &String| p.split('\n').map(|l| l.chars().count()).max().unwrap_or(0);
+    intro
+        .texts
+        .iter()
+        .filter(|(k, raw)| (k.starts_with("gOakSpeech_Text_") || k.starts_with("gPikachuIntro_Text_")) && !raw.contains('{'))
+        .filter_map(|(k, _)| intro.pages(k, "", "").ok())
+        .flatten()
+        .max_by_key(|p| letters(p))
+        .unwrap_or_default()
+}
+
 /// One press on Oak's welcome every 12 frames: A through the pages; on the name entry A types the highlighted
-/// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes four pictures:
-/// the controls page, Oak with NIDORAN F, the name entry and the rival's menu, each once its stage is drawn.
-fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, pictures: bool, path: &std::path::Path) {
+/// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes a picture of the
+/// controls page, of every page that shows a figure (OAK alone, OAK with NIDORAN F, the player, the rival: 0.10.1,
+/// Y-13) and of the name entry, each once its stage is drawn (`ready`: every figure the page shows is on the stage).
+fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path) {
+    use super::welcome::Figure;
     if sm.hold > 0 {
         sm.hold -= 1;
         return;
     }
-    let rival_menu = matches!(w.asking(), Some(super::welcome::Ask::RivalMenu(_)));
+    if sm.longest.is_empty() {
+        sm.longest = longest_page(w);
+    }
     let moment = if w.on_controls() {
         Some("welcome-controls")
+    } else if w.line == sm.longest {
+        Some("welcome-longest")
     } else if w.nidoran_shown() {
         Some("welcome-oak")
     } else if w.entry.is_some() {
         Some("welcome-name")
-    } else if rival_menu {
+    } else if w.asking().is_some() && w.figure() != Some(Figure::Rival) {
+        None
+    } else if w.figure() == Some(Figure::Oak) {
+        Some("welcome-oak-alone")
+    } else if w.figure() == Some(Figure::Player) {
+        Some("welcome-player")
+    } else if w.figure() == Some(Figure::Rival) {
         Some("welcome-rival")
     } else {
         None
     };
     if let Some(name) = moment.filter(|n| pictures && !sm.shots.iter().any(|s| s == &format!("{n}.png"))) {
+        if !ready {
+            // The figures take a moment to draw: wait for them (the step's own time limit ends a wait that never does).
+            return;
+        }
         if !sm.waited.contains(&name) {
-            // The portraits take a moment to draw: wait, then take it.
+            // Drawn: a few frames for the screen to show it, then the picture.
             sm.waited.push(name);
-            sm.hold = 150;
+            sm.hold = 8;
             return;
         }
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
@@ -145,11 +180,23 @@ pub(super) fn drive(
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
+    (scenery, server): (Res<super::models::Scenery>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     sm.frames += 1;
     sm.t += 1;
+    // The first screen is pictured once its place is drawn: the step's clock stays ten frames short of the picture
+    // until the map's Let's Go scenery has loaded (a picture in the run's first second showed the buildings' shadows
+    // only), ten seconds at most.
+    // (Counted once each ten frames: 240 is 2400 frames, ten seconds at the run's 240 a second.)
+    if sm.step == 0 && sm.t == 60 && sm.fresh_wait < 240 {
+        let ready = scenery.scenes.get(&s.game.map).is_none_or(|scenes| scenes.iter().all(|h| server.is_loaded_with_dependencies(h)));
+        if !ready {
+            sm.t = 50;
+            sm.fresh_wait += 1;
+        }
+    }
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
         keys.release(k);
     }
@@ -196,7 +243,7 @@ pub(super) fn drive(
         // team yet; FireRed saves without one). SAVE proposes the first empty save, SAVE 1.
         1 | 6 => {
             if let Some(w) = &welcome.welcome {
-                walk_welcome(sm, &mut c, &mut keys, w, sm.step == 1, &path);
+                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path);
                 return;
             }
             if sm.step == 1 && sm.t > 0 && !sm.checks.iter().any(|c| c["check"] == WELCOME_NAMES) {

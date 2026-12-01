@@ -1,0 +1,32 @@
+[
+  {
+    "label": "PalletTown_PlayersHouse_2F_Text_PressLRForHelp",
+    "line": "Welcome to FireRed Reforged 3D!\\nEnjoy your adventure!",
+    "why": "The bedroom's sign: FireRed's points at HELP (L or R), which this game does not have. The owner's words: a welcome to this remake and a wish to enjoy it."
+  },
+  {
+    "label": "PalletTown_PlayersHouse_2F_Text_PlayedWithNES",
+    "line": "{PLAYER} played with the Nintendo Switch.\\p…Okay!\\nIt's time to go!",
+    "why": "The bedroom's console: FireRed's says NES; the room shows a Nintendo Switch. The sentence stays FireRed's, the thing's name is what is shown."
+  },
+  {
+    "label": "PalletTown_Text_PressStartToOpenMenu",
+    "line": "TRAINER TIPS\\pPress {BUTTON:MENU} to open the MENU!",
+    "why": "FireRed's sentence, the real button of the device in use for the menu (the prompt bar's MENU)."
+  },
+  {
+    "label": "PalletTown_Text_PressStartToOpenMenuCopy",
+    "line": "TRAINER TIPS!\\pPress {BUTTON:MENU} to open the MENU!",
+    "why": "The same sign's copy."
+  },
+  {
+    "label": "PalletTown_ProfessorOaksLab_Text_PressStartToOpenMenu",
+    "line": "Press {BUTTON:MENU} to open the MENU!",
+    "why": "The same, in Oak's lab."
+  },
+  {
+    "label": "PewterCity_Text_ExplainRunningShoes",
+    "line": "Press {BUTTON:RUN} to run.\\nBut only where there's room to run!",
+    "why": "FireRed's sentence, the real button of the device in use for running (the prompt bar's RUN)."
+  }
+]

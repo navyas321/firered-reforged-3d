@@ -120,6 +120,10 @@ pub struct Data {
     /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
     #[serde(default)]
     pub tm_moves: Vec<u16>,
+    /// Every list a script asks (script_menu.c's multichoice sets and field_specials.c's ListMenu lists), rows as FireRed's
+    /// build shows them: tools/import_core.py, choice_list.rs.
+    #[serde(default)]
+    pub choice_lists: crate::choice_list::Lists,
     /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
     /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]
@@ -448,6 +452,15 @@ pub fn soothe_bell_delta(delta: i16, bell: bool) -> i16 {
     if delta > 0 && bell { 150 * delta / 100 } else { delta }
 }
 impl Pokemon {
+    /// Puts `moves` in the four slots, each with its full PP by its slot's PP UPs (CalculatePPWithBonus, as
+    /// SetMonMoveSlot gives a move its PP); an empty slot has none. A place that writes a Pokemon's moves whole takes
+    /// this, so no move keeps the PP of the move that was there before.
+    pub fn set_moves(&mut self, data: &Data, moves: [u16; 4]) {
+        self.moves = moves;
+        for (slot, &m) in moves.iter().enumerate() {
+            self.pp[slot] = data.max_pp(m, self.pp_bonuses, slot);
+        }
+    }
     /// AdjustFriendship (pokemon.c 5440-5506) for `event`: the band's number from the table, then `add_friendship`.
     /// (The events that need a condition, WALKING's coin and the LEAGUE BATTLE's trainer, are the caller's to check first.)
     pub fn adjust_friendship(&mut self, data: &Data, event: FriendshipEvent) {
@@ -2314,6 +2327,27 @@ pub(crate) mod friendship_tests {
         let text = "fn a() {}\n#[cfg(test)]\nfn helper() {\n    let s = \"}\";\n    x.friendship = 1;\n}\nfn b() { y.friendship = 2; }\n#[cfg(test)]\nuse z;\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() { '{'; }\n}\nfn d() {}\n";
         let kept: Vec<&str> = outside_tests(text).into_iter().map(|(_, l)| l).collect();
         assert_eq!(kept, ["fn a() {}", "fn b() { y.friendship = 2; }", "fn c() {}", "fn d() {}"]);
+    }
+}
+
+#[cfg(test)]
+mod set_moves_tests {
+    use super::*;
+
+    /// Moves written whole take each one's full PP by its slot's PP UPs, an empty slot none: no move keeps the PP of
+    /// the move that was there (a TACKLE with GROWL's 40 left over showed 40/35 in the team smoke's TM pictures).
+    #[test]
+    fn written_moves_have_their_own_full_pp() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let id = |n: &str| data.ids[n];
+        let mut mon = Pokemon::create(&data, &mut state.rng, id("SPECIES_BULBASAUR"), 10, 31, Some(0), OtId::Preset(99), state.trainer_id).unwrap();
+        mon.set_moves(&data, [id("MOVE_GROWL"), id("MOVE_TACKLE"), 0, 0]);
+        mon.pp_bonuses = 0b01 << 2;
+        mon.set_moves(&data, [id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_VINE_WHIP"), 0]);
+        let base = |n: &str| data.moves[&id(n)].pp;
+        assert_eq!(mon.pp, [base("MOVE_TACKLE"), data.max_pp(id("MOVE_GROWL"), mon.pp_bonuses, 1), base("MOVE_VINE_WHIP"), 0]);
+        assert!(mon.pp[1] > base("MOVE_GROWL"), "slot 1's PP UP counts");
     }
 }
 

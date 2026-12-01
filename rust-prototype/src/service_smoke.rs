@@ -42,6 +42,8 @@ pub(super) struct ServiceSmoke {
     shot_taken: bool,
     /// The nurse's question with its answers in the prompt bar, as shown (D-103 follow-up).
     choice_bar: Option<String>,
+    /// The frame the Route 1 sign's text was put up (Y-16's picture of a sign in the field's text box).
+    sign_at: Option<u32>,
     lines: Vec<String>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
@@ -131,7 +133,7 @@ pub(super) fn drive(
     let talking = field.active() || s.game.dialogue.is_some() || s.game.script_locked;
     let converse = |keys: &mut ButtonInput<KeyCode>, field: &field_screen::Field, t: u32| {
         if t % 20 == 0 {
-            keys.press(if field.wants_choice() { KeyCode::Digit1 } else { KeyCode::Space });
+            keys.press(if field.wants_choice() && field.choice().is_some_and(|l| l.direct_keys()) { KeyCode::Digit1 } else { KeyCode::Space });
         }
     };
     if sm.frames > 30_000 {
@@ -176,7 +178,7 @@ pub(super) fn drive(
                 shot(sm, &mut c, "service-nurse");
             }
             // The question, once its answers are drawn in the bar and away from an answer's frame.
-            if field.wants_choice() && sm.choice_bar.is_none() && sm.t % 20 == 10 && field_hud.shown.prompts.iter().any(|x| x.1 == "YES") {
+            if field.wants_choice() && sm.choice_bar.is_none() && sm.t % 20 == 10 && field_hud.shown.prompts.iter().any(|x| x.1 == "CHOOSE") {
                 sm.choice_bar = Some(format!("{:?}; box: {text:?}", field_hud.shown.prompts));
                 c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("service-nurse-choice.png")));
                 sm.shots.push("service-nurse-choice.png".into());
@@ -194,7 +196,7 @@ pub(super) fn drive(
             let lines = sm.lines.clone();
             sm.check("the nurse is talked to across her counter, scripts off", !lines.is_empty() && !p.field_scripts, format!("{lines:?}"));
             let bar = sm.choice_bar.clone().unwrap_or_default();
-            sm.check("the nurse's question: its answers in the prompt bar, the question still in the box", bar.contains("YES") && !bar.contains("1: Yes") && !bar.ends_with("box: \"\""), bar);
+            sm.check("the nurse's question: the list's keys in the prompt bar, the question still in the box", bar.contains("CHOOSE") && bar.contains("BACK") && !bar.contains("1: Yes") && !bar.ends_with("box: \"\""), bar);
             sm.check("the nurse heals the team", healed(&session), format!("{:?}", session.state.party.iter().map(|m| (m.hp, m.stats[0])).collect::<Vec<_>>()));
             // W-3 (Z3): her scene has FireRed's sounds, and her script waited exactly the fanfare's length by the game's own
             // clock: a ball sound for each Pokemon, then the heal fanfare, 160 sixtieths of a second to the step.
@@ -227,7 +229,7 @@ pub(super) fn drive(
                     keys.press(KeyCode::Space);
                 }
                 120 => {
-                    sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == "BOX 1", format!("open {}", boxes.open));
+                    sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == firered_native_prototype::core::firered_box_name(1), format!("open {}", boxes.open));
                     keys.press(KeyCode::Space);
                 }
                 // The actions are open: the picture, and every action above the help line (the release review).
@@ -381,13 +383,28 @@ pub(super) fn drive(
             // Through the whiteout's lines and the nurse's scene; the picture on her first line, on a frame
             // with no key press.
             let ended = sm.lines.iter().any(|l| l.contains("hope to see you again")) && !talking;
-            if !ended && sm.t < 2400 {
+            if !ended && sm.sign_at.is_none() && sm.t < 6000 {
                 if sm.t % 20 == 10 && sm.lines.last().is_some_and(|l| l.contains("restore your")) {
                     shot(sm, &mut c, "service-wake");
                 }
                 converse(&mut *keys, &*field, sm.t);
                 return;
             }
+            // The Route 1 sign in the same box (Y-16, Y-17): its text put up, a picture once it is drawn.
+            if sm.sign_at.is_none() {
+                let pages = field_screen::decode_pages("ROUTE 1\\nPALLET TOWN - VIRIDIAN CITY$", &[], &[String::new(), String::new()]).unwrap_or_default();
+                s.game.dialogue = Some(("SIGN".into(), pages, 0));
+                sm.sign_at = Some(sm.t);
+                sm.shot_taken = false;
+                return;
+            }
+            if sm.t < sm.sign_at.unwrap_or(0) + 60 {
+                if sm.t == sm.sign_at.unwrap_or(0) + 40 {
+                    shot(sm, &mut c, "service-sign");
+                }
+                return;
+            }
+            s.game.dialogue = None;
             let lines = sm.lines.join(" | ");
             sm.check(
                 "a loss wakes the player at the last Center used",
@@ -396,7 +413,7 @@ pub(super) fn drive(
             );
             sm.check(
                 "then the nurse plays FireRed's after-whiteout scene",
-                lines.contains("restore your") && ended && healed(&session),
+                lines.contains("restore your") && (ended || sm.sign_at.is_some()) && healed(&session),
                 lines.clone(),
             );
             let passed = sm.checks.iter().all(|c| c["passed"] == true);

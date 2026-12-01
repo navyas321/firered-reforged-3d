@@ -28,10 +28,18 @@ const AREAS: [(&str, &[&str]); 11] = [
     ("The rest of Kanto", &[]),
 ];
 
-/// The story the game plays today, by area (story scripts are off as the game ships; the quick start
-/// gives the starter and the rival battle). Changes with the story work (BL-2872).
+/// The story the game plays today, by area: NEW GAME plays FireRed's story from Oak's welcome to the
+/// BOULDERBADGE (0.10.0), and a line on Route 3 says where it ends for now. Changes with the story work (BL-2872).
 fn story(area: &str) -> &'static str {
-    if area == "Pallet Town" { "Choose your starter and battle your rival" } else { "Not yet" }
+    match area {
+        "Pallet Town" => "Oak's welcome, your first Pokémon and your rival",
+        "Viridian City" => "OAK's PARCEL",
+        "Route 22" => "Your rival",
+        "Viridian Forest" => "Its trainers",
+        "Pewter City" => "Brock and the BOULDERBADGE",
+        "Route 1" | "Route 2" => "Yes",
+        _ => "Not yet",
+    }
 }
 
 fn root() -> PathBuf {
