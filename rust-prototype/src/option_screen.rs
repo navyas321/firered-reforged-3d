@@ -69,7 +69,6 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ("ADVANCED", &[
         // PA-5 (0.9.0 C-3): people walk by their own FireRed movement either way; this row keeps only the scenes.
         row(KeyCode::KeyM, "MAP SCENES", "Scenes start by themselves on the map: events where you step, trainers who see you."),
-        row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
         row(KeyCode::Digit6, "FIRERED TILE TEXTURES", "Ground drawn with FireRed's own tiles."),
         row(KeyCode::KeyV, "LET'S GO PLAYER MODEL", "Your character drawn as a 3D model."),
@@ -456,7 +455,8 @@ mod tests {
         assert!(s.rows.last().unwrap().2);
         // "More below" while rows are hidden below, not at the group's end or in a group that fits.
         assert!(!s.more_below);
-        assert!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below);
+        let advanced = GROUPS[GROUPS.len() - 1].1.len();
+        assert_eq!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below, advanced > ROWS_SHOWN);
         assert!(!shown(0, |_| true, |_| None, false, &Pad::default()).more_below);
     }
 }
