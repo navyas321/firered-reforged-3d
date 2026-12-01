@@ -8,7 +8,8 @@ name: Build and release
 # The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
 # - it runs the wording and licence checks first, so a documentation-only change is still checked;
 # - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
-# - a push to main whose tree already has a green run (the merged pull request's) is not built again;
+# - a push to main whose tree already has a green run (the merged pull request's) is built once more, only to
+#   save the build cache on main, where the next release pull request can read it (nobody waits for that run);
 # - pushes to the release's working branch (next/**) are built as a net nobody waits for.
 # - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
 # An EVERYDAY pull request (not a release pull request) is checked quickly: it runs only what its change can
@@ -123,7 +124,11 @@ jobs:
               t=$(git rev-parse "$sha^{tree}" 2>/dev/null || gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
               [[ "$t" == "$tree" ]] || continue
               built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "windows") | .conclusion')
-              if [[ "$built" == success ]]; then say false "tree $tree already built and green in run $id ($sha)"; exit 0; fi
+              # The tree is green already, but it is built once more here, on main, for the build cache alone: a pull
+              # request into main reads the caches saved on main and no other branch's, and nothing else is ever built
+              # on main, so every release pull request compiled the third-party crates from scratch (22 minutes on
+              # 0.10.1). Nobody waits for this run.
+              if [[ "$built" == success ]]; then say true "tree $tree is green in run $id ($sha): built once more on main for the next release's build cache"; exit 0; fi
             done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=40" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
           fi
           say true 'code changed'
@@ -367,22 +372,9 @@ jobs:
             throw "these provenance files differ from what their importers write (BL-3157): $($differs -join ', ')"
           }
 
-      - name: Build and test the game (release)
-        if: ${{ steps.version.outputs.quick != 'true' }}
-        run: ./tools/build.ps1 -Release -CI
-
-      - name: Test the game (quick profile, no game exe; an everyday pull request)
-        if: ${{ steps.version.outputs.quick == 'true' }}
-        run: ./tools/build.ps1 -CI -TestsOnly
-
-      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
-        if: ${{ steps.version.outputs.warm == 'true' }}
-        run: |
-          ./tools/build.ps1 -CI -TestsOnly
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --no-default-features --locked --test readme_facts --no-run
-          if ($LASTEXITCODE) { throw 'the quick profile did not build' }
-
+      # The cheap steps run BEFORE the long one (LG-54d): a release check on 0.10.1 failed at its 26th minute on
+      # one of Setup's tests, after the game's 22-minute build; in this order it fails after about six. None of
+      # these steps reads what the long build makes.
       - name: The README's "How far you can go today" table is what the game does
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
@@ -414,6 +406,22 @@ jobs:
           if ($LASTEXITCODE) { throw 'setup unit tests failed' }
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
+
+      - name: Build and test the game (release)
+        if: ${{ steps.version.outputs.quick != 'true' }}
+        run: ./tools/build.ps1 -Release -CI
+
+      - name: Test the game (quick profile, no game exe; an everyday pull request)
+        if: ${{ steps.version.outputs.quick == 'true' }}
+        run: ./tools/build.ps1 -CI -TestsOnly
+
+      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
+        if: ${{ steps.version.outputs.warm == 'true' }}
+        run: |
+          ./tools/build.ps1 -CI -TestsOnly
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --no-default-features --locked --test readme_facts --no-run
+          if ($LASTEXITCODE) { throw 'the quick profile did not build' }
 
       - name: Package the setup exe (game + import tools)
         if: ${{ steps.version.outputs.setup == 'true' }}
