@@ -983,6 +983,13 @@ pub(super) fn drive(
                 sm.then_run = true;
                 battle.battle.mons[0].stats[3] = 999;
             }
+            // BL-3234: the SHIFT question of the trainer's next Pokemon ("Will RED change POKéMON?"): B keeps the one in battle.
+            if case == Case::TeamShareTrainer && battle.team.is_some() && director.choosing() {
+                if sm.stage_frames % 10 == 0 {
+                    keys.press(KeyCode::Escape);
+                }
+                return;
+            }
             // BL-3221: in the trainer's battle the POKéMON button opens the chooser and the second Pokémon comes in.
             // A chooser that does not open within three seconds is a failure, said once, and the case goes on.
             if case == Case::Trainer && sm.sub < 2 && director.choosing() {
