@@ -257,7 +257,7 @@ item_word_names = ['gText_WontHaveEffect', 'gText_UseOnWhichPokemon', 'gText_Res
     'gText_PkmnCantLearnMove', 'gText_PkmnAlreadyKnows', 'gText_PkmnNeedsToReplaceMove', 'gText_PkmnLearnedMove3',
     'gText_WhichMoveToForget', 'gText_StopLearningMove2', 'gText_MoveNotLearned', 'gText_12PoofForgotMove',
     'gText_TeachWhichPokemon', 'gText_Var1IsSelected', 'gOtherText_Use', 'gOtherText_Exit', 'gText_TmCase',
-    'gText_PokeSum_HmMovesCantBeForgotten']
+    'gText_PokeSum_HmMovesCantBeForgotten', 'gText_BoxFull']
 item_words = {}
 for name in item_word_names:
     found = re.search(r'const u8 ' + name + r'\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', strings_c)

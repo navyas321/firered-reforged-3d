@@ -84,7 +84,7 @@ pub(super) struct DrawnBall;
 /// The model that draws a ball item (0.11.0 W-2): Let's Go's own model for the five balls that have a pack (MASTER,
 /// ULTRA, GREAT, POKE, PREMIER), the POKE BALL's for every other ball. FireRed's item numbers
 /// (include/constants/items.h).
-fn ball_key(ball: u16) -> &'static str {
+pub(super) fn ball_key(ball: u16) -> &'static str {
     match ball {
         1 => "ball_master",
         2 => "ball_ultra",

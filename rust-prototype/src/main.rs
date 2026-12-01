@@ -122,7 +122,7 @@ struct Preferences {
     /// Story or a Free play game, Y-8) sets the values used while playing, below, and never these: only these are saved.
     own: Own,
     field_scripts: bool,
-    /// Wild Pokémon appear in tall grass (on unless config.ini says wild_encounters=0).
+    /// Wild Pokémon appear in tall grass: always on in a player's game; the test runs switch it off (no OPTION row).
     wild_encounters: bool,
     /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
     game_speed: u8,
@@ -237,7 +237,8 @@ impl Preferences {
         Self {
             own,
             field_scripts: own.scripts,
-            wild_encounters: !ini.contains("wild_encounters=0"),
+            // Wild Pokémon are part of the game: no row switches them off, and a stored wild_encounters=0 is read as on (0.10.1).
+            wild_encounters: true,
             // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
             // (D-24). An old game_speed= line is ignored, and dropped on the next save.
             game_speed: 1,
@@ -1521,10 +1522,6 @@ fn input(
             p.roaming = !p.roaming;
             p.save();
         }
-        if pick == Some(KeyCode::KeyN) {
-            p.wild_encounters = !p.wild_encounters;
-            p.save();
-        }
         // MAP SCENES, the player's own switch: a Free play game follows it at once (the scenes need FireRed's scripts).
         // A Story game does not show the row and does not obey it (#110's read, point 2).
         if pick == Some(KeyCode::KeyM) && session.state.play() == firered_native_prototype::core::Play::Free {
@@ -1754,7 +1751,6 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::Digit8 => p.battle_slice,
         KeyCode::Digit9 => p.native_state,
         KeyCode::Digit0 => p.field_scripts,
-        KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
