@@ -68,6 +68,11 @@ pub(super) struct Field {
     pub(super) actor_data: ActorData,
     fixture: Option<firered_native_prototype::World>,
     entry: std::collections::VecDeque<u8>,
+    /// The map's OnTransition script is running: FireRed makes the map's people after it (Actors::make_from_templates).
+    transition: bool,
+    /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
+    /// table have been looked at; a scene they start then starts where the player came in.
+    entering: bool,
     /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
@@ -136,6 +141,8 @@ impl Field {
             actor_data: ActorData::source(),
             fixture: None,
             entry: Default::default(),
+            transition: false,
+            entering: false,
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
@@ -209,6 +216,7 @@ impl Field {
         }
     }
     fn stop(&mut self) {
+        self.transition = false;
         self.vm = None;
         self.money_box = false;
         self.sighting = None;
@@ -225,6 +233,7 @@ impl Field {
     /// script waits can act again after the move. What the script already did stays done.
     pub fn abandon(&mut self, simulation: &mut Simulation) {
         self.stop();
+        self.entering = false;
         self.remaining = 0.;
         self.message_ack = false;
         self.wild_mon = None;
@@ -272,6 +281,10 @@ impl Field {
         if self.actors.map != map || self.actors.fixture {
             // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
             self.actors.send_home(&mut simulation.world);
+            // Leaving a map forgets what scripts set on its people's templates (FireRed loads them from the header again).
+            if !self.actors.fixture && !self.actors.map.is_empty() && self.actors.map != map {
+                firered_native_prototype::actors::forget_templates(&mut session.actors, &self.actors.map);
+            }
             self.actors.load(
                 &self.actor_data,
                 &map,
@@ -283,6 +296,11 @@ impl Field {
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
             self.coord_cell = None;
+            // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
+            // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
+            // where the player came in and ends on FireRed's cell.
+            self.entering = true;
+            simulation.game.script_locked = true;
         }
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
             return Ok(());
@@ -290,6 +308,7 @@ impl Field {
         // S-5: a trainer that has seen the player: its "!", its walk up, then its own script (its line, the battle).
         if let Some(sighting) = self.sighting.as_mut() {
             simulation.game.script_locked = true;
+            self.entering = false;
             if let Some(label) = sighting.advance(&mut self.actors) {
                 self.sighting = None;
                 if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
@@ -299,12 +318,14 @@ impl Field {
             return Ok(());
         }
         let mut address = None;
+        let mut entry_tag = None;
         while let Some(tag) = self.entry.pop_front() {
             if let Some(p) = self
                 .actor_data
                 .table(&self.data, &map, tag, &session.state)?
             {
                 address = Some(p);
+                entry_tag = Some(tag);
                 break;
             }
         }
@@ -351,6 +372,16 @@ impl Field {
             if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
                 simulation.game.pending_script = Some((label, "Original map scene".into()));
                 simulation.game.script_locked = true;
+                // Tag 3 is MAP_SCRIPT_ON_TRANSITION.
+                self.transition = entry_tag == Some(3);
+            }
+        }
+        // The hold ends once the entry scripts are done and the OnFrame table has been looked at: with no script
+        // started, the player is free; a scene started holds him itself, to its end.
+        if self.entering && self.entry.is_empty() && entry_tag.is_none() {
+            self.entering = false;
+            if simulation.game.pending_script.is_none() && self.vm.is_none() {
+                simulation.game.script_locked = false;
             }
         }
         Ok(())
@@ -1332,6 +1363,7 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
     field.blocked.insert(label);
     field.stop();
+    field.entering = false;
     mirror(session, game);
     game.script_locked = false;
     game.dialogue = Some(("Original field script".into(), vec![ENDS_EARLY.into()], 0));
@@ -1398,7 +1430,7 @@ pub(super) fn update(
     replay: Res<Replay>,
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
-    team: Res<super::team_screen::Team>,
+    mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
@@ -1906,6 +1938,10 @@ pub(super) fn update(
             field.waiting = None;
         }
         for _ in 0..128 {
+            // A person whose hide flag the script just cleared is made again at its template.
+            if field.actors.spawn_cleared(&session.state) {
+                simulation.dirty = true;
+            }
             let Field { data, vm, .. } = &mut *field;
             let Session {
                 data: core, state, ..
@@ -1924,8 +1960,14 @@ pub(super) fn update(
                         .vm
                         .as_ref()
                         .map_or(field.comparison, |vm| vm.comparison);
+                    // FireRed makes a map's people after its OnTransition script: what it set decides who stands where.
+                    if std::mem::take(&mut field.transition) {
+                        field.actors.make_from_templates(&session.state);
+                        simulation.dirty = true;
+                    }
                     field.stop();
-                    simulation.game.script_locked = false;
+                    // The player stays held while a map's entry scripts and scenes are still to be looked at.
+                    simulation.game.script_locked = field.entering;
                     simulation.game.dialogue = None;
                     mirror(&session, &mut simulation.game);
                     if prefs.actor_scenes {
@@ -1976,41 +2018,11 @@ pub(super) fn update(
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
                                 firered_native_prototype::actors::direction(values[0] as u8)?;
-                        } else if command == "removeobject" || command == "removeobjectat" {
-                            // Gone, its own flag set (Actors::remove, RemoveObjectEventByLocalIdAndMap).
-                            field.actors.remove(id as u8 as u16, &mut session.state);
-                        } else if let Some(a) = field.actors.object(id as u8 as u16) {
-                            match command.as_str() {
-                                "addobject" | "addobjectat" => {
-                                    a.present = true;
-                                    a.reset();
-                                }
-                                "hideobjectat" => a.visible = false,
-                                "showobjectat" => a.visible = true,
-                                "setobjectxy" => {
-                                    a.at = firered_native_prototype::Cell(
-                                        values[0] as i16 as i32,
-                                        values[1] as i16 as i32,
-                                    );
-                                    a.walk = Default::default();
-                                }
-                                "setobjectxyperm" => {
-                                    a.object.at = firered_native_prototype::Cell(
-                                        values[0] as i16 as i32,
-                                        values[1] as i16 as i32,
-                                    )
-                                }
-                                "copyobjectxytoperm" => a.object.at = a.at,
-                                "turnobject" => {
-                                    a.facing = firered_native_prototype::actors::direction(
-                                        values[0] as u8,
-                                    )?
-                                }
-                                "setobjectmovementtype" => {
-                                    a.object.movement = values[0] as u8;
-                                    a.reset();
-                                }
-                                _ => return Err("Unsupported actor operation".into()),
+                        } else {
+                            // The object commands, each as FireRed does it (Actors::command): a person's template
+                            // and its place on screen are two things.
+                            if !field.actors.command(&mut session.state, &command, id, &values)? {
+                                return Err("Unsupported actor operation".into());
                             }
                             simulation.dirty = true;
                         }
@@ -2172,6 +2184,9 @@ pub(super) fn update(
                                 actors, actor_data, ..
                             } = &mut *field;
                             actors.send_home(&mut simulation.world);
+                            if !actors.fixture && !actors.map.is_empty() && actors.map != target_map {
+                                firered_native_prototype::actors::forget_templates(&mut session.actors, &actors.map);
+                            }
                             actors.load(
                                 actor_data,
                                 &target_map,
@@ -2181,7 +2196,13 @@ pub(super) fn update(
                         }
                         field.actors.sync(&mut simulation.world, &session.state);
                         field.stop();
-                        simulation.game.script_locked = false;
+                        // A warp a script makes enters the map as any warp does: its map scripts run (OnTransition
+                        // first), and then its people are made (FireRed's LoadMapFromWarp).
+                        field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
+                        field.blocked.clear();
+                        field.coord_cell = None;
+                        field.entering = true;
+                        simulation.game.script_locked = true;
                         simulation.game.dialogue = None;
                         return Ok(());
                     }
@@ -2391,10 +2412,19 @@ pub(super) fn update(
                         | "AnimatePcTurnOff"
                         | "BedroomPC"
                         | "ChangeBoxPokemonNickname" => {}
+                        // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
+                        // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
+                        // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
+                        "ChangePokemonNickname" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            if session.state.party.get(slot).is_some() {
+                                team.open_for_nickname(slot);
+                                return Ok(());
+                            }
+                        }
                         "NullFieldSpecial"
                         | "PlayTrainerEncounterMusic"
                         | "ShowTrainerIntroSpeech"
-                        | "ChangePokemonNickname"
                         | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
                         | "SetUsedPkmnCenterQuestLogEvent"

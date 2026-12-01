@@ -2203,8 +2203,9 @@ pub(super) fn rebuild(
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
     }
-    // RC-14: no sky in a built room: black outside it and no outdoor sun colour.
-    let built = m.indoor && preferences.letsgo_scenery && rooms.look(m).is_some();
+    // RC-14: no sky outside an indoor map, built room or not: black outside it and no outdoor sun colour (the map's own
+    // indoor mark decides, FireRed's MAP_TYPE_INDOOR).
+    let built = m.indoor;
     clear.0 = if built { Color::BLACK } else { Color::srgb_u8(137, 201, 225) };
     for mut sun in &mut sun {
         sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };
