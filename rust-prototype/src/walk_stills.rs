@@ -59,6 +59,10 @@ pub(super) struct WalkStills {
     set_up: bool,
     /// Person: the boy is there and has been told to walk.
     prepared: bool,
+    /// The boy's steps still to give, and who he is: each is the game's own walk step (Actors::approach with one step),
+    /// given again when the one before is over (a script's end clears a walk in progress).
+    steps_left: u8,
+    walker: u16,
     /// When RED was last seen taking a running step (seconds).
     last_run: f32,
     pictures: Vec<serde_json::Value>,
@@ -207,8 +211,9 @@ pub(super) fn drive(
                 if let Some(a) = field.actors.object(id) {
                     a.facing = d;
                 }
-                field.actors.approach(id, 3);
                 ws.prepared = true;
+                ws.steps_left = 3;
+                ws.walker = id;
             }
             None if !field.actors.actors.is_empty() => {
                 ws.pictures.push(serde_json::json!({"kind": kind.name(), "gave_up": true, "why": "no free line for the boy"}));
@@ -217,6 +222,10 @@ pub(super) fn drive(
             None => {}
         }
         return;
+    }
+    if kind == Kind::Person && ws.steps_left > 0 && !field.actors.moving(ws.walker) {
+        field.actors.approach(ws.walker, 1);
+        ws.steps_left -= 1;
     }
     // RED walks (or runs, with the run key held) down the line, and back at its end.
     if matches!(kind, Kind::RedWalk | Kind::RedRun) && !s.game.busy() {
