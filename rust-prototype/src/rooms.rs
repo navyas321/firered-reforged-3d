@@ -665,15 +665,17 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
 
 /// RC-15: the warp cells that are a stairwell's own first step (a way through next to a stairs or escalator piece):
 /// drawn as the stairs' step, never as a mat beside the stairwell.
-pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<Cell> {
-    let mut out: Vec<Cell> = Vec::new();
+pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
+    let mut out: Vec<(Cell, bool)> = Vec::new();
     for w in &map.warps {
-        let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| {
-            let n = w.at.offset(*d);
-            plan.pieces.iter().any(|p| p.stairs.is_some() && p.cells.contains(&n))
-        });
-        if beside && !out.contains(&w.at) {
-            out.push(w.at);
+        let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
+            .iter()
+            .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
+            .and_then(|p| p.stairs);
+        if let Some((up, _)) = beside {
+            if !out.iter().any(|(c, _)| *c == w.at) {
+                out.push((w.at, up));
+            }
         }
     }
     out
@@ -699,9 +701,9 @@ mod tests {
     /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
     /// released rooms are in the game's import since 0.10.0's map import brought the last five (Pewter Museum 2F, the
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
-    /// view and from above, shows every planned fixture in place and nothing wrong by the rulings; the four left
-    /// (the Museum's ground floor and the three Centers' upper floors) are named by rooms.json's status.
-    const RELEASED_NOT_BUILT: usize = 4;
+    /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
+    /// not built); the others are named by rooms.json's status with the reason.
+    const RELEASED_NOT_BUILT: usize = 14;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
     const FIXTURE_CELLS_NOT_BUILT: usize = 16_960;
@@ -710,8 +712,8 @@ mod tests {
         w.maps.iter().filter(|m| built(m)).collect()
     }
 
-    /// The rooms built, as the release's notes name them: the 25 released rooms but the four whose pictures still show
-    /// faults (rooms.json's status says which and why). A room built later changes this list and the notes with it.
+    /// The rooms built, as the release's notes name them: the rooms whose pictures show no fault by the rulings
+    /// (rooms.json's status says why each of the others is not). A room built later changes this list and the notes with it.
     #[test]
     fn the_built_rooms_are_the_ones_whose_pictures_pass() {
         let w = world();
@@ -720,26 +722,16 @@ mod tests {
         assert_eq!(
             built,
             [
-                "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
-                "PalletTown_ProfessorOaksLab",
                 "PalletTown_RivalsHouse",
                 "PewterCity_Gym",
                 "PewterCity_House1",
                 "PewterCity_House2",
                 "PewterCity_Mart",
-                "PewterCity_Museum_2F",
-                "PewterCity_PokemonCenter_1F",
                 "Route22_NorthEntrance",
-                "Route2_EastBuilding",
                 "Route2_House",
-                "Route2_ViridianForest_NorthEntrance",
-                "Route2_ViridianForest_SouthEntrance",
-                "Route4_PokemonCenter_1F",
-                "ViridianCity_Gym",
                 "ViridianCity_House",
                 "ViridianCity_Mart",
-                "ViridianCity_PokemonCenter_1F",
                 "ViridianCity_School",
             ]
         );
@@ -884,6 +876,26 @@ mod tests {
         assert!(!r.iter().flatten().any(|c| *c == Cell(7, 2) || *c == Cell(8, 2)), "the nurse's cells stay open");
     }
 
+    /// RC-21: a person is never inside furniture. In every built room, no person of FireRed's plan stands on a cell that
+    /// the plan also gives to a fixture standing on the floor (a flat floor piece, a rug or a cushion, is walked on and
+    /// does not count).
+    #[test]
+    fn nobody_stands_inside_a_fixture() {
+        let w = world();
+        let mut inside = Vec::new();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            for n in m.npcs.iter().filter(|n| !n.invisible) {
+                for q in p.pieces.iter().filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none()) {
+                    if q.rect.covers(n.at) > 0.02 {
+                        inside.push(format!("{}: {} at {:?} stands in the {} at {:?}", m.source, n.name, n.at, q.kind, q.cells));
+                    }
+                }
+            }
+        }
+        assert!(inside.is_empty(), "{inside:#?}");
+    }
+
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
     #[test]
     fn room_plans_file_is_current() {
@@ -967,7 +979,7 @@ mod tests {
         let p = plan(h);
         assert_eq!(p.openings, vec![Cell(3, 9), Cell(4, 9), Cell(5, 9)], "the front door's opening in the near wall");
         assert_eq!(p.door_mats, vec![vec![Cell(3, 8), Cell(4, 8), Cell(5, 8)]], "one mat as wide as the doorway: its three cells (RC-15)");
-        assert_eq!(stair_steps(h, &p), vec![Cell(10, 2)], "the cell that warps up is the stairs' own first step: no mat beside the stairwell (RC-15)");
+        assert_eq!(stair_steps(h, &p), vec![(Cell(10, 2), true)], "the cell that warps up is the stairs' own first step: no mat beside the stairwell (RC-15)");
         // RC-14: the side wall runs to the back wall past the stairs' drawn top, with no gap.
         assert!(p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(13, 1)) > 0.99), "the east wall beside the stairs' top");
         // The wall outside the map below the near wall is low too, so the camera behind the player sees in.

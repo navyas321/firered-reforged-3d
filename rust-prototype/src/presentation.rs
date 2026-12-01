@@ -1980,6 +1980,8 @@ fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::
     let top = look.pieces.get(&p.kind).map_or(0., |a| a.size.y + a.bottom);
     lift.min((WALL_HIGH - top).max(0.))
 }
+/// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
+const STEP_RISE: f32 = 0.18;
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
     // Small deterministic yaw / scale jitter so repeated pieces read as natural.
     let yaw = (seed % 12) as f32 * 0.52;
@@ -2258,15 +2260,15 @@ pub(super) fn rebuild(
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat.
             let steps = firered_native_prototype::rooms::stair_steps(m, &plan);
-            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(steps.iter()).copied().collect();
+            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
             // RC-15a: a way that leads to a place the game does not have gets no mat.
             let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
             let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x)).collect();
             spawn_mats(&mut c, &a, &mut meshes, &rest);
-            for cell in steps.iter().filter(|c| m.warps.iter().any(|w| w.at == **c && s.world.maps.iter().any(|n| n.id == w.map))) {
-                // The first step: a low block of the stairs' own wood across the whole cell, with its nosing.
-                block(&mut c, &a, Vec3::new(cell.0 as f32, 0.04, cell.1 as f32), Vec3::new(0.96, 0.08, 0.96), WOOD);
-                block(&mut c, &a, Vec3::new(cell.0 as f32, 0.09, cell.1 as f32), Vec3::new(0.84, 0.02, 0.84), STONE);
+            // RC-23: going up, the warp cell's first step is a riser of the stairs' own wood, as wide as the stairs and as high as
+            // their first step, joined to them. Going down the first step is the stairwell's rim: nothing is drawn.
+            for (cell, _) in steps.iter().filter(|(c, up)| *up && m.warps.iter().any(|w| w.at == *c && s.world.maps.iter().any(|n| n.id == w.map))) {
+                block(&mut c, &a, Vec3::new(cell.0 as f32, STEP_RISE / 2., cell.1 as f32), Vec3::new(0.96, STEP_RISE, 0.96), WOOD);
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),

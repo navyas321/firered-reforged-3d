@@ -22,7 +22,7 @@ def squeeze_mismatches(rooms):
     bad, checked = [], 0
     for name, room in rooms.items():
         for kind, item in room["pieces"].items():
-            if "counted" not in item or "whole" in item or "joins" in item or not item.get("want") or not any(item["want"]):
+            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or not item.get("want") or not any(item["want"]):
                 continue
             w, d = item["size"][0], item["size"][2]
             need = [min(1.0, item["want"][0] / max(w, 0.01)), min(1.0, item["want"][1] / max(d, 0.01))]
@@ -271,6 +271,34 @@ class Rules(unittest.TestCase):
         self.assertTrue(self.R.partnered(groups, "plant", "counter"))
         groups["counter"].append({(8, 8)})
         self.assertFalse(self.R.partnered(groups, "plant", "counter"), "the counter at (8, 8) would be drawn nowhere")
+
+    def test_rc19_no_built_room_holds_a_piece_squeezed_below_half(self):
+        # RC-19: a piece is never squeezed below half of its size on an axis; where nothing fits it is scaled as a whole and
+        # the room is not built. Over the last import: no piece's worst squeeze is below the bound unless its room has a
+        # status in rooms.json (not built), and every piece the importer called unbound has such a room.
+        rooms = last_import()
+        status = {r["map"]: r.get("status") for r in load("rooms.json")["rooms"]}
+        bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
+               if not status.get(n) and (i.get("worst", 1.0) < 0.5 or "unbound" in i)]
+        self.assertEqual(bad, [])
+
+    def test_rc22_a_part_that_floats_over_the_rest_of_its_piece_and_a_loose_chip_are_left_off(self):
+        R = self.R
+
+        def box(x0, x1, y0, y1, z0, z1, base):
+            pts = [(x0, y0, z0), (x1, y0, z0), (x0, y1, z1), (x1, y1, z1)]
+            cols = {0: pts}
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 4), (0, (1, 2, 3), cols, [(0.0, 1.0, 0.0)] * 4)]
+        body = box(0, 200, 0, 78, 0, 70, 0)            # a desk
+        books = box(60, 100, 135, 157, 20, 60, 0)      # books hanging 57 over it (they stand on a PC that is another piece)
+        on_it = box(60, 100, 78, 114, 20, 60, 0)       # a lamp standing on the desk
+        chip = box(210, 225, 0, 10, 10, 25, 0)         # a little thing lying on the floor
+        kept = R.tidy(body + books + on_it + chip)
+        self.assertEqual(len(kept), len(body + on_it))
+
+    def test_rc20_a_table_is_plain_outside_a_house(self):
+        t = load("room-kinds.json")["kinds"]
+        self.assertEqual(t["table"]["plain"], ["house"])
 
 
 if __name__ == "__main__":

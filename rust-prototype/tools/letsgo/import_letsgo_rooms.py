@@ -734,16 +734,66 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
+COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
+CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
+BIT = 8.0        # a part whose lowest point is this far above the floor, with nothing of its piece under it, floats
+
+
+def tidy(tris):
+    """RC-22, RC-20: a piece is its body. Of its connected parts (triangles joined by shared vertices) the small ones
+    that float (nothing of the piece under them: the blue book piles Let's Go stands on a PC that is another piece) or are
+    loose chips lying on the floor (a table's small things) are left off; what hangs together stays together, or goes
+    with nothing. A part is small when its box is under a quarter of the body's."""
+    parent = {}
+
+    def find(v):
+        while parent.setdefault(v, v) != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+    for t in tris:
+        a, b, c = ((id(t[2]), v) for v in t[1])
+        for x in (b, c):
+            ra, rx = find(a), find(x)
+            if ra != rx:
+                parent[rx] = ra
+    groups = {}
+    for t in tris:
+        groups.setdefault(find((id(t[2]), t[1][0])), []).append(t)
+    if len(groups) < 2:
+        return tris
+    boxes = []
+    for g in groups.values():
+        pts = [t[2][0][v] for t in g for v in t[1]]
+        boxes.append([min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts), g])
+    vol = lambda b: max(b[1] - b[0], 1.0) * max(b[3] - b[2], 1.0) * max(b[5] - b[4], 1.0)
+    body = max(boxes, key=vol)
+    out = []
+    for b in boxes:
+        if b is body or vol(b) >= vol(body) / 4:
+            out += b[6]
+            continue
+        under = any(o is not b and o[0] < b[1] and b[0] < o[1] and o[4] < b[5] and b[4] < o[5] and o[2] <= b[2] + 2 and o[3] >= b[2] - 15 for o in boxes)
+        floating = b[2] > BIT and not under
+        chip = b[3] < CHIP and max(b[1] - b[0], b[5] - b[4]) < 2 * CHIP and body[3] >= 40
+        if not (floating or chip):
+            out += b[6]
+    return out
+
+
 def made(mdl, bones, stairs, tris_wanted=True):
     """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
     room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
     The side it then faces in the room is the plan's (room-plans.json), never decided here. Selection, the count and
     the cut all call this, so the part is fitted in the frame it is made in. The shape is worked out once for a part
     set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
-    key = (tuple(bones), bool(stairs))
+    key = (tuple(bones), bool(stairs), TIDY[0])
     if key not in mdl.made_cache:
         drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
         tris = mdl.triangles(bones, drop)
+        if TIDY[0]:
+            tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
         if not pts:
             mdl.made_cache[key] = (None, 0, drop)
@@ -753,7 +803,9 @@ def made(mdl, bones, stairs, tris_wanted=True):
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
-    return (mdl.triangles(bones, drop) if tris_wanted else None), e, q, drop
+    if not tris_wanted:
+        return None, e, q, drop
+    return (tidy(mdl.triangles(bones, drop)) if TIDY[0] else mdl.triangles(bones, drop)), e, q, drop
 
 
 def stairs_entry(model, tris, e):
@@ -1065,6 +1117,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
     manifest = {"recipe": RECIPE, "rooms": {}}
     scaled = []
+    unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
     whole = {}
     walls = []
     left = []
@@ -1078,6 +1131,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
         laid = plans.get(name, [])
+        # RC-19: every piece of a kind is squeezed within the bound, not only the largest: the size of each, in its own side's frame.
+        wants_of = {}
+        for p in laid:
+            if not p.get("group"):
+                wants_of.setdefault(p["kind"], []).append((p["size"][0], p["size"][1]))
         for kind in list(kinds):
             mine = [p for p in laid if p["kind"] == kind]
             if mine:
@@ -1122,6 +1180,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         chosen = {}
         left_why = None
         for kind, want in sorted(kinds.items()):
+            TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
@@ -1233,6 +1292,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                         if both and partnered(room_kinds.groups, kind, other):
                                             joins, cells = other, both
                                             break
+                            if info.get("plain") is not None and room["building"] not in info["plain"] and COVER_WORDS & {w for j in mdl.under(bone) for w in tokens(mdl.name(j))}:
+                                continue  # RC-20: a table is a table, not a bed or a sofa under a cloth
                             ext = mdl.extent([bone] + ([under] if under is not None else []))
                             if info["class"] == "piece" and ext[1][0] >= 20:
                                 continue  # RC-13b: a top whose base is the room's own shell is no piece alone
@@ -1248,7 +1309,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 across = (ext_m[2][1] - ext_m[2][0] if q % 2 else ext_m[0][1] - ext_m[0][0]) / UNIT
                                 if across > 0.05 and cells[0] / across < 0.75:
                                     continue
-                            sq = squeeze(ext_m, q, cells)
+                            if cells is want and len(wants_of.get(kind, [])) > 1:
+                                sqs = [squeeze(ext_m, q, w) for w in wants_of[kind]]
+                                sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+                            else:
+                                sq = squeeze(ext_m, q, cells)
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
@@ -1273,8 +1338,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     if item[6] < 0.5:
                         _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
                         sx_, sz_, _ = squeeze(e_, q_, want)
-                        found = item[1:] + (place + f", none fits: squeezed to width {sx_:.2f}, depth {sz_:.2f}, height kept, counted",)
+                        whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
+                        found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept, the room is not built (RC-19)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
+                        unbound[(name, kind)] = whole_s
                     else:
                         found = item[1:] + (place + ", none fits: covers under half its cells",)
             if not found:
@@ -1319,6 +1386,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(f"rooms: {name}: {kind} is drawn with {into} as one piece (RC-13)")
                 continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
+            TIDY[0] = info["class"] == "piece" and not stairs
             tris, e, q, drop = made(mdl, bones, stairs)
             if drop:
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
@@ -1349,6 +1417,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
             item["side"] = sides.get(kind, "south")
+            if (name, kind) in unbound:
+                item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the room holding it is not built
             if info["class"] == "piece" and not stairs:
                 # RC-17: the piece stands against its wall by what touches the floor, not by the box round all of it: how
                 # far the lowest third's back lies in front of the box's back (a plant's pot, behind its leaves).
@@ -1360,6 +1430,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             if info["class"] in ("piece", "structure"):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
+                # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
+                item["worst"] = round(min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True
@@ -1392,6 +1464,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         raise SystemExit(f"rooms: a base is drawn twice in one room (RC-13a): {doubled}")
     log(f"rooms: rooms left: {len(left)} {left}")
     manifest["left"] = [{"map": n, "why": w} for n, w in left]
+    manifest["unbound"] = [{"map": n, "kind": k, "scale": round(s, 3)} for (n, k), s in sorted(unbound.items())]
+    log(f"rooms: pieces below the squeeze bound (RC-19; their rooms are not built): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
     return manifest

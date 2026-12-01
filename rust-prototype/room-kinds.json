@@ -200,6 +200,9 @@
    "letsgo": [
     "table",
     "desk"
+   ],
+   "plain": [
+    "house"
    ]
   },
   "rock": {
