@@ -556,6 +556,9 @@ pub(super) fn drive(
             sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
         } else {
             sm.note(format!("battle over: winner {:?}", battle.battle.winner));
+            // A battle won or lost is progress: the beat's clock starts again (a hang is a beat that neither fights, changes
+            // map nor gains a level in four minutes).
+            sm.beat_t = 0;
         }
     }
     if !session.error.is_empty() && !sm.log.iter().any(|l| l.ends_with(&session.error)) {
@@ -567,6 +570,7 @@ pub(super) fn drive(
         if m != s.game.map {
             let act = sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)).map(|a| format!("{a:?}")).unwrap_or_default();
             sm.note(format!("left {m} {c:?} for {} {:?} (act {act})", s.game.map, s.game.position));
+            sm.beat_t = 0;
         }
     }
     sm.prev = Some((s.game.map.clone(), s.game.position));
