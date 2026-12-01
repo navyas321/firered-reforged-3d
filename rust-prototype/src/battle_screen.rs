@@ -24,6 +24,9 @@ pub(super) struct Screen {
     /// The world battle's opening lines before "Go! {mon}!" in FireRed's words (battle_director::opening_lines), set where
     /// the field starts it. Empty for the practice battle, which is not directed.
     pub opening: Vec<String>,
+    /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with: the one the field draws, or
+    /// the trainer class's when no person on the map is (people-models.json draws both). None in a wild battle.
+    pub trainer_graphics: Option<String>,
     /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
@@ -243,6 +246,7 @@ impl Screen {
             learn: Default::default(),
             evolve_after: Vec::new(),
             opening: Vec::new(),
+            trainer_graphics: None,
             modern: false,
             other: None,
             bag: None,

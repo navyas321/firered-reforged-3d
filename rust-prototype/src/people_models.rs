@@ -16,6 +16,9 @@ use std::sync::OnceLock;
 struct File {
     player: Player,
     aliases: HashMap<String, String>,
+    /// A trainer's own picture (TRAINER_PIC_...) to the pack that draws it.
+    #[serde(default)]
+    pics: BTreeMap<String, Row>,
     kinds: BTreeMap<String, Row>,
 }
 #[derive(Deserialize)]
@@ -64,6 +67,7 @@ pub struct Table {
     pub player_pack: String,
     aliases: HashMap<String, String>,
     pub kinds: BTreeMap<String, Row>,
+    pub pics: BTreeMap<String, Row>,
 }
 /// How a placed object is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,7 +89,8 @@ const VAR_OBJ_GFX_ID_0: u16 = 0x4010;
 pub fn parse(text: &str) -> Result<Table, String> {
     let file: File = serde_json::from_str(text).map_err(|e| format!("people-models.json: {e}"))?;
     let mut kinds = file.kinds;
-    for (name, row) in kinds.iter_mut() {
+    let mut pics = file.pics;
+    for (name, row) in kinds.iter_mut().chain(pics.iter_mut()) {
         let sources = [row.pack.is_some(), row.kit.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some()];
         if sources.iter().filter(|s| **s).count() != 1 {
             return Err(format!("{name}: a row names exactly one of pack, kit, pokemon, with, variable"));
@@ -113,7 +118,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
             variable_id(v).ok_or_else(|| format!("{name}: unknown variable {v}"))?;
         }
     }
-    Ok(Table { player_pack: file.player.pack, aliases: file.aliases, kinds })
+    Ok(Table { player_pack: file.player.pack, aliases: file.aliases, kinds, pics })
 }
 fn variable_id(name: &str) -> Option<u16> {
     let n = name.strip_prefix("VAR_OBJ_GFX_ID_")?;
@@ -157,6 +162,10 @@ impl Table {
         }
         graphics.to_owned()
     }
+}
+/// The catalog key that draws a trainer's own picture (`TRAINER_PIC_BUG_CATCHER`), if the table has a pack for it.
+pub fn pic_key(pic: &str) -> Option<&'static str> {
+    table().pics.get(pic).and_then(Row::key)
 }
 /// The catalog key that draws a picture.
 pub fn model_key(graphics: &str) -> Option<&'static str> {
@@ -312,6 +321,21 @@ mod tests {
         // Added again: the table's model wins.
         let new = |k: &str| k.starts_with("tr0") || older(k);
         assert_eq!(model_key_in("OBJ_EVENT_GFX_BLUE", new), Some("tr0023_00_green"));
+    }
+    /// Every pic row names a real TRAINER_PIC of FireRed's trainers and a Let's Go pack by its file name; the trainers'
+    /// own pictures reach a model through it.
+    #[test]
+    fn every_pic_row_names_a_real_pic_and_pack() {
+        let core = crate::core::Data::source();
+        let used: BTreeSet<&str> = core.trainers.values().map(|t| t.pic.as_str()).collect();
+        for (pic, row) in &table().pics {
+            assert!(used.contains(pic.as_str()), "{pic}: no trainer has it");
+            let pack = row.pack.as_deref().expect("a pic names a pack");
+            assert!(pack.starts_with("tr0") && !ANIMATION_ONLY.contains(&pack), "{pic}: {pack}");
+        }
+        assert_eq!(pic_key("TRAINER_PIC_BUG_CATCHER"), Some("tr0026_00_bugcatcher"));
+        assert_eq!(pic_key("TRAINER_PIC_RIVAL_EARLY"), Some("tr0023_00_green"));
+        assert_eq!(pic_key("TRAINER_PIC_TWINS"), None);
     }
     #[test]
     fn a_row_names_one_source() {
