@@ -1538,7 +1538,7 @@ pub(super) fn drive(
             };
             let phase = run.phase;
             if let Some(label) = strip_due(stop, sm.strip_shot, phase) {
-                let kind = from.trim_start_matches("SPECIES_").to_lowercase();
+                let kind = from.trim_start_matches("SPECIES_").to_lowercase(); // not-a-kind-key: a picture file's name
                 let name = if stop { format!("evo-stop-{kind}-{label}") } else { format!("evo-{kind}-{label}") };
                 // Each picture is of the step the table names for its moment.
                 if let (false, evolution_screen::Phase::Hold(t)) = (stop, phase) {
