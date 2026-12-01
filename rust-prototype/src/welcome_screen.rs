@@ -11,12 +11,14 @@ use super::name_entry::Entry;
 use super::models::Catalog;
 use super::persistence::Session;
 use super::portraits::{self, Portraits};
+use super::stage_scale::{self, Figure as Fig, Kind, Pic};
 use super::ui_icons::Icons;
-use super::ui_parts::{self as parts, Kit};
+use super::ui_parts::{self as parts, Kit, Portrait};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::welcome::{Figure, Key, Welcome};
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use firered_native_prototype::intro::Intro;
 
 /// NIDORAN F, the Pokémon Oak shows (CreateNidoranFSprite), by its model key.
@@ -81,6 +83,9 @@ pub(super) struct WelcomeScreen {
     /// so no page with a figure shows before its picture. How long it has held, in seconds.
     ready: bool,
     waited: f32,
+    /// Every figure the page shows is drawn on the stage (a figure whose model is not installed shows its stand-in
+    /// or nothing at once): the hidden pictures wait for it.
+    stage_ready: bool,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -88,7 +93,7 @@ pub(super) struct Answer(usize);
 
 impl WelcomeScreen {
     pub fn new(intro: Intro) -> Self {
-        Self { intro, welcome: None, just_changed: false, root: None, drawn: None, ready: false, waited: 0. }
+        Self { intro, welcome: None, just_changed: false, root: None, drawn: None, ready: false, waited: 0., stage_ready: false }
     }
     /// Opens the welcome: the new game's player model count (Y-7) and FireRed's Random() for an empty player name.
     pub fn open(&mut self, two_models: bool, draw: u16) {
@@ -96,6 +101,10 @@ impl WelcomeScreen {
         self.just_changed = true;
         self.ready = false;
         self.waited = 0.;
+    }
+    /// The page's figures are all on the stage (for the hidden pictures: never before the figures are drawn).
+    pub fn stage_ready(&self) -> bool {
+        self.stage_ready
     }
     /// FireRed's intro import, which also says where every new game begins (Game::new_game).
     pub fn intro(&self) -> &Intro {
@@ -209,6 +218,7 @@ pub(super) fn draw(
     catalog: Option<Res<Catalog>>,
     server: Res<AssetServer>,
     time: Res<Time>,
+    (window, ui_scale): (Single<&Window, With<PrimaryWindow>>, Res<UiScale>),
 ) {
     let s = &mut *screen;
     let Some(w) = &s.welcome else {
@@ -233,7 +243,13 @@ pub(super) fn draw(
     // when no model of it is installed, so a model on its way never shows as a letter.
     let oak = w.figure().and_then(|f| WelcomeScreen::figure_key(f, catalog.as_deref())).and_then(|k| pictures.extra(k));
     let nidoran = w.nidoran_shown().then(|| pictures.extra(NIDORAN_F)).flatten().or_else(|| (w.nidoran_shown() && !installed(NIDORAN_F)).then(|| portraits::fallback(&server, NIDORAN_F)));
-    let state = format!("{} {:?} {:?} {} {:?} {pad_ui} {:?} {} {}", w.on_controls(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some());
+    // The page's figures are all there: the person's picture (or no model of him installed), NIDORAN F's (or its
+    // stand-in) while it is out.
+    s.stage_ready = s.ready
+        && w.figure().is_none_or(|f| WelcomeScreen::figure_key(f, catalog.as_deref()).is_none_or(|k| !installed(k) || pictures.stage_pic(k).is_some()))
+        && (!w.nidoran_shown() || !installed(NIDORAN_F) || pictures.stage_pic(NIDORAN_F).is_some());
+    let view = (window.width() / ui_scale.0, window.height() / ui_scale.0);
+    let state = format!("{} {:?} {:?} {} {:?} {pad_ui} {:?} {} {} {:?}", w.on_controls(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some(), (view.0 as i32, view.1 as i32));
     if s.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -262,23 +278,17 @@ pub(super) fn draw(
                 name_entry(root, &kit, w.entry_title().unwrap_or_default(), entry);
             } else {
                 if oak.is_some() || nidoran.is_some() {
-                    // The figure in the middle, NIDORAN F beside Oak (FireRed: Oak centred, NIDORAN F to his left).
-                    root.spawn(Node {
-                        position_type: PositionType::Absolute,
-                        width: percent(100.),
-                        top: px(t::COLUMN_TOP),
-                        justify_content: JustifyContent::Center,
-                        column_gap: px(t::PANEL_PAD),
-                        ..default()
-                    })
-                    .with_children(|stage| {
-                        if nidoran.is_some() {
-                            parts::big_disc(stage, &kit, nidoran.clone());
-                        }
-                        if oak.is_some() {
-                            parts::big_disc(stage, &kit, oak.clone());
-                        }
-                    });
+                    let person = w.figure().and_then(|f| WelcomeScreen::figure_key(f, catalog.as_deref()));
+                    let height = |key: &str, stand_in: f32| if installed(key) { catalog.as_deref().map_or(stand_in, |c| c.height(key)) } else { stand_in };
+                    let people = person.map(|k| Fig { kind: Kind::Person, height_m: height(k, stage_scale::PERSON_STAND_IN_M) });
+                    let mon = w.nidoran_shown().then(|| Fig { kind: Kind::Pokemon, height_m: height(NIDORAN_F, stage_scale::NIDORAN_F_STAND_IN_M) });
+                    let figures: Vec<Fig> = people.into_iter().chain(mon).collect();
+                    let stage = Stage {
+                        view,
+                        person: people.zip(person).map(|(f, k)| (f, oak.clone(), person_pic(&pictures, k, oak.is_some()))),
+                        mon: mon.map(|f| (f, nidoran.clone(), person_pic(&pictures, NIDORAN_F, nidoran.is_some()))),
+                    };
+                    stage.draw(root, &kit, &figures);
                 }
                 root.spawn(Node { position_type: PositionType::Absolute, left: percent(4.), right: percent(4.), bottom: px(t::TEXT_BOX_BOTTOM), ..default() })
                     .with_children(|b| parts::text_box(b, &kit, None, &w.line, t::EVOLUTION_BOX_W));
@@ -305,6 +315,108 @@ pub(super) fn draw(
         })
         .id();
     s.root = Some(root);
+}
+
+/// The picture of `key` on the stage: how it sits against its model (None for a stand-in or when it is not drawn).
+fn person_pic(pictures: &Portraits, key: &str, drawn: bool) -> Option<Pic> {
+    drawn.then(|| pictures.stage_pic(key)).flatten()
+}
+
+/// Space between the stage's ground line and the text box above which it stands (logical pixels).
+const STAGE_GAP: f32 = 18.;
+/// How far apart the person and NIDORAN F stand (their drawn edges).
+const FIGURE_GAP: f32 = 24.;
+/// How far a person reaches each side of his feet, as a share of his height, when no picture shows it.
+const PERSON_REACH: f32 = 0.3;
+
+/// A figure on the stage: who it is, the picture it shows (None until drawn), and how a model's picture sits.
+type Shown = (Fig, Option<Portrait>, Option<Pic>);
+
+/// The welcome's stage (Y-13 to Y-15): the person and NIDORAN F at one scale, standing on one ground line.
+struct Stage {
+    /// The screen in logical pixels.
+    view: (f32, f32),
+    /// The person (OAK, the player, the rival).
+    person: Option<Shown>,
+    /// NIDORAN F while it is out.
+    mon: Option<Shown>,
+}
+
+impl Stage {
+    /// The ground line and the height a person may stand: from under the top margin to the text box.
+    fn ground(&self) -> (f32, f32) {
+        let ground = self.view.1 - t::TEXT_BOX_BOTTOM - t::TEXT_BOX_H - STAGE_GAP;
+        (ground, ground - t::COLUMN_TOP)
+    }
+
+    fn draw(&self, root: &mut ChildSpawnerCommands, kit: &Kit, figures: &[Fig]) {
+        let (ground, stage_h) = self.ground();
+        let Some(k) = stage_scale::scale(figures, stage_h) else {
+            // No person on the stage: the Pokémon alone fills its frame, as the choosing scene shows it (Y-15).
+            if let Some((_, Some(picture), _)) = &self.mon {
+                root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), top: px(t::COLUMN_TOP), justify_content: JustifyContent::Center, ..default() })
+                    .with_children(|row| parts::big_disc(row, kit, Some(picture.clone())));
+            }
+            return;
+        };
+        let person_x = self.view.0 / 2.;
+        let person_reach = match &self.person {
+            Some((_, _, Some(pic))) => stage_scale::reach(pic, k),
+            Some((f, _, None)) => (stage_scale::height_px(f, k) * PERSON_REACH, stage_scale::height_px(f, k) * PERSON_REACH),
+            None => (0., 0.),
+        };
+        // NIDORAN F stands to his left (FireRed): its right edge a gap from his left edge.
+        let mon_reach = self.mon.as_ref().map(|(f, _, pic)| match pic {
+            Some(pic) => stage_scale::reach(pic, k),
+            None => (stage_scale::height_px(f, k) / 2., stage_scale::height_px(f, k) / 2.),
+        });
+        let mon_x = mon_reach.map(|(_, right)| person_x - person_reach.0 - FIGURE_GAP - right);
+        // One ground shadow line under everyone drawn.
+        let mut edges: Vec<(f32, f32)> = vec![];
+        if let Some((_, Some(_), _)) = &self.person {
+            edges.push((person_x - person_reach.0, person_x + person_reach.1));
+        }
+        if let (Some((_, Some(_), _)), Some((l, r)), Some(x)) = (&self.mon, mon_reach, mon_x) {
+            edges.push((x - l, x + r));
+        }
+        if let (Some(left), Some(right)) = (edges.iter().map(|e| e.0).reduce(f32::min), edges.iter().map(|e| e.1).reduce(f32::max)) {
+            root.spawn((
+                Node { position_type: PositionType::Absolute, left: px(left), top: px(ground - t::GROUND_H / 2.), width: px(right - left), height: px(t::GROUND_H), ..default() },
+                BackgroundColor(t::GROUND_SHADOW),
+                BorderRadius::all(px(t::GROUND_H / 2.)),
+                BoxShadow(vec![ShadowStyle { color: t::GROUND_SHADOW, x_offset: px(0.), y_offset: px(0.), spread_radius: px(0.), blur_radius: px(t::GROUND_BLUR) }]),
+            ));
+        }
+        if let (Some((f, Some(picture), pic)), Some(x)) = (&self.mon, mon_x) {
+            figure(root, kit, picture, pic.as_ref(), stage_scale::height_px(f, k), k, x, ground);
+        }
+        if let Some((f, Some(picture), pic)) = &self.person {
+            figure(root, kit, picture, pic.as_ref(), stage_scale::height_px(f, k), k, person_x, ground);
+        }
+    }
+}
+
+/// One figure standing with its feet at (`foot_x`, `ground`): its model's picture sized by the stage's scale `k`; a
+/// stand-in (its other picture, or its letter) as high as the figure.
+#[allow(clippy::too_many_arguments)]
+fn figure(root: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, pic: Option<&Pic>, height: f32, k: f32, foot_x: f32, ground: f32) {
+    match (picture, pic) {
+        (Portrait::Model(img), Some(pic)) => {
+            let at = stage_scale::place(pic, k, foot_x, ground);
+            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(at.left), top: px(at.top), width: px(at.side), height: px(at.side), ..default() }));
+        }
+        (Portrait::Letter(ch), _) => {
+            root.spawn((
+                Node { position_type: PositionType::Absolute, left: px(foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+                BackgroundColor(t::LETTER_DISC),
+                BorderRadius::all(px(height / 2.)),
+            ))
+            .with_child(kit.text(t::Type { bold: true, size: height * 0.6 }, ch.to_string(), t::LETTER_INK));
+        }
+        (Portrait::Battle(img) | Portrait::Item(img) | Portrait::Model(img), _) => {
+            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), ..default() }));
+        }
+    }
 }
 
 /// Y-4's one controls page: FireRed's words for each button, the button named for the device in use.
