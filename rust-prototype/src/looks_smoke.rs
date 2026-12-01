@@ -44,6 +44,18 @@ enum Kind {
     Cut,
 }
 
+impl Kind {
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Plain => "plain",
+            Kind::NoEffect => "no effect",
+            Kind::Multi => "multi-hit",
+            Kind::TwoTurn => "two turns",
+            Kind::Cut => "cut by the battle's end",
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct LooksSmoke {
     result: Option<PathBuf>,
@@ -306,7 +318,7 @@ pub(super) fn drive(
                 if kind == Kind::Plain {
                     *sm.recipes.entry(row.recipe.clone()).or_default() += 1;
                 }
-                *sm.kinds_played.entry(format!("{kind:?}").to_lowercase()).or_default() += 1;
+                *sm.kinds_played.entry(kind.word().to_string()).or_default() += 1;
                 let mut beats = battle_director::turn_beats(&events, false, "", true);
                 beats.retain(|b| !matches!(b, battle_director::Beat::Choose));
                 beats.push(battle_director::Beat::Choose);

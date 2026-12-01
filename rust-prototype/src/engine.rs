@@ -3749,16 +3749,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // "The wall shattered!" reads it. The pictures are the director's (M4).
             "attackanimation" => {
                 let plays = r.out.result & NO_EFFECT == 0;
+                // The first turn of a two-turn move: FireRed's own marker, sB_ANIM_TURN, is 0 (the second turn's script sets it to 1
+                // before its animation, and choosetwoturnanim picks the animation's half by it).
+                let charging = plays
+                    && r.anim_turn == 0
+                    && matches!(r.mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE");
                 if plays {
                     r.anim_turn = r.anim_turn.saturating_add(1);
                 }
                 let class = attack_class(b, &r);
                 let at_self = r.foe == actor;
-                // The first turn of a two-turn move: its effect takes two turns and STATUS2_MULTIPLETURNS (bit 12) is set only
-                // after this animation (seteffectprimary of the charging effect); the second turn finds it set.
-                let charging = plays
-                    && matches!(r.mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE")
-                    && b.mons[actor].status2 & (1 << 12) == 0;
                 b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays, charging });
             }
             "waitanimation" => b.show(ShowEvent::WaitAnimation),
