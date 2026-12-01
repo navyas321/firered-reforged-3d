@@ -252,27 +252,37 @@ pub(super) fn capture(
     }
     let kind = ORDER[ws.at];
     let run = s.controls.run;
-    let Some((cam, cam_at)) = cameras.iter().find(|(cam, _)| cam.is_active && cam.order == 0) else { return };
+    let now = time.elapsed_secs();
+    let Some((cam, cam_at)) = cameras.iter().filter(|(cam, _)| cam.is_active).min_by_key(|(cam, _)| cam.order) else {
+        if ws.frame % 120 == 0 {
+            eprintln!("[walk-stills] {}: no active camera", kind.name());
+        }
+        return;
+    };
     let mut found = None;
+    let mut moving_seen = 0;
     for (ch, gt) in &chars {
         let Some((fk, motion)) = ch.field_clip() else { continue };
         if fk != kind.field() || motion == 0 {
             continue;
         }
+        moving_seen += 1;
         if matches!(kind, Kind::RedWalk) && run || matches!(kind, Kind::RedRun) && !run {
             continue;
         }
         let head = gt.translation() + Vec3::Y * 0.6;
         if let Ok(p) = cam.world_to_viewport(cam_at, head) {
-            let size = cam.logical_viewport_size().unwrap_or(Vec2::ONE);
+            let size = cam.logical_viewport_size().or_else(|| cam.logical_target_size()).unwrap_or(Vec2::ONE);
             if p.x > 0. && p.y > 0. && p.x < size.x && p.y < size.y {
                 found = Some((p, size, motion, ch.key.clone()));
                 break;
             }
         }
     }
-    let now = time.elapsed_secs();
     let Some((p, size, motion, key)) = found else {
+        if moving_seen > 0 && (now * 2.) as u32 != ((now - time.delta_secs()) * 2.) as u32 {
+            eprintln!("[walk-stills] {}: {} moving, none in view", kind.name(), moving_seen);
+        }
         if ws.taken == 0 {
             ws.moving_for = 0.;
         }
