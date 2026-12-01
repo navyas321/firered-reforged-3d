@@ -66,7 +66,7 @@ pub(super) fn drive(
     mut st: ResMut<ScriptStills>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     battle: Res<battle_screen::Screen>,
     field: Res<field_screen::Field>,
     time: Res<Time>,
@@ -106,6 +106,11 @@ pub(super) fn drive(
     let Some((map, cell, dir)) = st.place.clone() else { return };
     match st.stage {
         Stage::Start => {
+            // Oak's trigger on Pallet's grass only fires before the first Pokemon is chosen (VAR_MAP_SCENE_PALLET_TOWN_OAK 0):
+            // the run's own starter choice has moved it on, so the scene is made ready again.
+            if map == "pallet" {
+                let _ = session.state.events.var_set(0x4050, 0);
+            }
             s.place(&map, cell, Some(dir));
             st.placed_at = now;
             st.stage = Stage::Settle;
