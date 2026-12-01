@@ -37,8 +37,8 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 **Not yet:**
 - The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
-- Battle sounds and cries, and battle music.
-- Choosing which ball to throw; the BAG's picture in battle; the BERRY POUCH's berries in battle.
+- Battle sounds and cries.
+- Choosing which ball to throw, and berries in battle.
 - The starter balls on Oak's table as models.
 - The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
 - Mega Evolution and Alolan forms; Pokémon from beyond Kanto.
