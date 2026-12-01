@@ -80,12 +80,18 @@ impl TeamSmoke {
 /// The evolution scene's pictures (--evolution-strip): the kind, what it evolves into, its level, whether the case is stopped.
 const STRIP: [(&str, &str, usize, bool); 3] = [("SPECIES_WEEDLE", "KAKUNA", 7, false), ("SPECIES_CHARMANDER", "CHARMELEON", 16, false), ("SPECIES_WEEDLE", "KAKUNA", 7, true)];
 
+/// Whether `want` is among `heard`, in that order (other sounds may come between).
+fn in_order<T: PartialEq>(heard: &[T], want: &[T]) -> bool {
+    let mut at = 0;
+    want.iter().all(|w| heard[at..].iter().position(|h| h == w).map(|i| at += i + 1).is_some())
+}
+
 /// Which picture of the case is due (a letter) once the scene is where it should be: the steps of the table by their seconds
 /// (a start, b charge, c white, d ball, e burst, f reveal, g the line that waits); a stopped case has the white before the tap,
 /// the old kind growing back, and its line.
 fn strip_due(stop: bool, shot: usize, phase: evolution_screen::Phase) -> Option<&'static str> {
     use evolution_screen::Phase;
-    const AT: [(f32, &str); 6] = [(0.8, "a"), (3.2, "b"), (5.4, "c"), (7.5, "d"), (9.15, "e"), (11.0, "f")];
+    const AT: [(f32, &str); 6] = [(0.8, "a"), (3.2, "b"), (5.4, "c"), (7.5, "d"), (9.1, "e"), (11.0, "f")];
     match (stop, shot, phase) {
         (false, 0..=5, Phase::Hold(t)) if t >= AT[shot].0 => Some(AT[shot].1),
         (false, 6, Phase::Done) => Some("g"),
@@ -142,7 +148,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
-    (mut fight, evo, boxes): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>),
+    (mut fight, evo, boxes, sound): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1476,6 +1482,11 @@ pub(super) fn drive(
         }
         124 => {
             sm.check("A ends the scene", evo.run.is_none(), format!("{:?}", evo.run));
+            // FireRed's sounds, in its order: the old kind's cry, the intro (263), the new kind's cry, the fanfare (259).
+            use firered_native_prototype::sound::{CryMode, Request, song_number};
+            let (old, new) = (session.data.ids["SPECIES_CATERPIE"], session.data.ids["SPECIES_METAPOD"]);
+            let want = [Request::Cry { species: old, mode: CryMode::Normal, pan: 0 }, Request::Effect(song_number("MUS_EVOLUTION_INTRO").unwrap_or(0)), Request::Cry { species: new, mode: CryMode::Normal, pan: 0 }, Request::Fanfare(song_number("MUS_EVOLVED").unwrap_or(0))];
+            sm.check("the evolution sounds come in FireRed's order", in_order(sound.sounds.requests(), &want), format!("{:?}", sound.sounds.requests()));
             sm.step = if sm.strip { 400 } else { 99 };
             sm.wait = 5;
         }
@@ -1511,6 +1522,15 @@ pub(super) fn drive(
             let Some(run) = evo.run.as_ref() else {
                 // The scene is over: the next case.
                 sm.check(&format!("{from} to {into}: every step of the scene was pictured"), sm.strip_shot >= if stop { 3 } else { 7 }, format!("{} pictures", sm.strip_shot));
+                if stop {
+                    // A stop: the old kind's cry, the intro, the intro stopped, and the old kind's cry again.
+                    use firered_native_prototype::sound::{CryMode, Request, song_number};
+                    let old = session.data.ids[from];
+                    let n = song_number("MUS_EVOLUTION_INTRO").unwrap_or(0);
+                    let cry = Request::Cry { species: old, mode: CryMode::Normal, pan: 0 };
+                    let want = [cry.clone(), Request::Effect(n), Request::Stop(n), cry];
+                    sm.check("a stopped evolution stops its sound and cries the old kind again", in_order(sound.sounds.requests(), &want), format!("{:?}", sound.sounds.requests().len()));
+                }
                 sm.strip_case += 1;
                 sm.step = 400;
                 sm.wait = 5;

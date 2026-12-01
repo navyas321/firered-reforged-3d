@@ -188,9 +188,9 @@ pub(super) fn look_at(t: f32) -> Look {
         glow: (0.55 * ramp(WHITE_AT, BALL_AT) + 0.45 * ramp(BALL_AT, BALL_AT + 1.0)) * after,
         charge: ramp(CHARGE_AT, WHITE_AT) * (1. - ramp(BALL_AT, BALL_AT + 1.0)),
         rays: (0.25 * ramp(BALL_AT + 1., BURST_AT) + 0.75 * ramp(BURST_AT, BURST_AT + 0.4)) * (1. - 0.6 * ramp(REVEAL_AT, END_AT)),
-        warm: ramp(BURST_AT + 0.3, BURST_AT + 0.6),
+        warm: ramp(BURST_AT + 0.35, BURST_AT + 0.65),
         dust: ramp(REVEAL_AT, REVEAL_AT + 0.8),
-        flash: ramp(BURST_AT, BURST_AT + 0.3) * (1. - ramp(BURST_AT + 0.7, REVEAL_AT + 0.4)),
+        flash: ramp(BURST_AT, BURST_AT + 0.45) * (1. - ramp(BURST_AT + 0.7, REVEAL_AT + 0.4)),
         dolly,
         focus_new: t >= SWAP_AT,
     }
@@ -697,7 +697,7 @@ pub(super) fn stage(
     set(&mut transforms, p.backdrop, Vec3::new(0., 0., -d * 2.6), Vec3::new(d * 7.5, d * 4.2, 1.) * (look.warm > 0.) as u8 as f32);
     set(&mut transforms, p.halo, focus - Vec3::Z * 0.05 * h, Vec3::splat(h * (2.4 + 1.4 * look.glow)) * (look.glow > 0.) as u8 as f32);
     set(&mut transforms, p.ball, focus + Vec3::Z * 0.05 * h, Vec3::splat(2. * look.ball * h));
-    set(&mut transforms, p.floor, AT + Vec3::Y * 0.02, Vec3::new(h * 5., h * 5., 1.));
+    set(&mut transforms, p.floor, AT + Vec3::Y * 0.02, Vec3::new(h * 3.6, h * 3.6, 1.));
     for (i, (pivot, _)) in p.rays.iter().enumerate() {
         let i = i as u32;
         let angle = std::f32::consts::TAU * (i as f32 + 0.5 * rnd(i, 1)) / RAYS as f32 + p.clock * (0.12 + 0.08 * rnd(i, 2));
@@ -737,7 +737,7 @@ pub(super) fn stage(
     tint(&mut mats, &p.halo_mat, Color::srgba(1., 0.96, 0.85, look.glow));
     tint(&mut mats, &p.rays_mat, Color::srgba(1., 0.93, 0.7, 0.9 * look.rays));
     let floor = Vec3::new(0.3, 0.5, 1.).lerp(Vec3::new(1., 0.8, 0.45), look.warm);
-    tint(&mut mats, &p.floor_mat, Color::srgba(floor.x, floor.y, floor.z, 0.5 + 0.3 * look.glow));
+    tint(&mut mats, &p.floor_mat, Color::srgba(floor.x, floor.y, floor.z, 0.3 + 0.3 * look.glow));
     tint(&mut mats, &p.back_mat, Color::srgba(1., 0.8, 0.45, 0.85 * look.warm));
     for mut bg in &mut flash {
         bg.0 = Color::srgba(1., 1., 1., look.flash);
@@ -890,7 +890,7 @@ mod tests {
         assert!(peaks.windows(2).all(|w| w[1].1 > w[0].1), "larger: {peaks:?}");
         let gaps: Vec<f32> = peaks.windows(2).map(|w| w[1].0 - w[0].0).collect();
         assert!(gaps.windows(2).all(|w| w[1] < w[0]), "quicker: {gaps:?}");
-        assert!(look_at(9.5).flash == 1. && look_at(9.5).rays > 0.9 && look_at(9.5).warm > 0.5 && look_at(9.7).warm == 1.);
+        assert!(look_at(9.5).flash == 1. && look_at(9.5).rays > 0.9 && look_at(9.5).warm > 0.4 && look_at(9.7).warm == 1.);
         assert!(look_at(9.4).new_size == 0. && look_at(9.5).new_size == 1. && look_at(9.5).flash == 1., "the kind changes under a full white screen");
         assert!(look_at(10.1).new_white == 1. && look_at(11.9).new_white < 0.01 && look_at(11.9).dust == 1.);
         assert!(look_at(12.0).dolly > look_at(10.0).dolly, "the camera pulls back");
