@@ -1,0 +1,301 @@
+//! `--dense-smoke <dir>` (0.11.0 L7, ML-9), hidden and silent: the frame-time counts of the dense particles and a still of
+//! each kind. A wild battle against Pidgey on the battle stage (the player's Pokémon and the foe: two models), the menu
+//! up; then, in turn,
+//! 1. the row DENSE PARTICLES off: five seconds of frames (nothing is emitted: `spawn_dense` answers None),
+//! 2. the row on: four emitters of each kind (fire, smoke, spray, sparks: sixteen), alternately on the two models; a
+//!    second to let the library build its pipelines (its own mean and worst), then five seconds of frames,
+//! 3. one emitter of each kind alone, a second to fill, and a still of the scene (`dense-<kind>.png` in `<dir>`).
+//! The result (`dense-smoke-result.json`, next to the exe, with the build's stamp): mean, 95th percentile and worst frame
+//! time of each segment in milliseconds, the difference, and the default the counts allow (on only if no frame costs more
+//! than 8 ms over the plain run). Pictures stay local: never committed.
+use super::dense::{self, Dense, DenseKind, DenseSettings, DenseSpec};
+use super::{Simulation, battle_director, battle_screen, display, field_screen, models, persistence};
+use bevy::prelude::*;
+use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy_hanabi::ParticleEffect;
+use firered_native_prototype::Cell;
+use std::path::PathBuf;
+
+const SEGMENT: f32 = 5.0;
+const WARM: f32 = 1.0;
+const LOAD_TIMEOUT: f32 = 25.;
+const RUN_LIMIT: f32 = 300.;
+const KINDS: [(DenseKind, &str); 4] = [(DenseKind::Fire, "fire"), (DenseKind::Smoke, "smoke"), (DenseKind::Spray, "spray"), (DenseKind::Sparks, "sparks")];
+/// The most a frame may cost over the plain run for dense particles to be on by default (milliseconds).
+const BUDGET_MS: f32 = 8.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+enum Stage {
+    #[default]
+    Starter,
+    Battle,
+    Off,
+    EnableOn,
+    OnWarm,
+    On,
+    Stills,
+    Done,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct DenseSmoke {
+    dir: Option<PathBuf>,
+    result: PathBuf,
+    stage: Stage,
+    sub: u8,
+    since: f32,
+    frames: u32,
+    ms: Vec<f32>,
+    off: Option<serde_json::Value>,
+    warm: Option<serde_json::Value>,
+    on: Option<serde_json::Value>,
+    emitters: Vec<Entity>,
+    index: usize,
+    pictures: Vec<String>,
+    notes: Vec<String>,
+    /// (mean, worst) of the plain and the dense run, milliseconds.
+    plain: (f32, f32),
+    dense: (f32, f32),
+}
+
+impl DenseSmoke {
+    pub fn new(dir: Option<PathBuf>, result: PathBuf) -> Self {
+        Self { dir, result, ..default() }
+    }
+    fn next(&mut self, stage: Stage) {
+        self.stage = stage;
+        self.sub = 0;
+        self.since = 0.;
+        self.ms.clear();
+    }
+}
+
+/// Mean, 95th percentile and worst of the frame times in `ms`, as JSON, and (mean, worst).
+fn stats(ms: &[f32]) -> (serde_json::Value, (f32, f32)) {
+    let mut v = ms.to_vec();
+    v.sort_by(f32::total_cmp);
+    let n = v.len().max(1) as f32;
+    let mean = v.iter().sum::<f32>() / n;
+    let p95 = v.get(((v.len() as f32 - 1.).max(0.) * 0.95).round() as usize).copied().unwrap_or(0.);
+    let worst = v.last().copied().unwrap_or(0.);
+    (serde_json::json!({"frames": v.len(), "mean_ms": mean, "p95_ms": p95, "worst_ms": worst}), (mean, worst))
+}
+
+/// Plays the keys and the stages (PreUpdate, after the controller translation).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut c: Commands,
+    mut smoke: ResMut<DenseSmoke>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut s: ResMut<Simulation>,
+    mut session: ResMut<persistence::Session>,
+    mut field: ResMut<field_screen::Field>,
+    mut battle: ResMut<battle_screen::Screen>,
+    (director, target, time, mut prefs, mut settings): (Res<battle_director::Director>, Res<display::SceneTarget>, Res<Time<Real>>, ResMut<super::Preferences>, ResMut<DenseSettings>),
+    mut dense: Dense,
+    models_q: Query<(Entity, &models::Character)>,
+    (mut exit, effects, info): (MessageWriter<AppExit>, Query<Entity, With<ParticleEffect>>, Option<Res<RenderAdapterInfo>>),
+) {
+    let smoke = &mut *smoke;
+    let Some(dir) = smoke.dir.clone() else { return };
+    if smoke.stage == Stage::Done {
+        return;
+    }
+    smoke.frames += 1;
+    let dt = time.delta_secs();
+    smoke.since += dt;
+    for k in [KeyCode::Digit1, KeyCode::Digit5] {
+        keys.release(k);
+    }
+    if time.elapsed_secs() > RUN_LIMIT && smoke.stage != Stage::Done {
+        smoke.notes.push(format!("ran out of time at {:?} {}", smoke.stage, smoke.sub));
+        smoke.next(Stage::Done);
+        finish(smoke, &settings, info.as_deref(), &mut exit);
+        return;
+    }
+    match smoke.stage {
+        Stage::Starter => {
+            if session.state.party.is_empty() {
+                if smoke.frames > 10 {
+                    keys.press(KeyCode::Digit1);
+                }
+                return;
+            }
+            std::fs::create_dir_all(&dir).ok();
+            s.place("route1", Cell(11, 6), Some(Cell(11, 5)));
+            smoke.next(Stage::Battle);
+            smoke.since = -1.5;
+        }
+        // A wild Pidgey, the same each run; the menu up and the two models loaded.
+        Stage::Battle => match smoke.sub {
+            0 if smoke.since > 0. && !battle.active && director.player.idle_or_done() => {
+                if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 5, 0, &mut field, &mut s, &mut session, &mut battle) {
+                    smoke.notes.push(format!("the battle did not start: {e}"));
+                    smoke.next(Stage::Done);
+                    finish(smoke, &settings, info.as_deref(), &mut exit);
+                    return;
+                }
+                smoke.sub = 1;
+                smoke.since = 0.;
+            }
+            1 if (director.choosing() && smoke.since > 3.0) || smoke.since > LOAD_TIMEOUT => {
+                if !director.choosing() {
+                    smoke.notes.push("the battle's menu never came up".into());
+                }
+                if models_q.iter().filter(|(_, m)| m.is_battle(0) || m.is_battle(1)).count() < 2 {
+                    smoke.notes.push("fewer than two models on the battle stage".into());
+                }
+                smoke.next(Stage::Off);
+            }
+            _ => {}
+        },
+        // The row off: the plain run.
+        Stage::Off => {
+            smoke.ms.push(dt * 1000.);
+            if smoke.since >= SEGMENT {
+                let (j, m) = stats(&smoke.ms);
+                smoke.off = Some(j);
+                smoke.plain = m;
+                if !settings.usable {
+                    smoke.notes.push("this GPU cannot run the library: spawn_dense answers None, the dense segments are skipped".into());
+                    smoke.next(Stage::Stills);
+                } else {
+                    smoke.next(Stage::EnableOn);
+                }
+            }
+        }
+        // Row on; four emitters of each kind, alternately on the two models.
+        Stage::EnableOn => match smoke.sub {
+            0 => {
+                prefs.dense_particles = true;
+                settings.enabled = true;
+                smoke.sub = 1;
+            }
+            _ => {
+                let mut spots: Vec<Entity> = models_q.iter().filter(|(_, m)| m.is_battle(0) || m.is_battle(1)).map(|(e, _)| e).collect();
+                spots.sort();
+                if spots.is_empty() {
+                    smoke.notes.push("no model to attach the emitters to".into());
+                    smoke.next(Stage::Stills);
+                    return;
+                }
+                for i in 0..16 {
+                    let (kind, _) = KINDS[i % 4];
+                    let mut spec = DenseSpec::of(kind);
+                    spec.offset = Vec3::new((i / 8) as f32 * 0.15 - 0.1, 0.35 + (i / 4 % 2) as f32 * 0.25, 0.);
+                    spec.direction = Vec3::new(0., 1., (i % 3) as f32 * 0.4 - 0.4);
+                    match dense.spawn(&mut c, &spec, spots[i % spots.len()]) {
+                        Some(e) => smoke.emitters.push(e),
+                        None => smoke.notes.push(format!("emitter {i}: spawn_dense answered None with the row on")),
+                    }
+                }
+                smoke.next(Stage::OnWarm);
+            }
+        },
+        // A second for the library to make its pipelines, kept apart; then the counted five seconds.
+        Stage::OnWarm => {
+            smoke.ms.push(dt * 1000.);
+            if smoke.since >= WARM {
+                let (j, _) = stats(&smoke.ms);
+                smoke.warm = Some(j);
+                smoke.next(Stage::On);
+            }
+        }
+        Stage::On => {
+            smoke.ms.push(dt * 1000.);
+            if smoke.since >= SEGMENT {
+                let (j, m) = stats(&smoke.ms);
+                smoke.on = Some(j);
+                smoke.dense = m;
+                let seen = effects.iter().count();
+                if seen != smoke.emitters.len() {
+                    smoke.notes.push(format!("{} emitters spawned, {seen} in the world at the end", smoke.emitters.len()));
+                }
+                for e in smoke.emitters.drain(..) {
+                    c.entity(e).despawn();
+                }
+                smoke.next(Stage::Stills);
+            }
+        }
+        // One emitter of each kind alone on the foe, a second to fill, a still.
+        Stage::Stills => {
+            let Some((kind, name)) = KINDS.get(smoke.index).copied() else {
+                smoke.next(Stage::Done);
+                finish(smoke, &settings, info.as_deref(), &mut exit);
+                return;
+            };
+            match smoke.sub {
+                0 => {
+                    if !settings.usable {
+                        smoke.index = KINDS.len();
+                        return;
+                    }
+                    let foe = models_q.iter().find(|(_, m)| m.is_battle(1)).map(|(e, _)| e);
+                    let Some(foe) = foe else {
+                        smoke.notes.push(format!("{name}: no foe model for the still"));
+                        smoke.index += 1;
+                        return;
+                    };
+                    let mut spec = DenseSpec::of(kind);
+                    spec.offset = Vec3::new(0., 0.35, 0.);
+                    spec.rate *= 2.;
+                    if let Some(e) = dense.spawn(&mut c, &spec, foe) {
+                        smoke.emitters.push(e);
+                    }
+                    smoke.sub = 1;
+                    smoke.since = 0.;
+                }
+                1 if smoke.since > 1.6 => {
+                    let file = format!("dense-{name}.png");
+                    c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(&file)));
+                    smoke.pictures.push(file);
+                    smoke.sub = 2;
+                    smoke.since = 0.;
+                }
+                2 if smoke.since > 0.8 => {
+                    for e in smoke.emitters.drain(..) {
+                        c.entity(e).despawn();
+                    }
+                    smoke.index += 1;
+                    smoke.sub = 0;
+                    smoke.since = 0.;
+                }
+                _ => {}
+            }
+        }
+        Stage::Done => {}
+    }
+}
+
+/// Writes the result and ends the run (after a moment for the last picture to be saved).
+fn finish(smoke: &mut DenseSmoke, settings: &DenseSettings, info: Option<&RenderAdapterInfo>, exit: &mut MessageWriter<AppExit>) {
+    let measured = smoke.off.is_some() && (smoke.on.is_some() || !settings.usable);
+    let (pm, pw) = smoke.plain;
+    let (dm, dw) = smoke.dense;
+    // On by default only if no frame costs more than the budget over the plain run: the dense run's worst frame against the
+    // plain run's worst and against its mean.
+    let over_worst = dw - pw;
+    let over_mean = dw - pm;
+    let allows = settings.usable && smoke.on.is_some() && over_worst <= BUDGET_MS && over_mean <= BUDGET_MS;
+    let json = serde_json::json!({
+        "passed": measured && smoke.notes.iter().all(|n| !n.contains("answered None") && !n.contains("never came up")),
+        "usable": settings.usable,
+        "gpu": info.map(|i| i.name.clone()),
+        "emitters": 16,
+        "off": smoke.off,
+        "on_warmup_second": smoke.warm,
+        "on": smoke.on,
+        "mean_over_plain_ms": dm - pm,
+        "worst_over_plain_worst_ms": over_worst,
+        "worst_over_plain_mean_ms": over_mean,
+        "budget_ms": BUDGET_MS,
+        "allows_default_on": allows,
+        "default_in_code": dense::DENSE_DEFAULT,
+        "pictures": smoke.pictures,
+        "notes": smoke.notes,
+    });
+    let _ = super::smoke_report::write(&smoke.result, serde_json::to_string_pretty(&json).unwrap_or_default());
+    println!("dense smoke: {}", serde_json::to_string(&json).unwrap_or_default());
+    exit.write(AppExit::Success);
+}
