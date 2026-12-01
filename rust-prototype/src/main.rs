@@ -60,6 +60,7 @@ mod grass_smoke;
 mod roaming;
 mod roam_smoke;
 mod walk_stills;
+mod talk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -88,6 +89,7 @@ mod service_smoke;
 mod shop_draw;
 mod shop_screen;
 mod shop_smoke;
+mod own_smoke;
 mod smoke_report;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -438,11 +440,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 23] = [
+const TEST_FLAGS: [&str; 24] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--own-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -586,6 +588,8 @@ fn main() {
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
     // S-6: a Story game's clerk across her counter, the shop's BUY and SELL, a full bag and the five-ball net.
     let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
+    // 0.12.0 (own scenes): a Story game's gift from the girl in Cerulean City, see own_smoke.
+    let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.1 (LP-14): FireRed's own scripts ask for lists, the one part draws and the keys answer them.
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
@@ -736,7 +740,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !own_smoke && !choice_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -801,9 +805,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke {
+    if shop_smoke || choice_smoke || own_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if choice_smoke { "choice-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -1088,6 +1092,7 @@ fn main() {
                                 && !team_smoke
                                 && !service_smoke
                                 && !shop_smoke
+                                && !own_smoke
                                 && !choice_smoke
                                 && !launcher_smoke),
                         ..default()
@@ -1195,6 +1200,11 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
+            args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
+        }), base.join("roam-smoke-result.json")))
+        .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
+        .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -1223,6 +1233,8 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
+        .insert_resource(own_smoke::OwnSmoke::new(own_smoke, base.join("own-smoke-result.json")))
+        .add_systems(PreUpdate, own_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
@@ -1982,7 +1994,7 @@ fn panel_cue(
     let want = if battle.active {
         (battle.integrated && director.waiting_for_button()).then(|| field_hud::confirm_key(pad_ui, &pad))
     } else if shown.0 && !p.menu && !p.title {
-        s.game.dialogue.as_ref().filter(|_| field.choice().is_none()).map(|_| field_hud::confirm_key(pad_ui, &pad))
+        s.game.dialogue.as_ref().filter(|_| field.choice().is_none() && field.waits_for_button()).map(|_| field_hud::confirm_key(pad_ui, &pad))
     } else {
         None
     };
