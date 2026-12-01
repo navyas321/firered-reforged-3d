@@ -57,6 +57,21 @@ class Walker(unittest.TestCase):
         self.assertEqual(cues(w), [(7, 'SE_A', 63)])
         self.assertEqual(w.cues[0]['delay'], 7)
 
+    def test_a_wait_takes_the_palette_blends_real_length(self):
+        # BeginNormalPaletteFade, delay 4, 0 to 16: 8 steps of 2, each two calls and 4 waits, then the finish: active clears
+        # after 55 frames; the sound after waitforvisualfinish is at 55 and exact (it was a 20 frame estimate before)
+        self.assertEqual(ms.normal_fade_frames(4, 0, 16), 55)
+        w = run('Move_X:\n\tcreatesprite gSimplePaletteBlendSpriteTemplate, ANIM_ATTACKER, 2, F_PAL_BG, 4, 0, 16, RGB_BLACK\n'
+                '\twaitforvisualfinish\n\tplaysewithpan SE_A, SOUND_PAN_TARGET\n\tend\n')
+        self.assertEqual([(c['frame'], c['exact']) for c in w.cues], [(55, True)])
+        self.assertEqual(w.waits[0]['deciding_unread'], [])
+
+    def test_a_wait_on_an_unread_sprite_stays_an_estimate_and_names_it(self):
+        w = run('Move_X:\n\tcreatesprite gSomeParticleSpriteTemplate, ANIM_ATTACKER, 2, 0\n\twaitforvisualfinish\n'
+                '\tplaysewithpan SE_A, SOUND_PAN_TARGET\n\tend\n')
+        self.assertEqual([(c['frame'], c['exact']) for c in w.cues], [(20, False)])
+        self.assertEqual(w.waits[0]['deciding_unread'], ['gSomeParticleSpriteTemplate'])
+
     def test_two_turn_move_has_each_turns_own_cues(self):
         text = ('Move_X:\n\tchoosetwoturnanim Charge, Release\nCharge:\n\tplaysewithpan SE_A, SOUND_PAN_ATTACKER\n\tend\n'
                 'Release:\n\tdelay 1\n\tplaysewithpan SE_B, SOUND_PAN_TARGET\n\tend\n')
