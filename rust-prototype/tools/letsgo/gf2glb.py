@@ -5,6 +5,7 @@ Bones become nodes (Euler XYZ), meshes sit on their group's bone node.
 Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
+import hashlib
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
@@ -36,8 +37,8 @@ def read_file(path):
 
 def load_model(mdl_path):
     """gfbmdl.load of a model file, once per content (a model is converted again for every building and fill it gives)."""
-    d = read_file(mdl_path) if False else open(mdl_path, 'rb').read()
-    key = (len(d), hash(d))
+    d = open(mdl_path, 'rb').read()
+    key = hashlib.sha1(d).hexdigest()    # the bytes' own digest: two models cannot share a key
     if key not in _MODELS:
         _MODELS[key] = gfbmdl.load(d)
     return _MODELS[key]
@@ -452,7 +453,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         prims = {}
         for poly in mesh['polys']:
             mat = m['materials'][poly['material']]
-            shader = m['shaders'][0] if False else (mat['shader'] or '')
+            shader = mat['shader'] or ''
             if shader in SKIP_SHADERS:
                 skipped.add(mat['name']); continue
             f = poly['faces']

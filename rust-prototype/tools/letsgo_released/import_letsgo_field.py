@@ -238,5 +238,5 @@ def main(romfs, out, work):
     json.dump(manifest, open(os.path.join(out, 'scenery.json'), 'w'), indent=1)
 
 if __name__ == '__main__':
-    work = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
+    work = os.environ.get('FR3D_LETSGO_WORK') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
     main(sys.argv[1], sys.argv[2], work)

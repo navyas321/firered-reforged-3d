@@ -40,9 +40,6 @@ const F_EYE: u32 = 131072;
 /// painted dark in the picture. Thirteen kinds paint their eyes into a body picture, with no eye material of their own
 /// (Let's Go has no separate eye layer or mask for them), so no material name tells their eye; the picture does.
 const F_PAINTED_DARKS: u32 = 262144;
-/// A tree whose second picture is the lit side's colour picture (S-11).
-#[allow(dead_code)]
-const F_LIT_PICTURE: u32 = 524288;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -260,14 +257,11 @@ pub(super) fn swap(
         if keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")) { flags |= F_PAINTED_DARKS; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
-        if kind == KIND_TREE {
-            // S-11: a tree's second picture is read as what it is (the importer says: `tex1`), never by the shader's name
-            // alone: a ramp is looked up by the light; another colour picture is the lit side's colour; the older files
-            // that do not say are judged by the shader as before.
-            let ramp = match lg["tex1"].as_str() { Some("ramp") => true, Some(_) => false, None => tree_has_ramp(shader) };
-            if !ramp { flags &= !(1 << 1); }
-            // (The lit-side colour picture of the conifers is not used yet: read as the lit colour it left Route 1's trees
-            // black on their shaded side; F_LIT_PICTURE stays for the second pull request, S-11.)
+        if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
+            // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
+            // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
+            // (made before recipe 4: Pallet Town, Route 1) draws as it always did.
+            flags &= !(1 << 1);
         }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
@@ -323,12 +317,10 @@ pub(super) fn swap(
     }
 }
 
-/// Whether a tree shader's second picture is a colour ramp (a narrow strip the canopy's light looks up, Let's Go's
-/// FieldTreeShader04 and 05: 64 x 256 in every area file). The conifers' FieldTreeShader02 has a full-size grey picture there
-/// (512 x 1024, the same size as its colour picture), which is not a ramp: read as one it drew every pine grey-white
-/// (S-6). A tree whose second picture is not a ramp is lit from its own colour, like the shader without one.
-fn tree_has_ramp(shader: &str) -> bool {
-    matches!(shader, "FieldTreeShader04" | "FieldTreeShader05")
+/// Whether a tree is lit from its second picture as a colour ramp: yes unless the importer says that picture is another
+/// colour picture (`tex1` is "picture"); a file that says nothing keeps its old drawing (the ramp).
+fn uses_ramp(tex1: Option<&str>) -> bool {
+    tex1 != Some("picture")
 }
 
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
@@ -519,7 +511,7 @@ pub(super) fn sky(
 
 #[cfg(test)]
 mod tests {
-    use super::{CharShading, is_eye_material, keeps_painted_darks, tree_has_ramp, KIND_CHAR, KIND_TREE};
+    use super::{CharShading, is_eye_material, keeps_painted_darks, uses_ramp, KIND_CHAR, KIND_TREE};
 
     #[test]
     fn painted_darks_are_kept_on_pokemon_only() {
@@ -552,12 +544,11 @@ mod tests {
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
     }
 
-    /// S-6: a tree is lit from its colour ramp only where its second picture is one: the importer's area files have
-    /// 64 x 256 pictures there for FieldTreeShader04 and 05 (the ramp) and a 512 x 1024 picture, as large as the
-    /// colour picture, for the conifers' FieldTreeShader02, which read as a ramp drew every pine grey-white.
+    /// S-6: only a tree whose second picture the importer calls another colour picture is not lit from it as a ramp;
+    /// a material file made before the importer said so (no `tex1`) keeps the ramp.
     #[test]
-    fn only_the_trees_with_a_ramp_are_lit_from_it() {
-        assert!(tree_has_ramp("FieldTreeShader04") && tree_has_ramp("FieldTreeShader05"));
-        assert!(!tree_has_ramp("FieldTreeShader02") && !tree_has_ramp("FieldTreeShader01"));
+    fn a_tree_is_lit_from_a_ramp_unless_the_importer_says_its_picture_is_no_ramp() {
+        assert!(uses_ramp(None) && uses_ramp(Some("ramp")));
+        assert!(!uses_ramp(Some("picture")));
     }
 }

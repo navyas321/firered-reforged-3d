@@ -428,6 +428,17 @@ pub const BOX_RING: f32 = 2.;
 pub const BOX_ACTIONS_W: f32 = 300.;
 /// REMEMBER MOVES' rows in the POKéMON screen's panel.
 pub const REMEMBER_ROW_W: f32 = 600.;
+/// The SKILLS page's two columns: the gap between them, and INFO's label column (a value stands right beside its label).
+pub const SKILLS_COLUMN_GAP: f32 = 32.;
+pub const INFO_LABEL_W: f32 = 170.;
+/// The MOVES page: a move row's padding (across, down) and MOVE MEMORY's small menu's row width.
+pub const MOVE_ROW_PAD: (f32, f32) = (12., 5.);
+pub const MOVES_MENU_LEFT: f32 = 55.;
+/// The mark beside a stat the nature raises or lowers: its size.
+pub const NATURE_MARK: f32 = 14.;
+/// SKILLS: the stat a nature raises in red and the one it lowers in blue, as the main games and Let's Go show them (SU-6).
+pub const NATURE_UP: Color = Color::srgb_u8(0xC8, 0x32, 0x1E);
+pub const NATURE_DOWN: Color = Color::srgb_u8(0x2A, 0x60, 0xC8);
 /// The category chips (BL-2989 G2): physical, special, status.
 pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
 pub const CATEGORY_SPECIAL: Color = Color::srgb_u8(0x2C, 0x5C, 0xB8);
@@ -620,6 +631,10 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("white on the prompt bar".into(), ON_ACCENT, BAR.with_alpha(1.), PROMPT),
         ("ink on a white glyph".into(), INK, ON_ACCENT, GLYPH_TEXT),
         ("ink on a selected tab".into(), INK, PAPER, TAB),
+        ("a stat the nature raises".into(), NATURE_UP, PAPER, ROW_NAME),
+        ("a stat the nature lowers".into(), NATURE_DOWN, PAPER, ROW_NAME),
+        ("a raised stat's label".into(), NATURE_UP, PAPER, BODY),
+        ("a lowered stat's label".into(), NATURE_DOWN, PAPER, BODY),
     ];
     for a in Accent::ALL {
         let (deep, main) = a.fill();
@@ -812,5 +827,34 @@ mod tests {
         // Two lines of the type and the padding are the box, and the box is no taller than a quarter of the screen.
         assert!((TEXT_BOX_H - (2. * DIALOGUE.size * DIALOGUE_LINE + 2. * PANEL_PAD)).abs() < 1e-3);
         assert!(TEXT_BOX_H <= 720. / 4., "the box is {TEXT_BOX_H} high, a quarter of 720 is 180");
+    }
+    /// Every line the game's own scenes and own words say (own-scenes.json, own-words.json) fits the dialogue box as FireRed's
+    /// lines do: no page of more than two lines, none wider than the box's inner width at the dialogue type, with the widest
+    /// names a {PLAYER} or a {STR_VAR_n} can hold.
+    #[test]
+    fn the_games_own_lines_fit_the_dialogue_box() {
+        let face = ttf_parser::Face::parse(POPPINS_MEDIUM, 0).unwrap();
+        let inner = TEXT_BOX_W - 2. * PANEL_PAD;
+        let names = ["W".repeat(7), "W".repeat(7)];
+        let vars: Vec<String> = (0..9).map(|_| "M".repeat(10)).collect();
+        let lines: Vec<(String, String)> = firered_native_prototype::own_scenes::file()
+            .texts
+            .iter()
+            .map(|t| (t.label.clone(), t.line.clone()))
+            .chain(firered_native_prototype::own_words::table().into_iter().map(|r| (r.label, r.line)))
+            .collect();
+        assert!(lines.len() > 15, "the lines were read: {}", lines.len());
+        for (label, line) in lines {
+            // A {BUTTON:X} mark is filled with the widest name a device gives a button.
+            let line = firered_native_prototype::own_words::fill(&line, &|_| Some("Shift".to_string())).unwrap();
+            let pages = crate::field_screen::decode_pages(&format!("{line}$"), &vars, &names).unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(!pages.is_empty(), "{label}");
+            for page in pages {
+                let page = crate::font_safe(&page);
+                assert!(page.split('\n').count() <= 2, "{label}: more than two lines: {page:?}");
+                let w = widest_line(&face, &page, 1.) * DIALOGUE.size;
+                assert!(w <= inner, "{label}: {page:?} is {w} wide in a box {inner} wide");
+            }
+        }
     }
 }

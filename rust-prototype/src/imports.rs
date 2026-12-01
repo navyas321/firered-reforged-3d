@@ -49,7 +49,7 @@ mod tests {
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":7}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // People from recipe 5 (0.10.3): recipe 6 gains the talking move (0.10.4).
@@ -95,17 +95,23 @@ mod tests {
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry and the music of a catch from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch and the music of the opening from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of a catch from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of a catch and the music of the opening from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry and the music of a catch from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch and the music of the opening from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        // Recipe 7 (BL-3250): the music of NEW GAME's opening.
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add the music of the opening from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
@@ -115,7 +121,7 @@ mod tests {
         let line = still_missing(&dir).unwrap();
         assert!(line.contains("GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon") && !line.contains("Bulbasaur"), "{line}");
         // Pokemon from recipe 5 (0.7.6): its Setup left the fine-tune table out (BL-3135), so recipe 6 gains MEOWTH's eyes.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":7}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
@@ -124,7 +130,7 @@ mod tests {
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
         // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Routes 22, 3 and 4; from recipe 4, nothing.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":7}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),

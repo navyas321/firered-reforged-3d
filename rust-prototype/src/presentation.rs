@@ -1256,11 +1256,9 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         _ => m.props.iter().filter(|p| ["house", "lab"].contains(&p.kind.as_str()))
             .map(|p| [p.at.0 as f32 - 0.5, (p.at.0 + p.size.0) as f32 - 0.5, p.at.1 as f32 - 0.5, (p.at.1 + p.size.1) as f32 - 0.5]).collect(),
     };
-    // SF-6: where the import fills the blocking cells its models leave bare with the area's own Let's Go things (the
-    // map's fills scene), nothing of the kit's stands there.
-    if g.is_some_and(|g| g.fills.is_some()) {
-        return;
-    }
+    // SF-6, S-15: where the import fills the blocking cells its models leave bare with the area's own Let's Go things (the
+    // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
+    // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
     for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
@@ -1862,7 +1860,34 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     floor.spawn(c, meshes, look.floor.0.clone());
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
-    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
+    // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
+    // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
+    // 0x56 up, 0x57 down, 0x58 stop).
+    if !look.panels.is_empty() {
+        let w = m.width();
+        let mut arrows = Quads::default();
+        let mut stops = Quads::default();
+        for (i, b) in m.behaviors.iter().enumerate() {
+            let (cx, cz) = ((i % w) as f32, (i / w) as f32);
+            let (lo, hi) = ([cx - 0.5, cz - 0.5], [cx + 0.5, cz + 0.5]);
+            let p = [Vec3::new(lo[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, hi[1]), Vec3::new(lo[0], 0.014, hi[1])];
+            let uv = match b {
+                0x54 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                0x55 => [[1., 0.], [0., 0.], [0., 1.], [1., 1.]],
+                0x56 => [[1., 0.], [1., 1.], [0., 1.], [0., 0.]],
+                0x57 => [[0., 1.], [0., 0.], [1., 0.], [1., 1.]],
+                0x58 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                _ => continue,
+            };
+            if *b == 0x58 { stops.quad(p, Vec3::Y, uv) } else { arrows.quad(p, Vec3::Y, uv) }
+        }
+        if let Some(mat) = look.panels.get("spin arrow") {
+            arrows.spawn(c, meshes, mat.clone());
+        }
+        if let Some(mat) = look.panels.get("stop pad") {
+            stops.spawn(c, meshes, mat.clone());
+        }
+    } else if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
         let (mw, mh) = (m.width() as f32, m.height() as f32);
         let mut marks = Quads::default();
         for cell in &plan.marked {
@@ -1920,7 +1945,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
         // piece keeps its height and may be squeezed along its depth or width alone.
-        let scale = if matches!(p.class, Class::Cover | Class::Cushion) {
+        // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
+        let repeat = (art.repeat && whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
+            .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
+        let scale = if let Some((nw, nd)) = repeat {
+            squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
+        } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
@@ -1939,8 +1969,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
         } else if p.against_wall && p.stairs.is_none() {
-            // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17).
-            at -= front * ((want_d - art.size.z * scale.z) / 2. + art.base_back * scale.z);
+            // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
+            // repeated piece's rows together stand against it.
+            let rows = repeat.map_or(1, |(_, nd)| nd) as f32;
+            at -= front * ((want_d - rows * art.size.z * scale.z) / 2. + art.base_back * scale.z);
         }
         let rotation = Quat::from_rotation_y(side.yaw());
         let mirror = partner.is_some() && {
@@ -1974,6 +2006,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             ] {
                 block(c, a, at, size, DARK);
             }
+        }
+        if let Some((nw, nd)) = repeat {
+            let (cw, cd) = (want_w / nw as f32, art.size.z * scale.z);
+            let used_d = nd as f32 * cd;
+            for ix in 0..nw {
+                for iz in 0..nd {
+                    let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - used_d / 2.);
+                    c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
+                }
+            }
+            continue;
         }
         c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
     }

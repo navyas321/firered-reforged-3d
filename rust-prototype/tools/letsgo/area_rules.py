@@ -334,6 +334,19 @@ def patches(cells):
     return out
 
 
+def kit_grass(g_cells, have, cave):
+    """S-7, S-14: the tall-grass cells drawn with the kit's grass: every cell of a patch (cells side by side) the area's own
+    grass (`have`: the cells its models cover) does not cover whole, so a patch is never two kinds; none in a cave, whose
+    floor takes the cave's own ground, never the outdoor grass."""
+    if cave:
+        return set()
+    out = set()
+    for patch in patches(g_cells):
+        if patch - set(have):
+            out |= patch
+    return out
+
+
 def cells_of(fm, letters):
     return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch in letters}
 

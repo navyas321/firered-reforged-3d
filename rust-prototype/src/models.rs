@@ -569,6 +569,8 @@ pub(super) struct RoomLook {
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
     pub pieces: HashMap<String, RoomPiece>,
+    /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
+    pub panels: HashMap<String, Handle<StandardMaterial>>,
 }
 pub(super) struct RoomPiece {
     /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
@@ -590,6 +592,8 @@ pub(super) struct RoomPiece {
     pub bottom: f32,
     /// RC-19: the piece was scaled as a whole because none of its kind fits within the squeeze bound: its room is not drawn.
     pub unbound: bool,
+    /// RC-19 (i): laid as N whole pieces side by side over its cells.
+    pub repeat: bool,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -624,7 +628,10 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         let mut surface = |key: &str| {
             let t = r[key]["texture"].as_str()?;
             let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
+            // The colour Let's Go multiplies the picture by (its vertex colours), when it is not white.
+            let tint = r[key]["tint"].as_array().filter(|a| a.len() == 3).map(|a| Color::srgb(a[0].as_f64().unwrap_or(1.) as f32, a[1].as_f64().unwrap_or(1.) as f32, a[2].as_f64().unwrap_or(1.) as f32)).unwrap_or(Color::WHITE);
             Some((materials.add(StandardMaterial {
+                base_color: tint,
                 base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
                 perceptual_roughness: 1.,
                 reflectance: 0.,
@@ -639,7 +646,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -654,10 +661,20 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     base_back: p["base_back"].as_f64().unwrap_or(0.) as f32,
                     bottom: p["y"][0].as_f64().unwrap_or(0.) as f32,
                     unbound: p["unbound"].is_number(),
+                    repeat: p["repeat"].as_bool().unwrap_or(false),
                 }))
             })
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces });
+        let panels = r["panels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, p)| {
+                let t = p.as_str()?.to_owned();
+                Some((kind.clone(), materials.add(StandardMaterial { base_color_texture: Some(server.load(t)), perceptual_roughness: 1., reflectance: 0., ..default() })))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces, panels });
     }
     out
 }
@@ -761,7 +778,12 @@ pub(super) struct Kit {
 fn load_scenery(server: &AssetServer) -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
-    let Ok(text) = std::fs::read_to_string(&path) else { return Scenery::default() };
+    scenery_from(&path, &|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())))
+}
+/// The scenery manifest at `path` and the height files beside it, as the game reads them (`scene`: how a scene's file
+/// becomes a handle; a test passes a stand-in).
+fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -> Scenery {
+    let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
     let manifest: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => { eprintln!("Let's Go scenery manifest error: {e}"); return Scenery::default() }
@@ -771,7 +793,7 @@ fn load_scenery(server: &AssetServer) -> Scenery {
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str())
-            .map(|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())))
+            .map(scene)
             .collect();
         out.scenes.insert(map.clone(), scenes);
         if entry["overlay"].as_bool() == Some(true) {
@@ -1587,6 +1609,38 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
+    /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
+    /// the same height, and at the grid's own edge (no step, no extrapolation).
+    #[test]
+    fn the_ground_of_a_made_up_height_file_steps_half_a_tile_at_a_ledge_and_is_level_at_a_seam_and_an_edge() {
+        let dir = std::env::temp_dir().join(format!("fr3d-ground-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        // One tile wide, two tall, 8 samples a tile: the high terrace (0.5) to z 0.5, the low (0.0) beyond it.
+        let rows: Vec<Vec<f64>> = (0..16).map(|j| vec![if j < 8 { 0.5 } else { 0.0 }; 8]).collect();
+        let hole_rows: Vec<String> = (0..16).map(|_| "0".repeat(8)).collect();
+        let file = serde_json::json!({"res": 8, "width": 1, "height": 2, "grid": rows, "trees": [], "holes": hole_rows,
+            "cover": [[1.0], [1.0]], "buildings": [], "edge_tints": {}});
+        // A second map whose edge row is level with the first's low terrace (the seam).
+        let other = serde_json::json!({"res": 8, "width": 1, "height": 2, "grid": (0..16).map(|_| vec![0.0; 8]).collect::<Vec<_>>(),
+            "trees": [], "holes": [], "cover": [[1.0], [1.0]], "buildings": [], "edge_tints": {}});
+        std::fs::write(dir.join("letsgo/a_height.json"), file.to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/b_height.json"), other.to_string()).unwrap();
+        let manifest = serde_json::json!({"a": {"scenes": [], "heights": "letsgo/a_height.json"}, "b": {"scenes": [], "heights": "letsgo/b_height.json"}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"), &|_| Handle::default());
+        let g = |m: &str, x: f32, z: f32| sc.ground(true, m, x, z);
+        // The ledge: the high terrace at 0.3 into the jump edge's cell, the low one at 0.7: a drop of 0.5.
+        assert!((g("a", 0., 0.3) - g("a", 0., 0.7) - 0.5).abs() < 1e-4, "{} {}", g("a", 0., 0.3), g("a", 0., 0.7));
+        // The seam (a's low terrace to b's high edge, 0 and 0): no step.
+        assert!((g("a", 0., 1.5) - g("b", 0., -0.5)).abs() < 1e-4);
+        // The grid's edge: at and beyond the edge the ground is the edge sample's, never extrapolated.
+        assert_eq!(g("a", 0., -0.5), 0.5);
+        assert_eq!(g("a", 0., -3.), 0.5);
+        assert_eq!(g("a", 5., 1.5), 0.0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds};
 
     /// One key rule for a kind's model (the planner's ruling after #172): for all 151 kinds of the battle data, the

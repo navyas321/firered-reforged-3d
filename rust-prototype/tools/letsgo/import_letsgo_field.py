@@ -290,6 +290,21 @@ def water_on(c, tx, tz, wet):
     return False
 
 
+_THING_TRIS = {}
+
+
+def fill_triangles(sources, cave):
+    """The standing triangles of every fill as the merged scene would hold them: each thing's own file (read once in a run)
+    at each place (x, y, z, scale) it is put at (glb_merge.merge moves it by that point, scaled about its origin)."""
+    out = []
+    for tmp, places in sources:
+        if tmp not in _THING_TRIS:
+            _THING_TRIS[tmp] = [t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)]
+        for x, y, z, k in places:
+            out += [[(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri] for tri in _THING_TRIS[tmp]]
+    return out
+
+
 def seam_distance(seam, x, z):
     """How far a point lies inside a model's seams (negative: beyond one), in tiles; None with no seam."""
     ds = []
@@ -645,12 +660,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             for name, tri in p['tris']:
                 if scenery_kinds.is_encounter_grass(name):
                     grass_have.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
-    kit_grass = set()
-    for patch in area_rules.patches(g_cells):
-        if patch - grass_have:
-            kit_grass |= patch
-    if cave:
-        kit_grass = set()       # S-14: a cave never shows the outdoor grass: its floor cells take the cave's own ground
+    kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -819,31 +829,36 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     fills_path = os.path.join(out, '%s_fills.glb' % mid)
     sources = place_fills(set())
     if sources:
-        glb_merge.merge(sources, fills_path)
-        # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped, then the scene is made again.
+        # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
+        # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
         drawn_cells = {tuple(f['cell']) for f in heights['fill'] if f.get('drawn')}
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
-        dropped = fills_on_ways(fm, ground_final, ways, others, [t for _, m_, t in world_fit.glb_triangles(fills_path, materials=True) if scenery_kinds.is_standing(m_, cave)], drawn_cells)
+        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave), drawn_cells)
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:
                     f['dropped'] = True
             sources = place_fills(dropped)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
-            if sources:
-                glb_merge.merge(sources, fills_path)
+        if sources:
+            glb_merge.merge(sources, fills_path)
     if sources:
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(fills_path), source='SF-6 fills', fills=True,
                                 sha256=hashlib.sha256(open(fills_path, 'rb').read()).hexdigest()))
         log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
     elif os.path.exists(fills_path):
         os.remove(fills_path)
-    # S-3, S-5: a fill that was dropped (it would stand on a way) leaves the cell bare: the game's own filler (a plank
-    # block) must not stand in its place, so the cell counts as covered.
+    # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
+    # off it); a cell whose fill was dropped, or that has none, keeps its cover and the game's own filler stands on it.
     for f in heights['fill']:
-        if f.get('dropped'):
+        if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
+    under = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and heights['cover'][z][x] < 0.5]
+    drawn_by = sum(1 for f in heights['fill'] if f.get('drawn'))
+    log(f'{mid}: blocked cells {sum(r.count("X") for r in fm["tiles"])}: under half covered by the models {drawn_by + len(under)}, '
+        f'drawn by a Let\'s Go fill {drawn_by}, left to the game\'s own filler {len(under)}, nothing drawn on them 0')
+    heights['bare'] = 0
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
@@ -870,6 +885,7 @@ def main(romfs, out, work, only=None, log=print):
         # made them (tools/letsgo_released, the release's own file and helpers), so their files stay byte for byte what
         # they were; then the new maps are made here and added to the same scenery.json.
         import subprocess
+        os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
         only = [m for m, v in MAPS.items() if not v.get('released')]
