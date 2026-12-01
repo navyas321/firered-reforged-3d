@@ -200,6 +200,9 @@
    "letsgo": [
     "table",
     "desk"
+   ],
+   "plain": [
+    "house"
    ]
   },
   "rock": {
@@ -221,13 +224,16 @@
    "class": "piece",
    "letsgo": [
     "pc"
-   ]
+   ],
+   "device": true
   },
   "TV": {
    "class": "piece",
    "letsgo": [
     "tv"
-   ]
+   ],
+   "device": true,
+   "head": 1.75
   },
   "cupboard": {
    "class": "piece",
@@ -260,7 +266,8 @@
    "letsgo": [
     "machine",
     "pc"
-   ]
+   ],
+   "near": true
   },
   "display case": {
    "class": "piece",
@@ -280,7 +287,8 @@
    "letsgo": [
     "pc",
     "machine"
-   ]
+   ],
+   "device": true
   },
   "desk": {
    "class": "piece",
@@ -306,7 +314,8 @@
    "letsgo": [
     "machine",
     "pc"
-   ]
+   ],
+   "near": true
   },
   "drinks fridge": {
    "class": "piece",
@@ -341,7 +350,8 @@
    "class": "piece",
    "letsgo": [
     "switch"
-   ]
+   ],
+   "device": true
   },
   "lab machine": {
    "class": "piece",

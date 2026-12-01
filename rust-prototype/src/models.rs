@@ -573,6 +573,12 @@ pub(super) struct RoomPiece {
     pub size: Vec3,
     /// FA-8: the height one stands at on it.
     pub stand: Option<f32>,
+    /// RC-17: how far the lowest third of the piece (what touches the floor) lies in front of the box's back, in cells.
+    pub base_back: f32,
+    /// RC-18: the height of the piece's lowest point (a thing hung on a wall).
+    pub bottom: f32,
+    /// RC-19: the piece was scaled as a whole because none of its kind fits within the squeeze bound: its room is not drawn.
+    pub unbound: bool,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -585,7 +591,8 @@ impl RoomArt {
             return None;
         }
         let plan = rooms::plan(map);
-        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind))).then_some((look, plan))
+        // RC-19: a room holding a piece below the squeeze bound is not built.
+        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind)) && (!look.pieces.values().any(|p| p.unbound) || rooms::room(map).is_some_and(|r| r.released))).then_some((look, plan))
     }
 }
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
@@ -621,7 +628,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -633,6 +640,9 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     whole: p["whole"].as_bool().filter(|w| *w).and_then(|_| Some((p["squeeze"][0].as_f64()? as f32, p["squeeze"][1].as_f64()? as f32))),
                     size: Vec3::new(f(0), f(1), f(2)),
                     stand: p["stand"].as_f64().map(|s| s as f32),
+                    base_back: p["base_back"].as_f64().unwrap_or(0.) as f32,
+                    bottom: p["y"][0].as_f64().unwrap_or(0.) as f32,
+                    unbound: p["unbound"].is_number(),
                 }))
             })
             .collect();

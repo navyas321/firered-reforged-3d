@@ -22,7 +22,7 @@ def squeeze_mismatches(rooms):
     bad, checked = [], 0
     for name, room in rooms.items():
         for kind, item in room["pieces"].items():
-            if "counted" not in item or "whole" in item or "joins" in item or not item.get("want") or not any(item["want"]):
+            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or not item.get("want") or not any(item["want"]):
                 continue
             w, d = item["size"][0], item["size"][2]
             need = [min(1.0, item["want"][0] / max(w, 0.01)), min(1.0, item["want"][1] / max(d, 0.01))]
@@ -30,6 +30,16 @@ def squeeze_mismatches(rooms):
                 bad.append((name, kind, item["counted"], [round(v, 3) for v in need]))
             checked += 1
     return bad, checked
+
+
+def last_import():
+    """The rooms of the last room import here (rooms.json of the import), or the test is skipped: ROOMS_MANIFEST, else the
+    assets folder of this clone."""
+    for path in (os.environ.get("ROOMS_MANIFEST"), os.path.join(PROTO, "assets", "letsgo", "rooms", "rooms.json")):
+        if path and os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)["rooms"]
+    raise unittest.SkipTest("no room import here")
 
 
 class KindTable(unittest.TestCase):
@@ -150,11 +160,7 @@ class Rules(unittest.TestCase):
     def test_every_piece_is_made_for_the_side_the_plan_lays_it(self):
         # RC-11n: over the last room import (if there is one here), the squeeze each piece was counted with is the
         # squeeze its made size needs on the plan's size in the plan's frame; a width and depth swapped turns it red.
-        manifest = os.environ.get("ROOMS_MANIFEST", os.path.join(PROTO, "..", "..", "rooms-target", "import-all", "letsgo", "rooms", "rooms.json"))
-        if not os.path.exists(manifest):
-            self.skipTest("no room import here")
-        with open(manifest, encoding="utf-8") as f:
-            rooms = json.load(f)["rooms"]
+        rooms = last_import()
         bad, checked = squeeze_mismatches(rooms)
         self.assertEqual(bad, [])
         self.assertGreater(checked, 50)  # 90 pieces and stairs over the 20 rooms
@@ -212,6 +218,92 @@ class Rules(unittest.TestCase):
         # the selection reads a part's shape without its triangles, and the cut gets them
         self.assertIsNone(R.made(mdl, [1], False, False)[0])
         self.assertEqual(len(R.made(mdl, [1], False)[0]), 1)
+
+    def test_rc16_what_stands_on_the_floor_touches_it(self):
+        # RC-16, over the last import: no floor piece (not hung on a wall, not stairs, not a hole) floats or sinks. Run
+        # on the 0.10.2 import it names the six floor cushions (0.375 up) and the Pewter rock (0.2).
+        classes = load("room-kinds.json")["kinds"]
+        bad = []
+        for room, entry in last_import().items():
+            for kind, item in entry["pieces"].items():
+                if "y" not in item or classes.get(kind, {}).get("class") not in ("piece", "cushion", "cover"):
+                    continue
+                if abs(item["y"][0]) > 0.03:
+                    bad.append((room, kind, item["y"][0]))
+        self.assertEqual(bad, [])
+
+    def test_rc12_the_parts_on_one_support_are_one_piece(self):
+        # A PC's tower, monitor and keyboard stand on one desk and are unlike: one piece. Copies of one object (four TVs)
+        # and objects with no support stay rivals.
+        import tempfile
+        R = self.R
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "bin", "field", "model", "a_house"))
+            open(os.path.join(romfs, "bin", "field", "model", "a_house", "a_house01.gfbmdl"), "wb").close()
+            real = R.gfbmdl.load
+            R.gfbmdl.load = lambda data: {"bones": [{"name": "root", "parent": -1}, {"name": "bm_desk01", "parent": 0}, {"name": "bm_pc01", "parent": 0}], "groups": [], "meshes": [], "materials": []}
+            try:
+                mdl = R.Model(romfs, "a_house/a_house01")
+            finally:
+                R.gfbmdl.load = real
+
+        def tris(x0, x1, y0, y1, n):
+            pts = [(x0, y0, 0.0), (x1, y0, 0.0), (x0, y1, 40.0)]
+            return [(0, (0, 1, 2), {0: pts}, [(0.0, 1.0, 0.0)] * 3) for _ in range(n)]
+        desk = tris(0.0, 200.0, 0.0, 65.0, 1)
+        parts = {3: tris(10.0, 40.0, 65.0, 120.0, 1), 4: tris(50.0, 130.0, 65.0, 135.0, 3), 5: tris(60.0, 100.0, 65.0, 70.0, 2)}
+        real_triangles = mdl.triangles
+        mdl.triangles = lambda bones, drop=(): desk if list(bones) == [1] else sum((real_triangles([b]) for b in bones), [])
+        for i, t in parts.items():
+            mdl.objects[i] = (2, t, i - 3)
+        together = mdl.together([3, 4, 5])
+        self.assertEqual(len(together), 1)
+        self.assertEqual(len(mdl.objects[together[0]][1]), 6)
+        # copies of one object are rivals
+        for i in (6, 7):
+            mdl.objects[i] = (2, tris(10.0 + 60 * (i - 6), 40.0 + 60 * (i - 6), 65.0, 120.0, 2), i - 6)
+        self.assertEqual(mdl.together([6, 7]), [6, 7])
+
+    def test_rc13a_a_joined_kind_joins_only_where_every_piece_has_its_partner(self):
+        groups = {"plant": [{(1, 1)}, {(5, 5)}], "counter": [{(1, 2), (2, 2)}]}
+        self.assertFalse(self.R.partnered(groups, "plant", "counter"), "the plant at (5, 5) has no counter")
+        groups["plant"] = [{(1, 1)}]
+        self.assertTrue(self.R.partnered(groups, "plant", "counter"))
+        groups["counter"].append({(8, 8)})
+        self.assertFalse(self.R.partnered(groups, "plant", "counter"), "the counter at (8, 8) would be drawn nowhere")
+
+    def test_rc19_no_built_room_holds_a_piece_squeezed_below_half(self):
+        # RC-19: a piece is never squeezed below half of its size on an axis; where nothing fits it is scaled as a whole and
+        # the room is not built. Over the last import: no piece's worst squeeze is below the bound unless its room has a
+        # status in rooms.json (not built), and every piece the importer called unbound has such a room.
+        rooms = last_import()
+        # RC-24: a room released as built keeps its status whatever the bound says; its squeeze is listed as a fault.
+        listed = load("rooms.json")["rooms"]
+        self.assertEqual(sorted(r["map"] for r in listed if r.get("released")),
+                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"],
+                         "RC-24: the released set is the four of 0.10.2 and no other room")
+        status = {r["map"]: r.get("status") or r.get("released") for r in listed}
+        bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
+               if not status.get(n) and (i.get("worst", 1.0) < 0.5 or "unbound" in i)]
+        self.assertEqual(bad, [])
+
+    def test_rc22_a_part_that_floats_over_the_rest_of_its_piece_and_a_loose_chip_are_left_off(self):
+        R = self.R
+
+        def box(x0, x1, y0, y1, z0, z1, base):
+            pts = [(x0, y0, z0), (x1, y0, z0), (x0, y1, z1), (x1, y1, z1)]
+            cols = {0: pts}
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 4), (0, (1, 2, 3), cols, [(0.0, 1.0, 0.0)] * 4)]
+        body = box(0, 200, 0, 78, 0, 70, 0)            # a desk
+        books = box(60, 100, 135, 157, 20, 60, 0)      # books hanging 57 over it (they stand on a PC that is another piece)
+        on_it = box(60, 100, 78, 114, 20, 60, 0)       # a lamp standing on the desk
+        chip = box(210, 225, 0, 10, 10, 25, 0)         # a little thing lying on the floor
+        kept = R.tidy(body + books + on_it + chip)
+        self.assertEqual(len(kept), len(body + on_it))
+
+    def test_rc20_a_table_is_plain_outside_a_house(self):
+        t = load("room-kinds.json")["kinds"]
+        self.assertEqual(t["table"]["plain"], ["house"])
 
 
 if __name__ == "__main__":
