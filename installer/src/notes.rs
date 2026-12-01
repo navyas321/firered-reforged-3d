@@ -440,11 +440,11 @@ mod tests {
         let update = Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() };
         let both = vec![game.clone(), update.clone()];
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
-        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon"];
+        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects"];
         // Nothing added yet: everything from that source, and nothing from the other.
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), all);
         assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music"]);
-        // All four made by the current recipe from these files: nothing, also when the files are renamed or
+        // All five made by the current recipe from these files: nothing, also when the files are renamed or
         // handed in the other order.
         write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty());

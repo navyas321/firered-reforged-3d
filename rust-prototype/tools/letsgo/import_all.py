@@ -7,7 +7,8 @@ extracted from your own copy of Pokemon: Let's Go, Pikachu! or Eevee! (with its 
 Nothing is downloaded. Writes into rust-prototype/assets/:
   letsgo/            Pallet Town + Route 1 scenery, kit pieces, the rooms' pieces, battle arenas and sky
   models/            Red, every person and thing of the people table, the Pokemon, slice-models.json
-Then copy those two folders into the assets/ folder next to the game exe (see README).
+  letsgo_effects/    the move effects' pictures and models and their manifest (import_letsgo_effects.py)
+Then copy those folders into the assets/ folder next to the game exe (see README).
 
 Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
 lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
@@ -72,7 +73,8 @@ def run(script, *args):
     print('==', script, 'took', round(time.time() - began), 's', flush=True)
 
 
-# The stages in the order they run, and whether each takes the scenery's folder as its second argument.
+# The stages in the order they run, and the folder each takes as its second argument: True the scenery's (assets/letsgo),
+# False none (the people and the Pokémon write assets/models themselves), 'effects' the move effects' own (assets/letsgo_effects).
 STAGES = [
     ('import_letsgo_field.py', True),
     ('import_letsgo_kit.py', True),
@@ -80,6 +82,7 @@ STAGES = [
     ('import_letsgo_battle.py', True),
     ('import_letsgo_trainers.py', False),
     ('import_letsgo_pokemon.py', False),
+    ('import_letsgo_effects.py', 'effects'),
 ]
 
 
@@ -106,8 +109,9 @@ def main(romfs, only=None):
     os.makedirs(MODELS, exist_ok=True)
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')
+    effects = os.path.join(ASSETS, 'letsgo_effects')
     for script, takes_out in stages:
-        run(script, romfs, *([out] if takes_out else []))
+        run(script, romfs, *([effects] if takes_out == 'effects' else [out] if takes_out else []))
     print('done: copy', out, 'and', MODELS, 'into the assets folder next to the game exe')
 
 

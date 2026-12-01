@@ -1,0 +1,288 @@
+"""Let's Go's move effects (bin/battle/waza) -> assets/letsgo_effects/ : what the game can take from Let's Go's own files for the
+moves that have a Let's Go timeline (design 0.11.0 "a look for every move", ML-10, ML-11, ML-14).
+
+usage: python import_letsgo_effects.py <Let's Go RomFS root> <out dir> [--report]
+Writes into <out dir> (Setup's group `letsgo_effects`, assets/letsgo_effects):
+  effects.json         the manifest: per move number, its timeline's parts (first and last frame, each particle file with its
+                       start frame and place records, each effect model with its animation and frames, the hit part, the
+                       counts of records skipped), per particle file its emitters' picture slots with their sheet layout,
+                       per type the pictures its material uses, the pictures and models with their files
+  pictures/<name>.png  the pictures (BNTX inside the .ptcl) the shipped moves' emitters name, each once
+  models/<name>.glb    the effect models those moves' timelines name, with their animation, by the existing model path
+Only what the shipped moves' rows name is made (tools/letsgo/effects-moves.json lists the moves the game ships): nothing of the
+997 MB of particle files is copied whole, and a file of the game is only read, never copied. Without Let's Go this stage is not
+run and the game does not need its files. Not taken (ML-4): emitter behaviour, cameras, Let's Go's sounds, any record of a
+timeline not proved by its text (lg_timeline.py).
+
+--report prints what the design asks to know (counts, the attach-number table, the frame-rate finding, the type materials).
+"""
+import collections
+import hashlib
+import json
+import math
+import mmap
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import lg_particle
+import lg_timeline
+
+WAZA = os.path.join('bin', 'battle', 'waza')
+MANIFEST_VERSION = 1
+TYPE_PICTURES = 4          # how many pictures a type's material names at most
+TYPE_MIN_MOVES = 2         # a picture counts for a type only when at least this many of the type's moves use it
+
+
+def shipped_moves():
+    """{move number: Modern's type} of the moves the game ships (tools/make_effects_moves.py makes the file)."""
+    with open(os.path.join(HERE, 'effects-moves.json'), encoding='utf-8') as f:
+        return {int(k): v for k, v in json.load(f)['moves'].items()}
+
+
+def read_timelines(romfs):
+    """{move number: {part: summary}} for every move timeline of the game ('main' is ewNNN.bseq, any other part its suffix)."""
+    seq = os.path.join(romfs, WAZA, 'sequence')
+    out = collections.defaultdict(dict)
+    for name in sorted(os.listdir(seq)):
+        if not name.endswith('.bseq'):
+            continue
+        mv = lg_timeline.move_of(name[:-5])
+        if mv is None:
+            continue
+        number, suffix = mv
+        with open(os.path.join(seq, name), 'rb') as f:
+            out[number][suffix or 'main'] = lg_timeline.summarize(f.read())
+    return dict(out)
+
+
+def read_particle(romfs, rel):
+    """(the file's reading, an mmap of the file): the file is only read where it is walked, never copied whole."""
+    f = open(os.path.join(romfs, WAZA, 'particle', rel), 'rb')
+    m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    f.close()
+    return lg_particle.read(m), m
+
+
+def export_pictures(m, r, wanted, out_dir, seen, saved):
+    """Saves the pictures `wanted` (names) of the BNTX of the particle file read as `r` (m its mmap) that were not saved before;
+    returns {name: file stem}. A picture is identified by its name and its header (size, format, byte count): one of the same
+    name and header is saved once (the game's own files never differ for a name: 312 names, one content each); a different
+    header under a name saved already gets the first eight hex digits of its content in its file name. Only the pictures
+    to be saved are copied out of the file."""
+    import bntx  # the decoder needs texture2ddecoder and Pillow: only when pictures are made
+    span = r['bntx']
+    files = {}
+    for name in sorted(wanted):
+        info = r['pictures'].get(name)
+        if info is None:
+            continue
+        key = (info['w'], info['h'], info['fmt'], info['size'])
+        have = seen.setdefault(name, {})
+        if key in have:
+            files[name] = have[key]
+            continue
+        data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
+        stem = name if not have else f'{name}-{hashlib.sha1(data).hexdigest()[:8]}'
+        have[key] = stem
+        files[name] = stem
+        try:
+            img = bntx.to_image(dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
+        except Exception as e:  # a format the decoder lacks: the picture is listed as not made, never guessed
+            saved[stem] = None
+            print('  picture not made:', name, hex(info['fmt']), e)
+            continue
+        img.save(os.path.join(out_dir, stem + '.png'), compress_level=3)
+        saved[stem] = dict(w=info['w'], h=info['h'])
+    return files
+
+
+def convert_model(romfs, model_rel, anim_rel, out_path):
+    """One effect model (+ its animation) to .glb through the Pokemon/people path (char2glb.convert): a pack of the model and the
+    pictures of its folder stands in for the .gfpak the path reads. Returns the convert's info dict."""
+    import gfbanm
+    import gfpak
+    import char2glb
+    folder = os.path.join(romfs, WAZA, 'model', os.path.dirname(model_rel))
+    parts = [(os.path.basename(model_rel), open(os.path.join(romfs, WAZA, 'model', model_rel), 'rb').read())]
+    for f in sorted(os.listdir(folder)):
+        if f.endswith('.bntx'):
+            with open(os.path.join(folder, f), 'rb') as fh:
+                parts.append((f, fh.read()))
+    clips = {}
+    if anim_rel:
+        p = os.path.join(romfs, WAZA, 'model', re.sub(r'\.gfbanmcfg$', '.gfbanm', anim_rel))
+        if os.path.exists(p):
+            with open(p, 'rb') as fh:
+                clips['Play'] = gfbanm.load(fh.read())
+    stem = os.path.splitext(os.path.basename(model_rel))[0]
+    original = gfpak.read
+    gfpak.read = lambda path: [(i, d) for i, (_n, d) in enumerate(parts)]
+    try:
+        with tempfile.TemporaryDirectory() as tex:
+            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips)
+    finally:
+        gfpak.read = original
+
+
+def type_materials(move_pictures, types):
+    """ML-10, by a written rule from the timelines' own file names: the pictures a type's material uses are the ones its moves'
+    particle files use more than moves in general do. For a type T and a picture p: n_T(p) the moves of type T that use p, N_T the
+    moves of type T that use any picture, n(p) and N the same over all moves; lift = (n_T / N_T) / (n / N). The pictures with
+    n_T >= TYPE_MIN_MOVES and lift > 1, by lift (then n_T, then name), at most TYPE_PICTURES of them. A type with none has none
+    listed (the game then uses its plain pictures)."""
+    total = sum(1 for pics in move_pictures.values() if pics)
+    uses = collections.Counter(p for pics in move_pictures.values() for p in pics)
+    out = {}
+    for t in sorted(set(types.values())):
+        mine = [n for n, pics in move_pictures.items() if pics and types.get(n) == t]
+        count = collections.Counter(p for n in mine for p in move_pictures[n])
+        ranked = []
+        for p, n_t in count.items():
+            lift = (n_t / len(mine)) / (uses[p] / total)
+            if n_t >= TYPE_MIN_MOVES and lift > 1:
+                ranked.append((-lift, -n_t, p))
+        out[t] = dict(moves=len(mine), pictures=[p for _l, _n, p in sorted(ranked)[:TYPE_PICTURES]])
+    return out
+
+
+def build(romfs, out_dir):
+    started = time.time()
+    shipped = shipped_moves()
+    timelines = read_timelines(romfs)
+    os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
+    os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
+    moves, particles, pictures, models = {}, {}, {}, {}
+    seen, saved, move_pictures, failed_models = {}, {}, {}, []
+    skipped_total = collections.Counter()
+    for number in sorted(shipped):
+        parts = timelines.get(number)
+        if not parts:
+            continue
+        entry = dict(type=shipped[number], parts={})
+        pics = set()
+        for part, s in sorted(parts.items()):
+            for p in s['particles']:
+                if p['file'] not in particles:
+                    r, m = read_particle(romfs, p['file'])
+                    try:
+                        wanted = {sl['picture'] for e in r['emitters'] for sl in e['slots']}
+                        files = export_pictures(m, r, wanted, os.path.join(out_dir, 'pictures'), seen, saved) if wanted and r['bntx'] else {}
+                    finally:
+                        m.close()
+                    particles[p['file']] = dict(emitters=[dict(set=e['set'], name=e['name'], slots=[dict(sl, file=files.get(sl['picture'])) for sl in e['slots']]) for e in r['emitters']])
+                for e in particles[p['file']]['emitters']:
+                    pics.update(sl['picture'] for sl in e['slots'])
+            for md in s['models']:
+                stem = os.path.splitext(os.path.basename(md['file']))[0]
+                if stem not in models and stem not in failed_models:
+                    try:
+                        convert_model(romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
+                        models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'])
+                    except Exception as e:
+                        failed_models.append(stem)
+                        print('  model not made:', stem, type(e).__name__, e)
+            for k, v in s['skipped'].items():
+                skipped_total[k] += v
+            entry['parts'][part] = {k: s[k] for k in ('first', 'last', 'hit', 'particles', 'models', 'skipped')}
+        move_pictures[number] = pics
+        moves[str(number)] = entry
+    for stem, info in saved.items():
+        if info:
+            pictures[stem] = dict(file=f'pictures/{stem}.png', **info)
+    material = type_materials(move_pictures, {n: shipped[n] for n in move_pictures})
+    manifest = dict(version=MANIFEST_VERSION, source='Let\'s Go bin/battle/waza (sequence, particle, model)', moves=moves,
+                    particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
+                    models=models, models_not_made=sorted(failed_models),
+                    type_materials=material, skipped_records=dict(sorted(skipped_total.items())))
+    with open(os.path.join(out_dir, 'effects.json'), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(manifest, f, separators=(',', ':'))
+    return manifest, time.time() - started, timelines
+
+
+def folder_size(path):
+    return sum(os.path.getsize(os.path.join(dp, f)) for dp, _d, fs in os.walk(path) for f in fs)
+
+
+# ------------------------------------------------------------------------------------------------ the report (--report)
+def attach_table(timelines):
+    """Every (side, attach number) seen in a place record of a move timeline, with how often and the words of the file names of
+    the particle files placed there."""
+    rows = collections.defaultdict(lambda: dict(n=0, words=collections.Counter(), moves=set()))
+    for number, parts in timelines.items():
+        for s in parts.values():
+            for p in s['particles']:
+                words = {w for w in re.split(r'[_\d]+', lg_timeline.stem(p['file'])) if w and not re.fullmatch(r'ew|ee|es|em', w)}
+                for pl in p['places']:
+                    r = rows[(pl['side'], pl['attach'])]
+                    r['n'] += 1
+                    r['moves'].add(number)
+                    r['words'].update(words)
+    return {k: dict(places=v['n'], moves=len(v['moves']), words=sorted(v['words'].items(), key=lambda kv: (-kv[1], kv[0]))[:6]) for k, v in sorted(rows.items())}
+
+
+def frame_rate_finding(romfs, timelines):
+    """What the files themselves show of the timeline's frame rate: for every move timeline model with an animation, the
+    length of its record on the timeline (frames) against the animation's own frame count and rate."""
+    import gfbanm
+    ratios, rates = [], collections.Counter()
+    for parts in timelines.values():
+        for s in parts.values():
+            for md in s['models']:
+                if not md['animation']:
+                    continue
+                p = os.path.join(romfs, WAZA, 'model', re.sub(r'\.gfbanmcfg$', '.gfbanm', md['animation']))
+                if not os.path.exists(p):
+                    continue
+                with open(p, 'rb') as f:
+                    a = gfbanm.load(f.read())
+                rates[a['fps']] += 1
+                if md['end'] > md['start'] and a['frames'] > 0:
+                    ratios.append((md['end'] - md['start']) / a['frames'])
+    ratios.sort()
+    return dict(animation_rates=dict(rates), models=len(ratios), median_record_over_animation=ratios[len(ratios) // 2] if ratios else None)
+
+
+def report(romfs, out_dir):
+    manifest, seconds, timelines = build(romfs, out_dir)
+    shipped = shipped_moves()
+    with_tl = [n for n in shipped if n in timelines]
+    with_pic = [n for n in with_tl if any(sl['picture'] for part in manifest['moves'][str(n)]['parts'].values() for p in part['particles'] for e in manifest['particles'][p['file']]['emitters'] for sl in e['slots'])]
+    with_model = [n for n in with_tl if any(part['models'] for part in manifest['moves'][str(n)]['parts'].values())]
+    with_glb = [n for n in with_tl if any(os.path.splitext(os.path.basename(m['file']))[0] in manifest['models'] for part in manifest['moves'][str(n)]['parts'].values() for m in part['models'])]
+    print(f'moves shipped {len(shipped)}; with a Let\'s Go timeline {len(with_tl)}; with at least one picture {len(with_pic)}; '
+          f'with an effect model named {len(with_model)} (made as .glb: {len(with_glb)}); with a hit part {sum(1 for n in with_tl if any(p["hit"] for p in manifest["moves"][str(n)]["parts"].values()))}')
+    print(f'pictures {len(manifest["pictures"])} (not made, format not decoded: {manifest["pictures_not_made"]}), models {len(manifest["models"])} (not made: {manifest["models_not_made"]})')
+    print('records skipped (opcode: count):', manifest['skipped_records'])
+    print('records skipped in all:', sum(manifest['skipped_records'].values()))
+    print(f'seconds {seconds:.1f}; output {folder_size(out_dir) / 1e6:.1f} MB (manifest {os.path.getsize(os.path.join(out_dir, "effects.json")) / 1e3:.0f} KB)')
+    print('attach table (side, attach): places, moves, file-name words')
+    for k, v in attach_table(timelines).items():
+        print(' ', k, v['places'], v['moves'], v['words'])
+    print('frame rate:', frame_rate_finding(romfs, timelines))
+    print('type materials:')
+    for t, v in manifest['type_materials'].items():
+        print(' ', t, v['moves'], v['pictures'])
+
+
+if __name__ == '__main__':
+    args = [a for a in sys.argv[1:] if a != '--report']
+    if len(args) != 2:
+        raise SystemExit(__doc__)
+    romfs, out = args
+    if not os.path.isdir(os.path.join(romfs, WAZA)):
+        raise SystemExit(f'{romfs} has no {WAZA}: not a Let\'s Go RomFS root')
+    for stale in ('pictures', 'models'):
+        shutil.rmtree(os.path.join(out, stale), ignore_errors=True)
+    os.makedirs(out, exist_ok=True)
+    if '--report' in sys.argv:
+        report(romfs, out)
+    else:
+        manifest, seconds, _ = build(romfs, out)
+        print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
+              f'{folder_size(out) / 1e6:.1f} MB; {seconds:.0f} s')

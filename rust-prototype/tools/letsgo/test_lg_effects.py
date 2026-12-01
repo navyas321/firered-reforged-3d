@@ -1,0 +1,257 @@
+"""Tests of the Let's Go move-effects reader and importer (lg_timeline.py, lg_particle.py, import_letsgo_effects.py).
+usage: python -I tools/letsgo/test_lg_effects.py
+
+The byte tests need no game file: each proved record is built by hand and read back. The real-timeline tests (EMBER ew052, WATER GUN
+ew055, VINE WHIP ew022; expected values written below from the decoded examples of the earlier research, not from this reader's
+output) run when Let's Go's RomFS is on the machine (env LETSGO_ROMFS, else the planning folder's lg-work/romfs) and are skipped
+otherwise. CI does not have the game files, so there they are skipped; a developer's machine runs them and they fail on a wrong
+value. The pure tests (everything but TheRealFiles) run in CI."""
+import json
+import os
+import struct
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import lg_particle as P
+import lg_timeline as T
+import import_letsgo_effects as E
+
+ROMFS = os.environ.get('LETSGO_ROMFS') or r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'
+HAVE_GAME = os.path.isdir(os.path.join(ROMFS, 'bin', 'battle', 'waza', 'sequence'))
+
+
+def padded(text, size):
+    return text.encode('ascii') + b'\0' * (size - len(text))
+
+
+def rec(start, end, track, op, params=b''):
+    """One record: head (start, end, track, opcode) and the parameters padded to the opcode's first size."""
+    n = T.OP_SIZES[op][0]
+    return struct.pack('<IIII', start, end, track, op << 16) + params + b'\0' * (4 * n - len(params))
+
+
+def timeline(records, first=0, last=100):
+    return b'SESD' + struct.pack('<III', 3, first, last) + b''.join(records) + struct.pack('<I', 0xFFFFFFFF)
+
+
+PARTICLE = 'data:/bin/battle/waza/particle/'
+MODEL = 'data:/bin/battle/waza/model/'
+
+
+def particle(start, end, track, path):
+    return rec(start, end, track, T.PARTICLE, padded(PARTICLE + path, 256))
+
+
+def place(frame, track, side, attach):
+    return rec(frame, frame, track, T.PLACE, struct.pack('<II', side, attach))
+
+
+class Records(unittest.TestCase):
+    def test_a_particle_file_start(self):
+        s = T.summarize(timeline([particle(20, 52, 8, 'ew052/ew052_fire_muzzle.ptcl')]))
+        self.assertEqual(s['particles'], [dict(file='ew052/ew052_fire_muzzle.ptcl', start=20, end=52, handle=8, places=[])])
+        self.assertEqual((s['first'], s['last']), (0, 100))
+
+    def test_a_place_record_belongs_to_the_particle_of_its_track_running_at_its_frame_and_is_likely_only(self):
+        s = T.summarize(timeline([
+            particle(21, 74, 9, 'ew052/ew052_bullet.ptcl'), place(21, 9, 0, 2), place(22, 9, 1, 15),
+            place(30, 7, 1, 5)]))                         # track 7 runs no particle: counted as skipped, not guessed
+        self.assertEqual(s['particles'][0]['places'], [dict(frame=21, side=0, attach=2), dict(frame=22, side=1, attach=15)])
+        self.assertEqual(s['skipped'], {'0x3a': 1})
+
+    def test_an_effect_model_with_its_animation(self):
+        s = T.summarize(timeline([
+            rec(33, 66, 50, T.MODEL, padded(MODEL + 'ew002_hand/ew002_hand.gfbmdl', 256)),
+            rec(33, 33, 50, T.MODEL_ANIM, padded(MODEL + 'anm/ew002_hand.gfbanmcfg', 256))]))
+        self.assertEqual(s['models'], [dict(file='ew002_hand/ew002_hand.gfbmdl', start=33, end=66, handle=50,
+                                           animation='anm/ew002_hand.gfbanmcfg', animation_start=33)])
+
+    def test_sound_cues_and_labels_are_read_as_timing_marks(self):
+        s = T.summarize(timeline([rec(0, 0, 0, T.LABEL, padded('Waza_ew0052', 64)), rec(24, 24, 0, T.SOUND, padded('Play_SE_w0098', 64))]))
+        self.assertEqual(s['labels'], [dict(frame=0, text='Waza_ew0052')])
+        self.assertEqual(s['sounds'], [dict(frame=24, cue='Play_SE_w0098')])
+
+    def test_every_other_record_is_counted_by_opcode_and_skipped(self):
+        s = T.summarize(timeline([rec(0, 0, 0, 0x3e), rec(1, 1, 0, 0x3e), rec(2, 2, 0, 0x7d), particle(3, 9, 1, 'a/a_hit.ptcl')]))
+        self.assertEqual(s['skipped'], {'0x3e': 2, '0x7d': 1})
+        self.assertEqual(len(s['particles']), 1)
+
+    def test_a_particle_record_whose_text_is_not_a_particle_path_is_not_guessed(self):
+        s = T.summarize(timeline([rec(0, 5, 1, T.PARTICLE, padded('somewhere/else.ptcl', 256))]))
+        self.assertEqual(s['particles'], [])
+        self.assertEqual(s['skipped'], {'0x36': 1})
+
+    def test_the_hit_part_is_the_earliest_part_whose_name_holds_hit_as_a_word(self):
+        s = T.summarize(timeline([particle(10, 20, 1, 'x/x_white.ptcl'), particle(38, 60, 2, 'ew052/ew052_hit.ptcl'),
+                                  particle(30, 40, 3, 'x/x_df_hit01.ptcl'), particle(12, 20, 4, 'x/x_hitch.ptcl')]))
+        self.assertEqual(s['hit'], dict(frame=30, file='x/x_df_hit01.ptcl'))
+        self.assertIsNone(T.summarize(timeline([particle(1, 2, 1, 'x/x_bullet.ptcl')]))['hit'])
+
+    def test_a_file_that_does_not_reach_its_end_marker_is_refused(self):
+        with self.assertRaises(T.TimelineError):
+            T.summarize(timeline([particle(1, 2, 1, 'x/x.ptcl')])[:-8])
+        with self.assertRaises(T.TimelineError):
+            T.summarize(b'NOPE' + b'\0' * 40)
+
+    def test_the_move_of_a_timeline_by_its_file_name(self):
+        self.assertEqual(T.move_of('ew052'), (52, None))
+        self.assertEqual(T.move_of('ew013_attack'), (13, 'attack'))
+        self.assertEqual(T.move_of('ew732_2'), (732, '2'))
+        self.assertEqual(T.move_of('ew280_barrierbreak'), (280, 'barrierbreak'))
+        self.assertIsNone(T.move_of('ee006'))
+
+
+def block(slots):
+    """An emitter block with texture slots [(picture id, count, table)]."""
+    b = bytearray(0xa80)
+    for k, (pid, count, table) in enumerate(slots):
+        struct.pack_into('<Q', b, P.SLOT_ID + P.SLOT_ID_STEP * k, pid)
+        o = P.SLOT_PATTERN + P.SLOT_PATTERN_STEP * k
+        struct.pack_into('<ffIf', b, o, float(count), 2.0, 0, 1.0)
+        struct.pack_into('<%dI' % len(table), b, o + 0x10, *table)
+    return bytes(b)
+
+
+def section(tag, size, child=None, nxt=None, data=0x20):
+    none = 0xFFFFFFFF
+    return tag.encode() + struct.pack('<IIIIIIHH', size, none if child is None else child, none if nxt is None else nxt, none, data, 0, 0, 0)
+
+
+class Particles(unittest.TestCase):
+    def test_a_slot_names_its_picture_frames_and_the_layout_square_cells_give(self):
+        names = {7: 'fxpt_2_fire005_m', 9: 'fxpt_2_fire008_m'}
+        infos = {'fxpt_2_fire005_m': dict(w=1024, h=128), 'fxpt_2_fire008_m': dict(w=1024, h=256)}
+        b = block([(7, 8, list(range(8))), (9, 16, list(range(16))), (0, 0, [])])
+        s0, s1 = P.slot_of(b, 0, names, infos), P.slot_of(b, 1, names, infos)
+        self.assertEqual((s0['picture'], s0['frames'], s0['cells'], s0['across'], s0['down'], s0['layout']), ('fxpt_2_fire005_m', 8, 8, 8, 1, 'likely'))
+        self.assertEqual((s1['cells'], s1['across'], s1['down']), (16, 8, 2))
+        self.assertIsNone(P.slot_of(b, 2, names, infos))      # id 0 names no picture
+
+    def test_a_picture_whose_cells_no_square_size_gives_is_unknown_never_guessed(self):
+        self.assertIsNone(P.cell_layout(512, 512, 8))
+        self.assertEqual(P.cell_layout(512, 512, 1), (1, 1))
+        self.assertEqual(P.cell_layout(1024, 128, 8), (8, 1))
+        b = block([(5, 8, list(range(8)))])
+        s = P.slot_of(b, 0, {5: 'p'}, {'p': dict(w=512, h=512)})
+        self.assertEqual((s['layout'], s['across'], s['down']), ('unknown', None, None))
+
+    def test_the_container_walk_and_names(self):
+        # ESET at 0x40 holds one EMTR at 0x60; the emitter's block is the rest of its section
+        d = bytearray(0x40) + section('ESET', 0x20 + 0x20, child=0x20, data=0x100)
+        d[0:4] = b'VFXB'
+        d += section('EMTR', 0x20 + 0xa80, data=0x20)
+        d += bytearray(0xa80)
+        struct.pack_into('<Q', d, 0x80 + P.SLOT_ID, 0)
+        d[0x40 + 0x100 + 0x10:0x40 + 0x100 + 0x14] = b'fire'           # the set's name at its data + 0x10
+        d[0x80 + 0x10:0x80 + 0x14] = b'ring'                           # the emitter's name at its data + 0x10
+        r = P.read(bytes(d))
+        self.assertEqual([(e['set'], e['name'], e['slots']) for e in r['emitters']], [('fire', 'ring', [])])
+        self.assertEqual(P.texture_names(b'\0' * 16 + struct.pack('<QII', 5, 24, 4) + b'abc\0\0\0\0\0', dict(data=16, at=0, size=16 + 24)), {5: 'abc'})
+        with self.assertRaises(P.ParticleError):
+            P.read(b'NOPE' * 30)
+
+
+class Rules(unittest.TestCase):
+    def test_type_materials_are_the_pictures_a_types_moves_use_more_than_moves_in_general(self):
+        pics = {1: {'fire', 'glow'}, 2: {'fire', 'glow'}, 3: {'fire', 'glow'}, 4: {'glow', 'water'}, 5: {'glow', 'water'}, 6: {'glow'}}
+        types = {1: 'FIRE', 2: 'FIRE', 3: 'FIRE', 4: 'WATER', 5: 'WATER', 6: 'NORMAL'}
+        m = E.type_materials(pics, types)
+        self.assertEqual(m['FIRE']['pictures'], ['fire'])           # glow is used by everyone: no lift
+        self.assertEqual(m['WATER']['pictures'], ['water'])
+        self.assertEqual(m['NORMAL']['pictures'], [])               # one move: below TYPE_MIN_MOVES
+        self.assertEqual(m['FIRE']['moves'], 3)
+
+    def test_the_attach_table_counts_places_and_file_name_words(self):
+        tl = {52: {'main': dict(particles=[dict(file='ew052/ew052_fire_muzzle.ptcl', places=[dict(side=0, attach=2)]),
+                                           dict(file='ew052/ew052_hit.ptcl', places=[dict(side=1, attach=15)])])}}
+        t = E.attach_table(tl)
+        self.assertEqual(t[(0, 2)], dict(places=1, moves=1, words=[('fire', 1), ('muzzle', 1)]))
+        self.assertEqual(t[(1, 15)]['words'], [('hit', 1)])
+
+    def test_the_shipped_move_table_is_the_games_536_moves_of_eighteen_types(self):
+        m = E.shipped_moves()
+        self.assertEqual(len(m), 536)
+        self.assertEqual(len(set(m.values())), 18)
+        self.assertEqual((m[52], m[55], m[22]), ('FIRE', 'WATER', 'GRASS'))
+
+    def test_the_shipped_move_table_is_what_the_games_data_makes(self):
+        data = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'data')
+        if not (os.path.exists(os.path.join(data, 'modern.json')) and os.path.exists(os.path.join(data, 'battle_all.json'))):
+            if os.environ.get('CI'):
+                self.fail('CI has the game data at this step: effects-moves.json cannot be checked')
+            self.skipTest('the game data is not on this machine')
+        sys.path.insert(0, os.path.dirname(HERE))
+        import make_effects_moves as M
+        self.assertEqual(M.text(M.table()), open(os.path.join(HERE, 'effects-moves.json'), encoding='utf-8').read())
+
+
+@unittest.skipUnless(HAVE_GAME, "Let's Go's files are not on this machine (set LETSGO_ROMFS)")
+class TheRealFiles(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tl = E.read_timelines(ROMFS)
+
+    def test_ember(self):
+        # decoded example ew052: 115 frames; muzzle 20-52 handle 8 at the attacker's attach 2; bullet 21-74 handle 9, attach 2
+        # then, at frame 22, the target's attach 15; hit 38-115 handle 10 at the target's attach 15; sounds w0098 at 24, w0099 at 42
+        s = self.tl[52]['main']
+        self.assertEqual((s['first'], s['last']), (0, 115))
+        got = [(p['file'], p['start'], p['end'], p['handle'], [(x['frame'], x['side'], x['attach']) for x in p['places']]) for p in s['particles']]
+        self.assertEqual(got, [('ew052/ew052_fire_muzzle.ptcl', 20, 52, 8, [(20, 0, 2)]),
+                               ('ew052/ew052_bullet.ptcl', 21, 74, 9, [(21, 0, 2), (22, 1, 15)]),
+                               ('ew052/ew052_hit.ptcl', 38, 115, 10, [(38, 1, 15)])])
+        self.assertEqual([(x['frame'], x['cue']) for x in s['sounds']], [(24, 'Play_SE_w0098'), (42, 'Play_SE_w0099')])
+        self.assertEqual(s['hit'], dict(frame=38, file='ew052/ew052_hit.ptcl'))
+        self.assertEqual(s['models'], [])
+
+    def test_water_gun(self):
+        # decoded example ew055: 104 frames; shot 35-104 handle 10 at the attacker's attach 2, then the target's attach 5 from
+        # frame 36; df_hit 50-104 handle 8 at the target's attach 5; sounds w0104 at 31, w0105 at 50
+        s = self.tl[55]['main']
+        self.assertEqual((s['first'], s['last']), (0, 104))
+        got = [(p['file'], p['start'], p['end'], [(x['frame'], x['side'], x['attach']) for x in p['places']]) for p in s['particles']]
+        self.assertEqual(got, [('ew055/ew055_at_shot01.ptcl', 35, 104, [(35, 0, 2), (36, 1, 5)]), ('ew055/ew055_df_hit.ptcl', 50, 104, [(50, 1, 5)])])
+        self.assertEqual([(x['frame'], x['cue']) for x in s['sounds']], [(31, 'Play_SE_w0104'), (50, 'Play_SE_w0105')])
+        self.assertEqual(s['hit'], dict(frame=50, file='ew055/ew055_df_hit.ptcl'))
+
+    def test_vine_whip(self):
+        # decoded example ew022: 110 frames; the mazzle particle twice (two conditions) 18-56 at the attacker's attach 5; the
+        # whip model twice, 20-85, with its animation; hit 61-91 at the target's attach 5; sounds w0046 at 20, w0047 at 56, w0048 at 62
+        s = self.tl[22]['main']
+        self.assertEqual((s['first'], s['last']), (0, 110))
+        self.assertEqual([(p['file'], p['start'], p['end']) for p in s['particles']],
+                         [('ew022/ew022_mazzle.ptcl', 18, 56)] * 2 + [('ew022/ew022_hit.ptcl', 61, 91)])
+        self.assertEqual([[(x['frame'], x['side'], x['attach']) for x in p['places']] for p in s['particles']],
+                         [[(18, 0, 5)], [(18, 0, 5)], [(61, 1, 5)]])
+        self.assertEqual([(m['file'], m['start'], m['end'], m['animation']) for m in s['models']],
+                         [('ew022_whip00_u/ew022_whip00_u.gfbmdl', 20, 85, 'anm/ew022_whip00_u.gfbanmcfg')] * 2)
+        self.assertEqual([(x['frame'], x['cue']) for x in s['sounds']], [(20, 'Play_SE_w0046'), (56, 'Play_SE_w0047'), (62, 'Play_SE_w0048')])
+        self.assertEqual(s['hit'], dict(frame=61, file='ew022/ew022_hit.ptcl'))
+
+    def test_every_timeline_but_the_two_odd_ones_is_read_to_its_last_byte(self):
+        seq = os.path.join(ROMFS, 'bin', 'battle', 'waza', 'sequence')
+        bad = []
+        for name in sorted(os.listdir(seq)):
+            try:
+                with open(os.path.join(seq, name), 'rb') as f:
+                    T.summarize(f.read())
+            except T.TimelineError:
+                bad.append(name)
+        self.assertEqual(bad, ['ee610.bseq', 'ee620.bseq'])
+
+    def test_ember_particle_pictures_and_their_sheets(self):
+        # fxpt_2_fire005_m is a 1024 x 128 strip of eight flames (the extracted picture shows eight): its emitter's slot says 8 frames
+        r, m = E.read_particle(ROMFS, 'ew052/ew052_fire_muzzle.ptcl')
+        try:
+            fire = next(e for e in r['emitters'] if e['name'] == 'fire')
+            sl = fire['slots'][0]
+            self.assertEqual((sl['picture'], sl['frames'], sl['across'], sl['down'], sl['layout']), ('fxpt_2_fire005_m', 8, 8, 1, 'likely'))
+            self.assertEqual((r['pictures']['fxpt_2_fire005_m']['w'], r['pictures']['fxpt_2_fire005_m']['h']), (1024, 128))
+        finally:
+            m.close()
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)

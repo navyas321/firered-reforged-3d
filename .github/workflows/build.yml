@@ -423,6 +423,10 @@ jobs:
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
+          # ML-11: the Let's Go timeline and particle readers on hand-made bytes, the effects importer's rules, and the table of
+          # shipped moves it reads. The tests on Let's Go's own files are skipped here (CI has no game files).
+          python -I tools/letsgo/test_lg_effects.py
+          if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
           # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
           # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
           # A red check names its cause: the files that differ, then their differing lines (capped).
