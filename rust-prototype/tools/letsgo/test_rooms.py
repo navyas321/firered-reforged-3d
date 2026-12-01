@@ -313,23 +313,18 @@ class Rules(unittest.TestCase):
         self.assertNotIn("shelf", t["display case"]["letsgo"])
 
     def test_rc19_a_repeated_kind_is_whole_pieces_none_squeezed_below_half(self):
-        # RC-19 (i): over the last import, every plan piece of a kind that repeats is N whole pieces side by side (rows deep),
-        # the N the nearest whole number, none of them squeezed below half of its size on an axis.
-        plans = load("room-plans.json")["rooms"]
-        checked = 0
-        for name, room in last_import().items():
-            for kind, item in room["pieces"].items():
-                if not item.get("repeat"):
-                    continue
-                w, d = item["size"][0], item["size"][2]
-                for p in plans[name]:
-                    if p["kind"] != kind or p.get("group"):
-                        continue
-                    nw, nd = max(1, round(p["size"][0] / w)), max(1, round(p["size"][1] / d))
-                    sx, sz = min(1.0, p["size"][0] / (nw * w)), min(1.0, p["size"][1] / (nd * d))
-                    self.assertGreaterEqual(min(sx, sz), 0.5, (name, kind, p["cells"]))
-                    checked += 1
-        self.assertGreater(checked, 5)
+        # RC-19 (i), numbers worked by hand. A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells:
+        # 2.92 / 1.5 = 1.95 -> 2 pieces across, 0.92 / 0.65 = 1.4 -> 1 row; across, 2 x 1.5 = 3.0 on 2.92 squeezes each to
+        # 2.92 / 3.0 = 0.973; deep, 0.65 fits (1.0).
+        R = self.R
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 150], [0, 100], [0, 65]), 0, (2.92, 0.92))
+        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
+        # The same piece as Let's Go made it turned a quarter (65 along x, 150 along z): the quarter turn swaps its sides first.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 65], [0, 100], [0, 150]), 1, (2.92, 0.92))
+        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
+        # A 3.8 wide case on one 0.92 cell: one piece, squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
+        self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
 
     def test_rc25_a_way_up_is_not_cut_as_a_wall_and_stays_inside_the_room(self):
         # The department store's escalator reaches the next floor, as tall as a wall: RC-16b's wall_parts cut it. It is not cut
@@ -356,7 +351,9 @@ class Rules(unittest.TestCase):
                 if kind.startswith("escalator") and "whole_scale" in item:
                     s, (w, _, d) = item["whole_scale"], item["size"]
                     want = plans[name][[q["kind"] for q in plans[name]].index(kind)]["size"]
-                    self.assertLessEqual(min(w * s, d * s), max(want) + R.WALL_THICKNESS + 0.02, (name, kind))
+                    # each side against its own limit: its cells plus the wall's thickness
+                    self.assertLessEqual(w * s, want[0] + R.WALL_THICKNESS + 0.02, (name, kind, "width"))
+                    self.assertLessEqual(d * s, want[1] + R.WALL_THICKNESS + 0.02, (name, kind, "depth"))
 
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]

@@ -1482,9 +1482,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
             lowest = e_c[1][0] if e_c else e[1][0]   # of the piece as cut (tidied), not of the part with its floating bits
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
-            if kind.startswith("escalator") and kind.endswith("up") and e_c and e_c[1][0] < 0:
-                # RC-25: the department store's escalator is made with its foot below its own floor (-1.28): it stands on this
-                # room's floor, or the floor hides all but its top.
+            if kind.startswith("escalator") and e_c and e_c[1][0] < 0 and e_c[1][1] > 5.0:
+                # RC-25: a way up or down whose foot is below its own floor but whose body rises above it (the department store's
+                # escalator, foot at -1.28) stands on this room's floor, or the floor hides all but its top. A way that is MEANT
+                # to sink (a stairwell: its whole body at or below the floor, top <= 5 units) is told by its geometry and stays.
                 lowered = e_c[1][0]
             chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
