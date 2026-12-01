@@ -1195,6 +1195,12 @@ pub struct Rules {
     /// FireRed's own. On in Modern, off in FireRed original. Missing from a save made before 0.10.1 (fill_catch_formula).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catch_formula: Option<bool>,
+    /// POISON IN THE FIELD (BL-3217): ON is FireRed's rule (field_control_avatar.c UpdatePoisonStepCounter, field_poison.c
+    /// DoPoisonFieldEffect: every fifth step a poisoned team Pokemon loses 1 HP, with FireRed's sound and mosaic), OFF is
+    /// today's games' (walking never hurts). Off in Modern, on in FireRed original. Missing from a save made before it
+    /// (fill_poison_field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poison_field: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1211,10 +1217,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true) }
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
@@ -1230,7 +1236,21 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), ..self }
+    }
+    /// POISON IN THE FIELD's value: true is FireRed's (on until a save says otherwise: walking hurt before the row).
+    pub fn poison_in_field(self) -> bool {
+        self.poison_field.unwrap_or(true)
+    }
+    /// BL-3217: a save from before the row gets it as CATCH FORMULA does: OFF (Modern's) when its other rows are exactly
+    /// Modern's (the game says so once), else ON (FireRed original and Custom are not touched: walking hurt as it did).
+    pub fn fill_poison_field(&mut self) -> bool {
+        if self.poison_field.is_some() {
+            return false;
+        }
+        let modern = Self { poison_field: None, ..self.settled() } == Self { poison_field: None, ..Self::modern() };
+        self.poison_field = Some(!modern);
+        modern
     }
     /// CATCH FORMULA's value: true is MODERN's (off until a save says otherwise: FireRed's catch).
     pub fn catch_formula(self) -> bool {
@@ -1242,7 +1262,7 @@ impl Rules {
         if self.catch_formula.is_some() {
             return false;
         }
-        let modern = Self { catch_formula: None, ..self.settled() } == Self { catch_formula: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, poison_field: None, ..self.settled() } == Self { catch_formula: None, poison_field: None, ..Self::modern() };
         self.catch_formula = Some(modern);
         modern
     }
@@ -1253,7 +1273,7 @@ impl Rules {
         if self.exp_share.is_some() {
             return false;
         }
-        let modern = Self { catch_formula: None, ..self.settled() } == Self { exp_share: None, catch_formula: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, poison_field: None, ..self.settled() } == Self { exp_share: None, catch_formula: None, poison_field: None, ..Self::modern() };
         self.exp_share = Some(modern);
         modern
     }
@@ -1263,7 +1283,7 @@ impl Rules {
         if self.autosave.is_some() {
             return false;
         }
-        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, ..Self::firered() };
+        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, poison_field: self.poison_field.or(Some(true)), ..Self::firered() };
         self.autosave = Some(self.settled() != firered);
         true
     }
@@ -1282,6 +1302,34 @@ impl Rules {
     pub fn next_preset(self) -> Self {
         if self.preset() == Preset::Modern { Self::firered() } else { Self::modern() }
     }
+}
+/// fldeff_poison.c Task_FieldPoisonEffect (REVISION 0): what AdjustBgMosaic sets on each frame the task runs, from the
+/// one FldEffPoison_Start gives. The state 0 adds 1 up to above 4, state 1 takes 1 down to 0, state 2 destroys the task
+/// (it sets nothing): the mosaic register reads 1 2 3 4 5 4 3 2 1 0, a block of that value plus one pixels. None once the
+/// task is gone.
+pub fn field_poison_mosaic(frame: u32) -> Option<u8> {
+    let (mut state, mut level) = (0u8, 0u8);
+    for step in 0..=frame {
+        match state {
+            0 => {
+                level += 1;
+                if level > 4 {
+                    state = 1;
+                }
+            }
+            1 => {
+                level -= 1;
+                if level == 0 {
+                    state = 2;
+                }
+            }
+            _ => return None,
+        }
+        if step == frame {
+            return Some(level);
+        }
+    }
+    None
 }
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FieldPoison {
@@ -1935,8 +1983,40 @@ mod repel_tests {
         let text = r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#;
         let mut loaded: Rules = serde_json::from_str(text).unwrap();
         // Its CATCH FORMULA row is filled on load as the row's own test says; ABILITIES stays absent.
-        assert!(loaded.fill_catch_formula());
+        assert!(loaded.fill_catch_formula() && loaded.fill_poison_field());
         assert_eq!((loaded.abilities, loaded.abilities(), loaded.preset()), (None, true, Preset::Modern));
+    }
+    /// BL-3217: POISON IN THE FIELD is OFF in Modern and ON in FireRed original; one change shows Custom; a save from before
+    /// the row gets OFF only when its other rows are exactly Modern's (said once), else ON (walking hurt as it did); and
+    /// FireRed's pulse (fldeff_poison.c, REVISION 0) sets the mosaic 1 2 3 4 5 4 3 2 1 0 on ten frames, then is gone.
+    #[test]
+    fn the_poison_in_the_field_row_by_preset_and_for_older_saves() {
+        use super::{field_poison_mosaic, Preset, Rules};
+        assert!(!Rules::modern().poison_in_field() && Rules::firered().poison_in_field());
+        assert_eq!(Rules { poison_field: Some(true), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { poison_field: Some(false), ..Rules::firered() }.preset(), Preset::Custom);
+        let mut old_modern = Rules { poison_field: None, ..Rules::modern() };
+        assert!(old_modern.fill_poison_field() && old_modern == Rules::modern(), "the old Modern set: OFF, said once");
+        assert!(!old_modern.fill_poison_field(), "once");
+        let mut old_firered = Rules { poison_field: None, ..Rules::firered() };
+        assert!(!old_firered.fill_poison_field() && old_firered == Rules::firered());
+        let mut old_custom = Rules { split: false, poison_field: None, ..Rules::modern() };
+        assert!(!old_custom.fill_poison_field() && old_custom.poison_in_field(), "Custom: not touched (walking hurt)");
+        // A 0.10.0 save's rules (no ABILITIES, CATCH FORMULA or POISON IN THE FIELD) on Modern's rows are Modern's all through.
+        let text = r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#;
+        let mut loaded: Rules = serde_json::from_str(text).unwrap();
+        assert!(loaded.fill_catch_formula() && loaded.fill_poison_field());
+        assert_eq!((loaded.poison_field, loaded.preset()), (Some(false), Preset::Modern));
+        // A save from before AUTOSAVE on FireRed's rows stays FireRed original with the row ON.
+        let text = r#"{"boxes_from_menu":false,"remember_moves":false,"split":false}"#;
+        let mut old: Rules = serde_json::from_str(text).unwrap();
+        assert!(old.fill_missing() && !old.fill_exp_share() && !old.fill_catch_formula() && !old.fill_poison_field());
+        assert_eq!((old.poison_field, old.preset()), (Some(true), Preset::FireRed));
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&Rules { poison_field: None, ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(absent.poison_field, None);
+        // Task_FieldPoisonEffect: the mosaic on each frame the task runs.
+        let frames: Vec<Option<u8>> = (0..11).map(field_poison_mosaic).collect();
+        assert_eq!(frames, [Some(1), Some(2), Some(3), Some(4), Some(5), Some(4), Some(3), Some(2), Some(1), Some(0), None]);
     }
     /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
     /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.
