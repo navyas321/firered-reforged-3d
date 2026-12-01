@@ -45,6 +45,8 @@ pub(super) struct BillSmoke {
     frames: u32,
     /// A is pressed once to begin a part (the talk); then only to read on.
     begun: bool,
+    /// The part's script has been seen running (after A began it): its end is then the field idle again.
+    running: bool,
     last_press: u32,
     lines: Vec<String>,
     checks: Vec<serde_json::Value>,
@@ -70,6 +72,7 @@ impl BillSmoke {
         self.stage = stage;
         self.t = 0;
         self.begun = false;
+        self.running = false;
     }
 }
 
@@ -136,7 +139,8 @@ pub(super) fn drive(
             if sm.t == 20 {
                 s.place(MAP, BY_CLEFAIRY, Some(NORTH));
             }
-            if sm.t > 150 && idle {
+            // The Pokemon's model is loaded by then (a plain block stands in until it is).
+            if sm.t > 700 && idle {
                 sm.check("BILL the Pokemon is in the cottage and BILL the man is not", person(BILL_POKEMON).is_some_and(|a| a.present) && person(BILL_MAN).is_some_and(|a| !a.present), String::new());
                 shot(sm, &mut c, 0);
                 sm.next(Stage::Talk);
@@ -155,7 +159,10 @@ pub(super) fn drive(
                 sm.begun |= idle;
                 press(sm, &mut keys);
             }
-            if sm.begun && idle && person(BILL_POKEMON).is_some_and(|a| !a.present) && sm.t > 200 {
+            if sm.begun && !idle {
+                sm.running = true;
+            }
+            if sm.running && idle && person(BILL_POKEMON).is_some_and(|a| !a.present) {
                 sm.check("he asked for help and walked into the machine, the door slid open and shut", sm.lines.iter().any(|l| l.contains("help me out")) && scene.seen.doors_opened == 0b01 && scene.seen.doors_closed == 0b01, format!("{:?} {:?}", scene.seen, sm.lines));
                 s.place(MAP, AT_COMPUTER, Some(NORTH));
                 sm.next(Stage::Computer);
@@ -177,7 +184,10 @@ pub(super) fn drive(
                 sm.begun |= idle;
                 press(sm, &mut keys);
             }
-            if sm.begun && idle && person(BILL_MAN).is_some_and(|a| a.present) {
+            if sm.begun && !idle {
+                sm.running = true;
+            }
+            if sm.running && idle && person(BILL_MAN).is_some_and(|a| a.present) {
                 let seen = &scene.seen;
                 let looks = [Lamp::Green.bit() | Lamp::Yellow.bit() | Lamp::Red.bit(); 2];
                 sm.check("both machines' lamps went yellow and red and back to green", seen.lamps == looks, format!("{:?}", seen.lamps));
@@ -216,7 +226,10 @@ pub(super) fn drive(
                 sm.begun |= idle;
                 press(sm, &mut keys);
             }
-            if sm.begun && idle {
+            if sm.begun && !idle {
+                sm.running = true;
+            }
+            if sm.running && idle {
                 let ticket = session.data.ids.get("ITEM_SS_TICKET").copied();
                 let in_key_items = ticket.is_some_and(|id| session.data.pocket(id).is_some_and(|p| session.state.bag.pockets[p].iter().any(|slot| slot.item == id && slot.quantity == 1)));
                 sm.check("the S.S. TICKET is in the BAG", in_key_items, String::new());

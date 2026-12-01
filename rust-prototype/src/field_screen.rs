@@ -159,10 +159,10 @@ impl Field {
     pub(super) fn waits_for_button(&self) -> bool {
         button_wait(self.waiting.as_ref())
     }
-    /// A field effect plays and the script waits for it (the Pokemon Center's healing scene): the field is to be seen, with
-    /// no empty text box over it.
+    /// A field effect plays and the script waits for it (the Pokemon Center's healing scene), or BILL's machines run with the
+    /// camera away from the player: the field is to be seen, with no empty text box over it.
     pub(super) fn effect_playing(&self) -> bool {
-        matches!(self.waiting, Some(Host::WaitFieldEffect(_)))
+        matches!(self.waiting, Some(Host::WaitFieldEffect(_))) || self.teleporter.running() || self.actors.camera_at().is_some()
     }
     /// The local id of the person talked to (the nurse, for the healing scene).
     pub(super) fn selected_person(&self) -> u16 {
