@@ -137,15 +137,44 @@ pub struct CardInfo {
     pub tag: Option<&'static str>,
 }
 
-pub fn status_colour(word: &str) -> Color {
+/// A status's badge colours: the fill and the edge of FireRed's icon for it (FNT for anything else).
+pub fn status_colours(word: &str) -> (Color, Color) {
     match word {
-        "PSN" => t::STATUS_PSN,
-        "PAR" => t::STATUS_PAR,
-        "SLP" => t::STATUS_SLP,
-        "BRN" => t::STATUS_BRN,
-        "FRZ" => t::STATUS_FRZ,
-        _ => t::STATUS_FNT,
+        "PSN" => (t::STATUS_PSN, t::STATUS_PSN_EDGE),
+        "PAR" => (t::STATUS_PAR, t::STATUS_PAR_EDGE),
+        "SLP" => (t::STATUS_SLP, t::STATUS_SLP_EDGE),
+        "BRN" => (t::STATUS_BRN, t::STATUS_BRN_EDGE),
+        "FRZ" => (t::STATUS_FRZ, t::STATUS_FRZ_EDGE),
+        _ => (t::STATUS_FNT, t::STATUS_FNT_EDGE),
     }
+}
+
+/// A status as FireRed's icon draws it (BL-3224): a rounded tag, Let's Go's shape, with FireRed's word in white on
+/// FireRed's fill for that status and its lighter edge. It is the one part every place a status shows goes
+/// through (the party cards of the POKeMON screen, the start menu and the boxes, the battle boxes). `height` sets
+/// its size; its width is the same for every word, so a status coming or going moves nothing beside it.
+pub fn status_badge(p: &mut ChildSpawnerCommands, fonts: &Fonts, word: &str, height: f32) {
+    let (fill, edge) = status_colours(word);
+    p.spawn((
+        Node {
+            width: px(height * t::BADGE_ASPECT),
+            height: px(height),
+            flex_shrink: 0.,
+            border: UiRect::all(px(height * t::BADGE_EDGE)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(fill),
+        BorderColor::all(edge),
+        round(height * t::BADGE_RADIUS),
+    ))
+    .with_child((
+        Text::new(word),
+        fonts.font(t::Type { bold: true, size: height * t::BADGE_TEXT }),
+        TextColor(t::STATUS_LETTERS),
+        TextShadow { offset: Vec2::splat(height * t::BADGE_EDGE), color: t::STATUS_LETTERS_SHADOW },
+    ));
 }
 
 /// HP bar colour by FireRed's thresholds: above half, half to a fifth, below a fifth.
@@ -275,7 +304,7 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                         gender_chip(n, kit, g);
                     }
                     if let Some(s) = info.status {
-                        small_chip(n, kit, s, status_colour(s));
+                        status_badge(n, kit.fonts, s, t::CARD_BADGE_H);
                     }
                     if let Some(tag) = info.tag {
                         small_chip(n, kit, tag, accent.main());
@@ -897,4 +926,37 @@ pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, entry: &super::name_e
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::world::CommandQueue;
+
+    /// Every status1 the game can hold, through the one labeller the cards and the battle boxes both use, drawn by the one
+    /// badge part: each status gets its own fill, bad poison is the PSN badge (FireRed shows no other), and every badge
+    /// is the same size whatever its word (a status coming or going moves nothing beside it).
+    #[test]
+    fn every_status_is_one_badge_of_one_size_in_its_own_colour() {
+        let fonts = Fonts { bold: Handle::default(), medium: Handle::default() };
+        let mut seen = Vec::new();
+        for (status, want) in [(0u32, None), (3, Some("SLP")), (1 << 3, Some("PSN")), (1 << 7, Some("PSN")), (1 << 4, Some("BRN")), (1 << 5, Some("FRZ")), (1 << 6, Some("PAR"))] {
+            let word = firered_native_prototype::battle::status_label_of(status);
+            assert_eq!(word, want, "status {status:#x}");
+            let Some(word) = word else { continue };
+            let mut world = World::new();
+            let mut queue = CommandQueue::default();
+            Commands::new(&mut queue, &world).spawn_empty().with_children(|c| status_badge(c, &fonts, word, t::CARD_BADGE_H));
+            queue.apply(&mut world);
+            let mut nodes = world.query::<(&Node, &BackgroundColor)>();
+            let (node, fill) = nodes.iter(&world).next().expect("a badge");
+            assert_eq!(node.width, px(t::CARD_BADGE_H * t::BADGE_ASPECT));
+            assert_eq!(node.height, px(t::CARD_BADGE_H));
+            if !seen.contains(&fill.0) {
+                seen.push(fill.0);
+            }
+        }
+        assert_eq!(seen.len(), 5, "SLP, PSN, BRN, FRZ and PAR each have their own fill");
+        assert_ne!(status_colours("FNT").0, status_colours("PSN").0);
+    }
 }

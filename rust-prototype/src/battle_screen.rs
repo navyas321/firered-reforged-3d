@@ -680,6 +680,10 @@ pub(super) struct Log;
 pub(super) struct LogBox;
 #[derive(Component)]
 pub(super) struct MonLabel(usize);
+/// Where a battle box's status badge stands, beside its level line: always its full size, so the box and the HP line
+/// stay where they are when a status comes or goes (BL-3224).
+#[derive(Component)]
+pub(super) struct BadgeSlot(usize);
 #[derive(Component)]
 pub(super) struct HpBar(usize);
 #[derive(Component)]
@@ -768,7 +772,10 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 row.spawn((Node{width:percent(50),padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL),BorderRadius::all(px(super::ui_tokens::BATTLE_CARD_RADIUS)))).with_children(|card| {
                     card.spawn((MonImage(index),ImageNode::new(server.load(format!("battle/{name}.png"))),Node{width:px(192),height:px(192),..default()}));
                     card.spawn(Node{flex_direction:FlexDirection::Column,flex_grow:1.,row_gap:px(12),..default()}).with_children(|info| {
-                        info.spawn((MonLabel(index),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                        info.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
+                            line.spawn((MonLabel(index),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                            line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(super::ui_tokens::BATTLE_BADGE_H),margin:UiRect::top(px(2)),flex_shrink:0.,..default()}));
+                        });
                         info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
                             track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
                         });
@@ -1089,6 +1096,8 @@ pub(super) fn draw(
         Query<(&mut Node, Has<SlotRow>, Has<LearnRow>, Has<BagRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>, With<BagRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
         Query<(&KeyText, &mut Text), (Without<ButtonLabel>, Without<MonLabel>, Without<Log>, Without<Status>, Without<Header>, Without<Subtitle>)>,
         Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>)>,
+        // The status badges (BL-3224): the slots, and what each shows now.
+        (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; 2]>, Query<(Entity, &BadgeSlot)>),
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
@@ -1123,7 +1132,7 @@ pub(super) fn draw(
         ),
     >,
 ) {
-    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps) = directed;
+    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps, (mut commands, fonts, mut badge_shown, badge_slots)) = directed;
     // The team chooser (D-42), shown while the buttons are up.
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
     // "Forget which move?" (BL-2967), shown while the buttons are up.
@@ -1299,13 +1308,23 @@ pub(super) fn draw(
         }
     };
     for (label, mut text) in &mut labels {
-        let (name, level, hp, max, label_status) = shown(label.0);
-        let status = label_status.map(|s| format!("  {s}")).unwrap_or_default();
+        let (name, level, hp, max, _) = shown(label.0);
         text.0 = if label.0 == 0 {
-            format!("{name}  Lv. {level}{status}\nHP  {hp} / {max}")
+            format!("{name}  Lv. {level}\nHP  {hp} / {max}")
         } else {
-            format!("{name}  Lv. {level}{status}")
+            format!("{name}  Lv. {level}")
         };
+    }
+    // The status shows as a badge in its slot (the one part the menus' cards use), drawn again only when it changes.
+    for (slot_entity, slot) in &badge_slots {
+        let want = shown(slot.0).4;
+        if badge_shown[slot.0] != Some(want) {
+            badge_shown[slot.0] = Some(want);
+            commands.entity(slot_entity).despawn_related::<Children>();
+            if let Some(word) = want {
+                commands.entity(slot_entity).with_children(|c| super::ui_parts::status_badge(c, &fonts, word, super::ui_tokens::BATTLE_BADGE_H));
+            }
+        }
     }
     // The experience bar: the director's fill while it plays one, else your Pokemon's own.
     let exp = director.player.exp_bar.filter(|_| director.directing()).unwrap_or_else(|| {
