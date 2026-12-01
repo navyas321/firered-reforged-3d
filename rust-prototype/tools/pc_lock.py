@@ -4,8 +4,8 @@
     with pc_lock('heavy', 'import_all.py'):
         ...the heavy work...
 
-Two slots: 'heavy' (one at a time: an import, a smoke set, a Setup test) and 'build' (one compile at a time; it may
-run beside a heavy job). A job takes its slot and waits while another live process holds the same slot; a holder
+Two slots: 'heavy' (one at a time: an import, a smoke set, a Setup test) and 'build' (two compiles at a time, or
+FR3D_BUILD_SLOTS = 1 to 8, each in its own build folder; it may run beside a heavy job). A job takes its slot and waits while another live process holds the same slot; a holder
 whose process has died, or whose process id now belongs to a different process, frees it. The file is
 $FR3D_PC_LOCK if set, else pc-heavy.lock in the PARENT folder of the repository root. It is only ever read or
 written through an exclusive handle (Windows: share mode none), so two starters cannot both win and nobody sees
@@ -16,11 +16,29 @@ deadlock its Python child. Standard library only.
 import contextlib
 import json
 import os
+import re
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLOTS = ('heavy', 'build')
+
+
+def slot_count(slot, text=None):
+    """How many holders a slot admits: heavy 1; build 2, or FR3D_BUILD_SLOTS when a whole number from 1 to 8."""
+    if slot != 'build':
+        return 1
+    t = (os.environ.get('FR3D_BUILD_SLOTS') if text is None else text) or ''
+    t = t.strip()
+    if re.fullmatch('[0-9]{1,3}', t) and 1 <= int(t) <= 8:
+        return int(t)
+    return 2
+
+
+def build_folder():
+    """The build folder of a job (CARGO_TARGET_DIR, else TGT) as one comparable text; '' when it names none."""
+    f = os.environ.get('CARGO_TARGET_DIR') or os.environ.get('TGT') or ''
+    return f.replace('\\', '/').rstrip('/').lower()
 
 
 def lock_path():
@@ -188,6 +206,7 @@ def enter(slot='heavy', job=None, timeout_minutes=180.0, poll=1.5, report_second
     if prev and prev.isdigit():
         owners.add(int(prev))
     job = job or 'pid %d' % me
+    folder = build_folder() if slot == 'build' else ''
     began = time.time()
     next_say = began
     while True:
@@ -200,11 +219,14 @@ def enter(slot='heavy', job=None, timeout_minutes=180.0, poll=1.5, report_second
             same = [e for e in live if e['slot'] == slot]
             if any(int(e['pid']) in owners for e in same):
                 shared = True
-            elif not same:
-                live.append({'slot': slot, 'pid': me, 'job': job, 'started': process_start(me) or 'unknown', 'taken': _iso(time.time())})
+            elif len(same) < slot_count(slot) and not (folder and any(e.get('folder') == folder for e in same)):
+                entry = {'slot': slot, 'pid': me, 'job': job, 'started': process_start(me) or 'unknown', 'taken': _iso(time.time())}
+                if folder:
+                    entry['folder'] = folder
+                live.append(entry)
                 _write(fd, live)
             else:
-                holder = same[0]
+                holder = next((e for e in same if folder and e.get('folder') == folder), same[0])
                 if len(live) != len(entries):
                     _write(fd, live)
         finally:

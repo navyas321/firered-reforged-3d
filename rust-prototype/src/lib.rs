@@ -576,6 +576,10 @@ fn directional_block(b: u16, d: Cell) -> bool {
         _ => true,
     }
 }
+/// Whether a tile of this behaviour is a ledge that is jumped in direction `d` (the jump lands two cells on).
+pub fn ledge_jump(b: u16, d: Cell) -> bool {
+    ledge(b, d)
+}
 fn ledge(b: u16, d: Cell) -> bool {
     matches!(
         (b, d),
