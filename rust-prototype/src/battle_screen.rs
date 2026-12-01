@@ -141,6 +141,11 @@ pub(super) fn learn_intro(name: &str, move_name: &str) -> [(String, Option<&'sta
     ]
 }
 
+/// The question itself, with the move being learned in it.
+pub(super) fn forget_question(move_name: &str) -> String {
+    format!("Forget which move for {move_name}?")
+}
+
 /// The lines for one Pokémon's level-up moves; questions go to `asks`, in order (BL-2967).
 pub(super) fn learn_lines(
     core: &firered_native_prototype::core::Data,
@@ -1322,9 +1327,11 @@ pub(super) fn draw(
     }
     // The chooser's question, or FireRed's answer to a refused pick, and its keys: the last line of the
     // battle text, which both the panel and the 3D battle view show.
-    let forget = learning.as_ref().map(|_| {
+    // The question names the move being learned (BL-3230: "X is trying to learn MOVE." has gone by when the choice,
+    // which cannot be undone, is made; FireRed's own question names it too, "Delete a move to make room for MOVE?").
+    let forget = learning.as_ref().map(|ask| {
         let help = if ui { format!("D-pad + {}: Choose   or a move's own button twice", n(Gb::South)) } else { "1-5, or arrows + Space: Choose".into() };
-        format!("Forget which move?   {help}")
+        format!("{}   {help}", forget_question(&firered_native_prototype::learn::move_label(&session.data, ask.move_id)))
     });
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, w), "", "");
     let restoring = moving.as_ref().map(|m| {
