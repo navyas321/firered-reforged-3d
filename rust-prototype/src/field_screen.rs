@@ -246,6 +246,8 @@ impl Field {
         }
     }
     fn stop(&mut self) {
+        // The object a script belongs to is the script's own: no script, no one selected.
+        self.selected = 0;
         self.transition = false;
         self.vm = None;
         self.money_box = false;
@@ -633,15 +635,16 @@ fn start_trainer_battle(
     field.trainer_bench = foes;
     field.trainer_label = t.label(session.state.rival_name());
     battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
-    // The person the battle is with is drawn behind its Pokemon: the one the script belongs to (the field's selected
-    // object, the one drawn on the map), else the trainer class's own picture (BUG CATCHER is OBJ_EVENT_GFX_BUG_CATCHER).
+    // The person the battle is with is drawn behind its Pokemon: the object the running script belongs to (the field's
+    // selected object, one of the map the battle started on); a battle with no such person (a coordinate trigger, a script of
+    // no object) draws the trainer's own picture (FireRed's trainerPic, people-models.json).
     battle.trainer_graphics = field
         .actors
         .actors
         .iter()
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
         .map(|a| a.object.graphics.clone())
-        .or_else(|| Some(format!("OBJ_EVENT_GFX_{}", t.cls.replace(' ', "_"))));
+        .or_else(|| Some(t.pic.clone()).filter(|p| !p.is_empty()));
     battle.learn.clear();
     Ok(())
 }
@@ -760,6 +763,8 @@ pub(super) fn begin_trainer_battle_for_smoke(
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
     field.vm = Some(Vm::start(&field.data, "EventScript_Return")?);
+    // Started as no object's script would start it.
+    field.selected = 0;
     field.waiting = Some(Host::TrainerBattle { mode: 0, trainer, flags: 0 });
     field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
     simulation.game.script_locked = true;
@@ -3758,6 +3763,33 @@ mod trainer_battle_tests {
             assert!(failures.is_empty(), "{failures:?}");
             assert_eq!(trainers, data.trainers.len());
         }
+    }
+
+    /// The person a trainer's battle is with is the running script's object. After a script that selected a person has
+    /// ended (the whiteout's Mom), a battle started with no script draws the trainer's own picture, never the leftover
+    /// person; a battle started by a script of an object on the map draws that object.
+    #[test]
+    fn a_battle_with_no_person_draws_the_trainer_s_picture_never_a_leftover_person() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        field.actors.load(&firered_native_prototype::actors::Data::source(), "route1", &session.state, &[]).unwrap();
+        let boy = field.actors.actors.iter().find(|a| a.object.graphics == "OBJ_EVENT_GFX_BOY" && a.present).map(|a| a.object.local_id).expect("the boy of Route 1");
+        // A script selected the boy and is running: a battle it starts is with him.
+        field.selected = boy;
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        assert_eq!(screen.trainer_graphics.as_deref(), Some("OBJ_EVENT_GFX_BOY"));
+        // The script has ended: nobody is selected, and a battle with no person is the trainer's own picture.
+        field.stop();
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        assert_eq!(screen.trainer_graphics.as_deref(), Some("TRAINER_PIC_BUG_CATCHER"));
+        // The rival of OAK's lab starts from a coordinate trigger (no one selected): his own picture too.
+        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
+        assert_eq!(screen.trainer_graphics.as_deref(), Some("TRAINER_PIC_RIVAL_EARLY"));
     }
 
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and

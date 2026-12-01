@@ -44,6 +44,11 @@ def wanted(table):
         key = model_key(row, player)
         if key and key not in out:
             out[key] = row
+    # A trainer with no person on the map is drawn by its own picture (trainerPic): the pics table's packs are made too.
+    for _, row in sorted(table.get('pics', {}).items()):
+        key = model_key(row, player)
+        if key and key not in out:
+            out[key] = row
     out.setdefault(player['key'], {'pack': player['pack']})
     return out
 

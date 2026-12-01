@@ -834,7 +834,7 @@ impl Player {
             return None;
         };
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Flash | Beat::Fade(..) => 2., Beat::Bar { .. } | Beat::Wait(_) => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Flash | Beat::Fade(..) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
@@ -1158,7 +1158,7 @@ pub(super) fn run(
     p: Res<Preferences>,
     session: Res<super::persistence::Session>,
     time: Res<Time>,
-    catalog: Res<super::models::Catalog>,
+    (catalog, stages): (Res<super::models::Catalog>, Res<super::battle_stage::Stages>),
     sound: Option<ResMut<super::sound_device::SoundPlayer>>,
     mut black: Query<&mut BackgroundColor, (With<Black>, Without<White>)>,
     mut white: Query<&mut BackgroundColor, (With<White>, Without<Black>)>,
@@ -1180,7 +1180,7 @@ pub(super) fn run(
         };
         let trainer = opening.len() > 1;
         d.player.begin(start_beats_from(&opening, &own, &after));
-        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref());
+        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref()));
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
@@ -1208,7 +1208,7 @@ pub(super) fn run(
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
-        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref());
+        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref()));
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
@@ -1241,10 +1241,17 @@ pub(super) fn run(
 /// Where each side's throw lets the ball go: its trainer's own model's release time (RED's for the player's side, the person
 /// the battle is with for the foe's); a model with no Throw clip, or none at all, takes RED's, and with none of that the
 /// ball leaves at once.
-pub(super) fn release_times(catalog: &super::models::Catalog, foe_graphics: Option<&str>) -> [f32; 2] {
+/// A side whose trainer is not on the stage with a model (`on`) has no hand to wait for: its ball leaves at once.
+pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: Option<&str>, on: [bool; 2]) -> [f32; 2] {
     let red = catalog.throw_release("red");
-    let foe = foe_graphics.and_then(super::models::npc_key).and_then(|k| catalog.throw_release(k));
-    [red.unwrap_or(0.), foe.or(red).unwrap_or(0.)]
+    let foe = super::models::foe_trainer_key(catalog, foe_spec).and_then(|k| catalog.throw_release(k));
+    [if on[0] { red.unwrap_or(0.) } else { 0. }, if on[1] { foe.or(red).unwrap_or(0.) } else { 0. }]
+}
+/// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
+/// battle has a model, both only on the 3D stage.
+fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: Option<&str>) -> [bool; 2] {
+    let stage = super::battle_stage::enabled(p, stages);
+    [stage && p.red_model && catalog.has("red"), stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
 }
 
 /// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.
@@ -1759,6 +1766,28 @@ mod tests {
         }
         assert_eq!(w.throw_serial, [1, 0]);
         assert!(own_held && !foe_ball);
+    }
+
+    /// Holding the button hurries a switch's or a replacement's send-out the way it hurries the bars; a new press does not
+    /// skip it (the Pokemon stands when the ball has opened).
+    #[test]
+    fn holding_hurries_a_send_out_and_a_press_does_not_skip_it() {
+        let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
+        let steps = |held: bool, press: bool| {
+            let mut p = Player::default();
+            p.begin(vec![Beat::SendOut(mon.clone(), 4)]);
+            p.release = [1.27, 1.27];
+            let mut n = 0;
+            while !p.idle() && n < 10_000 {
+                p.step(1. / 60., press && n == 30, held);
+                n += 1;
+            }
+            n
+        };
+        let (plain, held, pressed) = (steps(false, false), steps(true, false), steps(false, true));
+        assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
+        assert!(held * 3 < plain, "held {held} against {plain}");
+        assert_eq!(pressed, plain, "a press does not skip it");
     }
 
     /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then

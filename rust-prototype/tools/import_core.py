@@ -178,7 +178,7 @@ for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read(
         dropped[tname] = 'a party with no Pokemon'
         continue
     trainers[str(trainer_ids[tname])] = dict(
-        key=tname, cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
+        key=tname, pic=re.search(r'\.trainerPic\s*=\s*(TRAINER_PIC_\w+)', body)[1], cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
         double='doubleBattle = TRUE' in body, female='F_TRAINER_FEMALE' in body,
         money=money.get(cls, money_default), party=parties[party[1]])
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['party'] == [[ids['SPECIES_WEEDLE'], 6, 0, 0, []], [ids['SPECIES_CATERPIE'], 6, 0, 0, []]]

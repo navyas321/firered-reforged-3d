@@ -890,6 +890,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         clips = {k: (a, travel_speed(a)) for k, a in clips.items() if a is not None}
     # A person's battle clips (BattleIdle, Throw, LoseStart, Lose), kept beside the field clips for every pack that has them.
     clips.update({k: (a, 0.0) for k, a in (battle_clips or {}).items() if a is not None})
+    # "Has a Throw" means "can throw": a pack whose throw has no hand to read a release from keeps no Throw clip.
+    release = throw_release(m['bones'], clips['Throw'][0]) if 'Throw' in clips else None
+    if release is None:
+        clips.pop('Throw', None)
     g = GLB()
     bones = m['bones']
     bind = []
@@ -1172,7 +1176,6 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     g.save(out)
     speeds = {k: round(v[1] * scale, 3) for k, v in clips.items()}
     info_scale = scale
-    release = throw_release(bones, clips['Throw'][0]) if 'Throw' in clips else None
     return dict(throw_release=release, bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,

@@ -821,6 +821,13 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 /// The keys the catalog holds, set once when it is made: an install whose models are an older import's draws its
 /// people by their older keys until Setup adds the files again (BL-3109 review N1).
 static HELD_KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+/// The model of the foe's trainer the player has: of the person the battle is with (an object's picture, `OBJ_EVENT_GFX_...`)
+/// or of the trainer's own picture (`TRAINER_PIC_...`), through the people table; None when it has none (nobody stands there).
+pub(super) fn foe_trainer_key(catalog: &Catalog, spec: Option<&str>) -> Option<&'static str> {
+    let spec = spec?;
+    let key = if spec.starts_with("TRAINER_PIC_") { firered_native_prototype::people_models::pic_key(spec) } else { npc_key(spec) };
+    key.filter(|k| catalog.has(k))
+}
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
         Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
@@ -1098,7 +1105,7 @@ pub(super) fn update(
     let mut trainers = [false; 2];
     let mut previews = [false; 2];
     // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
-    let foe_trainer: Option<&str> = battle.trainer_graphics.as_deref().and_then(npc_key).filter(|k| catalog.has(k));
+    let foe_trainer: Option<&str> = foe_trainer_key(&catalog, battle.trainer_graphics.as_deref());
     for (entity, mut root, mut transform, mut visibility) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -1228,9 +1235,16 @@ pub(super) fn update(
                     // foe's trainer slumps when its defeat line is reached.
                     let serial = director.player.throw_serial[side];
                     if serial != root.throw_seen {
-                        root.throw_seen = serial;
-                        if root.ready && catalog.throw_release(&root.key).is_some() {
-                            root.action = Some((THROW, f32::MAX));
+                        if director.player.throw_t[side].is_none() {
+                            // That send-out is over: there is nothing left to throw.
+                            root.throw_seen = serial;
+                        } else if root.ready {
+                            // Seen once it has really started on a model that is there (one still loading throws when it
+                            // is, posed at the send-out's own moment).
+                            root.throw_seen = serial;
+                            if catalog.throw_release(&root.key).is_some() {
+                                root.action = Some((THROW, f32::MAX));
+                            }
                         }
                     }
                     if side == 1 && director.player.beaten && !root.beaten_shown {
