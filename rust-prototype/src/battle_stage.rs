@@ -246,7 +246,15 @@ pub(super) fn ball_model(
     mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
+    bones: Query<(&Name, &Transform), Without<BallPart>>,
 ) {
+    if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+        for (name, t) in &bones {
+            if matches!(name.as_str(), "UpperParts" | "LowerParts" | "Waist") {
+                ball_log(&format!("bone {name} rot {:?} pos {:?}", t.rotation.to_array().map(|v| (v * 100.).round() / 100.), t.translation.to_array().map(|v| (v * 100.).round() / 100.)));
+            }
+        }
+    }
     let on = director.player.ball.is_some() && state.spawned;
     let key = ball_key(director.player.ball_item);
     let has = catalog.has(key);
