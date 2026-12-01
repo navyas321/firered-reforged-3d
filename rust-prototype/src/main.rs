@@ -1501,6 +1501,11 @@ fn input(
             r.autosave = Some(!r.autosave());
             session.state.rules = Some(r);
         }
+        if pick == Some(KeyCode::F27) {
+            let mut r = session.state.rules();
+            r.catch_formula = Some(!r.catch_formula());
+            session.state.rules = Some(r);
+        }
         if pick == Some(KeyCode::F25) {
             let mut r = session.state.rules();
             r.exp_share = Some(!r.exp_share());

@@ -1134,6 +1134,36 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
 /// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
 pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
 
+/// What a throw at this wild kind needs of the game (CT-1, CT-6d, CT-6i): its types, whether it was caught before, and
+/// the kinds caught, from the POKeDEX.
+fn wild_catch_context(
+    data: &firered_native_prototype::core::Data,
+    state: &firered_native_prototype::core::State,
+    species: u16,
+) -> Result<firered_native_prototype::battle::CatchContext, String> {
+    Ok(firered_native_prototype::battle::CatchContext {
+        target_is_water_or_bug: data.species_has_type(species, 11)? || data.species_has_type(species, 6)?,
+        // FireRed has no underwater map type, so Dive Ball remains x1.
+        underwater: false,
+        target_previously_caught: state.pokedex.caught(species),
+        // CT-6i: "on the water" is false until the game has water to meet a Pokemon on (no surfing or fishing
+        // encounter exists yet); the DIVE BALL's Modern condition waits for it.
+        on_water: false,
+        // CT-6d: the kinds caught, from the POKeDEX (the National list), for the critical capture's chance.
+        kinds_caught: state.pokedex.count(true, true),
+    })
+}
+
+/// CT-6a: the CATCH FORMULA row picks the battle's catch: MODERN's (the newest generation's way) or FireRed's own.
+pub(super) fn set_catch_rules(
+    battle: &mut firered_native_prototype::battle::Battle,
+    context: firered_native_prototype::battle::CatchContext,
+    state: &firered_native_prototype::core::State,
+) {
+    battle.set_catch_context(context);
+    battle.modern_catch = state.rules().catch_formula();
+}
+
 pub(super) fn begin_wild_battle(
     species_name: &str,
     level: u8,
@@ -1173,14 +1203,7 @@ pub(super) fn begin_wild_battle(
         .ok_or("Missing source catch rate")?
         .parse::<u16>()
         .map_err(|_| "Invalid source catch rate")?;
-    let catch_context = firered_native_prototype::battle::CatchContext {
-        target_is_water_or_bug: data.species_has_type(wild.species, 11)?
-            || data.species_has_type(wild.species, 6)?,
-        // FireRed has no underwater map type, so Dive Ball remains x1.
-        underwater: false,
-        target_previously_caught: state.pokedex.caught(wild.species),
-        ..firered_native_prototype::battle::CatchContext::default()
-    };
+    let catch_context = wild_catch_context(data, state, wild.species)?;
     state.pokedex.set_seen(wild.species, wild.personality)?;
     state.meet_here(&simulation.game.map, wild.species);
     battle.battle = firered_native_prototype::battle::Battle::wild(
@@ -1190,7 +1213,7 @@ pub(super) fn begin_wild_battle(
         catch_rate,
         state.rng.state,
     );
-    battle.battle.set_catch_context(catch_context);
+    set_catch_rules(&mut battle.battle, catch_context, state);
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_badges(badge_bits(state));
@@ -3694,5 +3717,49 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, true);
         assert!(screen.team.is_none() && field.trainer_bench.is_empty());
+    }
+
+    /// CT-6a, CH-9, CH-11 (f): the CATCH FORMULA row sets the battle's formula (MODERN in the Modern preset, FIRERED in
+    /// FireRed original); the kinds caught come from the POKeDEX; and a throw under each row uses its own formula: a
+    /// critical capture (Modern's) is met with 300 kinds caught or more under MODERN and never under FIRERED, over the same
+    /// seeds and the same foe.
+    #[test]
+    fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
+        use firered_native_prototype::battle::{Battle, Mon};
+        use firered_native_prototype::core::Rules;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let data = firered_native_prototype::battle::Data::source();
+        let pidgey = session.data.ids["SPECIES_PIDGEY"];
+        assert_eq!(wild_catch_context(&session.data, &session.state, pidgey).unwrap().kinds_caught, 0, "none caught yet");
+        for species in 1..=session.data.ids.values().copied().max().unwrap_or(0) {
+            let _ = session.state.pokedex.set_caught(species, 0);
+        }
+        let kinds = session.state.pokedex.count(true, true);
+        assert!(kinds > 300, "{kinds} kinds caught");
+        let context = wild_catch_context(&session.data, &session.state, pidgey).unwrap();
+        assert_eq!((context.kinds_caught, context.on_water), (kinds, false));
+        let me = Mon::create_at_level(&data, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let mut near = Mon::create_at_level(&data, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        (near.hp, near.status) = (1, 2);
+        let criticals = |session: &mut Session, rules: Rules| {
+            session.state.rules = Some(rules);
+            (0..200u32)
+                .filter(|seed| {
+                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, *seed);
+                    set_catch_rules(&mut b, context, &session.state);
+                    assert_eq!(b.modern_catch, rules.catch_formula());
+                    let _ = b.catch(4).unwrap();
+                    b.log.iter().any(|l| l == "A critical capture!")
+                })
+                .count()
+        };
+        assert!(criticals(&mut session, Rules::modern()) > 0, "MODERN: critical captures");
+        assert_eq!(criticals(&mut session, Rules::firered()), 0, "FIRERED: none");
+        // The row alone: a Modern preset with FIRERED's catch is Custom.
+        let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
+        assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
+        assert_eq!(criticals(&mut session, custom), 0);
     }
 }
