@@ -665,7 +665,9 @@ impl Player {
                 }
             }
             Beat::Gone(side) => self.gone[side] = true,
-            Beat::WinMusic { wild } => self.win_music |= !wild || self.wild,
+            // A wild battle's victory music starts only while the player's own Pokemon stands (Cmd_getexp, battle_script_commands.c
+            // 3216-3220: gBattleMons[0].hp != 0); a trainer's defeat line always starts the trainer's.
+            Beat::WinMusic { wild } => self.win_music |= if wild { self.wild && !self.gone[0] } else { true },
             Beat::Sound(ask, after) => {
                 if after <= 0. {
                     self.sounds.push(ask);
@@ -767,8 +769,9 @@ impl Player {
                 }
                 confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
-            // A page FireRed's text waits on: only the button passes it (holding it runs on, as for every line).
-            Beat::Page(_) => confirm || (held && self.t >= HELD_LINE_SECS),
+            // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
+            // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
+            Beat::Page(_) => confirm,
             Beat::Wait(secs) => confirm || self.t >= *secs,
             Beat::Choose => false,
             Beat::Throw(item) => {
@@ -1522,6 +1525,23 @@ mod tests {
         p.step(1. / 60., true, false);
         p.step(1. / 60., false, false);
         assert_eq!((p.shown.len(), p.shown.last()), (4, Some(&after[1])), "one press, one page");
+        // A held button passes no page (FireRed waits for a new press): a minute of holding leaves the same page up.
+        for _ in 0..3600 {
+            p.step(1. / 60., false, true);
+        }
+        assert_eq!((p.shown.len(), p.waiting_for_button()), (4, true), "holding the button passes nothing");
+        // What the battle narrates passes by itself also where FireRed's string has a page break: the wild battle's pace stays.
+        let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
+        for id in ["STRINGID_ATTACKERFAINTED", "STRINGID_PKMNGAINEDEXP", "STRINGID_GOTAWAYSAFELY"] {
+            assert!(!firered_native_prototype::engine::waits_for_button(id), "{id} is narration");
+            let mut w = Player::default();
+            w.begin(turn_beats(&[said(id, "a narrated line")], false, "PIDGEY", true));
+            for _ in 0..1200 {
+                w.step(1. / 60., false, false);
+            }
+            assert!(!w.waiting_for_button() && w.shown == vec!["a narrated line".to_string()], "{id} passed by itself");
+        }
+        assert!(firered_native_prototype::engine::waits_for_button("gText_ForPetesSake"), "OAK's own words wait");
         // A turn's lines with no string that waits pass on their own to the buttons.
         let line = |t: &str| ShowEvent::Line { text: t.into(), id: None };
         let mut q = Player::default();

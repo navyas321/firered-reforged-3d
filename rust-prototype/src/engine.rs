@@ -1352,7 +1352,16 @@ pub fn string_pages(id: &str, player: &str) -> Vec<String> {
 /// at each). A string without one passes by itself (printstring, then waitmessage's frames). From the text itself, for
 /// every string of the table.
 pub fn waits_for_button(id: &str) -> bool {
-    active().and_then(|all| all.strings.get(id)).is_some_and(|raw| raw.contains("\\p"))
+    is_speech(id) && active().and_then(|all| all.strings.get(id)).is_some_and(|raw| raw.contains("\\p"))
+}
+
+/// What a PERSON says in a battle, as against what the battle itself narrates. FireRed's narration is its battle message
+/// table (every STRINGID_ string, battle_message.c gBattleStringsTable); a person's words are texts from outside that table
+/// (OAK's lessons, battle_message.c 507-515, printed by the player controller's own OAK text functions). Speech waits for the
+/// button page by page; narration passes at the game's pace also where FireRed's string carries a page break ("fainted!",
+/// the experience line, "Got away safely!"): the owner's word (2026-11-30) is that a wild battle's pace is right and stays.
+pub fn is_speech(id: &str) -> bool {
+    !id.starts_with("STRINGID_")
 }
 
 /// Says a string of FireRed's by its pages, one line each, each carrying the string's id (so each waits as the string does).
