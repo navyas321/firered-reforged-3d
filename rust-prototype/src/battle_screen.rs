@@ -27,6 +27,8 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with: the one the field draws, or
     /// the trainer class's when no person on the map is (people-models.json draws both). None in a wild battle.
     pub trainer_graphics: Option<String>,
+    /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when the person's has none.
+    pub trainer_pic: Option<String>,
     /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
@@ -221,6 +223,10 @@ pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Sess
         .collect()
 }
 impl Screen {
+    /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture.
+    pub fn foe_specs(&self) -> Vec<&str> {
+        [self.trainer_graphics.as_deref(), self.trainer_pic.as_deref()].into_iter().flatten().collect()
+    }
     /// The rival practice battle ("Rival battle", B / Y; BL-3113, D-296 RB-1 to RB-3): opened from the save, a practice
     /// one (not integrated: nothing gained or lost, RESTART and RETURN). With no team Pokémon able to battle it does not
     /// open and the line to show comes back.
@@ -248,6 +254,7 @@ impl Screen {
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            trainer_pic: None,
             modern: false,
             other: None,
             bag: None,

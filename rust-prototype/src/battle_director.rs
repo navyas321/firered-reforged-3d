@@ -89,7 +89,7 @@ pub(super) enum Beat {
     /// ball (the ball's item number).
     SendOut(BoxMon, u16),
     /// The experience bar fills (WS-7): FireRed's 13 frames' wait, then its pace; `level_up` ends it full.
-    ExpFill { side: usize, from: u32, to: u32, max: u32, level_up: bool },
+    ExpFill { side: usize, from: u32, to: u32, max: u32, level_up: bool, stats: Option<(u16, u16)> },
     /// A sound, `after` seconds from now (W-3): FireRed's own at the event's moment.
     Sound(Ask, f32),
     /// The cry of the Pokemon on a side, in an occasion (W-3): the faint's low cry.
@@ -566,8 +566,8 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
-            ShowEvent::ExpBar { side, from, to, max, level_up } => {
-                beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up });
+            ShowEvent::ExpBar { side, from, to, max, level_up, stats } => {
+                beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up, stats: *stats });
             }
             ShowEvent::BallRock => beats.push(Beat::Rock),
             ShowEvent::BallClick => {
@@ -967,7 +967,7 @@ impl Player {
         };
         self.fx = None;
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) | Beat::LineOut(..) => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
@@ -991,7 +991,10 @@ impl Player {
                         self.view = Some(self.send_out_view(1, self.t));
                     }
                 }
-                confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
+                // A send-out's line (the opening's included) is hurried by its throw running four times as fast, as a
+                // switch's is; a plain line passes after HELD_LINE_SECS held.
+                let is_throw = matches!(&beat, Beat::LineOut(..));
+                confirm || (held && !is_throw && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
@@ -1097,7 +1100,7 @@ impl Player {
             // Task_LaunchLvlUpAnim's Special_LevelUp (SE_EXP_MAX, the healthbox's flash: 16 frames) and is redrawn for the new
             // level where Task_UpdateLvlInHealthbox redraws the box (UpdateHealthboxAttribute HEALTHBOX_ALL), before
             // BattleScript_LevelUp's fanfare and line (battle_scripts_1.s 3113-3115).
-            Beat::ExpFill { side, from, to, max, level_up } => {
+            Beat::ExpFill { side, from, to, max, level_up, stats } => {
                 self.at(before, 0., Ask::Hook("exp"));
                 let now = (self.t * 60.) as u32;
                 let value = show::exp_bar_value(*max, *from, *to, now.saturating_sub(13));
@@ -1112,10 +1115,14 @@ impl Player {
                 let ended = now >= fill_end + if *level_up { LEVEL_UP_FRAMES } else { 0 };
                 if ended && *level_up {
                     self.exp_bar = Some((0, *max));
-                    // The box shows the new level as the full bar empties (BL-3232: it kept the old one until the
-                    // buttons came back).
+                    // The box takes the new level, maximum HP and current HP together as the full bar empties
+                    // (BL-3232: it kept the old ones until the buttons came back).
                     if let Some(b) = self.boxes[*side].as_mut() {
                         b.level = b.level.saturating_add(1);
+                        if let Some((hp, max_hp)) = stats {
+                            b.hp = *hp;
+                            b.max = *max_hp;
+                        }
                     }
                 }
                 ended
@@ -1310,9 +1317,9 @@ pub(super) fn run(
             Vec::new()
         };
         let trainer = opening.len() > 1;
-        let on = trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref());
+        let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs());
         d.player.begin(start_beats_staged(&opening, &own, &after, on[0] && on[1]));
-        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), on);
+        d.player.release = release_times(&catalog, &screen.foe_specs(), on);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
@@ -1340,7 +1347,7 @@ pub(super) fn run(
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
-        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref()));
+        d.player.release = release_times(&catalog, &screen.foe_specs(), trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs()));
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
@@ -1371,14 +1378,14 @@ pub(super) fn run(
 /// the battle is with for the foe's); a model with no Throw clip, or none at all, takes RED's, and with none of that the
 /// ball leaves at once.
 /// A side whose trainer is not on the stage with a model (`on`) has no hand to wait for: its ball leaves at once.
-pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: Option<&str>, on: [bool; 2]) -> [f32; 2] {
+pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str], on: [bool; 2]) -> [f32; 2] {
     let red = catalog.throw_release("red");
     let foe = super::models::foe_trainer_key(catalog, foe_spec).and_then(|k| catalog.throw_release(k));
     [if on[0] { red.unwrap_or(0.) } else { 0. }, if on[1] { foe.or(red).unwrap_or(0.) } else { 0. }]
 }
 /// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
 /// battle has a model, both only on the 3D stage.
-fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: Option<&str>) -> [bool; 2] {
+fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str]) -> [bool; 2] {
     let stage = super::battle_stage::enabled(p, stages);
     [stage && p.red_model && catalog.has("red"), stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
 }
@@ -1413,7 +1420,7 @@ mod tests {
     /// SE_EXP_MAX; the bar the box shows ends where the fill goes.
     #[test]
     fn the_experience_bar_fills_with_firered_s_sounds() {
-        let fill = |level_up| ShowEvent::ExpBar { side: 0, from: 10, to: if level_up { 100 } else { 40 }, max: 100, level_up };
+        let fill = |level_up| ShowEvent::ExpBar { side: 0, from: 10, to: if level_up { 100 } else { 40 }, max: 100, level_up, stats: None };
         let mut p = Player::default();
         p.queue.extend(turn_beats(&[fill(false)], false, "PIDGEY", true));
         let mut asked = Vec::new();
@@ -1947,6 +1954,27 @@ mod tests {
         assert_eq!(pressed, plain, "a press does not skip it");
     }
 
+    /// Every send-out's throw is hurried by a held button the same way: a trainer's line the Pokemon comes out with (the
+    /// opening's included) as a switch's send-out.
+    #[test]
+    fn holding_hurries_the_opening_s_send_out_lines_as_it_hurries_a_switch() {
+        let steps = |held: bool| {
+            let mut p = Player::default();
+            p.begin(vec![Beat::LineOut("Go! PIDGEY!".into(), 0)]);
+            p.release = [1.27, 1.27];
+            p.inside = [1., 1.];
+            let mut n = 0;
+            while !p.idle() && n < 10_000 {
+                p.step(1. / 60., false, held);
+                n += 1;
+            }
+            n
+        };
+        let (plain, held) = (steps(false), steps(true));
+        assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
+        assert!(held * 3 < plain, "held {held} against {plain}");
+    }
+
     /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then
     /// "Go! {mon}!", then (the first battle) OAK's pages, then the buttons; a wild one says "Wild {mon} appeared!".
     #[test]
@@ -2439,7 +2467,7 @@ mod tests {
     #[test]
     fn a_level_gained_shows_in_the_box_as_the_full_bar_empties() {
         let mut p = Player::default();
-        p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
+        p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true, stats: Some((14, 16)) }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
         p.boxes[0] = Some(BoxMon { side: 0, name: "Pidgey".into(), species: "pidgey".into(), level: 5, hp: 10, max: 10, status: Default::default() });
         let level = |p: &Player| p.boxes[0].as_ref().map(|b| b.level);
         let (mut steps, mut filling) = (0, 0);
@@ -2453,6 +2481,8 @@ mod tests {
         }
         assert!(filling > 0 && p.showing_line());
         assert_eq!(level(&p), Some(6), "the new level once the bar has emptied, before its line");
+        let hp = |p: &Player| p.boxes[0].as_ref().map(|b| (b.hp, b.max));
+        assert_eq!(hp(&p), Some((14, 16)), "the new current and maximum HP arrive with the level");
     }
 
     #[test]

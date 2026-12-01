@@ -596,7 +596,7 @@ impl Mon {
             _ => (0, 1),
         }
     }
-    pub fn gain_levels(&mut self, data: &Data, index: usize) -> Vec<u16> {
+    pub fn gain_level_steps(&mut self, data: &Data, index: usize) -> Vec<(u16, u16, u16)> {
         let table = data
             .growth_tables
             .get(data.species[index].growth)
@@ -605,9 +605,13 @@ impl Mon {
         while self.level < 100 && table.get(usize::from(self.level) + 1).is_some_and(|&need| self.experience >= need) {
             self.level += 1;
             self.recalculate(data, index);
-            reached.push(self.level);
+            reached.push((self.level, self.hp, self.stats[0]));
         }
         reached
+    }
+    /// The levels reached, each with the current and the maximum HP the Pokemon has at that level.
+    pub fn gain_levels(&mut self, data: &Data, index: usize) -> Vec<u16> {
+        self.gain_level_steps(data, index).into_iter().map(|(level, _, _)| level).collect()
     }
     pub fn recalculate(&mut self, data: &Data, index: usize) {
         let old_max = self.stats[0];
@@ -3741,13 +3745,17 @@ impl Battle {
         self.say(gained_exp_line(&p_name, gain), Some("STRINGID_PKMNGAINEDEXP"));
         // WS-7: the bar fills, a level at a time (Task_GiveExpWithExpBar), each level gained ending a fill.
         let table = data.growth_tables.get(data.species[player_idx].growth).unwrap_or(&data.experience).clone();
-        let mut levels = self.mons[0].gain_levels(data, player_idx).into_iter();
+        let mut levels = self.mons[0].gain_level_steps(data, player_idx).into_iter();
         for (from, to, max, level_up) in crate::show::exp_fills(&table, level_before, exp_before, self.mons[0].experience) {
-            self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up });
             if !level_up {
+                self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: None });
                 continue;
             }
-            let Some(level) = levels.next() else { break };
+            let Some((level, hp, max_hp)) = levels.next() else {
+                self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: None });
+                break;
+            };
+            self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: Some((hp, max_hp)) });
             // BattleScript_LevelUp: the level-up fanfare, then the line.
             self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
             self.say(grew_line(&p_name, level), Some("STRINGID_PKMNGREWTOLV"));
@@ -4006,6 +4014,10 @@ mod tests {
         let grew = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_PKMNGREWTOLV"));
         assert!(gained < full && full < fanfare && fanfare < grew, "{events:#?}");
         assert!(matches!(events[full], ShowEvent::ExpBar { side: 0, from, to, max, .. } if to == max && from + 1 == to), "{:?}", events[full]);
+        // The box takes the new current and maximum HP with the level (Task_UpdateLvlInHealthbox redraws it all).
+        let now = (b.mons[0].hp, b.mons[0].stats[0]);
+        let last = events.iter().rposition(|e| matches!(e, ShowEvent::ExpBar { level_up: true, .. })).unwrap();
+        assert!(matches!(events[last], ShowEvent::ExpBar { stats: Some(s), .. } if s == now), "{now:?} {:?}", events[last]);
     }
 
     /// WS-10: every battle line FireRed has is said by its STRINGID. A line put in the log by hand (log.push or

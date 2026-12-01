@@ -645,6 +645,7 @@ fn start_trainer_battle(
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
         .map(|a| a.object.graphics.clone())
         .or_else(|| Some(t.pic.clone()).filter(|p| !p.is_empty()));
+    battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
     battle.learn.clear();
     Ok(())
 }
@@ -1333,6 +1334,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.trainer_graphics = None;
+    battle.trainer_pic = None;
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
