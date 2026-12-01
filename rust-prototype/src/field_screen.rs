@@ -1267,20 +1267,42 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
     None
 }
 
-/// S-9 (Y-12): the story of this release ends at the BOULDERBADGE; the first step onto Route 3 after it (the road
-/// on from Pewter City) says so, once, in a Story game.
-const STORY_END_PLACE: &str = "route3";
-const STORY_END_SAID: &str = "FLAG_GAME_STORY_END_SAID_BOULDER";
 pub(super) const STORY_END_LINE: &str =
     "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
 
-/// Whether arriving on `map` is the moment for the story's end-for-now line: a Story game, the BOULDERBADGE won, the
-/// line not said before.
-fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> bool {
-    map == STORY_END_PLACE
+/// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
+/// BOULDERBADGE, 2 the CASCADEBADGE), the map whose arrival says the line, the game's own flag that remembers it was
+/// said, the line, and whether the stretch is in the game. Only the furthest built row is said, once, in a Story game;
+/// FireRed's own blocked ways do the rest.
+pub(super) struct StoryEnd {
+    pub badge: u16,
+    pub place: &'static str,
+    pub said: &'static str,
+    pub line: &'static str,
+    pub built: bool,
+}
+pub(super) const STORY_ENDS: [StoryEnd; 2] = [
+    // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
+    StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
+    // 0.12.0 (G-4): Bill's door on Route 25 (arriving in his SEA COTTAGE) while his scene is not built; built when the
+    // stretch to the CASCADEBADGE is in the game.
+    StoryEnd { badge: 2, place: "route25_sea_cottage", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: false },
+];
+
+/// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
+/// not said before.
+fn story_end_in<'a>(rows: &'a [StoryEnd], map: &str, state: &firered_native_prototype::core::State) -> Option<&'a StoryEnd> {
+    let row = rows.iter().rev().find(|r| r.built)?;
+    (map == row.place
         && state.play() == firered_native_prototype::core::Play::Story
-        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG)
-        && !state.events.flag_get(firered_native_prototype::game_flags::id(STORY_END_SAID))
+        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + row.badge - 1)
+        && !state.events.flag_get(firered_native_prototype::game_flags::id(row.said)))
+    .then_some(row)
+}
+
+/// Whether arriving on `map` is the moment for the story's end-for-now line (STORY_ENDS).
+fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> Option<&'static StoryEnd> {
+    story_end_in(&STORY_ENDS, map, state)
 }
 
 /// The line a player reads when a script ends early (Y-11).
@@ -1573,9 +1595,9 @@ pub(super) fn update(
         if map_changed {
             field.encounters.reset_modifiers();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
-            if simulation.game.dialogue.is_none() && story_ends_here(&cur_cell.0, &session.state) {
-                session.state.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
-                simulation.game.dialogue = Some((String::new(), vec![STORY_END_LINE.into()], 0));
+            if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
+                session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
+                simulation.game.dialogue = Some((String::new(), vec![row.line.into()], 0));
             }
         }
         let walked = previous.is_some_and(|(map, cell)| {
@@ -3184,15 +3206,42 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        assert!(!story_ends_here("route3", st), "not before the badge");
+        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_BOULDER");
+        assert!(story_ends_here("route3", st).is_none(), "not before the badge");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_ends_here("route3", st));
-        assert!(!story_ends_here("pewter", st), "only on Route 3");
-        st.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
-        assert!(!story_ends_here("route3", st), "once");
+        assert!(story_ends_here("route3", st).is_some());
+        assert!(story_ends_here("pewter", st).is_none(), "only on Route 3");
+        st.events.flag_set(said);
+        assert!(story_ends_here("route3", st).is_none(), "once");
         st.play = Some(firered_native_prototype::core::Play::Free);
-        st.events.flag_clear(firered_native_prototype::game_flags::id(STORY_END_SAID));
-        assert!(!story_ends_here("route3", st), "not in Free play");
+        st.events.flag_clear(said);
+        assert!(story_ends_here("route3", st).is_none(), "not in Free play");
+    }
+
+    /// G-4: the story's end is the table's furthest built row. With the CASCADEBADGE's stretch built, Route 3 says
+    /// nothing any more and Bill's door says the line after the second badge, once; every row's flag is the game's own.
+    #[test]
+    fn only_the_furthest_built_stretch_says_where_the_story_ends() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for row in &STORY_ENDS {
+            assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
+            let _ = firered_native_prototype::game_flags::id(row.said);
+        }
+        assert_eq!(STORY_ENDS.iter().filter(|r| r.built).count(), 1, "0.10.0: the first stretch only");
+        let both = [
+            StoryEnd { built: true, ..STORY_ENDS[0] },
+            StoryEnd { built: true, ..STORY_ENDS[1] },
+        ];
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let st = &mut session.state;
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
+        assert!(story_end_in(&both, "route3", st).is_none(), "Route 3's row is no longer said");
+        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not before the CASCADEBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
+        assert_eq!(story_end_in(&both, "route25_sea_cottage", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"));
+        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE"));
+        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "once");
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
