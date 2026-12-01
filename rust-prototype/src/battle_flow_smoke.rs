@@ -164,6 +164,8 @@ pub(super) struct BattleFlowSmoke {
     lines_seen: usize,
     /// Frames OAK's first waiting page has been up (the picture of it with its prompt is taken at 30).
     oak_wait: u32,
+    /// The same for the first other waiting line of a run (a picture of the box with the button's cue, BL-3226).
+    line_wait: u32,
     /// The rules' log of the last turn, when the battle ended.
     last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
@@ -338,7 +340,16 @@ pub(super) fn drive(
                 shot(&mut c, sm, format!("oak-wait-{tag}"));
             }
         }
-        if !(oak && !pictured && sm.oak_wait <= 45) && sm.frames % 8 == 0 {
+        // A plain waiting line is held up once for a picture of the box with the button's cue in its corner.
+        let line_pictured = sm.shots.iter().any(|n| n.starts_with("line-wait"));
+        if !oak && !line_pictured {
+            sm.line_wait += 1;
+            if sm.line_wait == 30 {
+                shot(&mut c, sm, format!("line-wait-{tag}"));
+            }
+        }
+        let held_up = (oak && !pictured && sm.oak_wait <= 45) || (!oak && !line_pictured && sm.line_wait <= 45);
+        if !held_up && sm.frames % 8 == 0 {
             keys.press(KeyCode::Space);
         }
     }

@@ -428,8 +428,13 @@ pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: 
 
 /// A device glyph: round for A B X Y, a pill for LB RB and keyboard keys.
 pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
+    glyph_look(p, kit, label, None);
+}
+
+/// A glyph in the prompt bar's light (None) or on an accent's fill: the cue (`wait_cue`) stands on a light box and on a dark one.
+fn glyph_look(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, accent: Option<Accent>) {
     let round_glyph = label.chars().count() == 1;
-    p.spawn((
+    let mut g = p.spawn((
         Node {
             min_width: px(t::GLYPH),
             height: px(t::GLYPH),
@@ -438,10 +443,14 @@ pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
             justify_content: JustifyContent::Center,
             ..default()
         },
-        BackgroundColor(t::ON_ACCENT),
         round(t::GLYPH / 2.),
-    ))
-    .with_child(kit.text(if round_glyph { t::GLYPH_TEXT } else { t::GLYPH_WIDE_TEXT }, label, t::INK));
+    ));
+    match accent {
+        None => g.insert(BackgroundColor(t::ON_ACCENT)),
+        Some(a) => g.insert(kit.fill(a)),
+    };
+    let ink = accent.map_or(t::INK, |a| kit.on_fill(a));
+    g.with_child(kit.text(if round_glyph { t::GLYPH_TEXT } else { t::GLYPH_WIDE_TEXT }, label, ink));
 }
 
 /// Marks a button cue (`wait_cue`) so `bob_wait_cues` moves it.
@@ -449,7 +458,8 @@ pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
 pub struct WaitCue;
 
 /// The button a waiting line asks for, in the corner of its box, as Let's Go's message window shows its cursor
-/// (BL-3226): the prompt bar's own glyph for `label`, at the cursor's share of the box, bobbing (`bob_wait_cues`). One part
+/// (BL-3226): the prompt bar's own glyph for `label` (on the flame fill, which stands on the paper box and the dark one
+/// alike), at the cursor's share of the box, bobbing (`bob_wait_cues`). One part
 /// for every box where a line waits for the button: the battle's and the field's text panel, `text_box`, `question_box`.
 /// The box must be a container (every node is one); the cue takes no room in its layout.
 pub fn wait_cue(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
@@ -465,7 +475,7 @@ pub fn wait_cue(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
             ..default()
         },
     ))
-    .with_children(|c| glyph(c, kit, label));
+    .with_children(|c| glyph_look(c, kit, label, Some(Accent::Flame)));
 }
 
 /// The cue's bob: a transform only (the box's layout never moves), `CUE_BOB` pixels over `CUE_BOB_SECS`.
