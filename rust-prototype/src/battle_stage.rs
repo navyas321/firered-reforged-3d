@@ -310,6 +310,9 @@ pub(super) fn ball_model(
         *visibility = if this { Visibility::Inherited } else { Visibility::Hidden };
         shown |= this;
     }
+    if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+        ball_log(&format!("opening: on {on} has {has} shown {shown}"));
+    }
     // A model's own clips rock and open it: the drawn ball's tilt and burst are not added to them.
     if on && shown {
         if matches!(director.player.ball, Some(super::battle_director::Ball::Resting(_) | super::battle_director::Ball::Opening(_))) {
