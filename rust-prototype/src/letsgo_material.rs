@@ -41,6 +41,7 @@ const F_EYE: u32 = 131072;
 /// (Let's Go has no separate eye layer or mask for them), so no material name tells their eye; the picture does.
 const F_PAINTED_DARKS: u32 = 262144;
 /// A tree whose second picture is the lit side's colour picture (S-11).
+#[allow(dead_code)]
 const F_LIT_PICTURE: u32 = 524288;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
@@ -265,7 +266,8 @@ pub(super) fn swap(
             // that do not say are judged by the shader as before.
             let ramp = match lg["tex1"].as_str() { Some("ramp") => true, Some(_) => false, None => tree_has_ramp(shader) };
             if !ramp { flags &= !(1 << 1); }
-            if lg["tex1"].as_str() == Some("picture") && tex[1].is_some() { flags |= F_LIT_PICTURE; }
+            // (The lit-side colour picture of the conifers is not used yet: read as the lit colour it left Route 1's trees
+            // black on their shaded side; F_LIT_PICTURE stays for the second pull request, S-11.)
         }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };

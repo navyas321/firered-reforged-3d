@@ -865,6 +865,14 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
+    if only is None:
+        # What a player's Setup runs: the maps already released (MAPS with released=True) are made by the importer that
+        # made them (tools/letsgo_released, the release's own file and helpers), so their files stay byte for byte what
+        # they were; then the new maps are made here and added to the same scenery.json.
+        import subprocess
+        released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
+        subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
+        only = [m for m, v in MAPS.items() if not v.get('released')]
     maps = world()
     models = Models(romfs, work)
     path = os.path.join(out, 'scenery.json')
