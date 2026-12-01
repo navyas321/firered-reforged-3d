@@ -10,6 +10,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 - **Four rooms are real rooms now:** your bedroom, the ground floor of your house, a house in Viridian City and Viridian City's Pokémon Center. They are built from Let's Go's own furniture on FireRed's floor plan: the bed, the TV, the stairs, the kitchen, the Center's counter with the nurse behind it. Inside a room there is no sky any more.
 - **A new game starts in your bedroom,** as in FireRed.
+- **Fixed: a battle with some trainers closed the game as it began.** In 0.9.0 and earlier this happened with STORY SCRIPTS on, when a trainer's Pokémon knew a move from outside an old list (BROCK's ONIX was one).
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists the rooms as something your install can gain and makes them from your Let's Go files, building Let's Go's models again; while it does, it shows "Building Let's Go models: rooms".
 
