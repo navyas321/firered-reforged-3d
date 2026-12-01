@@ -1,0 +1,574 @@
+"""Each move's own screen tasks, read from FireRed's own animation scripts (design 0.11.0 "a look for every move", ML-7, ML-12,
+ML-13, step L4's tool half).
+
+Reads the decomposition's data/battle_anim_scripts.s (and include/constants, src/battle_anim*.c where a task's arguments
+are read) and writes data/move-screen-tasks.json: for each of FireRed's 354 moves and each of its turns (a
+`choosetwoturnanim` script has two, as tools/move_sounds.py splits them) the SCREEN TASKS in order, each as one of our own
+named kinds with its frame (60 a second, from the start of the turn's animation), its arguments as FireRed's C code reads
+them and its length where that code states it; the frame of the first target shake or hit sprite (ML-12); and for each of
+the 182 moves FireRed lacks, the tasks of the FireRed move the sounds data already paired it with (data/move-sounds.json:
+no second pairing is made here). The status conditions' own scripts (burn, poison, paralysis, sleep, freeze, confusion, and
+the three other rows of the same table) are read the same way as their own rows.
+
+The frames are counted exactly as tools/move_sounds.py counts them (this tool walks the script with that tool's own walker, so
+a task and a sound of one script share one clock; the header of that tool says how a `delay` and a wait are counted).
+
+The kinds (`kind`), and the FireRed tasks, commands and sprite templates each takes:
+  mon_shake      the MODEL shakes (who: attacker, target, ...): AnimTask_ShakeMon (toggles to the offset and back), ShakeMon2
+                 (mirrors the offset), ShakeMonInPlace, ShakeAndSinkMon, ShakeTargetBasedOnMovePowerOrDmg, ShakeTargetInPattern,
+                 AnimTask_HorizontalShake on a battler or on all battlers.
+  ground_shake   the stage shakes: AnimTask_HorizontalShake on the terrain, AnimTask_ShakeBattleTerrain, and
+                 gShakeMonOrTerrainSpriteTemplate on the background (its mode 0 and 1).
+  screen_shake   the same template in its modes 2 and 3 (every sprite's offset: the battlers and what is drawn over them).
+  colour_wash    a tint of named palettes (the background, a battler, ...) from FireRed's 15-bit colour: AnimTask_BlendBattleAnimPal,
+                 BlendBattleAnimPalExclude, BlendNonAttackerPalettes, BlendColorCycle, BlendMonInAndOut, SetGrayscaleOrOriginalPal,
+                 gSimplePaletteBlendSpriteTemplate, gComplexPaletteBlendSpriteTemplate.
+  screen_flash   AnimTask_Flash (FLASH: the battlers go black and the background white, then fade back), AnimTask_FadeScreenToWhite,
+                 AnimTask_HardwarePaletteFade (the screen fades to or from a colour).
+  invert         AnimTask_InvertScreenColor (which of the background, the attacker, the target).
+  background     fadetobg, fadetobgfromset, changebg, restorebg (the backdrop by its FireRed name) and the tasks that load or
+                 move a backdrop of one move (SetPsychicBackground, ...).
+  bg_slide       AnimTask_StartSlidingBg (the backdrop slides: speed per frame in 1/256 of a pixel, mirrored for a foe attacker).
+  alpha_blend    setalpha (the translucent layer the move's battlers draw on) and blendoff.
+  battler_hide, battler_show, battler_move
+                 the battler made invisible or visible or moved by the move itself: the `invisible` and `visible` commands, the
+                 tasks behind DIG, TELEPORT, MINIMIZE, SUBSTITUTE, the ones that fade the attacker, and the ball sprites that carry
+                 FLY, BOUNCE and DIVE off the field and back.
+Every task name the tool meets that it turns into none of these is COUNTED in `unread_tasks` with how many scripts use it, and
+named: nothing is guessed and nothing is dropped. A task that only answers a question for the script (the queries of
+move_sounds.py) and the sound tasks are not screen tasks and are left to that tool. FireRed's particle sprites (2D pictures)
+are not drawn (the old ruling A-4) and are not counted; `commands_not_read` counts the script commands that make none of the
+kinds (loading pictures, splitting layers) for the same reason.
+"""
+import argparse
+import collections
+import json
+import pathlib
+import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import move_sounds as ms  # the same walker, the same decomposition reader, the same pairing
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+FRAME_RATE = ms.FRAME_RATE
+
+BATTLER = ['attacker', 'target', 'attacker_partner', 'target_partner', 'player_left', 'player_right', 'opponent_left',
+           'opponent_right', 'attacker']
+PALETTE_BITS = ['background', 'attacker', 'target', 'attacker_partner', 'target_partner', 'anim_bg_1', 'anim_bg_2']
+BATTLER_PALETTE_BITS = ['player_left', 'player_right', 'opponent_left', 'opponent_right']
+EXCLUDE_MODES = {0: 'all but the attacker', 1: 'all but the target', 2: 'all but the attacker and the background',
+                 3: 'all but the target and the background', 4: 'all but the attacker and the target', 5: 'everything',
+                 6: 'all but the background and the attacker\'s partner', 7: 'all but the background and the target\'s partner'}
+MOVE_SHAKE_MODES = {0: 'ground x', 1: 'ground y', 2: 'screen x', 3: 'screen y'}
+
+# What each name of FireRed's code becomes. A name not here is counted unread (never dropped).
+SHAKE_TASKS = {'AnimTask_ShakeMon', 'AnimTask_ShakeMon2', 'AnimTask_ShakeMonInPlace', 'AnimTask_ShakeAndSinkMon',
+               'AnimTask_ShakeTargetBasedOnMovePowerOrDmg', 'AnimTask_ShakeTargetInPattern', 'AnimTask_HorizontalShake',
+               'AnimTask_ShakeBattleTerrain'}
+WASH_TASKS = {'AnimTask_BlendBattleAnimPal', 'AnimTask_BlendBattleAnimPalExclude', 'AnimTask_BlendNonAttackerPalettes',
+              'AnimTask_BlendColorCycle', 'AnimTask_BlendMonInAndOut', 'AnimTask_SetGrayscaleOrOriginalPal'}
+FLASH_TASKS = {'AnimTask_Flash', 'AnimTask_FadeScreenToWhite', 'AnimTask_HardwarePaletteFade'}
+BG_TASKS = {'AnimTask_SetPsychicBackground', 'AnimTask_LoadSandstormBackground', 'AnimTask_MoveSeismicTossBg',
+            'AnimTask_SeismicTossBgAccelerateDownAtEnd', 'AnimTask_MoveSkyUppercutBg', 'AnimTask_PositionFissureBgOnBattler',
+            'AnimTask_MementoHandleBg', 'AnimTask_HeartsBackground', 'AnimTask_CurseStretchingBlackBg'}
+HIDE_TASKS = {'AnimTask_AttackerFadeToInvisible': ('battler_hide', 'attacker_fades_out'),
+              'AnimTask_SetAttackerInvisibleWaitForSignal': ('battler_hide', 'attacker_hidden_until_signal'),
+              'AnimTask_SetAllNonAttackersInvisiblity': ('battler_hide', 'all_but_attacker'),
+              'AnimTask_SubstituteFadeToInvisible': ('battler_hide', 'substitute_fades_out'),
+              'AnimTask_AttackerFadeFromInvisible': ('battler_show', 'attacker_fades_in'),
+              'AnimTask_MonToSubstitute': ('battler_move', 'mon_to_substitute'),
+              'AnimTask_SwapMonSpriteToFromSubstitute': ('battler_move', 'swap_with_substitute'),
+              'AnimTask_Teleport': ('battler_move', 'teleport'),
+              'AnimTask_Minimize': ('battler_move', 'minimize'),
+              'AnimTask_SlideOffScreen': ('battler_move', 'slide_off_screen'),
+              'AnimTask_SkullBashPosition': ('battler_move', 'skull_bash_position'),
+              'AnimTask_SwitchOutShrinkMon': ('battler_move', 'switch_out_shrink'),
+              'AnimTask_Withdraw': ('battler_move', 'withdraw')}
+# The ball sprites that make the attacker invisible and give it back (battle_anim_flying.c): FLY, BOUNCE, DIVE.
+BALL_TEMPLATES = {'gFlyBallUpSpriteTemplate': ('battler_hide', 'fly_up'),
+                  'gFlyBallAttackSpriteTemplate': ('battler_show', 'fly_attack_ends'),
+                  'gBounceBallShrinkSpriteTemplate': ('battler_hide', 'bounce_shrink'),
+                  'gBounceBallLandSpriteTemplate': ('battler_show', 'bounce_land_ends'),
+                  'gDiveBallSpriteTemplate': ('battler_hide', 'dive_ball')}
+
+
+def split_args(text):
+    """The arguments of a script line, split on the commas outside parentheses (RGB(31, 23, 0) is one argument)."""
+    out, depth, cur = [], 0, ''
+    for ch in text:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            out.append(cur.strip())
+            cur = ''
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+class TaskScript(ms.Script):
+    """The script of tools/move_sounds.py with its arguments split by parentheses (the sounds tool never reads the colours)."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.ops = [ms.Op(o.cmd, split_args(', '.join(o.args)), o.line) for o in self.ops]
+
+
+class TaskEnv(ms.Env):
+    """The sounds tool's constants, plus RGB(r, g, b), RGB_BLACK/RGB_WHITE and Q_8_8(x) (include/constants/rgb.h, gba/fixed)."""
+
+    def value(self, token, depth=0):
+        t = token.strip()
+        m = re.fullmatch(r'RGB\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)', t)
+        if m:
+            r, g, b = map(int, m.groups())
+            return r | (g << 5) | (b << 10)
+        if re.fullmatch(r'RGB_\w+', t) and t in self.raw and self.raw[t].startswith('RGB('):
+            return self.value(self.raw[t], depth + 1)
+        if t == 'RGB_WHITEALPHA':          # (RGB_WHITE | RGB_ALPHA), rgb.h: the alpha bit 15 set
+            return 0x7FFF | 0x8000
+        m = re.fullmatch(r'Q_8_8\(\s*(-?[\d.]+)\s*\)', t)
+        if m:
+            return int(float(m.group(1)) * 256)
+        return super().value(token, depth)
+
+
+def load_defines(decomp):
+    raw = ms.load_defines(decomp)
+    rgb = pathlib.Path(decomp) / 'include/constants/rgb.h'
+    for line in rgb.read_text(encoding='utf-8', errors='replace').splitlines():
+        m = re.match(r'#define\s+(RGB_\w+)\s+(RGB\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))', line)
+        if m:
+            raw[m.group(1)] = m.group(2)
+    return raw
+
+
+def background_names(decomp):
+    """BG_* number -> name, from include/constants/battle_anim.h."""
+    out = {}
+    text = (pathlib.Path(decomp) / 'include/constants/battle_anim.h').read_text(encoding='utf-8', errors='replace')
+    for m in re.finditer(r'#define\s+(BG_[A-Z0-9_]+)\s+(\d+)\b', text):
+        out.setdefault(int(m.group(2)), m.group(1))
+    return out
+
+
+def rgb15(v):
+    """FireRed's 15-bit colour (5 bits each, red lowest) as the three 5-bit parts and as 8-bit RGB."""
+    r, g, b = v & 31, (v >> 5) & 31, (v >> 10) & 31
+    return {'rgb15': v, 'rgb': [round(r * 255 / 31), round(g * 255 / 31), round(b * 255 / 31)]}
+
+
+def palettes(mask, with_battlers=False):
+    names = [n for i, n in enumerate(PALETTE_BITS) if (mask >> i) & 1]
+    if with_battlers:
+        names += [n for i, n in enumerate(BATTLER_PALETTE_BITS) if (mask >> (7 + i)) & 1]
+    return names
+
+
+class TaskWalk(ms.Walk):
+    """One run of a script, as the sounds walker runs it, collecting the screen tasks as it goes."""
+    bg_names = {}
+    SONGS = {}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.tasks = []
+        self.unread = collections.Counter()      # task name -> times created in this run
+        self.not_read_cmds = collections.Counter()
+        self.pending_hit = None
+
+    # -- recording
+    def num(self, tok):
+        v = self.env.value(tok) if tok is not None else None
+        return v
+
+    def add(self, kind, task, frames=None, frames_exact=True, **fields):
+        t = {'frame': self.frame, 'exact': self.exact, 'kind': kind, 'task': task}
+        t.update(fields)
+        if frames is not None:
+            t['frames'] = int(frames)
+            t['frames_exact'] = bool(frames_exact)
+        self.tasks.append(t)
+        return t
+
+    def who(self, tok):
+        v = self.num(tok)
+        return BATTLER[v] if v is not None and 0 <= v < len(BATTLER) else f'unread({tok})'
+
+    def mark_target_hit(self, task, who):
+        if who == 'target':
+            self.mark_hit('shake', task)
+
+    # -- the run, counting the commands that make no kind
+    def run(self):
+        ops = self.s.ops
+        while True:
+            self.steps += 1
+            if self.steps > ms.MAX_STEPS or self.pc >= len(ops):
+                raise ms.ScriptError(f'{self.label}: runs past the end or loops')
+            self.op = op = ops[self.pc]
+            self.pc += 1
+            fn = getattr(self, 'c_' + op.cmd, None)
+            if fn is None:
+                self.not_read_cmds[op.cmd] += 1
+                continue
+            if fn(op.args) == 'end':
+                break
+        self.finish()
+        return self
+
+    # -- commands that are kinds
+    def c_fadetobg(self, a):
+        bg = self.num(a[0])
+        self.add('background', 'fadetobg', action='fade_to', bg=self.bg_names.get(bg, f'BG_{bg}'), bg_id=bg,
+                 frames=ms.FADE_FRAMES, frames_exact=True)
+        ms.Walk._fade(self, a)
+
+    def c_fadetobgfromset(self, a):
+        # Cmd_fadetobgfromset: the player's set when the TARGET is on the player's side; the walk's foe target takes the first.
+        bg = self.num(a[0])
+        self.add('background', 'fadetobgfromset', action='fade_to', bg=self.bg_names.get(bg, f'BG_{bg}'), bg_id=bg,
+                 from_set=[self.bg_names.get(self.num(x), x) for x in a[:3]], frames=ms.FADE_FRAMES, frames_exact=True)
+        ms.Walk._fade(self, a)
+
+    def c_changebg(self, a):
+        bg = self.num(a[0])
+        self.add('background', 'changebg', action='change_to', bg=self.bg_names.get(bg, f'BG_{bg}'), bg_id=bg)
+
+    def c_restorebg(self, a):
+        self.add('background', 'restorebg', action='restore', frames=ms.FADE_FRAMES, frames_exact=True)
+        ms.Walk._fade(self, a)
+
+    def c_setalpha(self, a):
+        self.add('alpha_blend', 'setalpha', on=True, eva=self.num(a[0]), evb=self.num(a[1]))
+
+    def c_blendoff(self, a):
+        self.add('alpha_blend', 'blendoff', on=False)
+
+    def c_invisible(self, a):
+        self.add('battler_hide', 'invisible', how='command', who=self.who(a[0]))
+
+    def c_visible(self, a):
+        self.add('battler_show', 'visible', how='command', who=self.who(a[0]))
+
+    # -- sprite templates that are kinds
+    def c_createsprite(self, a):
+        tpl = a[0]
+        args = a[3:]
+        if tpl == 'gSimplePaletteBlendSpriteTemplate' and len(args) >= 5:
+            mask, d, s, e, col = (self.num(x) for x in args[:5])
+            self.add('colour_wash', tpl, frames=d + abs(e - s) * (d + 1), palettes=palettes(mask), delay=d, start=s, end=e,
+                     **rgb15(col))
+        elif tpl == 'gComplexPaletteBlendSpriteTemplate' and len(args) >= 7:
+            mask, d, n, c1, w1, c2, w2 = (self.num(x) for x in args[:7])
+            # AnimComplexPaletteBlend: blend the colour of arg 3 at weight arg 4, then the other pair, every d + 1 frames, n times.
+            self.add('colour_wash', tpl, frames=(d + 1) * n, frames_exact=False, palettes=palettes(mask), delay=d, flashes=n,
+                     first=dict(weight=w1, **rgb15(c1)), second=dict(weight=w2, **rgb15(c2)), steps='weight 16ths')
+        elif tpl == 'gShakeMonOrTerrainSpriteTemplate' and len(args) >= 3:
+            amount, gap, length, mode = (self.num(x) for x in args[:4])
+            kind = 'ground_shake' if mode in (0, 1) else 'screen_shake'
+            self.add(kind, tpl, frames=length, amount=amount, delay=gap, axis='x' if mode in (0, 2) else 'y',
+                     what=MOVE_SHAKE_MODES.get(mode, f'mode {mode}'))
+        elif tpl in BALL_TEMPLATES:
+            kind, how = BALL_TEMPLATES[tpl]
+            self.add(kind, tpl, how=how, who='attacker',
+                     **({'when': 'when the ball sprite ends'} if kind == 'battler_show' else {}))
+        super().c_createsprite(a)
+
+    # -- visual tasks that are kinds
+    def c_createvisualtask(self, a):
+        name, real = a[0], a[2:]
+        args = list(real) + ['0'] * 8     # an argument a script leaves out reads as 0 here
+        if (name in ms.QUERIES or name == 'AnimTask_GetRolloutCounter' or name.startswith('SoundTask_')):
+            return super().c_createvisualtask(a)
+        n = self.num
+        handled = True
+        if name in ('AnimTask_ShakeMon', 'AnimTask_ShakeMon2', 'AnimTask_ShakeMonInPlace'):
+            who = self.who(args[0])
+            x, y, count, d = n(args[1]), n(args[2]), max(n(args[3]), 1), n(args[4])
+            mode = {'AnimTask_ShakeMon': 'to_offset_and_back', 'AnimTask_ShakeMon2': 'mirrored',
+                    'AnimTask_ShakeMonInPlace': 'in_place'}[name]
+            frames = d + (count - 1) * (d + 1) if name != 'AnimTask_ShakeMonInPlace' else count * (d + 1)
+            self.add('mon_shake', name, frames=frames, who=who, mode=mode, x=x, y=y, count=count, delay=d)
+            self.mark_target_hit(name, who)
+        elif name == 'AnimTask_ShakeAndSinkMon':
+            who = self.who(args[0])
+            self.add('mon_shake', name, frames=n(args[4]), who=who, mode='sink', x=n(args[1]), delay=n(args[2]),
+                     sink_per_frame_256ths=n(args[3]))
+        elif name == 'AnimTask_ShakeTargetBasedOnMovePowerOrDmg':
+            self.add('mon_shake', name, frames=n(args[2]) * (n(args[1]) + 1), frames_exact=False, who='target',
+                     mode='by_move_power' if n(args[0]) == 0 else 'by_damage', delay=n(args[1]), count=n(args[2]),
+                     horizontal=bool(n(args[3])), vertical=bool(n(args[4])))
+            self.mark_hit('shake', name)
+        elif name == 'AnimTask_ShakeTargetInPattern':
+            self.add('mon_shake', name, frames=n(args[0]), who='target', mode='pattern', count=n(args[0]),
+                     amplitude=n(args[1]), vertical=bool(n(args[2])), pattern=n(args[3]))
+            self.mark_hit('shake', name)
+        elif name == 'AnimTask_HorizontalShake':
+            what, intensity, length = n(args[0]), n(args[1]), n(args[2])
+            max_battlers = self.env.value('MAX_BATTLERS_COUNT')
+            offset = intensity + 3 if intensity else None      # 0: the move's power / 10 + 3, not known to a script
+            frames = None if offset is None else 2 * length + 8 * (offset - 1)
+            fields = dict(x=offset, x_from='the argument + 3' if offset else 'the move power / 10 + 3', delay=1, count=length)
+            if what == max_battlers + 1:
+                self.add('ground_shake', name, frames=frames, frames_exact=frames is not None, what='terrain', axis='x', **fields)
+            else:
+                who = 'all_battlers' if what == max_battlers else self.who(args[0])
+                self.add('mon_shake', name, frames=frames, frames_exact=frames is not None, who=who, mode='horizontal',
+                         **fields)
+                self.mark_target_hit(name, who)
+        elif name == 'AnimTask_ShakeBattleTerrain':
+            x, y, count, d = n(args[0]), n(args[1]), n(args[2]), n(args[3])
+            self.add('ground_shake', name, frames=count * (d + 1), what='terrain', axis='x and y', x=x, y=y, count=count, delay=d)
+        elif name in ('AnimTask_BlendBattleAnimPal', 'AnimTask_BlendBattleAnimPalExclude'):
+            d, s, e, col = n(args[1]), n(args[2]), n(args[3]), n(args[4])
+            f = dict(delay=d, start=s, end=e, **rgb15(col))
+            if name == 'AnimTask_BlendBattleAnimPal':
+                f['palettes'] = palettes(n(args[0]), True)
+            else:
+                f['palettes'] = EXCLUDE_MODES.get(n(args[0]), f'mode {n(args[0])}')
+            self.add('colour_wash', name, frames=d + abs(e - s) * (d + 1), **f)
+        elif name == 'AnimTask_BlendNonAttackerPalettes':
+            d, s, e, col = n(args[0]), n(args[1]), n(args[2]), n(args[3])
+            self.add('colour_wash', name, frames=d + abs(e - s) * (d + 1), palettes='every battler but the attacker', delay=d,
+                     start=s, end=e, **rgb15(col))
+        elif name == 'AnimTask_BlendColorCycle':
+            d, count, s, e, col = n(args[1]), n(args[2]), n(args[3]), n(args[4]), n(args[5])
+            # Each blend is a palette fade from one weight to the other (BeginNormalPaletteFade): delay + 1 frames a step.
+            self.add('colour_wash', name, frames=count * abs(e - s) * (d + 1), frames_exact=False,
+                     palettes=palettes(n(args[0])), delay=d, blends=count, start=s, end=e, **rgb15(col))
+        elif name == 'AnimTask_BlendColorCycleExclude':
+            d, count, s, e, col = n(args[1]), n(args[2]), n(args[3]), n(args[4]), n(args[5])
+            self.add('colour_wash', name, frames=count * abs(e - s) * (d + 1), frames_exact=False,
+                     palettes='every battler but the attacker and the target', delay=d, blends=count, start=s, end=e, **rgb15(col))
+        elif name == 'AnimTask_BlendBackground':
+            self.add('colour_wash', name, palettes=['anim_bg_1'], weight=n(args[0]), **rgb15(n(args[1])))
+        elif name == 'AnimTask_FacadeColorBlend':
+            self.add('colour_wash', name, frames=n(args[1]), frames_exact=False, palettes=[self.who(args[0])],
+                     mode='rotating colours', duration=n(args[1]))
+        elif name == 'AnimTask_SetCamouflageBlend':
+            self.add('colour_wash', name, palettes=palettes(n(args[0])), delay=n(args[1]), start=n(args[2]), end=n(args[3]),
+                     colour_from='the battle terrain (AnimTask_SetCamouflageBlend)')
+        elif name == 'AnimTask_BlendMonInAndOut':
+            who, col, top, d, times = self.who(args[0]), n(args[1]), n(args[2]), n(args[3]), n(args[4])
+            self.add('colour_wash', name, frames=times * 2 * top * d, frames_exact=False, palettes=[who], delay=d, start=0,
+                     end=top, blends=times, **rgb15(col))
+        elif name == 'AnimTask_SetGrayscaleOrOriginalPal':
+            self.add('colour_wash', name, palettes=[self.who(args[0])], mode='original' if n(args[1]) else 'grayscale')
+        elif name == 'AnimTask_InvertScreenColor':
+            self.add('invert', name, background=bool(n(args[0]) & 0x100), attacker=bool(n(args[1]) & 0x100),
+                     target=bool(n(args[2]) & 0x100))
+        elif name == 'AnimTask_Flash':
+            # AnimTask_Flash_Step: 7 ticks of black battlers on a white background, then 16 steps of 2 ticks back.
+            self.add('screen_flash', name, frames=7 + 16 * 2 + 1, frames_exact=False, mode='battlers_black_background_white_then_fade_back')
+        elif name == 'AnimTask_FadeScreenToWhite':
+            self.add('screen_flash', name, mode='background_cycles_to_white')
+        elif name == 'AnimTask_HardwarePaletteFade':
+            self.add('screen_flash', name, mode='hardware_fade', blend_cnt=n(args[0]), delay=n(args[1]), start=n(args[2]),
+                     end=n(args[3]), reset_blend=n(args[4]))
+        elif name == 'AnimTask_StartSlidingBg':
+            self.add('bg_slide', name, x_per_frame_256ths=n(args[0]), y_per_frame_256ths=n(args[1]),
+                     mirrored_for_foe_attacker=bool(n(args[2])), ends_on_arg_7_equal=n(args[3]))
+        elif name in BG_TASKS:
+            self.add('background', name, action='task', args=[n(x) for x in real])
+        elif name in ('AnimTask_DigDownMovement', 'AnimTask_DigUpMovement'):
+            # AnimTask_DigDownMovement(FALSE): the model bobs into the ground; (TRUE): it disappears. DigUpMovement(FALSE): it
+            # shows underground; (TRUE): it rises out of the hole (battle_anim_ground.c).
+            second = bool(n(args[0]))
+            kind, how = {('AnimTask_DigDownMovement', False): ('battler_move', 'dig_down_bounce'),
+                         ('AnimTask_DigDownMovement', True): ('battler_hide', 'dig_down_disappear'),
+                         ('AnimTask_DigUpMovement', False): ('battler_move', 'dig_up_shown_underground'),
+                         ('AnimTask_DigUpMovement', True): ('battler_show', 'dig_up_rises_from_hole')}[(name, second)]
+            self.add(kind, name, how=how, who='attacker')
+        elif name in HIDE_TASKS:
+            kind, how = HIDE_TASKS[name]
+            self.add(kind, name, how=how, who='attacker', args=[n(x) for x in real])
+        else:
+            handled = False
+            self.unread[name] += 1
+        if not handled:
+            return super().c_createvisualtask(a)
+        # The clock is the sounds tool's: it counts the own length of ShakeMon, ShakeMon2 and BlendBattleAnimPal and any other
+        # task TASK_FRAMES (a later wait lands on the same frame in both files); `frames` above is the length FireRed's code gives.
+        if name in ('AnimTask_ShakeMon', 'AnimTask_ShakeMon2', 'AnimTask_BlendBattleAnimPal'):
+            self.add_item(self.tasks[-1]['frames'], True)
+        else:
+            self.add_item(ms.TASK_FRAMES, False)
+
+    def mark_hit(self, kind, what):
+        if self.hit is None:
+            self.hit = {'frame': self.frame, 'exact': self.exact, 'by': kind, 'what': what}
+
+
+def describe(w):
+    d = {'tasks': w.tasks, 'hit': ({'frame': w.hit['frame'], 'exact': w.hit['exact'], 'by': w.hit['what']} if w.hit else None),
+         'length': {'frame': w.length, 'exact': w.length_exact}}
+    return d
+
+
+def walk_move(script, env, label):
+    """All turns of one script and its variants on the runtime queries, as tools/move_sounds.py walks them.
+    Returns (turns, unread task Counter of every turn (once per script), command Counter)."""
+    probe = TaskWalk(script, env, TaskWalk.SONGS, label).run()
+    if probe.two_turn:
+        turns = [0, 1]
+    elif probe.turn_values:
+        default = 0
+        while default in probe.turn_values:
+            default += 1
+        turns = sorted(set(probe.turn_values) | {default})
+    else:
+        turns = [None]
+    out, unread, cmds = [], collections.Counter(), collections.Counter()
+    for t in turns:
+        w = TaskWalk(script, env, TaskWalk.SONGS, label, turn=t or 0).run()
+        unread.update(w.unread)
+        cmds.update(w.not_read_cmds)
+        entry = describe(w)
+        if t is not None:
+            entry = dict(turn=t, **entry)
+        variants = {}
+        for q, value, domain in w.queries:
+            if q in ms.SIDE_QUERIES or len(domain) < 2:
+                continue
+            for other in domain:
+                if other == value:
+                    continue
+                try:
+                    v = TaskWalk(script, env, TaskWalk.SONGS, label, turn=t or 0, answers={q: other}).run()
+                except ms.ScriptError:
+                    continue
+                if v.tasks != w.tasks:
+                    variants[f'{q}={other}'] = describe(v)
+                    unread.update(v.unread)
+        if variants:
+            entry['variants'] = variants
+        out.append(entry)
+    return out, unread, cmds
+
+
+def status_labels(text):
+    """The labels of gBattleAnims_StatusConditions in order, with the `B_ANIM_STATUS_*` name each row's comment gives."""
+    rows, on = [], False
+    for line in text.splitlines():
+        if line.startswith('gBattleAnims_StatusConditions'):
+            on = True
+            continue
+        if on:
+            m = re.match(r'\s*\.4byte\s+(\w+)\s*@\s*(\w+)', line)
+            if m:
+                rows.append((m.group(1), m.group(2)))
+            elif line.strip() and not line.strip().startswith('.align'):
+                break
+    return rows
+
+
+def build(decomp, sounds_path):
+    decomp = pathlib.Path(decomp)
+    text = (decomp / 'data/battle_anim_scripts.s').read_text(encoding='utf-8', errors='replace')
+    script = TaskScript(text)
+    env = TaskEnv(load_defines(decomp))
+    TaskWalk.bg_names = background_names(decomp)
+    TaskWalk.SONGS = ms.song_names(decomp)
+    moves, unread_moves, cmd_moves, failures = {}, collections.defaultdict(set), collections.defaultdict(set), {}
+    for label in script.moves:
+        if label in ('Move_NONE', 'Move_COUNT') or not label.startswith('Move_'):
+            continue
+        mid = 'MOVE_' + label[5:]
+        try:
+            turns, unread, cmds = walk_move(script, env, label)
+        except ms.ScriptError as e:
+            failures[mid] = str(e)
+            continue
+        moves[mid] = {'source': 'script', 'script': label, 'turns': turns}
+        for n in unread:
+            unread_moves[n].add(mid)
+        for n in cmds:
+            cmd_moves[n].add(mid)
+    if failures:
+        raise ms.ScriptError('scripts not read: ' + '; '.join(f'{k}: {v}' for k, v in sorted(failures.items())))
+    # The added moves: the pairing the sounds data already wrote, read from it, never made again here.
+    sounds = json.loads(pathlib.Path(sounds_path).read_text(encoding='utf-8'))['moves']
+    for mid, e in sounds.items():
+        if e['source'] == 'pairing':
+            like = e['like']
+            if like not in moves:
+                raise ms.ScriptError(f'{mid} is paired with {like}, which the scripts do not give')
+            moves[mid] = {'source': 'pairing', 'like': like, 'reason': e['reason'], 'turns': moves[like]['turns']}
+    for mid in moves:
+        if mid not in sounds:
+            raise ms.ScriptError(f'{mid} is not in the sounds data (move-sounds.json is not the one this tool pairs by)')
+    status = {}
+    for label, anim in status_labels(text):
+        turns, unread, cmds = walk_move(script, env, label)
+        status[anim] = {'script': label, 'turns': turns}
+        for n in unread:
+            unread_moves[n].add(anim)
+        for n in cmds:
+            cmd_moves[n].add(anim)
+    unread = {n: len(s) for n, s in sorted(unread_moves.items(), key=lambda kv: (-len(kv[1]), kv[0]))}
+    cmds = {n: len(s) for n, s in sorted(cmd_moves.items(), key=lambda kv: (-len(kv[1]), kv[0]))}
+    return moves, status, unread, cmds
+
+
+def kind_counts(moves):
+    """Moves with at least one task of each kind: {'firered': of the 354 scripts, 'all': of the 536 moves}."""
+    firered, every = collections.Counter(), collections.Counter()
+    for e in moves.values():
+        kinds = {t['kind'] for turn in e['turns'] for t in turn['tasks']}
+        every.update(kinds)
+        if e['source'] == 'script':
+            firered.update(kinds)
+    return {'firered': dict(sorted(firered.items())), 'all': dict(sorted(every.items()))}
+
+
+def write(moves, status, unread, cmds, path):
+    lines = ['{']
+    about = ("FireRed's own screen tasks per move, read by tools/move_tasks.py from data/battle_anim_scripts.s with the walker "
+             "of tools/move_sounds.py. frame: 60 a second from the start of the move's animation (turn); exact false = a best "
+             "estimate; frames: the task's own length where FireRed's code states it (frames_exact false: an estimate); "
+             "kind: our own name, task: FireRed's; a horizontal shake's x is the offset FireRed's task holds (a battler moves half of it, rounded up, and back); colours are FireRed's 15-bit value (rgb15) and 8-bit RGB (rgb); a move "
+             "with two turns lists each turn; in a status row the script's attacker and target are the one afflicted battler (battle_gfx_sfx_util.c); an added move takes the tasks of the FireRed move data/move-sounds.json pairs it "
+             "with. unread_tasks: every task name met that is turned into no kind, with how many scripts use it. Never edit: "
+             "regenerate.")
+    lines.append(f'"about": {json.dumps(about)},')
+    lines.append('"source": "data/battle_anim_scripts.s, src/battle_anim*.c, include/constants/battle_anim.h and rgb.h of the pokefirered decompilation; pairing from data/move-sounds.json",')
+    lines.append(f'"frame_rate": {FRAME_RATE},')
+    lines.append(f'"kind_counts": {json.dumps(kind_counts(moves), separators=(",", ":"))},')
+    lines.append(f'"unread_tasks": {json.dumps(unread, separators=(",", ":"))},')
+    lines.append(f'"commands_not_read": {json.dumps(cmds, separators=(",", ":"))},')
+    lines.append('"status": {')
+    items = sorted(status.items())
+    for i, (k, v) in enumerate(items):
+        lines.append(f'{json.dumps(k)}: {json.dumps(v, separators=(",", ":"))}' + (',' if i + 1 < len(items) else ''))
+    lines.append('},')
+    lines.append('"moves": {')
+    items = sorted(moves.items())
+    for i, (k, v) in enumerate(items):
+        lines.append(f'{json.dumps(k)}: {json.dumps(v, separators=(",", ":"))}' + (',' if i + 1 < len(items) else ''))
+    lines.append('}}')
+    pathlib.Path(path).write_bytes(('\n'.join(lines) + '\n').encode('utf-8'))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--decomp', default=str(ROOT / 'reference/pokefirered'))
+    ap.add_argument('--sounds', default=str(ROOT / 'data/move-sounds.json'))
+    ap.add_argument('--out', default=str(ROOT / 'data/move-screen-tasks.json'))
+    args = ap.parse_args()
+    moves, status, unread, cmds = build(args.decomp, args.sounds)
+    print(f'{len(moves)} moves ({sum(1 for e in moves.values() if e["source"] == "script")} FireRed scripts, '
+          f'{sum(1 for e in moves.values() if e["source"] == "pairing")} paired), {len(status)} status rows')
+    print('moves with a task of each kind:', kind_counts(moves))
+    print('unread task names (scripts using each):', unread)
+    write(moves, status, unread, cmds, args.out)
+    print('wrote', args.out)
+
+
+if __name__ == '__main__':
+    main()
