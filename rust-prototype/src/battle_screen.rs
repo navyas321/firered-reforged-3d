@@ -1399,13 +1399,9 @@ pub(super) fn draw(
         text.0 = if screen.integrated {
             // The one message being said now (FireRed's printstring clears the window for each message: battle_message.c
             // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
-            // A page FireRed's text waits on shows its prompt.
+            // A page FireRed's text waits on shows the button in the box's corner (main.rs panel_cue, BL-3226).
             let shown = &director.player.shown;
-            let mut text = shown.last().cloned().unwrap_or_default();
-            if director.waiting_for_button() {
-                // On the message's last line, so the box keeps its two lines.
-                text.push_str(&format!("   {}", if ui { format!("{}: Continue", n(Gb::South)) } else { "Space: Continue".to_string() }));
-            }
+            let text = shown.last().cloned().unwrap_or_default();
             text
         } else {
             screen.battle.log.join("\n")
