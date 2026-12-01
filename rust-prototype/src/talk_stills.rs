@@ -176,6 +176,8 @@ pub(super) fn drive(
             if stepping && at == Some(in_front) {
                 // The step onto the tile in front of RED is under way: talk now, RED faces him.
                 s.game.facing = d;
+                let npc_at: Vec<Cell> = s.world.map(MAP).npcs.iter().filter(|n| n.local_id == who).map(|n| n.at).collect();
+                eprintln!("[talk-stills] press at {now:.2}: RED {:?} facing {:?} busy {} locked {}, he is at {:?}, world has him at {:?}", s.game.position, s.game.facing, s.game.busy(), s.game.script_locked, at, npc_at);
                 keys.press(KeyCode::Space);
                 ts.want = Some(LABELS[0]);
                 ts.t_press = now;
@@ -191,13 +193,19 @@ pub(super) fn drive(
             }
         }
         Stage::Pressed => {
+            if ts.frame % 30 == 0 {
+                eprintln!("[talk-stills] pressed {:.2} s ago: pending {} locked {} vm {} dialogue {}", now - ts.t_press, s.game.pending_script.is_some(), s.game.script_locked, field.active(), s.game.dialogue.is_some());
+            }
             if let Some((_, pages, i)) = &s.game.dialogue {
                 ts.page_secs = firered_native_prototype::talk::printing_secs(&pages[*i]);
                 ts.t_open = now;
                 ts.stage = Stage::Open;
             } else if now - ts.t_press > 1.5 && !s.game.script_locked && field.actors.map == MAP {
                 // The press did not start his script (he was not there yet): try again.
+                eprintln!("[talk-stills] no script after the press: pending {:?} locked {} dialogue {}", s.game.pending_script.is_some(), s.game.script_locked, s.game.dialogue.is_some());
                 ts.want = None;
+                ts.taken = 0;
+                ts.pictures.clear();
                 ts.stage = Stage::Hunt;
             }
         }
