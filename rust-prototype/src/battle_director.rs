@@ -314,8 +314,19 @@ pub(super) struct Look {
     pub at_self: bool,
     /// The first turn of a two-turn move: the look is a charge on the user.
     pub charging: bool,
+    /// The engine's own turn number of the animation (sB_ANIM_TURN): which turn of the move's rows the look plays.
+    pub turn: u8,
     pub t: f32,
     pub length: f32,
+}
+
+/// What the screen tasks show beyond the Pokemon's poses (move_tasks.rs `Out`): all zero outside a look.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ScreenFx {
+    pub tint: [f32; 4],
+    pub camera: [f32; 3],
+    pub ground: [f32; 3],
+    pub backdrop: Option<firered_native_prototype::move_tasks::Backdrop>,
 }
 
 /// What a side's battle box shows (the director's own copy, so a switch or a bar can be shown in its time).
@@ -697,12 +708,21 @@ pub(super) struct Player {
     /// The move's look being played now (None between looks): the stage draws it from these, every frame (move_look.rs).
     pub look: Option<Look>,
     /// Counts up with each look begun.
-    look_serial: u32,
+    pub look_serial: u32,
     /// How many sounds the last look asked for (the hidden run "every move plays" fails a look that asked none).
     pub look_cues: usize,
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
     pub body: [Vec3; 2],
+    /// FireRed's screen tasks as our own (ML-7, L4): each Pokemon's pose (its own movement, shake, leaving), the window's tint, the
+    /// camera's and the ground's shake and the backdrop, set by move_screen.rs every frame and exactly at rest outside a look.
+    pub mon_pose: [firered_native_prototype::move_tasks::Pose; 2],
+    pub screen_fx: ScreenFx,
+    /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
+    /// a faint or a switch ends it): never left hidden otherwise.
+    pub held_gone: [bool; 2],
+    /// How many tasks the looks played, by the data's kind (what the hidden run reports).
+    pub tasks_played: std::collections::BTreeMap<String, u32>,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -734,7 +754,10 @@ pub(super) struct Player {
 
 impl Player {
     pub fn begin(&mut self, beats: Vec<Beat>) {
+        // What the run has counted is kept (the hidden run reads it after a battle was begun again).
+        let played = std::mem::take(&mut self.tasks_played);
         *self = Self::default();
+        self.tasks_played = played;
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
     }
@@ -890,7 +913,10 @@ impl Player {
                         self.view = Some(View::Main);
                         self.shake_serial = self.shake_serial.wrapping_add(1);
                     }
-                    Act::Faint { .. } => self.view = Some(View::Main),
+                    Act::Faint { side } => {
+                        self.view = Some(View::Main);
+                        self.held_gone[*side] = false;
+                    }
                 }
                 self.act = Some(act);
                 self.act_serial = self.act_serial.wrapping_add(1);
@@ -909,7 +935,10 @@ impl Player {
                     }
                 }
             }
-            Beat::Gone(side) => self.gone[side] = true,
+            Beat::Gone(side) => {
+                self.gone[side] = true;
+                self.held_gone[side] = false;
+            }
             Beat::View(view) => {
                 self.view = Some(view);
                 self.pose = matches!(view, View::Pose | View::Versus);
@@ -1028,6 +1057,7 @@ impl Player {
                 }
                 Some(Beat::SendOut(b, ball)) => {
                     let side = b.side;
+                    self.held_gone[side] = false;
                     self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
@@ -1068,7 +1098,7 @@ impl Player {
                 let length = firered_native_prototype::move_looks::length_secs(move_id, *charging);
                 let done = self.t >= length;
                 if !done {
-                    self.look = Some(Look { serial: self.look_serial, side: *side, target: *target, move_id: move_id.clone(), at_self: *at_self, charging: *charging, t: self.t, length });
+                    self.look = Some(Look { serial: self.look_serial, side: *side, target: *target, move_id: move_id.clone(), at_self: *at_self, charging: *charging, turn: *turn, t: self.t, length });
                 }
                 done
             }
@@ -1375,6 +1405,7 @@ impl Director {
 pub(super) struct Black;
 
 pub(super) fn setup(mut c: Commands) {
+    super::move_screen::spawn_tint(&mut c);
     c.spawn((
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
         BackgroundColor(Color::NONE),

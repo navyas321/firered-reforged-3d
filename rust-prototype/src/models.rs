@@ -1246,12 +1246,13 @@ pub(super) fn update(
                 acting |= root.acting && i < 2;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO };
-                    transform.rotation = battle_stage::facing(i);
+                    let pose = if directed { director.player.mon_pose[i] } else { firered_native_prototype::move_tasks::Pose::REST };
+                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO } + Vec3::from(pose.offset);
+                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_z(pose.roll);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001));
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::from(pose.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
@@ -1259,7 +1260,7 @@ pub(super) fn update(
                     transform.rotation = Quat::from_rotation_y(-0.25 + (phase * 1.8).sin() * 0.025);
                     transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.);
                 }
-                battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting)
+                battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting) && !(directed && director.player.mon_pose[i].visible < 0.5)
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => true,

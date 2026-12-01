@@ -23,6 +23,7 @@ mod item_flow;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
+mod move_screen;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
@@ -1213,6 +1214,7 @@ fn main() {
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Update, move_look::update.after(battle_director::run).before(models::update))
+        .add_systems(Update, move_screen::update.after(move_look::update).before(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))

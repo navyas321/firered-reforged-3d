@@ -182,6 +182,11 @@ pub fn cue_count(move_id: &str, turn: usize, attacker: usize, target: usize) -> 
     timeline(move_id, turn, attacker, target).len()
 }
 
+/// How many turn entries a move's cues have.
+pub fn turn_count(move_id: &str) -> usize {
+    table().get(move_id).map_or(0, |m| m.turns.len())
+}
+
 /// Every move id the data holds (FireRed's and the added ones).
 pub fn move_ids() -> Vec<&'static str> {
     let mut v: Vec<&str> = table().keys().map(String::as_str).collect();

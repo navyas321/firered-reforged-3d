@@ -25,6 +25,7 @@ pub mod people_models;
 pub mod ma0;
 pub mod move_looks;
 pub mod move_sounds;
+pub mod move_tasks;
 pub mod roam;
 pub mod shops;
 pub mod talk;

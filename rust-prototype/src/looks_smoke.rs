@@ -9,7 +9,7 @@
 //! `--battle-looks-pictures MOVE_A,MOVE_B` instead takes six stills of each move's look (400 px a tile once strung) at set
 //! moments of it, with the game's time slowed: `--battle-looks-foe ONIX` (the foe's kind, default CATERPIE) and
 //! `--battle-looks-user 0|1` (which side uses the move). Pictures: looks-<move>-<n>.png next to the exe.
-use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, persistence};
+use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::move_looks;
@@ -91,6 +91,9 @@ pub(super) struct LooksSmoke {
     /// Whether Setup's rendered sounds are installed here at all (a hidden run in a bare folder has none: then `missing` is 0).
     installed: bool,
     models_checked: u32,
+    /// The tasks the looks played, by kind (the director's count), and each side's rest scale before the case.
+    tasks_played: BTreeMap<String, u32>,
+    rest_scale: [f32; 2],
     shots: Vec<String>,
     done: bool,
 }
@@ -156,7 +159,8 @@ pub(super) fn drive(
     mut time: ResMut<Time<Virtual>>,
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
-    characters: Query<(&models::Character, &Transform)>,
+    characters: Query<(&models::Character, &Transform, &Visibility)>,
+    tint: Query<&BackgroundColor, With<move_screen::Tint>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -166,6 +170,7 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
+    sm.tasks_played = director.player.tasks_played.clone();
     sm.missing = sound.sounds.missing_sounds().len() as u32;
     sm.installed = sound.sounds.has_files();
     keys.release(KeyCode::Digit1);
@@ -189,6 +194,7 @@ pub(super) fn drive(
             "recipes": sm.recipes,
             "looks_drawn": sm.drawn,
             "sound_cues_asked": sm.cues_total,
+            "screen_tasks_played": sm.tasks_played,
             "sound_set_installed": sm.installed,
             "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
@@ -336,6 +342,11 @@ pub(super) fn drive(
                 beats.retain(|b| !matches!(b, battle_director::Beat::Choose));
                 beats.push(battle_director::Beat::Choose);
                 director.player.chosen(beats);
+                for (ch, tr, _) in &characters {
+                    if let Some(i) = ch.battle_side().filter(|_| ch.ready) {
+                        sm.rest_scale[i] = tr.scale.x;
+                    }
+                }
                 sm.injected = true;
                 (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills) = (0, 0, 0., 0, 0);
                 sm.serials.clear();
@@ -426,14 +437,27 @@ pub(super) fn drive(
                 if director.player.body != [Vec3::ZERO; 2] {
                     sm.failures.push(format!("{name}: a body offset is left ({:?})", director.player.body));
                 }
-                for (ch, tr) in &characters {
+                for (ch, tr, vis) in &characters {
                     if let Some(i) = ch.battle_side().filter(|_| ch.ready) {
                         sm.models_checked += 1;
                         let off = (tr.translation - battle_stage::spot(i)).length();
                         if off > 1e-3 {
                             sm.failures.push(format!("{name}: side {i} stands {off:.3} m off its spot after the look"));
                         }
+                        // L4: every model is exactly at rest and in sight after every look, a cut one included.
+                        if (tr.scale.x - sm.rest_scale[i]).abs() > 1e-3 || (tr.rotation.angle_between(battle_stage::facing(i))) > 1e-3 {
+                            sm.failures.push(format!("{name}: side {i} is not at rest after the look (scale {:?}, rest {})", tr.scale, sm.rest_scale[i]));
+                        }
+                        if *vis == Visibility::Hidden {
+                            sm.failures.push(format!("{name}: side {i} is left hidden after the look"));
+                        }
                     }
+                }
+                if director.player.mon_pose != [firered_native_prototype::move_tasks::Pose::REST; 2] || director.player.screen_fx != battle_director::ScreenFx::default() || director.player.held_gone != [false; 2] {
+                    sm.failures.push(format!("{name}: a pose, tint, shake or hold is left after the look"));
+                }
+                if tint.iter().any(|t| t.0 != Color::NONE) {
+                    sm.failures.push(format!("{name}: the window's tint is left after the look"));
                 }
                 sm.sub += 1;
                 sm.injected = false;
