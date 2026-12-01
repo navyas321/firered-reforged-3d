@@ -83,12 +83,19 @@ enum Case {
     /// BL-3193: the rival's first battle in OAK's lab (trainer 326: the first battle's tutorial), through the director:
     /// OAK's pages wait for the button (a picture of the first, with its prompt) and the lessons follow (only by name).
     Oak,
+    /// BL-3234: the Modern rules with the EXP. SHARE row ON, a team of two, the second one point short of its next level and
+    /// never sent in; a wild battle won by the first. The director's shown lines hold the experience line, the one line for
+    /// the rest of the team, the level fanfare (asked) and the second one's "grew to LV." line, in this order.
+    TeamShare,
+    /// BL-3234: the same in a trainer's battle: the first Pokemon of the foe faints, the team's line and the level line are
+    /// shown before the foe's next one is sent out.
+    TeamShareTrainer,
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
 const NAMED_ONLY: [Case; 2] = [Case::Film, Case::Oak];
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
-const CASES: [Case; 22] = [
+const CASES: [Case; 24] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
@@ -111,6 +118,8 @@ const CASES: [Case; 22] = [
     Case::RedEnd,
     Case::Status,
     Case::Ball,
+    Case::TeamShare,
+    Case::TeamShareTrainer,
 ];
 
 /// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
@@ -390,6 +399,18 @@ pub(super) fn drive(
             if battle.active || !director.player.idle_or_done() || sm.stage_frames < 20 {
                 return;
             }
+            // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON); every other case under FireRed's.
+            {
+                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer) {
+                    firered_native_prototype::core::Rules::modern()
+                } else {
+                    firered_native_prototype::core::Rules::firered()
+                };
+                if session.state.rules.as_ref() != Some(&want) {
+                    session.state.rules = Some(want);
+                    session.follow_rules();
+                }
+            }
             {
                 let persistence::Session { data, state, .. } = &mut *session;
                 let _ = state.heal_party(data);
@@ -402,12 +423,22 @@ pub(super) fn drive(
                 }
                 // The switching cases: the starter and the Pidgey caught earlier, plus a Rattata where a
                 // third is needed (fainted for the refusals, healthy for the chooser after a faint).
-                if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp | Case::SendIn) {
+                if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp | Case::SendIn | Case::TeamShare | Case::TeamShareTrainer) {
                     // A run of some cases only (--battle-flow-cases) has not played Catch: the same Pidgey.
                     if state.party.len() < 2 {
                         if let Ok(m) = firered_native_prototype::encounter::create_land_mon(data, state, "PIDGEY", 3) {
                             let _ = state.give_mon(data, m);
                         }
+                    }
+                }
+                // BL-3234: the benched Pokemon of the team-share cases: one experience point short of its next level.
+                if matches!(case, Case::TeamShare | Case::TeamShareTrainer) {
+                    state.party.truncate(2);
+                    if let Some(m) = state.party.get_mut(1) {
+                        if let Some(info) = data.species.get(&m.species) {
+                            m.experience = data.experience[info.growth][usize::from(m.level) + 1] - 1;
+                        }
+                        sm.level_before = m.level;
                     }
                 }
                 if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp) {
@@ -549,11 +580,13 @@ pub(super) fn drive(
             sm.music_in_battle = None;
             sm.music_seen.clear();
             let slot = 0;
-            if case == Case::Trainer || case == Case::Oak {
+            if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {
                     let persistence::Session { data, state, .. } = &mut *session;
                     let _ = state.heal_party(data);
-                    state.party.truncate(1);
+                    if case != Case::TeamShareTrainer {
+                        state.party.truncate(1);
+                    }
                     // BL-3221: the trainer case switches once by the POKéMON button. A twin of the lead comes in, so
                     // the battle is won as before.
                     if case == Case::Trainer {
@@ -581,9 +614,9 @@ pub(super) fn drive(
             }
             let b = &mut battle.battle;
             match case {
-                Case::Win => b.mons[1].hp = 1,
+                Case::Win | Case::TeamShare => b.mons[1].hp = 1,
                 // Set up above (it returns before this).
-                Case::Trainer | Case::Oak => {}
+                Case::Trainer | Case::Oak | Case::TeamShareTrainer => {}
                 // WS-11c: the lead moves first and the foe hardly hurts (a red bar must not faint); RedEnd's foe falls to
                 // the first move; Status's lead always hits (POISON POWDER is 75 accurate) and its foe lasts the turns.
                 Case::Red | Case::RedEnd | Case::Status => {
@@ -983,7 +1016,7 @@ pub(super) fn drive(
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
-                (Case::Win | Case::Lose, _) => KeyCode::Digit1,
+                (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
                 (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak, _) => KeyCode::Digit1,
                 (Case::Red | Case::RedEnd | Case::Status, _) => KeyCode::Digit1,
@@ -1163,6 +1196,35 @@ pub(super) fn drive(
                             && has("is out of usable POKéMON!")
                     }
                     Case::Lose => has("is out of usable POKéMON!"),
+                    // BL-3234: after the battler's own experience line come the one line for the rest of the team and the
+                    // second one's "grew to LV." line, the level fanfare asked between them; in the trainer's battle all
+                    // of it before the foe's next Pokemon is sent out. The gains are told in the result's notes.
+                    Case::TeamShare | Case::TeamShareTrainer => {
+                        let flat: Vec<String> = sm.lines.iter().map(|l| l.replace('\n', " ")).collect();
+                        let at = |p: &dyn Fn(&str) -> bool| flat.iter().position(|l| p(l.as_str()));
+                        let own = at(&|l| l.starts_with("BULBASAUR gained") && l.ends_with("EXP. Points!"));
+                        let team = at(&|l| l == field_screen::TEAM_SHARE_LINE);
+                        let grew = at(&|l| l == format!("PIDGEY grew to LV. {}!", sm.level_before + 1));
+                        let sent = at(&|l| l.ends_with("sent out CATERPIE!"));
+                        let fanfare_between = match (team, grew) {
+                            (Some(t), Some(g)) => {
+                                let line_at = |n: usize| sm.timeline.iter().position(|m| matches!(m, Moment::Line(_, l) if l.replace('\n', " ") == flat[n]));
+                                match (line_at(t), line_at(g)) {
+                                    (Some(a), Some(b)) => sm.timeline[a..b].iter().any(|m| matches!(m, Moment::Sound(_, r) if sound_words(r).starts_with("fanfare") && sound_words(r).contains("LEVEL_UP"))),
+                                    _ => false,
+                                }
+                            }
+                            _ => false,
+                        };
+                        let party = &session.state.party;
+                        let gain = |i: usize| party.get(i).map_or(0, |m| i64::from(m.experience) - i64::from(sm.exp_before.get(i).copied().unwrap_or(0)));
+                        sm.notes.push(format!("the battler gained {} EXP. Points, the benched one {} (half, rounded down, at least 1)", gain(0), gain(1)));
+                        let half = (gain(0) / 2).max(1);
+                        let order = matches!((own, team, grew), (Some(a), Some(b), Some(c)) if a < b && b < c);
+                        let before_next = case == Case::TeamShare || matches!((grew, sent), (Some(g), Some(s)) if g < s);
+                        let on_screen = case == Case::TeamShare || sent.is_some();
+                        order && fanfare_between && before_next && on_screen && gain(1) == half && party.get(1).is_some_and(|m| m.level == sm.level_before + 1)
+                    }
                     // Every scene was played and the last blow won it.
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
                     // OAK's first talk was said and the rival's first Pokemon fainted.
@@ -1192,7 +1254,7 @@ pub(super) fn drive(
                     }
                     pressed == owed
                 };
-                let opening = case == Case::Trainer || case == Case::Oak || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
+                let opening = matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
                 // WS-11b: the case's sounds against its own lines, by rule.
                 let ids = &session.data.ids;
                 let proof = super::sound_proof::check(&sm.timeline, |name| ids.get(&format!("SPECIES_{}", name.replace([' ', '-'], "_"))).copied());
