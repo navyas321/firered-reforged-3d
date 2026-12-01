@@ -96,6 +96,26 @@ pub(super) enum Beat {
 pub(super) enum Ask {
     Hook(&'static str),
     Cry { species: String, mode: CryMode, pan: i32 },
+    /// An effect by FireRed's name, from a battle string's {PLAY_SE}.
+    Effect(String),
+    /// m4aSongNumStop of a hook's effect (the low-HP beep).
+    Stop(&'static str),
+}
+
+/// GetHPBarLevel's HP_BAR_RED (battle_interface.c): not full, and 1 to 9 of the bar's 48 pixels.
+pub(super) fn bar_red(hp: u16, max: u16) -> bool {
+    if hp == 0 || hp >= max {
+        return false;
+    }
+    let pixels = (u32::from(hp) * 48 / u32::from(max.max(1))).max(1);
+    pixels <= 9
+}
+
+/// The {PLAY_SE} sounds of a battle string by its id, in order (battle_message.c: a rule over every string of the
+/// engine's table, which keeps FireRed's control codes; GOTAWAYSAFELY, the FLED lines, 123POOF, OUTOFSAFARIBALLS ...).
+pub(super) fn string_sounds(id: &str) -> Vec<String> {
+    let Some(text) = firered_native_prototype::engine::active().and_then(|all| all.strings.get(id)) else { return vec![] };
+    text.split("{PLAY_SE ").skip(1).filter_map(|rest| rest.split('}').next()).map(str::to_owned).collect()
 }
 
 /// FireRed's pan for a side's sounds (battle_controller_player.c -25, battle_controller_opponent.c 25).
@@ -132,22 +152,41 @@ fn event_sounds(e: &ShowEvent) -> Vec<Beat> {
             show::Effect::Missed | show::Effect::NoEffect => vec![],
         },
         ShowEvent::PlayStatChangeAnimation { down, plays: true, .. } => vec![hook(if *down { "stat.down" } else { "stat.up" })],
-        // InitAndLaunchChosenStatusAnimation's order: sleep, poison (or toxic), burn, freeze, paralysis.
+        // InitAndLaunchChosenStatusAnimation (battle_gfx_sfx_util.c 174-188), its order and tests: freeze, poison (or
+        // toxic), burn, sleep, paralysis (Status_Paralysis has no sound).
         ShowEvent::StatusAnimation { status, .. } => {
-            if status & 0x7 != 0 {
-                vec![hook("status.sleep")]
-            } else if status & ((1 << 3) | (1 << 7)) != 0 {
-                // loopsewithpan SE_M_TOXIC, SOUND_PAN_TARGET, 13, 6: six times, 13 frames apart.
-                (0..6).map(|i| Beat::Sound(Ask::Hook("status.poison"), (i * 13) as f32 / 60.)).collect()
-            } else if status & (1 << 4) != 0 {
-                vec![hook("status.burn")]
-            } else if status & (1 << 5) != 0 {
+            let s = *status;
+            if s == 1 << 5 {
                 // playsewithpan SE_M_ICY_WIND, then waitplaysewithpan SE_M_HAIL after 17 frames.
                 vec![hook("status.freeze"), Beat::Sound(Ask::Hook("status.freeze.hail"), 17. / 60.)]
+            } else if s == 1 << 3 || s & (1 << 7) != 0 {
+                // loopsewithpan SE_M_TOXIC, SOUND_PAN_TARGET, 13, 6: six times, 13 frames apart.
+                (0..6).map(|i| Beat::Sound(Ask::Hook("status.poison"), (i * 13) as f32 / 60.)).collect()
+            } else if s == 1 << 4 {
+                vec![hook("status.burn")]
+            } else if s & 0x7 != 0 {
+                vec![hook("status.sleep")]
             } else {
                 vec![]
             }
         }
+        // The same function for status2 (189-201): infatuation, confusion, curse, nightmare (WRAPPED's animation does
+        // not exist). Status_Infatuation: SE_M_CHARM three times, 15 frames apart; Status_Confusion none; Status_Curse
+        // and Status_Nightmare: SE_M_NIGHTMARE.
+        ShowEvent::Status2Animation { status2, .. } => {
+            let s = *status2;
+            if s & (0xF << 16) != 0 {
+                (0..3).map(|i| Beat::Sound(Ask::Hook("status.infatuation"), (i * 15) as f32 / 60.)).collect()
+            } else if s & 0x7 != 0 {
+                vec![]
+            } else if s & ((1 << 28) | (1 << 27)) != 0 {
+                vec![hook("status.curse")]
+            } else {
+                vec![]
+            }
+        }
+        // A line FireRed's string gives a sound ({PLAY_SE}): at the line.
+        ShowEvent::Line { id: Some(id), .. } => string_sounds(id).into_iter().map(|e| Beat::Sound(Ask::Effect(e), 0.)).collect(),
         ShowEvent::Fanfare { song } => firered_native_prototype::sound_hooks::fanfare_hook(song).map(hook).into_iter().collect(),
         _ => vec![],
     }
@@ -289,6 +328,10 @@ pub(super) fn opening_lines(trainer: Option<&str>, foe: &str) -> Vec<String> {
 pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) -> Vec<Beat> {
     let mut beats = vec![Beat::Flash, Beat::Flash, Beat::Fade(true, 0.2), Beat::Fade(false, 0.3)];
     let trainer = opening.len() > 1;
+    if !trainer {
+        // SpriteCB_MoveWildMonToRight: PlayCry_Normal(species, 25) as the wild Pokemon slides into place.
+        beats.push(Beat::Cry(1, CryMode::Normal));
+    }
     for (i, l) in opening.iter().enumerate() {
         beats.push(if trainer && i + 1 == opening.len() { Beat::LineOut(l.clone(), 1) } else { Beat::Line(l.clone()) });
     }
@@ -448,6 +491,8 @@ pub(super) struct Player {
     /// The sounds asked for and not yet handed to the sound player (W-3), and those due later (seconds left).
     pub sounds: Vec<Ask>,
     later: Vec<(f32, Ask)>,
+    /// The low-HP beep is on (battlerData.lowHpSong for the player's Pokemon).
+    low_hp: bool,
 }
 
 impl Player {
@@ -798,6 +843,23 @@ impl Player {
             }
         };
         if done {
+            // HandleLowHpMusicChange (battle_gfx_sfx_util.c 810-830) for the player's Pokemon: after its bar
+            // (CompleteOnHealthbarDone), as it comes out (Intro_WaitForShinyAnimAndHealthbox, SwitchIn_HandleSoundAndEnd)
+            // and as it faints (PlayerHandleFaintAnimation); BattleStopLowHpSound as the battle ends.
+            let checks = matches!(&beat, Beat::Bar { side: 0, .. } | Beat::LineOut(_, 0) | Beat::WaitAct)
+                || matches!(&beat, Beat::SendOut(b, _) if b.side == 0);
+            if checks {
+                let red = self.boxes[0].as_ref().is_some_and(|b| !self.gone[0] && bar_red(b.hp, b.max));
+                if red && !self.low_hp {
+                    self.sounds.push(Ask::Hook("hp.low"));
+                } else if !red && self.low_hp {
+                    self.sounds.push(Ask::Stop("hp.low"));
+                }
+                self.low_hp = red;
+            }
+            if matches!(beat, Beat::Return) && std::mem::take(&mut self.low_hp) {
+                self.sounds.push(Ask::Stop("hp.low"));
+            }
             if matches!(beat, Beat::Return) {
                 self.fading_in = false;
                 self.black = 0.;
@@ -959,6 +1021,12 @@ pub(super) fn run(
 pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &firered_native_prototype::core::Data, ask: Ask) {
     match ask {
         Ask::Hook(hook) => sounds.hook(hook),
+        Ask::Effect(name) => sounds.effect(&name),
+        Ask::Stop(hook) => {
+            if let Some(firered_native_prototype::sound_hooks::Sound::Effect(name)) = firered_native_prototype::sound_hooks::lookup(hook) {
+                sounds.stop_effect(name);
+            }
+        }
         Ask::Cry { species, mode, pan } => {
             if let Some(&id) = data.ids.get(&format!("SPECIES_{}", species.to_ascii_uppercase())) {
                 sounds.cry(id, mode, pan);
@@ -985,6 +1053,110 @@ mod tests {
         assert!(p.choosing(), "the turn played to its end");
         asked
     }
+    /// The sounds an opening asks for, played to its buttons.
+    fn opening_sounds(beats: Vec<Beat>, boxes: [Option<BoxMon>; 2]) -> Vec<Ask> {
+        let mut p = Player::default();
+        p.queue.extend(beats);
+        p.boxes = boxes;
+        let mut asked = Vec::new();
+        for _ in 0..2400 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+        }
+        assert!(p.choosing());
+        asked
+    }
+
+    /// (a) A wild Pokemon cries NORMAL as it slides into place, before "Wild X appeared!" (SpriteCB_MoveWildMonToRight);
+    /// then the player's Pokemon is sent out. A trainer's opening has no such cry: its Pokemon comes out of its ball with
+    /// the send-out's sounds, then the player's.
+    #[test]
+    fn the_opening_cries_as_firered_s_does() {
+        let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 15, 15, 0)];
+        let cry = |species: &str, pan| Ask::Cry { species: species.into(), mode: CryMode::Normal, pan };
+        let wild = opening_sounds(start_beats("PIDGEY", "BULBASAUR"), boxes.clone());
+        assert_eq!(wild, [cry("Pidgey", 25), Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]);
+        let trainer = opening_sounds(start_beats_from(&opening_lines(Some("BROCK"), "PIDGEY"), "BULBASAUR", &[]), boxes);
+        assert_eq!(
+            trainer,
+            [Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Pidgey", 25), Ask::Hook("ball.throw"), Ask::Hook("ball.open"), cry("Bulbasaur", -25)]
+        );
+    }
+
+    /// (b) A line whose FireRed string carries {PLAY_SE} plays it at the line: the rule over every string of the
+    /// engine's table (each one's sounds are FireRed's effects), and GOT AWAY SAFELY's SE_FLEE.
+    #[test]
+    fn a_string_s_own_sound_plays_with_its_line() {
+        let all = firered_native_prototype::engine::active().expect("the engine's data");
+        let with_sound: Vec<&String> = all.strings.iter().filter(|(_, t)| t.contains("{PLAY_SE ")).map(|(id, _)| id).collect();
+        assert!(with_sound.len() >= 5, "{with_sound:?}");
+        for id in &with_sound {
+            let sounds = string_sounds(id);
+            assert!(!sounds.is_empty(), "{id}");
+            assert!(sounds.iter().all(|s| firered_native_prototype::sound::song_number(s).is_some()), "{id}: {sounds:?}");
+        }
+        assert_eq!(string_sounds("STRINGID_GOTAWAYSAFELY"), ["SE_FLEE"]);
+        let line = ShowEvent::Line { text: "Got away safely!".into(), id: Some("STRINGID_GOTAWAYSAFELY".into()) };
+        assert_eq!(sounds_of(vec![line], [None, None]), [Ask::Effect("SE_FLEE".into())]);
+        assert!(sounds_of(vec![ShowEvent::Line { text: "Got away safely!".into(), id: None }], [None, None]).is_empty(), "no id, no guess from the text");
+    }
+
+    /// (c) The low-HP beep starts when the player's Pokemon's bar ends in red (1 to 9 of 48 pixels) and stops when it
+    /// leaves red or the battle ends (HandleLowHpMusicChange, BattleStopLowHpSound). The other side never beeps.
+    #[test]
+    fn the_low_hp_beep_starts_in_the_red_and_stops_out_of_it() {
+        assert!((bar_red(4, 20), bar_red(5, 20), bar_red(0, 20), bar_red(20, 20)) == (true, false, false, false), "4 of 20 is 9 pixels, 5 is 12");
+        let bar = |side, from, to| ShowEvent::HealthBarUpdate { side, from, to, max: 20, plays: true };
+        let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 20, 20, 0)];
+        assert_eq!(hooks(&sounds_of(vec![bar(1, 20, 2)], boxes.clone())), Vec::<&str>::new(), "the foe's bar");
+        let mut p = Player::default();
+        p.boxes = boxes;
+        p.queue.extend(turn_beats(&[bar(0, 20, 3)], false, "PIDGEY", true));
+        p.queue.extend(turn_beats(&[bar(0, 3, 15)], true, "PIDGEY", true));
+        let mut asked = Vec::new();
+        for _ in 0..1200 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+            if p.choosing() {
+                p.chosen(vec![]);
+            }
+        }
+        assert_eq!(asked, [Ask::Hook("hp.low"), Ask::Stop("hp.low")]);
+        let mut p = Player::default();
+        p.boxes = [mon(0, "Bulbasaur", 20, 20, 0), None];
+        p.queue.extend(turn_beats(&[bar(0, 20, 2)], true, "PIDGEY", true));
+        let mut asked = Vec::new();
+        for _ in 0..1200 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+        }
+        assert_eq!(asked, [Ask::Hook("hp.low"), Ask::Stop("hp.low")], "the battle's end stops it");
+    }
+
+    /// (d) status2's animations by the status2 they show: infatuation's SE_M_CHARM three times 15 frames apart, curse
+    /// and nightmare SE_M_NIGHTMARE, confusion none.
+    #[test]
+    fn status2_shows_its_own_sound() {
+        let s2 = |status2| hooks(&sounds_of(vec![ShowEvent::Status2Animation { side: 1, status2 }], [None, None]));
+        assert_eq!(s2(1 << 16), ["status.infatuation"; 3]);
+        assert_eq!(s2(1 << 28), ["status.curse"]);
+        assert_eq!(s2(1 << 27), ["status.curse"]);
+        assert!(s2(3).is_empty(), "Status_Confusion has no sound");
+    }
+
+    /// A stop and a string's effect reach the sound player by FireRed's numbers.
+    #[test]
+    fn a_stop_and_a_string_s_effect_reach_the_sound_player() {
+        use firered_native_prototype::sound::{Request, song_number};
+        let data = firered_native_prototype::core::Data::source();
+        let mut sounds = firered_native_prototype::sound::Sounds::new(None);
+        play(&mut sounds, &data, Ask::Effect("SE_FLEE".into()));
+        play(&mut sounds, &data, Ask::Hook("hp.low"));
+        play(&mut sounds, &data, Ask::Stop("hp.low"));
+        let low = song_number("SE_LOW_HEALTH").unwrap();
+        assert_eq!(sounds.requests(), [Request::Effect(song_number("SE_FLEE").unwrap()), Request::Effect(low), Request::Stop(low)]);
+    }
+
     fn hooks(asked: &[Ask]) -> Vec<&'static str> {
         asked.iter().filter_map(|a| if let Ask::Hook(h) = a { Some(*h) } else { None }).collect()
     }
@@ -1043,6 +1215,7 @@ mod tests {
         assert_eq!(status(1 << 3), ["status.poison"; 6]);
         assert_eq!(status(1 << 7), ["status.poison"; 6], "toxic is poison's animation");
         assert_eq!(status(2), ["status.sleep"]);
+        assert!(status(1 << 6).is_empty() && status(1 << 5).len() == 2);
         assert_eq!(status(1 << 4), ["status.burn"]);
         assert_eq!(status(1 << 5), ["status.freeze", "status.freeze.hail"]);
         assert!(status(1 << 6).is_empty(), "Status_Paralysis has no sound");

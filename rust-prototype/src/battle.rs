@@ -2827,12 +2827,13 @@ impl Battle {
         if self.mons[0].always_run {
             self.fled = true;
             self.winner = Some(2);
-            let line = match engine {
-                Some(_) if self.mons[0].smoke_ball => format!("{} fled\nusing its SMOKE BALL!", self.mons[0].name.to_uppercase()),
-                Some(_) => format!("{} fled\nusing RUN AWAY!", self.mons[0].name.to_uppercase()),
-                None => "Got away safely!".to_string(),
+            let (line, id) = match engine {
+                Some(_) if self.mons[0].smoke_ball => (format!("{} fled\nusing its SMOKE BALL!", self.mons[0].name.to_uppercase()), "STRINGID_PKMNFLEDUSINGITS"),
+                Some(_) => (format!("{} fled\nusing RUN AWAY!", self.mons[0].name.to_uppercase()), "STRINGID_PKMNFLEDUSING"),
+                None => ("Got away safely!".to_string(), "STRINGID_GOTAWAYSAFELY"),
             };
             self.log.push(line);
+            self.note_line(Some(id));
             return RunResult::Escaped;
         }
         let p_spd = self.mons[0].stats[3] as u32;
@@ -2849,6 +2850,7 @@ impl Battle {
             self.fled = true;
             self.winner = Some(2);
             self.log.push("Got away safely!".into());
+            self.note_line(Some("STRINGID_GOTAWAYSAFELY"));
             RunResult::Escaped
         } else {
             // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311, battle_util.c 3041-3046): the FURY CUTTER

@@ -61,6 +61,9 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("status.burn", Sound::Effect("SE_M_FLAME_WHEEL")),
     ("status.freeze", Sound::Effect("SE_M_ICY_WIND")),
     ("status.freeze.hail", Sound::Effect("SE_M_HAIL")),
+    // status2's (Status_Infatuation; Status_Curse and Status_Nightmare).
+    ("status.infatuation", Sound::Effect("SE_M_CHARM")),
+    ("status.curse", Sound::Effect("SE_M_NIGHTMARE")),
     // Growth and the story's fanfares (sFanfares).
     ("level.up", Sound::Fanfare("MUS_LEVEL_UP")),
     ("evolved", Sound::Fanfare("MUS_EVOLVED")),
