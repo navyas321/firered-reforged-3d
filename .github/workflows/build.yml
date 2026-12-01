@@ -248,8 +248,17 @@ jobs:
       # cache but never saves one (only the everyday step below saves), then cleans the project's own
       # packages in both build folders, so no object of the project's own code comes from a cache.
       # When no cache entry is found, or the restore fails, it builds from scratch as before.
-      - name: Cache compiled Rust builds
-        if: ${{ steps.version.outputs.release != 'true' && steps.version.outputs.quick != 'true' }}
+      #
+      # Who saves and who only reads (2026-12-01, the owner: "make sure the cache ... actually work and it doesn't
+      # cost 22mins of game build time every time"). A cache entry is saved only by a push: the working line's
+      # (next/**) and main's. A pull request only READS: its own entries were never read by anyone else, six of
+      # them (5.4 GB) stood beside the working line's on 2026-12-01 and pushed the repository over GitHub's 10 GB,
+      # where the entry used least recently is thrown away first, and that is main's, the one a release pull
+      # request needs (it is read only at a release). The run on main after 0.10.1 found none and compiled for 22
+      # minutes; it saved the first one. .github/workflows/keep-cache.yml reads main's entry every few days, so
+      # that GitHub does not drop it after seven days without a release.
+      - name: Cache compiled Rust builds (a push reads and saves)
+        if: ${{ github.event_name != 'pull_request' && steps.version.outputs.release != 'true' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -264,9 +273,9 @@ jobs:
 
       # The quick profile has its own cache entry: the quick profile's build folder (target/debug) and the crate
       # downloads. It is restored after the entry above (whose copy of that folder is older) and saved by the working
-      # line's own build (the warm step below) and by an everyday pull request for its own later pushes.
-      - name: Cache compiled Rust builds (quick profile)
-        if: ${{ steps.version.outputs.quick == 'true' || steps.version.outputs.warm == 'true' }}
+      # line's own build (the warm step below); an everyday pull request only reads it.
+      - name: Cache compiled Rust builds (quick profile; the working line's build reads and saves)
+        if: ${{ steps.version.outputs.warm == 'true' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -278,9 +287,25 @@ jobs:
           restore-keys: |
             rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      - name: Restore the third-party crates for a release build (restore only, never saved)
+      - name: Read the quick profile's build cache (an everyday pull request reads, never saves)
+        id: quick-cache
+        if: ${{ steps.version.outputs.quick == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/debug
+          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
+          restore-keys: |
+            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # A pull request with the full build (Setup touched), a release pull request and a tag build: read only.
+      - name: Read the build cache (a pull request and a release build read, never save)
         id: release-cache
-        if: ${{ steps.version.outputs.release == 'true' }}
+        if: ${{ steps.version.outputs.release == 'true' || (github.event_name == 'pull_request' && steps.version.outputs.quick != 'true') }}
         continue-on-error: true
         uses: actions/cache/restore@v6
         with:
@@ -318,12 +343,29 @@ jobs:
             $line = 'Release build: a clean failed; both build folders removed; everything compiled from scratch.'
           }
           elseif ($matched) { $line = "Release build: third-party crates came from the build cache ($matched); the game and Setup compiled fresh." }
-          else { $line = 'Release build: no build cache entry was restored; everything compiled from scratch.' }
+          else {
+            $line = 'Release build: NO BUILD CACHE ENTRY WAS READ; everything compiles from scratch (about 20 minutes more). Main should hold one: see .github/workflows/keep-cache.yml.'
+            "::warning::$line"
+          }
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
           # The step ends with the last native command's exit code; a failed clean was handled above.
           $global:LASTEXITCODE = 0
           exit 0
+
+      # A cache that is not read costs twenty minutes and looks like nothing: it is said aloud, in the run's
+      # summary and as a warning on the run.
+      - name: Say whether an everyday pull request read the build cache
+        if: ${{ github.event_name == 'pull_request' && steps.version.outputs.release != 'true' }}
+        run: |
+          $matched = '${{ steps.release-cache.outputs.cache-matched-key }}${{ steps.quick-cache.outputs.cache-matched-key }}'
+          if ($matched) { $line = "Build cache: read ($matched)." }
+          else {
+            $line = 'Build cache: NO ENTRY WAS READ; this check compiles everything from scratch (about 20 minutes more). The working line saves one at every push.'
+            "::warning::$line"
+          }
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Fetch the pinned pret/pokefirered decomp
         run: ./tools/fetch-reference.ps1

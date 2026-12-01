@@ -176,9 +176,12 @@ pull request, once the wave's planned items are done and tested (that PR also up
 Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
 
 **What counts as a release pull request:** one from a `release/...` branch, or any pull request into
-`main` whose `VERSION` has no published tag yet. Either way CI builds it clean (no build cache: about 26
-minutes where a cached run takes about 9, so plan a release's times around that), gives it the release's
-own version, and runs the update test. The reviewer names the run whose update-test step passed: the same
+`main` whose `VERSION` has no published tag yet. Either way CI compiles the game's and Setup's own code
+fresh and takes Bevy and the other crates from the build cache that the last push to `main` saved, gives it
+the release's own version, and runs the update test. Only pushes to `main` and to the working line save a
+build cache; a pull request only reads one, and the run's summary says so when none was read (the build then
+takes about twenty minutes longer). `keep-cache.yml` reads `main`'s entry every third day so that GitHub
+keeps it between releases. The reviewer names the run whose update-test step passed: the same
 commit in two pull requests carries the first one's green check.
 
 **The update test runs in CI, not on the development PC.** On every release pull request and tag
