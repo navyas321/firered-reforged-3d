@@ -214,3 +214,59 @@ fn every_key_a_screen_reads_has_a_line_in_the_table() {
     }
     assert!(missing.is_empty(), "keys read with no controller route listed (add the action to controller_routes.rs):\n{}", missing.join("\n"));
 }
+
+/// BL-3250: the controls guide names only what the game binds. Each line of `bindings::GUIDE` points at a row of this table: the
+/// keys the page names are among the row's keys, and the controller's button it names is the row's own route.
+#[test]
+fn the_guide_names_only_bindings_the_game_has() {
+    use crate::bindings::{GUIDE, Pad as Way};
+    for bind in GUIDE {
+        let Some((file, action)) = bind.row else {
+            assert!(bind.keys.is_empty(), "{:?}: no row, so no keys", bind.role);
+            continue;
+        };
+        let (_, _, keys, route) = ACTIONS.iter().find(|(f, a, _, _)| *f == file && *a == action).unwrap_or_else(|| panic!("{:?}: no row \"{action}\" of {file}", bind.role));
+        for k in bind.keys {
+            assert!(keys.contains(k), "{:?}: the page names {k:?}, the row \"{action}\" has {keys:?}", bind.role);
+        }
+        match (*route, bind.pad) {
+            (Key(_, Source::Button(button)), Way::Buttons(named, _)) => assert!(named.contains(&button), "{:?}: the route is {button:?}, the page names {named:?}", bind.role),
+            (Key(_, Source::Stick(_)), Way::Dpad) => {}
+            (Gesture(_), Way::Hold(_) | Way::Tap(_)) | (Via(_), Way::Words(_)) => {}
+            (Key(_, Source::Button(button)), Way::Hold(named)) => assert_eq!(button, named, "{:?}", bind.role),
+            (Key(_, _), Way::Words(_)) => {}
+            (route, pad) => panic!("{:?}: the row's way {route:?} does not match the page's {pad:?}", bind.role),
+        }
+    }
+}
+
+/// BL-3250: every player-facing binding of the field and the battle is on the guide, or named here with why it is not.
+#[test]
+fn every_player_facing_binding_is_on_the_guide() {
+    use crate::bindings::GUIDE;
+    const LEFT_OUT: &[(&str, &str)] = &[
+        ("main.rs", "the volume rows of OPTION, SOUND"),
+        ("main.rs", "close OPTION; leave the practice battle"),
+        ("main.rs", "the practice battle (hidden runs only: battle_slice is off in a player's game)"),
+        ("battle_screen.rs", "step the selected ball"),
+        ("battle_screen.rs", "restart the practice battle (hidden runs only)"),
+        ("battle_screen.rs", "leave the practice battle (hidden runs only)"),
+        ("battle_director.rs", "pass a page that waits (a person's words in battle)"),
+        ("battle_screen.rs", "chooser and Forget which move?: move"),
+        ("battle_screen.rs", "chooser and Forget which move?: choose"),
+        ("battle_screen.rs", "chooser and Forget which move?: back"),
+        ("battle_screen.rs", "chooser: send in a Pok\u{e9}mon by its own button"),
+        ("battle_screen.rs", "Forget which move?: a move's own button"),
+    ];
+    let mut missing = Vec::new();
+    for (file, action, _, _) in ACTIONS {
+        if !["main.rs", "display.rs", "battle_screen.rs"].contains(file) {
+            continue;
+        }
+        let on_guide = GUIDE.iter().any(|b| b.row == Some((*file, *action)));
+        if !on_guide && !LEFT_OUT.contains(&(*file, *action)) {
+            missing.push(format!("{file}: \"{action}\""));
+        }
+    }
+    assert!(missing.is_empty(), "bindings the controls guide should show (add them to bindings.rs, or to LEFT_OUT with why):\n{}", missing.join("\n"));
+}

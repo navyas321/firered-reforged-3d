@@ -33,8 +33,8 @@ WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "pictu
 PIECE = {
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
-    "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf", "showcase"],
-    "statue": ["statue"], "wireless monitor": ["machine", "pc"], "display case": ["showcase", "shelf"],
+    "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf"],
+    "statue": ["statue"], "wireless monitor": ["machine", "pc"], "display case": ["showcase"],
     "gym statue": ["statue"], "computer": ["pc", "machine"], "desk": ["desk", "table"],
     "first-aid box": ["box"], "healing machine": ["machine"], "records machine": ["machine", "pc"],
     "drinks fridge": ["vendingmachine", "icebox"], "bed": ["bed", "pokebed"], "chair": ["chair", "sofa"],
@@ -61,6 +61,8 @@ DEVICE = {"PC", "TV", "game console", "computer"}
 HEAD = {"TV": 1.75}
 # RC-20: a table is a table. Outside a house a table takes no piece under a cloth (the kotatsu, which reads as a bed).
 PLAIN = {"table": ["house"]}
+# RC-19 (i): kinds that repeat are laid as N whole pieces side by side where their cells are longer than one piece.
+REPEAT = {"bookshelf", "counter", "display case", "shelf", "table"}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
@@ -157,6 +159,12 @@ def make(names, root):
         kinds[kind]["head"] = top
     for kind, rooms in PLAIN.items():
         kinds[kind]["plain"] = rooms
+    for kind in REPEAT:
+        kinds[kind]["repeat"] = True
+    # FireRed's spin and stop tiles are Let's Go's own panels where the room has them (a material of this name).
+    kinds["spin arrow"]["panel"] = "panel_green01_02"
+    kinds["stop pad"]["panel"] = "panel_yellow01_01"
+    kinds["shelf"]["parts"] = {"mart": ["objset05_a_01", "objset05_b_01", "objset05_a_02", "objset05_b_02", "objset04_01", "objset04_02"]}
     # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
