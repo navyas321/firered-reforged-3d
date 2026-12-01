@@ -1158,6 +1158,7 @@ pub(super) fn update(
                         *visibility = Visibility::Hidden;
                         root.previous = None;
                         root.motion = 0;
+                        root.mover = Default::default();
                         continue;
                     }
                 }

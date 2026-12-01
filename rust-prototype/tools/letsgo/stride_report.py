@@ -29,7 +29,7 @@ SCOPE_MAPS = [
 ]
 GRASS_MAPS = ['route1', 'route2', 'route22', 'viridian_forest', 'viridian_city', 'pewter_city']
 # The player's own models: RED walks and runs; the rival is a person like any other (he walks the same).
-EXTRA_PEOPLE = ['red', 'tr0023_00_green']
+EXTRA_PEOPLE = ['red', 'tr0023_00_green', 'tr0019_00_combat']
 WALK, RUN = S.WALK_CELLS_S, S.RUN_CELLS_S
 
 
