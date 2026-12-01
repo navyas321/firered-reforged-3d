@@ -383,7 +383,7 @@ pub(super) fn drive(
             // Through the whiteout's lines and the nurse's scene; the picture on her first line, on a frame
             // with no key press.
             let ended = sm.lines.iter().any(|l| l.contains("hope to see you again")) && !talking;
-            if !ended && sm.sign_at.is_none() && sm.t < 2400 {
+            if !ended && sm.sign_at.is_none() && sm.t < 6000 {
                 if sm.t % 20 == 10 && sm.lines.last().is_some_and(|l| l.contains("restore your")) {
                     shot(sm, &mut c, "service-wake");
                 }
