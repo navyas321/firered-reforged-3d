@@ -135,6 +135,7 @@ pub(super) fn update(
     window: Single<&Window, With<PrimaryWindow>>,
     battle: Res<super::battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
+    evolution: Res<super::evolution_screen::Evolution>,
 ) {
     let song = s.world.map(&s.game.map).music;
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
@@ -148,6 +149,10 @@ pub(super) fn update(
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
     if !battle.active && !music.base.join("music").join(format!("{theme}.wav")).exists() {
         theme = if song == 291 { "route1" } else { "pallet" };
+    }
+    // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
+    if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
+        theme = own;
     }
     music.wanted = Some(theme);
     if theme == NO_SONG {
