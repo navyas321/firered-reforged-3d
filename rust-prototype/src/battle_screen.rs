@@ -768,7 +768,9 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
             b.spawn((Log,Text::new(""),TextFont{font_size:21.,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
-        panel.spawn((ActionRow,Node{column_gap:px(10),height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
+        // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
+        // message box above it gives way, so every line of buttons is on the screen.
+        panel.spawn((ActionRow,Node{column_gap:px(10),min_height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
             for (action,label) in [
                 (Action::Move(0),"1 Move 1"),
                 (Action::Move(1),"2 Move 2"),
