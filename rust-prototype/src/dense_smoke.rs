@@ -5,6 +5,9 @@
 //! 2. the row on: four emitters of each kind (fire, smoke, spray, sparks: sixteen), alternately on the two models; a
 //!    second to let the library build its pipelines (its own mean and worst), then five seconds of frames,
 //! 3. one emitter of each kind alone, a second to fill, and a still of the scene (`dense-<kind>.png` in `<dir>`).
+//! The battle is really going: the hidden run presses A through the opening's text pages as a player does and the counts begin
+//! once the menu is up, the models on the stage. The row is on from the start of the run (the battle's opening draws the
+//! warm-up, dense::warm_up), off for the plain run, on again for the emitters.
 //! The result (`dense-smoke-result.json`, next to the exe, with the build's stamp): mean, 95th percentile and worst frame
 //! time of each segment in milliseconds, the difference, and the default the counts allow (on only if no frame costs more
 //! than 8 ms over the plain run). Pictures stay local: never committed.
@@ -19,7 +22,7 @@ use std::path::PathBuf;
 
 const SEGMENT: f32 = 5.0;
 const WARM: f32 = 1.0;
-const LOAD_TIMEOUT: f32 = 25.;
+const LOAD_TIMEOUT: f32 = 60.;
 const RUN_LIMIT: f32 = 300.;
 const KINDS: [(DenseKind, &str); 4] = [(DenseKind::Fire, "fire"), (DenseKind::Smoke, "smoke"), (DenseKind::Spray, "spray"), (DenseKind::Sparks, "sparks")];
 /// The most a frame may cost over the plain run for dense particles to be on by default (milliseconds).
@@ -111,7 +114,7 @@ pub(super) fn drive(
     smoke.frames += 1;
     let dt = time.delta_secs();
     smoke.since += dt;
-    for k in [KeyCode::Digit1, KeyCode::Digit5] {
+    for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Space] {
         keys.release(k);
     }
     if time.elapsed_secs() > RUN_LIMIT && smoke.stage != Stage::Done {
@@ -145,8 +148,8 @@ pub(super) fn drive(
                 smoke.sub = 1;
                 smoke.since = 0.;
             }
-            // The wild battle's text waits for a key (A) before its menu comes up.
-            1 if !director.choosing() && smoke.frames % 15 == 0 => keys.press(KeyCode::Digit1),
+            // The wild battle's text pages wait for A (Space or Enter) as for a player; its menu comes up after them.
+            1 if !director.choosing() && smoke.frames % 15 == 0 => keys.press(KeyCode::Space),
             1 if (director.choosing() && smoke.since > 3.0) || smoke.since > LOAD_TIMEOUT => {
                 smoke.menu_up = director.choosing();
                 if !smoke.menu_up {
@@ -162,8 +165,19 @@ pub(super) fn drive(
         },
         // The row off: the plain run.
         Stage::Off => {
+            // The row is on from the start (the battle's opening drew the warm-up); it goes off for the plain run.
+            if smoke.sub == 0 {
+                prefs.dense_particles = false;
+                smoke.sub = 1;
+                smoke.since = 0.;
+                return;
+            }
+            // A moment for the warm-up's own emitters to go and the menu's models to settle.
+            if smoke.since < 2.0 {
+                return;
+            }
             smoke.ms.push(dt * 1000.);
-            if smoke.since >= SEGMENT {
+            if smoke.since >= 2.0 + SEGMENT {
                 let (j, m) = stats(&smoke.ms);
                 smoke.off = Some(j);
                 smoke.plain = m;
@@ -291,9 +305,18 @@ fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>
     let worst_dense = dw.max(smoke.warm_m.1);
     let over_worst = worst_dense - pw;
     let over_mean = dm - pm;
-    let allows = usable && smoke.on.is_some() && over_worst <= BUDGET_MS && over_mean <= 1.0;
+    let first_over = smoke.warm_m.1 - pw;
+    let steady_over = dw - pw;
+    // THE CHECK (0.11.0 L7, ML-9): no frame of the first second after the emitters start, nor of the five seconds after it, costs
+    // more than 8 ms over the row-off run's worst, and the mean frame no more than a millisecond over its mean. The run FAILS
+    // when it does not hold; DENSE_DEFAULT is on only after two runs in a row pass.
+    let rule_holds = !usable || (smoke.on.is_some() && first_over <= BUDGET_MS && steady_over <= BUDGET_MS && over_mean <= 1.0);
+    if !rule_holds {
+        smoke.notes.push(format!("THE 8 ms RULE FAILS: first second {first_over:.1} ms over the plain run's worst, the five seconds after {steady_over:.1}, mean {over_mean:.2}"));
+    }
+    let allows = usable && rule_holds;
     let json = serde_json::json!({
-        "passed": measured && smoke.notes.iter().all(|n| !n.contains("answered None") && !n.contains("fewer than two") && !n.contains("no model")),
+        "passed": measured && rule_holds && smoke.notes.iter().all(|n| !n.contains("answered None") && !n.contains("fewer than two") && !n.contains("no model")),
         "usable": usable,
         "gpu": info.map(|i| i.name.clone()),
         "emitters": 16,
@@ -306,6 +329,9 @@ fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>
         "menu_up": smoke.menu_up,
         "budget_ms": BUDGET_MS,
         "allows_default_on": allows,
+        "first_second_over_plain_worst_ms": first_over,
+        "steady_over_plain_worst_ms": steady_over,
+        "rule_holds": rule_holds,
         "default_in_code": dense::DENSE_DEFAULT,
         "first_second_of_a_new_spec_worst_ms": smoke.still_worst,
         "pictures": smoke.pictures,

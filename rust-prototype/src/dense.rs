@@ -7,6 +7,13 @@
 //! row DENSE PARTICLES is off or this GPU cannot run the library (compute shaders: one log line, once). The caller
 //! despawns the entity like any other part; the emitter goes with it (it is a child).
 //!
+//! Nothing is built for the first time in the middle of a look: the library compiles a shader and a pipeline for each
+//! distinct effect description, and a frame stalls while it does. So there are only FOUR effect descriptions (a cone or a
+//! burst of particles, each added or laid over the picture), shared by every emitter, and everything a spec says (the way,
+//! the speed, the spread, the gravity, the drag, the life, the colour ramp, the size) is a RUNTIME PROPERTY of the emitter,
+//! read by the shader each frame: a new look never compiles anything. The four are drawn once, unseen, behind the battle's
+//! start screen ([`warm_up`], called by battle_start.rs), so even the first look of a run finds them built.
+//!
 //! Drawn after the stage: the library renders its quads in Bevy's transparent pass, which runs after the opaque
 //! models and the ground, and its quads take no light from the stage's light (their colour is the colour ramp
 //! alone). The scene camera is the only one that sees them (the emitter stays on render layer 0).
@@ -18,8 +25,8 @@ use bevy::render::renderer::{RenderAdapter, RenderDevice};
 use bevy::render::RenderApp;
 use bevy_hanabi::prelude::*;
 
-/// The four kinds the kit asks for. They differ in how particles start (a cone or a burst), in drag, and in where the
-/// colour ramp sits by default; everything else comes from the spec.
+/// The four kinds the kit asks for. They differ in how particles start (a cone or a burst), in drag and radius, and in
+/// where the colour ramp sits by default; everything else comes from the spec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DenseKind {
     Fire,
@@ -32,11 +39,12 @@ pub enum DenseKind {
 #[derive(Clone, Debug)]
 pub struct DenseSpec {
     pub kind: DenseKind,
-    /// The colour over a particle's life: (time 0 to 1, RGBA). Values above 1 glow when the screen has bloom.
+    /// The colour over a particle's life: (time 0 to 1, RGBA). Values above 1 glow when the screen has bloom. At most
+    /// three keys are used (the first, the middle one and the last).
     pub colors: Vec<(f32, Vec4)>,
     /// A particle's size in metres at birth and at death.
     pub size: (f32, f32),
-    /// Particles a second.
+    /// Particles a second (at most what fits: [`MOST_LIVE`] over the life).
     pub rate: f32,
     /// A particle's life in seconds.
     pub life: f32,
@@ -55,6 +63,9 @@ pub struct DenseSpec {
     /// Where on the entity the emitter sits, in its own space.
     pub offset: Vec3,
 }
+
+/// Room for live particles in each emitter: a spec whose rate times life is more is slowed down to fit.
+pub const MOST_LIVE: f32 = 1500.;
 
 impl DenseSpec {
     /// A starting point for a kind: sensible numbers the kit changes where a move needs it.
@@ -119,56 +130,15 @@ impl DenseSpec {
             },
         }
     }
-}
-
-/// What this run may do with dense particles.
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct DenseSettings {
-    /// The OPTION row DENSE PARTICLES (kept equal to the saved setting every frame).
-    pub enabled: bool,
-    /// This GPU can run the library (decided once, when the render device is known).
-    pub usable: bool,
-}
-
-impl Default for DenseSettings {
-    fn default() -> Self {
-        Self { enabled: false, usable: false }
+    /// Sparks leave every way; the other kinds in a cone.
+    fn burst(&self) -> bool {
+        self.kind == DenseKind::Sparks
     }
-}
-
-/// What the module keeps between emitters: the soft round dot every emitter without a picture of its own is drawn with,
-/// and the effect assets already made (the library compiles a shader for each distinct description, a hitch the first time
-/// it is drawn: the same spec twice reuses its asset, and so its shader).
-#[derive(Resource, Default)]
-pub struct DenseKit {
-    dot: Handle<Image>,
-    cache: std::collections::HashMap<u64, Handle<EffectAsset>>,
-}
-
-/// A key for a spec: everything that makes the asset different (not where the emitter sits).
-fn key_of(spec: &DenseSpec) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (spec.kind as u8).hash(&mut h);
-    for (t, c) in &spec.colors {
-        t.to_bits().hash(&mut h);
-        for v in c.to_array() {
-            v.to_bits().hash(&mut h);
-        }
-    }
-    for v in [spec.size.0, spec.size.1, spec.rate, spec.life, spec.speed, spec.spread, spec.gravity, spec.direction.x, spec.direction.y, spec.direction.z] {
-        v.to_bits().hash(&mut h);
-    }
-    spec.additive.hash(&mut h);
-    h.finish()
 }
 
 /// Whether DENSE PARTICLES is on for a player who has no saved choice: decided by the frame-time counts (dense_smoke.rs,
-/// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC. The counts (RTX 5070, five
-/// runs): the steady frames cost nothing (mean +0.14 and -0.03 ms, worst frames below the plain run's own), but the first
-/// second after a kind's first emitter holds one stall while the library builds its pipelines (20 ms, 94 ms and, before the
-/// assets were shared by spec, 146 ms), which is over the 8 ms: so OFF until the kit warms the four kinds behind a screen
-/// (battle start) and the rule holds in two runs in a row.
+/// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC (see dense_smoke.rs for the
+/// numbers and what still stalls).
 pub const DENSE_DEFAULT: bool = false;
 
 /// The row's value from config.ini: the saved line, else [`DENSE_DEFAULT`].
@@ -182,13 +152,42 @@ pub fn from_ini(ini: &str) -> bool {
     }
 }
 
+/// What this run may do with dense particles.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct DenseSettings {
+    /// The OPTION row DENSE PARTICLES (kept equal to the saved setting every frame).
+    pub enabled: bool,
+    /// This GPU can run the library (decided once, when the render device is known).
+    pub usable: bool,
+}
+
+/// What the module keeps between emitters: the soft round dot every emitter without a picture of its own is drawn with,
+/// and the four shared effect assets (made the first time one is asked for, normally by the warm-up).
+#[derive(Resource, Default)]
+pub struct DenseKit {
+    dot: Handle<Image>,
+    assets: [Option<Handle<EffectAsset>>; 4],
+}
+
+/// The unseen drawing of the four descriptions behind the battle's start (see [`warm_up`]).
+#[derive(Resource, Default)]
+pub struct DenseWarm {
+    probes: Vec<(Entity, f32)>,
+    done: bool,
+}
+
 /// Bevy's plugin for the library plus this module's settings. Add it after the default plugins.
 pub struct DensePlugin;
 
 impl Plugin for DensePlugin {
     fn build(&self, app: &mut App) {
         // The library tolerates a GPU it cannot use (its `finish` then registers no render systems), so it is always added.
-        app.add_plugins(HanabiPlugin).init_resource::<DenseSettings>().init_resource::<DenseKit>().add_systems(Startup, make_dot);
+        app.add_plugins(HanabiPlugin)
+            .init_resource::<DenseSettings>()
+            .init_resource::<DenseKit>()
+            .init_resource::<DenseWarm>()
+            .add_systems(Startup, make_dot)
+            .add_systems(Update, (follow_clock, ending_tick, warm_tick, warm_when_wanted));
     }
     fn finish(&self, app: &mut App) {
         let usable = app.get_sub_app(RenderApp).is_some_and(|r| gpu_can_run(r.world()));
@@ -231,6 +230,28 @@ fn make_dot(mut images: ResMut<Assets<Image>>, mut kit: ResMut<DenseKit>) {
     ));
 }
 
+/// THE GAME'S CLOCK FOR THE PARTICLES. The game's speed (1x, 2x, 4x) multiplies the battle director's own step and never Bevy's
+/// virtual time, and the director stands still while OPTION is open. The library has one clock for all its effects,
+/// `Time<EffectSimulation>` (it follows the virtual time scaled by its own `relative_speed`, and `pause` stops it): so the
+/// emitters of a look run at the look's own rate when that clock's speed is the game's speed, and stand still while the battle does.
+/// Returns (speed, paused).
+pub fn clock_for(game_speed: u8, menu_open: bool) -> (f32, bool) {
+    (f32::from(game_speed.max(1)), menu_open)
+}
+
+/// Sets the library's clock from the game's (`Time<EffectSimulation>::set_relative_speed`, `pause`, `unpause`).
+pub fn follow_clock(prefs: Res<super::Preferences>, mut time: ResMut<Time<EffectSimulation>>) {
+    let (speed, paused) = clock_for(prefs.game_speed, prefs.menu);
+    if (time.relative_speed() - speed).abs() > f32::EPSILON {
+        time.set_relative_speed(speed);
+    }
+    if paused && !time.is_paused() {
+        time.pause();
+    } else if !paused && time.is_paused() {
+        time.unpause();
+    }
+}
+
 /// Keeps the setting equal to the OPTION row.
 pub fn follow_option(prefs: Res<super::Preferences>, mut settings: ResMut<DenseSettings>) {
     if settings.enabled != prefs.dense_particles {
@@ -259,95 +280,255 @@ impl Dense<'_> {
 
 /// Attaches an emitter described by `spec` to `on` (a joint, a projectile) and returns it, or `None` when dense particles
 /// are off or cannot run on this GPU. The caller despawns the returned entity like any other part (and it goes when
-/// `on` goes: it is a child).
+/// `on` goes: it is a child). Never builds a shader: the effect is one of the four shared descriptions and the spec's numbers
+/// are the emitter's own properties.
 pub fn spawn_dense(commands: &mut Commands, effects: &mut Assets<EffectAsset>, settings: &DenseSettings, kit: &mut DenseKit, spec: &DenseSpec, on: Entity) -> Option<Entity> {
     if !settings.enabled || !settings.usable {
         return None;
     }
-    let picture = spec.picture.clone().unwrap_or_else(|| kit.dot.clone());
-    let effect = kit.cache.entry(key_of(spec)).or_insert_with(|| effects.add(effect_asset(spec))).clone();
-    let e = commands
-        .spawn((
-            Name::new(format!("dense {:?}", spec.kind)),
-            ParticleEffect::new(effect),
-            EffectMaterial { images: vec![picture] },
-            Transform::from_translation(spec.offset),
-            ChildOf(on),
-        ))
-        .id();
-    Some(e)
+    Some(spawn_emitter(commands, effects, kit, spec, Some(on), spec.offset))
 }
 
-/// The library's description of one emitter.
-fn effect_asset(spec: &DenseSpec) -> EffectAsset {
-    let writer = ExprWriter::new();
-    let dir = spec.direction.normalize_or(Vec3::Y);
-    let burst = spec.kind == DenseKind::Sparks;
+/// The emitter itself: the shared asset, its properties, its own spawner.
+fn spawn_emitter(commands: &mut Commands, effects: &mut Assets<EffectAsset>, kit: &mut DenseKit, spec: &DenseSpec, on: Option<Entity>, at: Vec3) -> Entity {
+    let picture = spec.picture.clone().unwrap_or_else(|| kit.dot.clone());
+    let effect = shared_asset(effects, kit, spec.burst(), spec.additive);
+    // The rate is the emitter's own (the library lets a spawner be overridden); never more than fits.
+    let rate = spec.rate.max(0.).min(MOST_LIVE / spec.life.max(0.05));
+    let mut e = commands.spawn((
+        Name::new(format!("dense {:?}", spec.kind)),
+        ParticleEffect::new(effect),
+        EffectMaterial { images: vec![picture] },
+        properties_of(spec),
+        DenseEmitter { life: spec.life.max(0.05) },
+        EffectSpawner::new(&SpawnerSettings::rate(rate.into())),
+        Transform::from_translation(at),
+    ));
+    if let Some(on) = on {
+        e.insert(ChildOf(on));
+    }
+    e.id()
+}
 
-    // Where a particle starts: a point (a small ball for the broad kinds).
+/// The shared description for (burst, additive), made on first use.
+fn shared_asset(effects: &mut Assets<EffectAsset>, kit: &mut DenseKit, burst: bool, additive: bool) -> Handle<EffectAsset> {
+    let i = usize::from(burst) * 2 + usize::from(additive);
+    kit.assets[i].get_or_insert_with(|| effects.add(effect_asset(burst, additive))).clone()
+}
+
+/// A spec's numbers as the emitter's properties (the names `effect_asset` reads).
+fn properties_of(spec: &DenseSpec) -> EffectProperties {
+    let (c, mid) = ramp3(&spec.colors);
+    let drag = match spec.kind {
+        DenseKind::Smoke => 0.8,
+        DenseKind::Sparks => 1.5,
+        _ => 0.3,
+    };
     let radius = match spec.kind {
         DenseKind::Smoke => 0.12,
         DenseKind::Fire => 0.08,
         _ => 0.02,
     };
+    let f = |x: f32| Value::Scalar(x.into());
+    let v3 = |x: Vec3| Value::Vector(x.into());
+    let v4 = |x: Vec4| Value::Vector(x.into());
+    EffectProperties::default().with_properties([
+        ("dir".to_string(), v3(spec.direction.normalize_or(Vec3::Y))),
+        ("spread".to_string(), f(spec.spread.clamp(0., 1.5).tan())),
+        ("speed".to_string(), f(spec.speed)),
+        ("life".to_string(), f(spec.life.max(0.05))),
+        ("grav".to_string(), v3(Vec3::new(0., -spec.gravity, 0.))),
+        ("drag".to_string(), f(drag)),
+        ("radius".to_string(), f(radius)),
+        ("size0".to_string(), f(spec.size.0)),
+        ("size1".to_string(), f(spec.size.1)),
+        ("c0".to_string(), v4(c[0])),
+        ("c1".to_string(), v4(c[1])),
+        ("c2".to_string(), v4(c[2])),
+        ("mid".to_string(), f(mid)),
+    ])
+}
+
+/// A colour ramp of any length as three keys (the first, the middle one, the last) and where the middle one stands.
+fn ramp3(colors: &[(f32, Vec4)]) -> ([Vec4; 3], f32) {
+    match colors {
+        [] => ([Vec4::ONE; 3], 0.5),
+        [(_, a)] => ([*a; 3], 0.5),
+        [(_, a), (_, b)] => ([*a, (*a + *b) / 2., *b], 0.5),
+        _ => {
+            let m = colors.len() / 2;
+            ([colors[0].1, colors[m].1, colors[colors.len() - 1].1], colors[m].0.clamp(0.05, 0.95))
+        }
+    }
+}
+
+/// One of the four shared descriptions. Every number comes from the emitter's properties; only the shape of the start (a cone
+/// around a direction, or a burst every way) and the blending are fixed here.
+fn effect_asset(burst: bool, additive: bool) -> EffectAsset {
+    let writer = ExprWriter::new();
+    let p_dir = writer.add_property("dir", Value::Vector(Vec3::Y.into()));
+    let p_spread = writer.add_property("spread", Value::Scalar(0.3.into()));
+    let p_speed = writer.add_property("speed", Value::Scalar(1.0.into()));
+    let p_life = writer.add_property("life", Value::Scalar(1.0.into()));
+    let p_grav = writer.add_property("grav", Value::Vector(Vec3::ZERO.into()));
+    let p_drag = writer.add_property("drag", Value::Scalar(0.3.into()));
+    let p_radius = writer.add_property("radius", Value::Scalar(0.05.into()));
+    let p_size0 = writer.add_property("size0", Value::Scalar(0.1.into()));
+    let p_size1 = writer.add_property("size1", Value::Scalar(0.1.into()));
+    let p_c0 = writer.add_property("c0", Value::Vector(Vec4::ONE.into()));
+    let p_c1 = writer.add_property("c1", Value::Vector(Vec4::ONE.into()));
+    let p_c2 = writer.add_property("c2", Value::Vector(Vec4::ONE.into()));
+    let p_mid = writer.add_property("mid", Value::Scalar(0.5.into()));
+
     let init_pos = SetPositionSphereModifier {
         center: writer.lit(Vec3::ZERO).expr(),
-        radius: writer.lit(radius).expr(),
+        radius: writer.prop(p_radius).expr(),
         dimension: ShapeDimension::Volume,
     };
-
-    // Which way: a cone around the direction (every way for a burst of sparks), at a speed that varies a little.
+    // Which way: a cone around the direction (every way for a burst), at a speed that varies a little.
     let random_unit = (writer.rand(VectorType::VEC3F) * writer.lit(2.) - writer.lit(1.)).normalized();
     let way = if burst {
         random_unit
     } else {
-        let jitter = (writer.rand(VectorType::VEC3F) * writer.lit(2.) - writer.lit(1.)) * writer.lit(spec.spread.clamp(0., 1.5).tan());
-        (writer.lit(dir) + jitter).normalized()
+        let jitter = (writer.rand(VectorType::VEC3F) * writer.lit(2.) - writer.lit(1.)) * writer.prop(p_spread);
+        (writer.prop(p_dir) + jitter).normalized()
     };
-    let speed = writer.lit(spec.speed * 0.7).uniform(writer.lit(spec.speed * 1.0));
+    let speed = writer.prop(p_speed) * writer.lit(0.7).uniform(writer.lit(1.0));
     let init_vel = SetAttributeModifier::new(Attribute::VELOCITY, (way * speed).expr());
     let init_age = SetAttributeModifier::new(Attribute::AGE, writer.lit(0.).expr());
-    let init_life = SetAttributeModifier::new(
-        Attribute::LIFETIME,
-        writer.lit(spec.life * 0.8).uniform(writer.lit(spec.life * 1.1)).expr(),
-    );
-    let accel = AccelModifier::new(writer.lit(Vec3::new(0., -spec.gravity, 0.)).expr());
-    let drag = LinearDragModifier::new(writer.lit(match spec.kind {
-        DenseKind::Smoke => 0.8,
-        DenseKind::Sparks => 1.5,
-        _ => 0.3,
-    }).expr());
+    let init_life = SetAttributeModifier::new(Attribute::LIFETIME, (writer.prop(p_life) * writer.lit(0.8).uniform(writer.lit(1.1))).expr());
+    let accel = AccelModifier::new(writer.prop(p_grav).expr());
+    let drag = LinearDragModifier::new(writer.prop(p_drag).expr());
+
+    // Size and colour over the life, worked out each frame from the particle's age: a ramp of three keys (the middle one at `mid`).
+    let t = writer.attr(Attribute::AGE).div(writer.attr(Attribute::LIFETIME)).saturate();
+    let size = writer.prop(p_size0).add((writer.prop(p_size1).sub(writer.prop(p_size0))).mul(t.clone()));
+    let update_size = SetAttributeModifier::new(Attribute::SIZE, size.expr());
+    let w1 = t.clone().div(writer.prop(p_mid)).saturate();
+    let w2 = t.sub(writer.prop(p_mid)).div(writer.lit(1.).sub(writer.prop(p_mid))).saturate();
+    let color = writer
+        .prop(p_c0)
+        .add(writer.prop(p_c1).sub(writer.prop(p_c0)).mul(w1))
+        .add(writer.prop(p_c2).sub(writer.prop(p_c1)).mul(w2));
+    let update_color = SetAttributeModifier::new(Attribute::HDR_COLOR, color.expr());
     let texture_slot = writer.lit(0u32).expr();
 
     let mut module = writer.finish();
     module.add_texture_slot("shape");
 
-    let mut ramp = bevy_hanabi::Gradient::new();
-    for (t, c) in &spec.colors {
-        ramp.add_key(t.clamp(0., 1.), *c);
-    }
-    if spec.colors.is_empty() {
-        ramp.add_key(0., Vec4::ONE);
-    }
-    let mut size = bevy_hanabi::Gradient::new();
-    size.add_key(0., Vec3::splat(spec.size.0));
-    size.add_key(1., Vec3::splat(spec.size.1));
-
-    // Room for every live particle with some spare (the rate times the life, one and a half times, at least sixteen).
-    let capacity = ((spec.rate * spec.life * 1.5).ceil() as u32).max(16);
-    EffectAsset::new(capacity, SpawnerSettings::rate(spec.rate.max(0.).into()), module)
-        .with_name(format!("dense {:?}", spec.kind))
+    EffectAsset::new(MOST_LIVE as u32, SpawnerSettings::rate(30.0.into()), module)
+        .with_name(format!("dense {}{}", if burst { "burst" } else { "cone" }, if additive { " add" } else { " blend" }))
         .with_simulation_space(SimulationSpace::Global)
-        .with_alpha_mode(if spec.additive { bevy_hanabi::AlphaMode::Add } else { bevy_hanabi::AlphaMode::Blend })
+        .with_alpha_mode(if additive { bevy_hanabi::AlphaMode::Add } else { bevy_hanabi::AlphaMode::Blend })
         .init(init_pos)
         .init(init_vel)
         .init(init_age)
         .init(init_life)
         .update(accel)
         .update(drag)
+        .update(update_size)
+        .update(update_color)
         .render(ParticleTextureModifier { texture_slot, sample_mapping: ImageSampleMapping::Modulate })
-        .render(ColorOverLifetimeModifier { gradient: ramp, blend: ColorBlendMode::Modulate, mask: ColorBlendMask::RGBA })
-        .render(SizeOverLifetimeModifier { gradient: size, screen_space_size: false })
+}
+
+/// How long an emitter's particles live: what its last ones need after its spawner stops.
+#[derive(Component)]
+pub struct DenseEmitter {
+    life: f32,
+}
+
+/// An emitter whose look has ended: its spawner is stopped and it goes when its live particles have finished, in the game's
+/// clock seconds ([`clock_for`]), so a look that ends at 4x lets its sparks die at 4x.
+#[derive(Component)]
+pub struct DenseEnding {
+    left: f32,
+}
+
+/// A look ENDS: the emitter's spawner stops (`EffectSpawner::active = false`: an inactive spawner emits nothing, the particles
+/// already born finish their life) and the emitter is removed once they have (the emitter is the library's own entity: nothing
+/// else is left to clean).
+pub fn end_dense(commands: &mut Commands, emitter: Entity) {
+    commands.queue(move |world: &mut World| {
+        let Ok(mut e) = world.get_entity_mut(emitter) else { return };
+        let life = e.get::<DenseEmitter>().map_or(1., |d| d.life);
+        if let Some(mut spawner) = e.get_mut::<EffectSpawner>() {
+            spawner.active = false;
+        }
+        e.insert(DenseEnding { left: life * 1.1 + 0.1 });
+    });
+}
+
+/// A look is CUT (the battle ends, a faint, a switch): the emitter goes at once with its particles, with everything else
+/// the look owns (it is a child of the look's part: despawning the part despawns it too).
+pub fn cut_dense(commands: &mut Commands, emitter: Entity) {
+    commands.entity(emitter).despawn();
+}
+
+fn ending_tick(mut c: Commands, time: Res<Time<EffectSimulation>>, mut ending: Query<(Entity, &mut DenseEnding)>) {
+    let dt = time.delta_secs();
+    for (e, mut end) in &mut ending {
+        end.left -= dt;
+        if end.left <= 0. {
+            c.entity(e).despawn();
+        }
+    }
+}
+
+/// Warms the four descriptions as soon as they are wanted: a game that starts with the row already on (as soon as the scene
+/// camera exists), and the row turned on in the middle of a battle (the same frame), as well as the battle's own start
+/// (battle_start.rs calls [`warm_up`] too). It does nothing after the first time.
+fn warm_when_wanted(mut c: Commands, mut warm: WarmUp) {
+    warm_up(&mut c, &mut warm);
+}
+
+/// What battle_start.rs passes in to warm the four descriptions: the dense pieces, the scene camera and the warm-up's state.
+#[derive(SystemParam)]
+pub struct WarmUp<'w, 's> {
+    settings: Res<'w, DenseSettings>,
+    effects: ResMut<'w, Assets<EffectAsset>>,
+    kit: ResMut<'w, DenseKit>,
+    state: ResMut<'w, DenseWarm>,
+    cameras: Query<'w, 's, &'static GlobalTransform, With<super::SceneCamera>>,
+    time: Res<'w, Time<Real>>,
+}
+
+/// THE WARM-UP: called by the battle's start (battle_start::update, when its first piece begins, so the opening's own screen
+/// is over the scene). Draws each of the four shared descriptions once, unseen (tiny and all but clear, a few metres in front
+/// of the scene camera, for about a second and a half), so Bevy has built their shaders and pipelines before any look needs
+/// them. Does nothing when the row is off or the GPU cannot run the library, or when it has been done in this run.
+pub fn warm_up(commands: &mut Commands, warm: &mut WarmUp) {
+    if warm.state.done || !warm.settings.enabled || !warm.settings.usable {
+        return;
+    }
+    let Some(eye) = warm.cameras.iter().next() else { return };
+    let at = eye.translation() + eye.forward().as_vec3() * 3.;
+    let now = warm.time.elapsed_secs();
+    // The four descriptions: a cone or a burst, each added or laid over the picture.
+    for (burst, additive) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut spec = DenseSpec::of(if burst { DenseKind::Sparks } else { DenseKind::Fire });
+        spec.additive = additive;
+        spec.size = (0.002, 0.002);
+        spec.colors = vec![(0., Vec4::new(1., 1., 1., 0.02))];
+        spec.rate = 8.;
+        spec.life = 0.5;
+        spec.speed = 0.1;
+        spec.gravity = 0.;
+        let e = spawn_emitter(commands, &mut warm.effects, &mut warm.kit, &spec, None, at);
+        warm.state.probes.push((e, now + 1.5));
+    }
+    warm.state.done = true;
+}
+
+/// Takes the warm-up's emitters away after their time.
+fn warm_tick(mut c: Commands, mut state: ResMut<DenseWarm>, time: Res<Time<Real>>) {
+    let now = time.elapsed_secs();
+    state.probes.retain(|(e, until)| {
+        let keep = now < *until;
+        if !keep {
+            c.entity(*e).despawn();
+        }
+        keep
+    });
 }
 
 #[cfg(test)]
@@ -355,7 +536,8 @@ mod tests {
     use super::*;
 
     /// With the row off, `spawn_dense` answers `None` and puts nothing in the world; with it on but a GPU that cannot run the
-    /// library, also `None`; only with both does it return an emitter (the asset is made without a GPU).
+    /// library, also `None`; only with both does it return an emitter (the asset is made without a GPU), and a second look
+    /// of another kind reuses the shared description instead of making a new one.
     #[test]
     fn spawn_dense_answers_none_unless_the_row_is_on_and_the_gpu_can() {
         let mut world = World::new();
@@ -373,9 +555,86 @@ mod tests {
         assert_eq!(effects.len(), 0, "and no effect asset was made");
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut c = Commands::new(&mut queue, &world);
-        let e = spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: true, usable: true }, &mut kit, &spec, on);
+        let both = DenseSettings { enabled: true, usable: true };
+        let e = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, on);
+        let mut other = DenseSpec::of(DenseKind::Fire);
+        other.speed = 9.;
+        other.life = 2.;
+        other.colors = vec![(0., Vec4::ONE)];
+        spawn_dense(&mut c, &mut effects, &both, &mut kit, &other, on);
         queue.apply(&mut world);
         assert!(e.is_some_and(|e| world.get::<ChildOf>(e).is_some_and(|p| p.parent() == on)), "an emitter child of the entity");
-        assert_eq!(effects.len(), 1);
+        assert_eq!(effects.len(), 1, "a new look of the same shape makes no new description (nothing to build in its middle)");
+    }
+
+    /// The game's clock: the game's speed, and still while OPTION is open (the director's own rule).
+    #[test]
+    fn the_particles_follow_the_games_clock() {
+        assert_eq!(clock_for(1, false), (1., false));
+        assert_eq!(clock_for(4, false), (4., false));
+        assert_eq!(clock_for(2, true), (2., true), "paused while the battle is");
+        assert_eq!(clock_for(0, false).0, 1., "a missing speed is 1x");
+    }
+
+    /// A look that ends stops its spawner and the emitter goes after its particles' life, in the game's clock; a look that is
+    /// cut loses the emitter at once.
+    #[test]
+    fn an_ended_look_lets_its_particles_finish_and_a_cut_look_removes_them_at_once() {
+        let mut world = World::new();
+        let on = world.spawn_empty().id();
+        let mut effects = Assets::<EffectAsset>::default();
+        let mut kit = DenseKit::default();
+        let both = DenseSettings { enabled: true, usable: true };
+        let mut spec = DenseSpec::of(DenseKind::Spray);
+        spec.life = 2.;
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut c = Commands::new(&mut queue, &world);
+        let ended = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, on).unwrap();
+        let cut = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, on).unwrap();
+        queue.apply(&mut world);
+        assert!(world.get::<EffectSpawner>(ended).is_some_and(|s| s.active), "emitting");
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut c = Commands::new(&mut queue, &world);
+        end_dense(&mut c, ended);
+        cut_dense(&mut c, cut);
+        queue.apply(&mut world);
+        assert!(world.get_entity(cut).is_err(), "a cut look: gone at once");
+        assert!(world.get::<EffectSpawner>(ended).is_some_and(|s| !s.active), "an ended look: the spawner stopped");
+        assert!(world.get::<DenseEnding>(ended).is_some_and(|e| e.left > 2.), "and it waits for its particles' life");
+        // The clock runs the ending: after its time the emitter is removed.
+        world.insert_resource(Time::<EffectSimulation>::default());
+        let mut schedule = Schedule::default();
+        schedule.add_systems(ending_tick);
+        for _ in 0..4 {
+            world.resource_mut::<Time<EffectSimulation>>().advance_by(std::time::Duration::from_secs_f32(0.5));
+            schedule.run(&mut world);
+        }
+        assert!(world.get_entity(ended).is_ok(), "2 s into its 2.3 s (life 2 s times 1.1, and 0.1): still there");
+        world.resource_mut::<Time<EffectSimulation>>().advance_by(std::time::Duration::from_secs_f32(0.5));
+        schedule.run(&mut world);
+        assert!(world.get_entity(ended).is_err(), "gone once its particles have finished");
+    }
+
+    /// The draw rules (ML-9), as far as a test can say them: the four descriptions are added or laid over the picture (the
+    /// library writes depth only for alpha-masked or opaque particles, tests it always, GreaterEqual in Bevy's reversed depth,
+    /// and has no lighting in its render shader), and an emitter has no render layers of its own: layer 0, the scene camera's and
+    /// the close catch view's (the same camera, placed nearer), never the portrait and model previews' (layers 1 and up). The
+    /// library's pass runs inside the camera's own 3D passes, before the UI camera's pass, so the UI is over it.
+    #[test]
+    fn the_draw_rules_hold_for_every_description_and_emitter() {
+        for (burst, additive) in [(false, true), (false, false), (true, true), (true, false)] {
+            let asset = effect_asset(burst, additive);
+            let mode = if additive { bevy_hanabi::AlphaMode::Add } else { bevy_hanabi::AlphaMode::Blend };
+            assert_eq!(asset.alpha_mode, mode, "no alpha mask, no opaque: no depth write");
+        }
+        let mut world = World::new();
+        let on = world.spawn_empty().id();
+        let mut effects = Assets::<EffectAsset>::default();
+        let mut kit = DenseKit::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut c = Commands::new(&mut queue, &world);
+        let e = spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: true, usable: true }, &mut kit, &DenseSpec::of(DenseKind::Fire), on).unwrap();
+        queue.apply(&mut world);
+        assert!(world.get::<bevy::camera::visibility::RenderLayers>(e).is_none(), "layer 0 by default");
     }
 }

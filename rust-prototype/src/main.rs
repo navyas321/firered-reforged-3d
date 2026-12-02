@@ -860,7 +860,9 @@ fn main() {
         prefs.pokemon_models = true;
         prefs.character_animation = true;
         prefs.battle_3d = true;
-        prefs.dense_particles = false;
+        // On from the start, as a player who turned it on has it: the battle's start draws the warm-up; the smoke itself
+        // turns it off for the plain run.
+        prefs.dense_particles = true;
     }
     if look_sheet.is_some() {
         // The player's own camera (behind him, free movement), every model drawn, nothing else moving.
