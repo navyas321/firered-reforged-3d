@@ -329,7 +329,7 @@ def choose(shader, mat, m, tri_n, tri_c):
     names = [s for s, _ in mat['maps']]
     if shader == 'FieldWaterShader01':
         return None, 3   # the net/caustic maps are overlays; flat Base_Color reads correctly
-    if shader.startswith('FieldTreeShader') and 'Texture02' in names:        # S-26: every tree shader with a colour ramp, not only 04/05 (02 drew the raw black leaf picture)
+    if shader in ('FieldTreeShader04', 'FieldTreeShader05') and 'Texture02' in names:
         return 'TREE', 3
     if shader.startswith('FieldGroundShader'):
         # vertex colour red channel = soil weight (checked against the in-game look)
