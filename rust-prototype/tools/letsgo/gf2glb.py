@@ -334,6 +334,33 @@ def light_mask(m, mesh, cols, texdir):
             out[v] = 1.0 - img.getpixel((x, y)) / 255.0
     return out
 
+def _picture_per_unit(m, mesh, cols):
+    """How many picture units one model unit is on the model's own flat ground (median over its flat ground triangles; a
+    fallback when it has none): the scale of a top-down mapping that matches the ground's tiling."""
+    uvs = cols.get(3)
+    ratios = []
+    if uvs:
+        for poly in mesh['polys']:
+            shader = m['materials'][poly['material']]['shader'] or ''
+            if not shader.startswith('FieldGroundShader'):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                a, b, c = f[t], f[t + 1], f[t + 2]
+                if min(cols[1][v][1] for v in (a, b, c)) < 0.95 if 1 in cols else True:
+                    continue
+                dx = math.hypot(cols[0][b][0] - cols[0][a][0], cols[0][b][2] - cols[0][a][2])
+                du = math.hypot(uvs[b][0] - uvs[a][0], uvs[b][1] - uvs[a][1])
+                if dx > 1e-6 and du > 1e-9:
+                    ratios.append(du / dx)
+                if len(ratios) >= 200:
+                    break
+            if len(ratios) >= 200:
+                break
+    ratios.sort()
+    return ratios[len(ratios) // 2] if ratios else 0.0025
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
@@ -433,27 +460,64 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             if got is None:
                 got = _CANOPY[key] = canopy_normals(pos, nrm, tree_v)
             nrm = got
-        pa = g.acc(pos, 'VEC3', minmax=True)
-        na = g.acc(nrm, 'VEC3')
-        mask = light_mask(m, mesh, cols, texdir)
-        colours = [tuple(x / 255.0 for x in c) for c in cols[7]] if 7 in cols else ([(1.0, 1.0, 1.0, 1.0)] * n if mask else None)
-        if mask:
-            colours = [(c[0] * mask.get(v, 1.0), c[1] * mask.get(v, 1.0), c[2] * mask.get(v, 1.0), c[3]) for v, c in enumerate(colours)]
-        ca = g.acc(colours, 'VEC4') if colours is not None else None
-        u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]], 'VEC2') if 4 in cols else None
-        uv_acc = {}
-        def uva(t):
-            if t not in uv_acc:
-                src = cols.get(t) or cols.get(3) or [(0, 0)] * n
-                uv_acc[t] = g.acc([(u[0], 1 - u[1] if flipv else u[1]) for u in src], 'VEC2')
-            return uv_acc[t]
+        # S-16 (Route 3): a triangle of a cliff or rock material that the fit turned into ground one walks on takes the ground
+        # picture BY WORLD POSITION (a top-down mapping of the ground, tiled in world units), never its own picture
+        # stretched along the slope it was a face of: it gets vertices of its own, standing up, with planar coordinates.
         gone = set()
         if skip_parts and any(k[0] == gi for k in skip_parts):
             for comp in mesh_parts(mesh, len(pos)):
                 if (gi, min(comp)) in skip_parts:
                     gone.update(comp)
+        flagged = {}
+        uv_ext = {3: [], 4: []}
+        nrm = list(nrm)           # (the canopy cache's lists are shared: never grown in place)
+        colr = list(colr)
+        n_old = len(pos)
+        if flat is not None:
+            per_unit = _picture_per_unit(m, mesh, cols)
+            for pi, poly in enumerate(mesh['polys']):
+                shader_p = m['materials'][poly['material']]['shader'] or ''
+                if not shader_p.startswith(('FieldCliffShader', 'FieldRockShader')) or shader_p in SKIP_SHADERS:
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b2, c = f[t], f[t + 1], f[t + 2]
+                    if a in gone:
+                        continue
+                    info = ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
+                            max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
+                            ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2])))
+                    if drop is not None and drop(m['materials'][poly['material']]['name'] or '', info):
+                        continue
+                    if flat(m['materials'][poly['material']]['name'] or '', info[:2], (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3):
+                        ids = []
+                        for v in (a, b2, c):
+                            ids.append(len(pos))
+                            pos.append(pos[v])
+                            nrm.append((0.0, 1.0, 0.0))
+                            colr.append(colr[v])
+                            uv = (cols[0][v][0] * per_unit, cols[0][v][2] * per_unit)
+                            for k in uv_ext:
+                                uv_ext[k].append(uv)
+                        flagged[(pi, t)] = tuple(ids)
+        pa = g.acc(pos, 'VEC3', minmax=True)
+        na = g.acc(nrm, 'VEC3')
+        mask = light_mask(m, mesh, cols, texdir)
+        colours = [tuple(x / 255.0 for x in c) for c in cols[7]] if 7 in cols else ([(1.0, 1.0, 1.0, 1.0)] * n if mask else None)
+        if colours is not None and len(pos) > n_old:
+            colours = colours + [colours[v] for v in range(n_old)][:0] + [(1.0, 1.0, 1.0, 1.0)] * (len(pos) - n_old)
+        if mask:
+            colours = [(c[0] * mask.get(v, 1.0), c[1] * mask.get(v, 1.0), c[2] * mask.get(v, 1.0), c[3]) for v, c in enumerate(colours)]
+        ca = g.acc(colours, 'VEC4') if colours is not None else None
+        u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]] + uv_ext[4], 'VEC2') if 4 in cols else None
+        uv_acc = {}
+        def uva(t):
+            if t not in uv_acc:
+                src = list(cols.get(t) or cols.get(3) or [(0, 0)] * n) + uv_ext.get(t, uv_ext[3])
+                uv_acc[t] = g.acc([(u[0], 1 - u[1] if flipv else u[1]) for u in src], 'VEC2')
+            return uv_acc[t]
         prims = {}
-        for poly in mesh['polys']:
+        for pi, poly in enumerate(mesh['polys']):
             mat = m['materials'][poly['material']]
             shader = mat['shader'] or ''
             if shader in SKIP_SHADERS:
@@ -470,11 +534,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                                                   ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]),
                                                                    (cols[0][c][0], cols[0][c][2])))):
                     continue
+                if (pi, t) in flagged:
+                    a, b2, c = flagged[(pi, t)]
                 tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
                 tc = (colr[a] + colr[b2] + colr[c]) / 3
-                if flat is not None and shader.startswith(('FieldCliffShader', 'FieldRockShader')) and flat(
-                        mat['name'] or '', ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3), tn):
-                    tn = 1.0
                 s, uvt = choose(shader, mat, m, tn, tc)
                 prims.setdefault((poly['material'], s, uvt), []).extend((a, b2, c))
         primitives = []
