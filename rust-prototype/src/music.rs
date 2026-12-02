@@ -51,6 +51,12 @@ pub(super) struct Music {
     opening: Option<bool>,
     /// OAK's song after the opening ends, fading out as FireRed fades it (oak_speech.c FadeOutBGM(4)): sixtieths left.
     tail: Option<f32>,
+    /// The last theme logged, and the trainer's song last logged as asked (the hidden runs read these lines).
+    logged: Option<&'static str>,
+    logged_encounter: Option<u16>,
+    /// What the music was asked for and when (seconds): the trainer's song when asked, and each theme as it changed. The hidden
+    /// run reads it.
+    pub timeline: Vec<(f64, String)>,
     pub base: PathBuf,
     current: Option<String>,
     /// A song being read from disk off the game's thread: its theme and where the result arrives.
@@ -64,6 +70,9 @@ impl Music {
             asked: Vec::new(),
             opening: None,
             tail: None,
+            logged: None,
+            logged_encounter: None,
+            timeline: Vec::new(),
             base,
             current: None,
             reading: None,
@@ -94,7 +103,7 @@ pub(super) const MAP_SONGS: [(u16, &str); 29] = [
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
     (309, "song-309"), (313, "song-313"), (314, "song-314"),
-    // The songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm; recipe 8): MUS_FOLLOW_ME,
+    // The songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm; recipe 7): MUS_FOLLOW_ME,
     // MUS_JIGGLYPUFF, MUS_ENCOUNTER_ROCKET, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER.
     (272, "song-272"), (276, "song-276"), (283, "song-283"), (302, "song-302"), (305, "song-305"), (315, "song-315"),
     (316, "song-316"), (342, "song-342"),
@@ -116,6 +125,18 @@ pub(super) fn opening_theme(own: Option<&'static str>, fading: bool, map: &'stat
         (Some(t), _) => pick(t),
         (None, true) => pick("song-292"),
         (None, false) => map,
+    }
+}
+
+/// The files of the songs a trainer plays when he spots the player (PlayTrainerEncounterMusic's MUS_ENCOUNTER_ROCKET, GIRL and
+/// BOY: FireRed's numbers 283, 284 and 285), by number as every map song is. Which trainer plays which is FireRed's own table
+/// (the imported core data), not a list here.
+pub(super) fn encounter_file(song: u16) -> Option<&'static str> {
+    match song {
+        283 => Some("song-283"),
+        284 => Some("song-284"),
+        285 => Some("song-285"),
+        _ => None,
     }
 }
 
@@ -165,6 +186,7 @@ pub(super) fn update(
     director: Res<super::battle_director::Director>,
     evolution: Res<super::evolution_screen::Evolution>,
     welcome: Res<super::welcome_screen::WelcomeScreen>,
+    field: Res<super::field_screen::Field>,
     time: Res<Time>,
     mut script: ResMut<super::script_music::ScriptMusic>,
 ) {
@@ -203,6 +225,27 @@ pub(super) fn update(
     }
     // The opening's own songs (FireRed's, by step: Welcome::theme), never the map's under it; a file Setup has not made is
     // silence, not Pallet Town's song.
+    // A trainer who has spotted the player (or been talked to) plays his own song until the battle's takes over. An install whose
+    // music set is older than the songs is silent for it (one line in the log), never the map's song nor a failure.
+    if let (Some(n), false) = (field.encounter, battle.active) {
+        if let Some(file) = encounter_file(n) {
+            if music.logged_encounter != Some(n) {
+                music.logged_encounter = Some(n);
+                eprintln!("[music] {:.2}s a trainer spots the player: {file}", time.elapsed_secs_f64());
+                music.timeline.push((time.elapsed_secs_f64(), format!("encounter {file}")));
+            }
+            if music.base.join("music").join(format!("{file}.wav")).exists() {
+                theme = file;
+            } else {
+                if music.logged != Some(NO_SONG) {
+                    eprintln!("[music] {file}.wav is not in this install's music (Setup's music group is older): silence");
+                }
+                theme = NO_SONG;
+            }
+        }
+    } else {
+        music.logged_encounter = None;
+    }
     let own = welcome.welcome.as_ref().map(|w| (w.theme(), w.guide_only));
     match own {
         Some((t, guide)) => {
@@ -234,6 +277,11 @@ pub(super) fn update(
         }
     }
     music.wanted = Some(theme);
+    if music.logged != Some(theme) {
+        eprintln!("[music] {:.2}s the field's music is {}", time.elapsed_secs_f64(), if theme.is_empty() { "silence" } else { theme });
+        music.logged = Some(theme);
+        music.timeline.push((time.elapsed_secs_f64(), format!("theme {theme}")));
+    }
     if theme == NO_SONG {
         // Every song stops (the catch's fanfare plays over the silence; it is an effect, sound_hooks.rs).
         if music.current.is_some() || music.reading.is_some() {
@@ -483,6 +531,7 @@ mod real_path_tests {
         .init_resource::<super::super::battle_director::Director>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .insert_resource(super::super::field_screen::Field::new(0))
         .init_resource::<Time>()
         .init_resource::<super::super::script_music::ScriptMusic>()
         .add_systems(Update, update);

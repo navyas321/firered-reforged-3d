@@ -577,12 +577,12 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12):
+    def lump_groups(self, bone, want, most=12, contain=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want))
+        key = (bone, tuple(want), contain)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -624,7 +624,7 @@ class Model:
             if (b[1] - b[0]) * (b[3] - b[2]) >= need:
                 # RC-22: what lies within the group's outline at any height (a statue's upper part over its base) is part of
                 # it: the piece is not cut in half.
-                for j, ob in enumerate(boxes):
+                for j, ob in enumerate(boxes if contain else ()):
                     if j not in joined and ob[0] >= b[0] - 5 and ob[1] <= b[1] + 5 and ob[2] >= b[2] - 5 and ob[3] <= b[3] + 5:
                         members.append(j)
                         joined.add(j)
@@ -1182,6 +1182,14 @@ def floor_texture(model, texdir):
 def import_rooms(romfs, out, proto=PROTO, log=print):
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
     plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
+    # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
+    pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
+
+    def frozen(room_name):
+        """The ONE place that decides a room is frozen: it is in the pinned file. Every rule that must not change a shipped
+        room asks this."""
+        return room_name in pinned
+
     table = load_json(os.path.join(proto, "room-kinds.json"))
     world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
     work = os.path.join(HERE, "work")
@@ -1293,7 +1301,37 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
             hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"]) == kind]
             found = None
-            if hand:
+            pin = pinned.get(name, {}).get("pieces", {}).get(kind)
+            if frozen(name) and not pin:
+                raise SystemExit(f"rooms: {name} is a released room and the pinned file has no piece for its kind {kind}")
+            if pin:
+                # RC-24: a released room is made of exactly the parts it shipped with, not of what the rules choose now.
+                key, _, names_ = pin["source"].partition(":")
+                part_names = names_.split("+")
+                try:
+                    mdl = model(key)
+                except Exception:
+                    mdl = None
+                bone = under = None
+                if mdl is not None:
+                    pool = [o for _, o, _ in mdl.candidates(words, stairs, table["kinds"][kind].get("parts", {}).get(room["building"], []), info.get("device", False))]
+                    if key == room["letsgo"] and info["class"] == "piece":
+                        for o in list(pool):
+                            part = mdl.objects[o][0] if o in mdl.objects else o
+                            pool += mdl.lump_groups(part, want[:2], contain=False)
+                    named = {mdl.name(o): o for o in pool}
+                    by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
+                    bone = named.get(part_names[0], by_bone.get(part_names[0]))
+                    if len(part_names) > 1:
+                        under = by_bone.get(part_names[1])
+                if bone is None or (len(part_names) > 1 and under is None):
+                    raise SystemExit(f"rooms: {name} is a released room: its {kind} must be the part {pin['source']} as it shipped, and your Let's Go files do not hold that part")
+                if under is not None and info.get("device"):
+                    mdl.narrow_pairs.add((bone, under))
+                if "whole" in pin:
+                    whole[(name, kind)] = tuple(pin["whole"])
+                found = (mdl, bone, mdl.extent([bone] + ([under] if under is not None else [])), under, pin.get("joins"), 1.0, "pinned: as the release shipped it")
+            elif hand:
                 key, bone_name = hand[0]["piece"].split(":")
                 mdl = model(key)
                 bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
@@ -1378,7 +1416,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         if place == "own room" and info["class"] == "piece":
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
-                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2])]
+                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2], contain=not frozen(name))]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -1414,7 +1452,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 across = (ext_m[2][1] - ext_m[2][0] if q % 2 else ext_m[0][1] - ext_m[0][0]) / UNIT
                                 if across > 0.05 and cells[0] / across < 0.75:
                                     continue
-                            if info.get("repeat") and cells is want and (name, kind) not in whole and not info.get("group"):
+                            # (a room the newest release shipped keeps its pieces as shipped, RC-24: no repeat, no lump containment)
+                            if info.get("repeat") and not frozen(name) and cells is want and (name, kind) not in whole and not info.get("group"):
                                 sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
                             elif cells is want and len(wants_of.get(kind, [])) > 1:
@@ -1545,7 +1584,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                if info.get("repeat") and (name, kind) not in whole:
+                if info.get("repeat") and not frozen(name) and (name, kind) not in whole:
                     item["repeat"] = True
                 item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:
@@ -1563,6 +1602,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 piece_from_tris(mdl.m, ptex, mirrored(tris, centre[0]), os.path.join(dest, mfile), (centre[0], 0.0, centre[1]))
                 item["mirror"] = "letsgo/rooms/" + mfile
             entry["pieces"][kind] = item
+            pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
+            if pin_size and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
+                raise SystemExit(f"rooms: {name} is a released room: its {kind} was {pin_size} as shipped and the importer made {item['size']}: a rule changed it")
             log(f"rooms: {name}: {kind} <- {item['source']} ({place}), {item['size']}")
         if left_why:
             log(f"rooms: {name}: left, not made: {left_why}")
@@ -1584,6 +1626,32 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     log(f"rooms: pieces below the squeeze bound (RC-19; their rooms are not built): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
+    # To pin the next release's rooms: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B names them; their plan (room-plans.json) and
+    # the parts and sizes of this import are written into room-plans-released.json (then flag them "released" in rooms.json).
+    wanted = [n for n in os.environ.get("FR3D_WRITE_RELEASED_PLANS", "").split(",") if n]
+    if wanted:
+        path = os.path.join(proto, "room-plans-released.json")
+        data = load_json(path)
+        for n in wanted:
+            if n not in manifest["rooms"]:
+                raise SystemExit(f"rooms: FR3D_WRITE_RELEASED_PLANS names {n}, which this import did not make")
+            pieces = {}
+            for kind, v in manifest["rooms"][n]["pieces"].items():
+                e = {"source": v["source"]}
+                if "joined_into" in v:
+                    e["joined_into"] = v["joined_into"]
+                else:
+                    e["size"] = v["size"]
+                    if "joins" in v:
+                        e["joins"] = v["joins"]
+                    if v.get("whole"):
+                        e["whole"] = v["squeeze"]
+                pieces[kind] = e
+            data["rooms"][n] = {"plan": plans[n], "pieces": pieces}
+        data["rooms"] = dict(sorted(data["rooms"].items()))
+        with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
+            f.write(json.dumps(data, indent=1) + chr(10))
+        log(f"rooms: pinned {wanted} in room-plans-released.json")
     return manifest
 
 

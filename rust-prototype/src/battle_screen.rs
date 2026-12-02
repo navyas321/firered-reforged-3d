@@ -24,9 +24,12 @@ pub(super) struct Screen {
     /// The world battle's opening lines before "Go! {mon}!" in FireRed's words (battle_director::opening_lines), set where
     /// the field starts it. Empty for the practice battle, which is not directed.
     pub opening: Vec<String>,
-    /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with: the one the field draws, or
-    /// the trainer class's when no person on the map is (people-models.json draws both). None in a wild battle.
+    /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
+    /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
+    /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
+    /// (people-models.json draws both; `foe_specs` lists them in that order).
+    pub trainer_pic: Option<String>,
     /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
@@ -221,6 +224,10 @@ pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Sess
         .collect()
 }
 impl Screen {
+    /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture.
+    pub fn foe_specs(&self) -> Vec<&str> {
+        [self.trainer_graphics.as_deref(), self.trainer_pic.as_deref()].into_iter().flatten().collect()
+    }
     /// The rival practice battle ("Rival battle", B / Y; BL-3113, D-296 RB-1 to RB-3): opened from the save, a practice
     /// one (not integrated: nothing gained or lost, RESTART and RETURN). With no team Pokémon able to battle it does not
     /// open and the line to show comes back.
@@ -248,6 +255,7 @@ impl Screen {
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            trainer_pic: None,
             modern: false,
             other: None,
             bag: None,
@@ -770,7 +778,7 @@ fn battle_button(row: &mut ChildSpawnerCommands, action: Action, label: &str) {
     row.spawn((
         Button,
         action,
-        Node { height: px(t::BATTLE_BUTTON_HEIGHT), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        Node { height: px(t::BATTLE_BUTTON_HEIGHT), min_width: px(0), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         BackgroundColor(t::BATTLE_BUTTON),
         BorderRadius::all(px(t::BATTLE_BUTTON_RADIUS)),
     ))
@@ -834,30 +842,28 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         });
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
         // message box above it gives way, so every line of buttons is on the screen.
-        panel.spawn((ActionRow,Node{column_gap:px(10),min_height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
-            for (action,label) in [
-                (Action::Move(0),"1 Move 1"),
-                (Action::Move(1),"2 Move 2"),
-                (Action::Move(2),"3 Move 3"),
-                (Action::Move(3),"4 Move 4"),
-                (Action::Catch,"C BALL"),
-                (Action::Run,"5 RUN"),
-                (Action::Team,"6 POKéMON"),
-                (Action::Bag,"7 BAG"),
-                (Action::Reset,"R RESTART"),
-                (Action::Close,"Esc RETURN"),
-            ] {
-                if action == Action::Catch {
-                    // The ball button and its two arrows are one group: they never break across lines, they move to the next
-                    // line together.
-                    row.spawn(Node { column_gap: px(10), ..default() }).with_children(|group| {
-                        battle_button(group, Action::BallPrev, "<");
-                        battle_button(group, Action::Catch, label);
-                        battle_button(group, Action::BallNext, ">");
-                    });
-                } else {
-                    battle_button(row, action, label);
-                }
+        // The command bar is two rows by meaning, never by width (D-467): the moves above, every other command below (the ball
+        // and its arrows first, then BAG, POKéMON, RUN, as FireRed's menu reads). A row never wraps: its buttons share the width
+        // equally and shrink together. `command_rows` says which button stands in which row.
+        panel.spawn((ActionRow,Node{flex_direction:FlexDirection::Column,row_gap:px(super::ui_tokens::BATTLE_BAR_GAP),..default()})).with_children(|bar| {
+            // Both rows are grids of equal columns, packed from the left (`fit_command_bar` sets how many); a cell holds one
+            // button, the ball's cell the ball with its two arrows. Which cells there are is `BAR_CELLS`, the one table.
+            for (n, cells) in BAR_CELLS.iter().enumerate() {
+                bar.spawn((BarRow(n), Node { display: Display::Grid, grid_template_columns: RepeatedGridTrack::flex(MIN_COLUMNS as u16, 1.), column_gap: px(10), height: px(super::ui_tokens::BATTLE_BUTTON_HEIGHT), ..default() })).with_children(|row| {
+                    for cell in cells.iter() {
+                        match cell {
+                            Cell::Button(action) => battle_button(row, *action, cell_label(*action)),
+                            Cell::Ball => {
+                                row.spawn((BallCell, Node { column_gap: px(10), min_width: px(0), ..default() })).with_children(|group| {
+                                    battle_button(group, Action::BallPrev, "<");
+                                    // A column, so the ball's own button takes the whole width the cell leaves it between the arrows.
+                                    group.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1., flex_basis: px(0), min_width: px(0), ..default() }).with_children(|middle| battle_button(middle, Action::Catch, cell_label(Action::Catch)));
+                                    battle_button(group, Action::BallNext, ">");
+                                });
+                            }
+                        }
+                    }
+                });
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
@@ -1097,6 +1103,139 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
         Action::Slot(slot) => slot < party,
         Action::Forget(_) => true,
         Action::Bag | Action::BagItem(_) | Action::BagBack => integrated,
+    }
+}
+/// One cell of the command bar's grid (D-467): a button, or the ball's button with its two arrows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Cell {
+    Button(Action),
+    Ball,
+}
+impl std::fmt::Debug for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Action::Move(i) => write!(f, "Move({i})"),
+            Action::Catch => f.write_str("Catch"),
+            Action::BallPrev => f.write_str("BallPrev"),
+            Action::BallNext => f.write_str("BallNext"),
+            Action::Run => f.write_str("Run"),
+            Action::Team => f.write_str("Team"),
+            Action::Bag => f.write_str("Bag"),
+            Action::Reset => f.write_str("Reset"),
+            Action::Close => f.write_str("Close"),
+            _ => f.write_str("Action"),
+        }
+    }
+}
+/// Every cell the bar can have, in its two rows by meaning (D-467): the moves above; below, in the order FireRed's menu reads,
+/// the ball's quick button (with its arrows), BAG, POKéMON, RUN, and the practice battle's RESTART and RETURN. `setup` spawns
+/// these and `command_cells` picks the ones a battle has: one table, one rule (`button_exists`).
+pub(super) const BAR_CELLS: [&[Cell]; 2] = [
+    &[Cell::Button(Action::Move(0)), Cell::Button(Action::Move(1)), Cell::Button(Action::Move(2)), Cell::Button(Action::Move(3))],
+    &[Cell::Ball, Cell::Button(Action::Bag), Cell::Button(Action::Team), Cell::Button(Action::Run), Cell::Button(Action::Reset), Cell::Button(Action::Close)],
+];
+/// The grid never has fewer columns than this: a trainer's two buttons sit under the first two moves, never stretched.
+pub(super) const MIN_COLUMNS: usize = 4;
+/// What a cell's button says before the battle fills it in (the key, then the words).
+fn cell_label(action: Action) -> &'static str {
+    match action {
+        Action::Move(0) => "1 Move 1",
+        Action::Move(1) => "2 Move 2",
+        Action::Move(2) => "3 Move 3",
+        Action::Move(3) => "4 Move 4",
+        Action::Catch => "C BALL",
+        Action::Run => "5 RUN",
+        Action::Team => "6 POKéMON",
+        Action::Bag => "7 BAG",
+        Action::Reset => "R RESTART",
+        _ => "Esc RETURN",
+    }
+}
+/// A cell exists only when something in it does (the same `button_exists` that shows and hides every button).
+pub(super) fn command_cells(own_moves: usize, is_wild: bool, integrated: bool, party: usize) -> [Vec<Cell>; 2] {
+    let has = |c: &&Cell| match c {
+        Cell::Button(a) => button_exists(*a, own_moves, is_wild, integrated, party),
+        Cell::Ball => button_exists(Action::Catch, own_moves, is_wild, integrated, party),
+    };
+    [BAR_CELLS[0].iter().filter(has).copied().collect(), BAR_CELLS[1].iter().filter(has).copied().collect()]
+}
+/// The columns both rows share: the larger row's count, and never under `MIN_COLUMNS`.
+pub(super) fn grid_columns(rows: &[Vec<Cell>; 2]) -> usize {
+    rows.iter().map(Vec::len).max().unwrap_or(0).max(MIN_COLUMNS)
+}
+/// The font size every label of the bar uses (one size for all cells): FireRed-sized 18 while the longest label fits its cell,
+/// stepping down a point at a time until it does (never under 10). A label's width is its characters' at 0.6 of the size, plus
+/// the key's glyph and the padding of its button.
+pub(super) fn label_size(cell_width: f32, longest_chars: usize) -> f32 {
+    use super::ui_tokens as t;
+    let room = cell_width - 2. * t::BATTLE_BUTTON_PAD - t::GLYPH - t::BATTLE_BUTTON_GAP;
+    (10..=18).rev().map(|s| s as f32).find(|s| longest_chars as f32 * s * 0.6 <= room).unwrap_or(10.)
+}
+#[derive(Component)]
+pub(super) struct BarRow(usize);
+#[derive(Component)]
+pub(super) struct BallCell;
+/// Lays the command bar out from `command_cells`: the grid's columns for both rows, the ball's cell only where the ball is,
+/// every button of a cell shown or hidden by the same rule, and one label size for the whole bar from the width its cells have.
+pub(super) fn fit_command_bar(
+    screen: Res<Screen>,
+    mut rows: Query<(&BarRow, &mut Node, &ComputedNode), (Without<BallCell>, Without<Button>)>,
+    mut balls: Query<&mut Node, (With<BallCell>, Without<BarRow>, Without<Button>)>,
+    mut buttons: Query<(&Action, &mut Node), (With<Button>, Without<BarRow>, Without<BallCell>)>,
+    mut labels: Query<(&ButtonLabel, &Text, &mut TextFont)>,
+) {
+    if !screen.active {
+        return;
+    }
+    let cells = command_cells(screen.battle.mons[0].moves.len(), screen.battle.is_wild, screen.integrated, 0);
+    let columns = grid_columns(&cells);
+    let mut width = 0.;
+    for (row, mut node, computed) in &mut rows {
+        let want = RepeatedGridTrack::flex(columns as u16, 1.);
+        if node.grid_template_columns != want {
+            node.grid_template_columns = want;
+        }
+        let _ = row;
+        width = f32::max(width, computed.size().x * computed.inverse_scale_factor());
+    }
+    for mut node in &mut balls {
+        let want = if cells[1].contains(&Cell::Ball) { Display::Flex } else { Display::None };
+        if node.display != want {
+            node.display = want;
+        }
+    }
+    // Every button of the bar's table is shown where its cell is and hidden where it is not (the ball's arrows are `draw`'s:
+    // they show only when more than one kind of ball is carried).
+    let holds = |cells: &[Vec<Cell>], a: &Action| cells.iter().flatten().any(|c| matches!(c, Cell::Button(b) if b == a) || (matches!(c, Cell::Ball) && matches!(a, Action::Catch | Action::BallPrev | Action::BallNext)));
+    for (action, mut node) in &mut buttons {
+        if !holds(&BAR_CELLS.map(|r| r.to_vec()), action) {
+            continue;
+        }
+        let want = if !holds(&cells, action) {
+            Display::None
+        } else if matches!(action, Action::BallPrev | Action::BallNext) {
+            continue;
+        } else {
+            Display::Flex
+        };
+        if node.display != want {
+            node.display = want;
+        }
+    }
+    let mut longest = 0;
+    for (label, text, _) in &labels {
+        if holds(&cells, &label.0) && label.0 != Action::BallPrev && label.0 != Action::BallNext {
+            longest = longest.max(text.0.chars().count());
+        }
+    }
+    if width > 0. {
+        let cell = (width - 10. * (columns as f32 - 1.)) / columns as f32;
+        let size = label_size(cell, longest);
+        for (label, _, mut font) in &mut labels {
+            if holds(&BAR_CELLS.map(|r| r.to_vec()), &label.0) && font.font_size != size {
+                font.font_size = size;
+            }
+        }
     }
 }
 pub(super) fn draw(
@@ -1732,7 +1871,87 @@ pub(super) fn replay(
 
 #[cfg(test)]
 mod tests {
-    use super::{button_exists, Action};
+    use super::{button_exists, command_cells, grid_columns, label_size, Action, Cell, MIN_COLUMNS};
+
+    /// D-467: the command bar is ONE GRID of equal columns, two rows by meaning, never by width. Through the real `setup` (the
+    /// bar's spawned cells) and `fit_command_bar` (no window), for one to four moves in a wild battle, a trainer's and the practice
+    /// battle: the first row holds the moves, the second the other commands in FireRed's order (the ball with its arrows one
+    /// cell, first), packed from the left; no hidden cell is left that takes width; and both rows have the larger row's column
+    /// count, never under four.
+    #[test]
+    fn the_command_bar_is_one_grid_built_from_its_cells() {
+        use super::{BallCell, BarRow, Screen};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.add_systems(Update, super::fit_command_bar);
+        app.insert_resource(Screen::new(true));
+        app.update();
+        let m = |a: Action| Cell::Button(a);
+        for moves in 1..=4usize {
+            let first: Vec<Cell> = (0..moves).map(|i| m(Action::Move(i))).collect();
+            let cases = [
+                ("wild", true, true, vec![Cell::Ball, m(Action::Bag), m(Action::Team), m(Action::Run)]),
+                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team)]),
+                ("practice", true, false, vec![Cell::Ball, m(Action::Run), m(Action::Reset), m(Action::Close)]),
+            ];
+            for (what, wild, integrated, second) in cases {
+                {
+                    let mut screen = app.world_mut().resource_mut::<Screen>();
+                    screen.integrated = integrated;
+                    screen.battle.is_wild = wild;
+                    screen.battle.mons[0].moves = vec!["MOVE_TACKLE".to_string(); moves];
+                }
+                app.update();
+                let world = app.world_mut();
+                let mut shown: [Vec<Cell>; 2] = [vec![], vec![]];
+                let mut columns = [Vec::new(), Vec::new()];
+                let mut rows = world.query::<(&BarRow, &Children, &Node)>();
+                let rows: Vec<(usize, Vec<Entity>, Vec<bevy::ui::RepeatedGridTrack>)> = rows.iter(world).map(|(r, c, n)| (r.0, c.iter().collect(), n.grid_template_columns.clone())).collect();
+                for (n, children, cols) in rows {
+                    columns[n] = cols;
+                    for child in children {
+                        let node = world.get::<Node>(child).unwrap();
+                        if node.display == Display::None {
+                            continue;
+                        }
+                        shown[n].push(match world.get::<Action>(child) {
+                            Some(a) => Cell::Button(*a),
+                            None => {
+                                assert!(world.get::<BallCell>(child).is_some(), "a cell is a button or the ball's cell");
+                                Cell::Ball
+                            }
+                        });
+                    }
+                }
+                assert!(shown[0] == first && shown[1] == second, "{moves} moves, {what}: {shown:?}");
+                assert!(shown[0] == command_cells(moves, wild, integrated, 0)[0] && shown[1] == command_cells(moves, wild, integrated, 0)[1], "{what}: the layout is built from command_cells");
+                let want = grid_columns(&[first.clone(), second.clone()]);
+                let grid: Vec<bevy::ui::RepeatedGridTrack> = bevy::ui::RepeatedGridTrack::flex(want as u16, 1.);
+                assert!(columns[0] == grid && columns[1] == grid && want >= MIN_COLUMNS, "{moves} moves, {what}: both rows on {want} columns");
+            }
+        }
+    }
+
+    /// D-467: the bar's labels are one size for every cell: 18 while the longest fits its cell, a point smaller at a time until it
+    /// does, never cut. At 1280x720 and at 960x540 (the game sets no smallest window), four moves with the longest move name
+    /// the game has and its PP: the text never spills past its cell, and a narrower bar never has a larger size.
+    #[test]
+    fn the_bar_s_labels_step_down_together_so_the_longest_never_spills() {
+        use crate::ui_tokens as t;
+        let data = firered_native_prototype::core::Data::source();
+        let longest = data.text.move_names.values().map(|n| n.chars().count()).max().unwrap().max("STOMPING TANTRUM".len()) + "1  PP 35".len();
+        let cell = |window: f32| (window - 2. * 20. - 10. * 3.) / 4.;
+        let (wide, narrow) = (label_size(cell(1280.), longest), label_size(cell(960.), longest));
+        assert!(narrow <= wide && wide <= 18. && narrow >= 10., "{narrow} and {wide}");
+        for (window, size) in [(1280., wide), (960., narrow)] {
+            let room = cell(window) - 2. * t::BATTLE_BUTTON_PAD - t::GLYPH - t::BATTLE_BUTTON_GAP;
+            assert!(longest as f32 * size * 0.6 <= room || size == 10., "{window}: {longest} characters at {size} in {room}");
+        }
+        assert_eq!(label_size(10_000., longest), 18., "room to spare keeps FireRed's size");
+    }
 
     /// MA-W point 4: the battle's move menu names an added move by its own name with its PP, under either rule set
     /// (with MODERN BATTLES off it stays in its slot, MW-1); FireRed's moves as before.
