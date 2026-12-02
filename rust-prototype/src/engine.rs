@@ -5913,7 +5913,9 @@ pub fn missing_from(data: &BattleData, label: &str, built: &[&str]) -> Vec<Strin
 /// and the turn's number). A turn with no faint runs both here, one after the other (BL-3144).
 pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     end_of_turn_effects(b, data)?;
-    turn_end_wishes(b, data)
+    turn_end_wishes(b, data)?;
+    b.sync_away();
+    Ok(())
 }
 
 /// DoFieldEndTurnEffects and DoBattlerEndTurnEffects (battle_util.c 505-1068): run while the battle's outcome is

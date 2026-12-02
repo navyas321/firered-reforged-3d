@@ -132,9 +132,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(m.split(0), ids, "split once")
 
     def test_a_rock_cell_takes_a_lump_or_a_small_group_of_the_gyms_own_rocks(self):
-        romfs = os.environ.get("LETSGO_ROMFS", r"C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs")
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
         if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t003gym")):
-            self.skipTest("no Let's Go files here")
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
         m = self.R.Model(romfs, "t003gym/t003gym01_00")
         rock = next(i for i, b in enumerate(m.m["bones"]) if b["name"] == "rock")
         whole = m.extent([rock])
@@ -336,6 +336,17 @@ class Rules(unittest.TestCase):
             for kind, item in room["pieces"].items():
                 if kind.startswith(("stairs", "escalator")) and not status.get(name):
                     self.assertGreaterEqual(item.get("worst", 1.0), R.STAIRS_BOUND, (name, kind))
+
+    def test_the_pinned_rooms_are_the_released_rooms(self):
+        # RC-24: the rooms in room-plans-released.json and the rooms rooms.json flags "released" are the same rooms, by name,
+        # and each pinned piece names its part (and a fitted size unless it is drawn with another).
+        pinned = load("room-plans-released.json")["rooms"]
+        flagged = sorted(r["map"] for r in load("rooms.json")["rooms"] if r.get("released"))
+        self.assertEqual(sorted(pinned), flagged)
+        for name, entry in pinned.items():
+            for kind, piece in entry["pieces"].items():
+                self.assertIn(":", piece["source"], (name, kind))
+                self.assertTrue("size" in piece or "joined_into" in piece, (name, kind))
 
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]

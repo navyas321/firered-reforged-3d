@@ -56,11 +56,20 @@ pub struct Emitter {
     pub white: f32,
     /// Its upward throw follows the row's direction (stat arrows that fall).
     pub rises: bool,
+    /// The particles gather in to the point instead of leaving it (light drawn into a charging user).
+    #[serde(default)]
+    pub inward: bool,
+    /// The particles are born over a circle this wide (heights) round the point (weather over the field).
+    #[serde(default)]
+    pub area: f32,
     /// How the emitter's point gets from `from` to `to` (a ribbon follows a thrown thing's arc).
     #[serde(default)]
     pub path: PathKind,
     #[serde(default)]
     pub bend: f32,
+    /// The least a particle's width is on screen, as a part of the frame's height.
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// The seam for step L7's particle library: an emitter marked dense is asked of `move_kit::dense_or_own`, which today always
     /// answers the kit's own emitter. `dense_kind` (fire, smoke, spray, sparks) and `blend` are what a library asks for; the rest of
     /// what it needs (a ramp over life, sizes, rate from count and life, speed, spread, gravity, a picture) is above.
@@ -83,6 +92,8 @@ pub enum Aim {
     Up,
     /// Every way.
     Out,
+    /// Falling.
+    Down,
 }
 
 /// One mesh part of a recipe: a shape that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the
@@ -123,6 +134,14 @@ pub struct Part {
     /// A streak's length behind its head, as a part of its path (1 is all of it).
     #[serde(default)]
     pub tail: f32,
+    /// A standing offset up (fraction of the height; negative down) and a turn (radians) for a slash.
+    #[serde(default)]
+    pub offy: f32,
+    #[serde(default)]
+    pub roll: f32,
+    /// The least this piece's width is on screen, as a part of the frame's height (the readability rule: the generator's).
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// How it gets from `from` to `to`.
     #[serde(default)]
     pub path: PathKind,
@@ -134,6 +153,9 @@ pub struct Part {
 /// The projectile mover: straight, in an arc, or homing (a swing that closes on the joint, which is read every frame).
 fn one() -> u32 {
     1
+}
+fn floor_default() -> f32 {
+    0.015
 }
 fn add() -> String {
     "add".into()
@@ -166,6 +188,10 @@ pub enum Shape {
 pub enum Place {
     Start,
     End,
+    /// Over the target: two of its heights above its place at the end.
+    Over,
+    /// Halfway between the start and the end.
+    Mid,
 }
 /// Whose height a size is measured on.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -208,7 +234,8 @@ pub struct Row {
     pub start: String,
     pub end: String,
     /// ML-15 (a): how the user's own body moves: "lunge" (crosses to the target and back), "step" (a step from its spot),
-    /// "spot" (done from where it stands). Other words are step L4's (leaving the field, recoil, self-destruct).
+    /// "spot" (done from where it stands), "own" (FireRed's script moves the body itself: the screen tasks of step L4 play it).
+    /// Other words are step L4's (leaving the field, recoil, self-destruct).
     pub body: String,
     /// ML-16: the rule key of the user's own attack motion (`Looks::motions` gives the names to ask the model for).
     pub motion: String,
@@ -465,7 +492,7 @@ mod tests {
         let fly = looks().row("MOVE_FLY").unwrap();
         assert!(fly.two_turn);
         let (first, second) = (looks().row_for("MOVE_FLY", true).unwrap(), looks().row_for("MOVE_FLY", false).unwrap());
-        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("aura", "spot", "user.center"));
+        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("charge", "spot", "user.center"));
         assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
         assert_eq!(second.length, fly.length);
         assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());

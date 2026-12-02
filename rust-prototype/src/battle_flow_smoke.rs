@@ -230,6 +230,9 @@ pub(super) struct BattleFlowSmoke {
     /// Keys pressed while "Forget which move?" was open, this case.
     forget_keys: u32,
     max_hp_before: u16,
+    /// LevelUp: the battle box's (level, HP, maximum HP) and the battle's own (HP, maximum HP) as each "grew to" line
+    /// first shows (BL-3232: the box takes the level with its HP numbers as the full bar empties).
+    box_at_grew: Vec<(u16, u16, u16, u16, u16)>,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
     step_secs: f32,
@@ -240,6 +243,17 @@ pub(super) struct BattleFlowSmoke {
     /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
     ball_key: String,
     ball_shots: u32,
+    /// The ball model of a Let's Go ball is in the install, a ball opened, and the opening drew that model (not the stand-in
+    /// sphere, which has no lid): a model whose clips never came in showed the stand-in for every opening (BL-3242).
+    ball_model_exists: bool,
+    ball_opening_seen: bool,
+    ball_model_drawn: bool,
+    /// A ball's lid stood open while it fell or rocked (the clips of the fall turn the waist only; BL-3242).
+    ball_lid_open_at_rest: bool,
+    /// The stand-in ball was drawn under the model of the ball while it fell or rocked.
+    ball_stand_in_drawn: bool,
+    /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
+    ball_rest_from: usize,
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
@@ -285,11 +299,19 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
+    ball_models: Query<(&super::battle_stage::BallModel, &Visibility)>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
+    }
+    sm.ball_model_exists |= !ball_models.is_empty();
+    sm.ball_lid_open_at_rest |= ball_models.iter().any(|(m, _)| m.lid_open_at_rest());
+    sm.ball_stand_in_drawn |= ball_models.iter().any(|(m, _)| m.stand_in_drawn());
+    if matches!(director.player.ball, Some(battle_director::Ball::Opening(k)) if k > 0.3) {
+        sm.ball_opening_seen = true;
+        sm.ball_model_drawn |= ball_models.iter().any(|(m, v)| m.is_shown(v));
     }
     // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
     // field enters a battle (the beat log below shows what it does to the battle's pace).
@@ -345,6 +367,8 @@ pub(super) fn drive(
     // The step is a held key (a tap only turns the player), released once the step is judged.
     if sm.stage != Stage::Step {
         keys.release(KeyCode::ArrowDown);
+        // The row of moves in "Forget which move?" is stepped by right (BL-3244).
+        keys.release(KeyCode::ArrowRight);
     }
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
@@ -362,7 +386,12 @@ pub(super) fn drive(
             Some(Ball::Held) => Some("hand".to_string()),
             Some(Ball::Flying(k)) => Some(format!("flight{}", (k * 4.) as u32)),
             Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 4.) as u32)),
-            Some(Ball::Resting(_)) => Some("rest".to_string()),
+            Some(Ball::Resting(_)) => {
+                if !sm.ball_key.contains("rest") {
+                    sm.ball_rest_from = sm.frames as usize;
+                }
+                Some(format!("rest{}", (sm.frames as usize).saturating_sub(sm.ball_rest_from) / 18))
+            }
             Some(Ball::Returning(k)) => Some(format!("return{}", (k * 2.) as u32)),
         };
         if let Some(phase) = phase {
@@ -379,6 +408,15 @@ pub(super) fn drive(
     }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
+        if sm.ball_stand_in_drawn {
+            sm.failures.push("the drawn stand-in ball was seen under the model of the ball (a second ball)".into());
+        }
+        if sm.ball_lid_open_at_rest {
+            sm.failures.push("a ball's lid stood open while it fell or rocked".into());
+        }
+        if sm.ball_model_exists && sm.ball_opening_seen && !sm.ball_model_drawn {
+            sm.failures.push("a ball opened, and the ball's model was not what was drawn (its clips never came in)".into());
+        }
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
         let json = serde_json::json!({
             "passed": passed,
@@ -424,6 +462,14 @@ pub(super) fn drive(
     }
     // A page FireRed's text waits on is passed by a press (one every eight frames), as a player does. OAK's first
     // waiting page is held up first for a picture of it with its prompt (the box shows it).
+    if case == Case::LevelUp && director.player.waiting_for_button() {
+        let grew = director.player.shown.last().and_then(|l| l.replace('\n', " ").strip_prefix("BULBASAUR grew to LV. ").and_then(|n| n.trim_end_matches('!').parse::<u16>().ok()));
+        if let (Some(level), Some(b)) = (grew, director.player.box_of(0)) {
+            if !sm.box_at_grew.iter().any(|(l, ..)| *l == level) {
+                sm.box_at_grew.push((level, b.hp, b.max, battle.battle.mons[0].hp, battle.battle.mons[0].stats[0]));
+            }
+        }
+    }
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
         let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
@@ -673,6 +719,14 @@ pub(super) fn drive(
             sm.then_run = false;
             sm.music_in_battle = None;
             sm.music_seen.clear();
+            // `FR3D_BAR_MOVES` (hidden pictures of the command bar): the lead's four moves, by name, as 'MOVE_A,MOVE_B,MOVE_C,MOVE_D'.
+            if let Ok(list) = std::env::var("FR3D_BAR_MOVES") {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let ids: Vec<u16> = list.split(',').filter_map(|n| data.ids.get(n.trim()).copied()).collect();
+                if let (Some(m), 4) = (state.party.get_mut(0), ids.len()) {
+                    m.set_moves(data, [ids[0], ids[1], ids[2], ids[3]]);
+                }
+            }
             let slot = 0;
             if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {
@@ -865,7 +919,7 @@ pub(super) fn drive(
                     return;
                 }
                 let key = match (case, sm.sub) {
-                    (Case::Forget, 0..=2) => KeyCode::ArrowDown,
+                    (Case::Forget, 0..=2) => KeyCode::ArrowRight,
                     (Case::Forget, _) => KeyCode::Space,
                     (Case::Jump, 0) => super::gamepad::FORGET_JUMP[3],
                     (Case::Jump, _) => super::gamepad::FORGET_JUMP[1],
@@ -1282,6 +1336,14 @@ pub(super) fn drive(
                         up(sm.level_before + 1)
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
+                            // BL-3232: at each "grew to" line the box already shows that level's maximum HP and the current
+                            // HP raised by the same amount (the HP lost stays the same); the last one is the battle's own numbers.
+                            && {
+                                let at = |n: u16| sm.box_at_grew.iter().find(|(l, ..)| *l == n).copied();
+                                let (first, last) = (at(u16::from(sm.level_before) + 1), at(u16::from(sm.level_before) + 2));
+                                first.is_some_and(|(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max - hp == now_max - now_hp)
+                                    && last.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp && first.is_some_and(|(_, _, m1, ..)| max > m1))
+                            }
                             && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
                             && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("BULBASAUR learned LEECH SEED!"))
