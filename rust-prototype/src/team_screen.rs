@@ -25,6 +25,7 @@ pub(super) enum Action {
 }
 
 /// What an entry's condition looks at: the Pokemon the card is on (None while no card is) and how many are in the team.
+#[allow(dead_code)] // the fields other pieces' rows read (a field move reads `mon`, a row is named by `name`)
 pub(super) struct ActionContext<'a> {
     pub mon: Option<&'a Pokemon>,
     pub party: usize,
@@ -32,6 +33,7 @@ pub(super) struct ActionContext<'a> {
 
 /// One entry of the card's list as the table holds it: a name (what other code says it by), the label shown, a condition
 /// that says when it shows for this Pokemon, and the action it starts.
+#[allow(dead_code)] // the fields other pieces' rows read (a field move reads `mon`, a row is named by `name`)
 pub(super) struct ActionRow {
     pub name: &'static str,
     pub label: &'static str,
