@@ -179,7 +179,7 @@ def row_of(m):
         length += LARGE_EXTRA
     boosts = m['boosts']
     down = bool(boosts) and all(v < 0 for v in boosts.values())
-    parts = specialise(PARTS[recipe], size)
+    parts = specialise(PARTS[recipe], size, m['type'])
     # A thrown thing (a physical move that does not touch) flies in an arc: what travels from the start to the end bends.
     if body_of(m) == 'step':
         for p in parts:
@@ -191,6 +191,10 @@ def row_of(m):
         'hit': hit, 'length': length, 'dir': -1 if down else 1,
         'multi': m['multihit'], 'two_turn': 'charge' in m['flags'],
         'sound': [], 'why': why, 'parts': parts,
+        # The camera (ML-5): a look on the user alone keeps the view the attack had; one that travels to or lands on the target uses
+        # the view that holds both. The target's push at the hit, as a part of its height (none for a move that does no damage).
+        'view': 'user' if end.startswith('user.') and start.startswith('user.') else 'both',
+        'push': 0.0 if m['category'] == 'Status' else 0.25 if m['power'] >= 100 else 0.18,
     }
 
 
@@ -287,7 +291,7 @@ PARTS = {
     ],
     # A ray grows from the user's shooting joint to the target, holds and fades; sparks fly off where it lands.
     'beam': [
-        mesh('streak', 'start', 'end', 0.10, 0.90, 0.11, tail=1.0, alpha=(1, 0.0), pulse=True, white=0.45),
+        mesh('streak', 'start', 'end', 0.10, 0.90, 0.22, tail=1.0, alpha=(1, 0.0), pulse=True, white=0.45),
         mesh('glow', 'start', 'start', 0.05, 0.60, 0.30, grow=(0.5, 1.2), alpha=(0.9, 0), white=0.5),
         mesh('glow', 'end', 'end', 0.40, 1.0, 0.50, ref='target', grow=(0.4, 1.4), alpha=(1, 0), white=0.5),
         emitter('end', 'end', 0.42, 0.85, 22, 0.22, 1.6, 160, (0.1, 0.02), gravity=1.5, picture='spark'),
@@ -355,7 +359,20 @@ SIZE_COUNT = {'small': 1.0, 'medium': 1.5, 'large': 2.2}
 MAX_PARTICLES = 40
 
 
-def specialise(parts, size):
+def dense_of(picture, type_name):
+    """The kind of dense particle an emitter asks a library for (L7's seam), by its picture and the type: puffs are fire for Fire and
+    Dragon, spray for Water, smoke for the rest; drops are spray; every other picture is sparks. Fire, smoke and spray are the
+    dense emitters (a library may draw them); sparks stay the kit's own. Smoke is drawn with alpha, the others add light."""
+    if picture == 'puff':
+        kind = 'fire' if type_name in ('FIRE', 'DRAGON') else 'spray' if type_name == 'WATER' else 'smoke'
+    elif picture == 'drop':
+        kind = 'spray'
+    else:
+        kind = 'sparks'
+    return kind, kind != 'sparks', 'alpha' if kind == 'smoke' else 'add'
+
+
+def specialise(parts, size, type_name=None):
     """A recipe's parts for a row of `size`, by rule: radii by the size, the emitters' counts and speeds with it."""
     k = SIZES[size]
     out = []
@@ -367,6 +384,12 @@ def specialise(parts, size):
             q['count'] = min(MAX_PARTICLES, max(1, round(q['count'] * SIZE_COUNT[size])))
             q['size'] = [round(v * k, 4) for v in q['size']]
             q['speed'] = round(q['speed'] * k ** 0.5, 4)
+            if type_name:
+                # The type's own picture, ramp, and the dense asks, written into the row (nothing is looked up at draw time).
+                if q['picture'] == 'type':
+                    q['picture'] = TYPE_PICTURES[type_name]
+                q['ramp'] = type_material(TYPE_COLOURS[type_name])['ramp']
+                q['dense_kind'], q['dense'], q['blend'] = dense_of(q['picture'], type_name)
         out.append(q)
     return out
 
@@ -389,7 +412,7 @@ def build(modern, showdown_rows):
                  "the row's size (the kit, L3). `recipes` holds each recipe's base parts, `types` the eighteen type materials: "
                  "an effect is data.",
         'sizes': SIZES, 'joints': JOINTS, 'motions': MOTIONS,
-        'charge_turn': dict(CHARGE_TURN, parts=specialise(CHARGE_PARTS, 'small')),
+        'charge_turn': dict(CHARGE_TURN, view='user', push=0.0, parts=specialise(CHARGE_PARTS, 'small', 'NORMAL')),
         'types': {t: dict(type_material(rgb), picture=TYPE_PICTURES[t]) for t, rgb in TYPE_COLOURS.items()},
         'recipes': {k: {'parts': PARTS[k]} for k in RECIPES}, 'moves': rows,
     }

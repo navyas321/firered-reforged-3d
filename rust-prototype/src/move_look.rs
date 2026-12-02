@@ -1,39 +1,61 @@
-//! 0.11.0 "a look for every move", steps L1 and L3 (ML-5, ML-8, ML-9, ML-10, ML-15): draws the move the director is playing
+//! 0.11.0 "a look for every move", steps L1, L3 (ML-5, ML-8, ML-9, ML-10, ML-15): draws the move the director is playing
 //! (battle_director's `MoveLook` beat) from its row's pieces (move_looks.rs) with the kit (move_kit.rs): plain shapes, billboard
-//! emitters and ribbons; additive, unlit, never shadowed, coloured along the move's type's ramp. A piece leaves the
-//! user's joint and arrives at the target's, both read from the models' bones EVERY frame (the pattern the ball uses for the
-//! trainer's hand); sizes follow the larger of the two models' real heights. The user's own body moves with it (ML-15 a) and the
-//! target is pushed back at the hit: that is `Player::body`, which the models add to the spots and which is exactly zero outside a
-//! look. Nothing here outlives the look: every piece is despawned the frame the look ends, or the battle does.
-use super::move_kit::{self, Kit};
+//! emitters and ribbons, coloured along the type's ramp (written into the row). A piece leaves the user's joint and arrives at the
+//! target's, both read from the models' bones EVERY frame, AFTER the frame's transforms are propagated (`draw` runs in PostUpdate
+//! after the propagation, and writes its pieces' global places itself, so a piece is never a frame behind the joint it follows).
+//! The user's own body moves with it (ML-15 a) and the target is pushed back at the hit by the row's `push`: that is
+//! `Player::body`, set by `body` before the models place themselves and exactly zero outside a look.
+//!
+//! SIZES (ML-8, ML-10): a piece is measured on the model its row says (`ref`: what a Pokemon shoots by its own height, what
+//! lands on the target by the target's, a ring on the ground by the Pokemon that makes it), never under `MIN_HEIGHT_M`, and
+//! never under about one and a half hundredths of the frame's height on screen at the battle's camera (`FLOOR_OF_FRAME`); meshes
+//! and particles are clamped alike. The three sizes by power are in the row's parts.
+//!
+//! DRAW ORDER: effects are things in the world. They are depth-tested against the models and the trainers (RED in the
+//! foreground can hide part of an effect as he hides part of the stage), never write depth, are never lit and never cast or receive
+//! shadows, and are never over the UI. There is no always-on-top.
+//!
+//! COST: the kit and every shape and picture, in both blends, are built at the game's start and drawn once off-screen at a
+//! battle's start (`warm`), so nothing is compiled, built or uploaded while a look plays. A particle's or part's opacity and colour
+//! are not written into its own material: materials are SHARED, one for each (picture, sheet frame, blend, colour and opacity
+//! stepped to 4 bits and twelfths) made when first wanted and kept (`move_kit::Materials`), and a piece's material handle is
+//! written only when its step changes. Nothing is made or dropped by a look but its entities, and `clear_pieces` takes those off.
+//! Nothing here outlives the look: every piece is despawned the frame the look ends, is cut, or the battle does.
+use super::move_kit::{self, Kit, Materials};
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
-use firered_native_prototype::move_looks::{self, Part, Piece, Place, Plane, Shape, Side};
+use firered_native_prototype::move_looks::{self, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
 
 /// The frame's height as a part of the distance from the battle's camera (2 tan of half its 42 degrees), and the floor of a part's
 /// size as a part of the frame's height.
 const FRAME_PER_DISTANCE: f32 = 0.7679;
 const FLOOR_OF_FRAME: f32 = 0.015;
+/// A model counts as at least this tall (metres) when a piece is measured on it.
+const MIN_HEIGHT_M: f32 = 0.3;
+/// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
+const UNKNOWN_HEIGHT_M: f32 = 0.7;
 
-/// Makes the kit once, at the game's start: nothing is built when a look begins.
-pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>) {
-    c.insert_resource(Kit::new(&mut meshes, &mut images));
+/// Makes the kit and the shared materials once, at the game's start: nothing is built when a look begins.
+pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
+    let kit = Kit::new(&mut meshes, &mut images);
+    c.insert_resource(Materials::new(&mut assets));
+    c.insert_resource(kit);
 }
 
-/// A tiny piece drawn once at a battle's start for each shape and each picture the kit can draw, so that no pipeline is compiled and
-/// no picture or shape is sent to the graphics card for the first time while a look plays.
+/// A tiny piece drawn once at a battle's start for each shape, each picture and each blend the kit can draw.
 #[derive(Component)]
 pub(super) struct Warm;
 
-/// Warms the kit when a battle begins (the opening takes seconds): draws each shape and each picture once, nearly clear and
-/// nearly nothing in size, in front of the battle camera, and takes them away a few frames later.
+/// Warms the kit when a battle begins (the opening takes seconds): each shape with each picture in each blend, nearly clear and
+/// nearly nothing in size, in front of the battle camera, taken away a few frames later.
 pub(super) fn warm(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     kit: Res<Kit>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    warm: Query<(Entity, &MeshMaterial3d<StandardMaterial>), With<Warm>>,
+    mut mats: ResMut<Materials>,
+    mut assets: ResMut<Assets<StandardMaterial>>,
+    warm: Query<Entity, With<Warm>>,
     mut state: Local<(bool, u32)>,
 ) {
     if !screen.active {
@@ -45,39 +67,31 @@ pub(super) fn warm(
         state.1 = 0;
         let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
         let shapes = [kit.sphere.clone(), kit.cone.clone(), kit.ring.clone(), kit.cylinder.clone(), kit.slash.clone(), kit.quad.clone()];
-        let mut textures: Vec<Option<Handle<Image>>> = vec![None];
-        textures.extend(move_kit::PICTURES.iter().map(|(name, _)| Some(kit.picture(name))));
+        let mut pictures: Vec<Option<&str>> = vec![None];
+        pictures.extend(move_kit::PICTURES.iter().map(|(name, _)| Some(*name)));
         for mesh in shapes {
-            for texture in &textures {
-                let material = materials.add(StandardMaterial {
-                    base_color: Color::srgba(1., 1., 1., 0.003),
-                    base_color_texture: texture.clone(),
-                    unlit: true,
-                    alpha_mode: AlphaMode::Add,
-                    cull_mode: None,
-                    double_sided: true,
-                    fog_enabled: false,
-                    ..default()
-                });
-                c.spawn((Warm, Mesh3d(mesh.clone()), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            for picture in &pictures {
+                for add in [true, false] {
+                    // A step of opacity that is drawn (not clear), so the pipeline is made.
+                    let Some(material) = mats.get(&mut assets, &kit, *picture, 0, add, [1., 1., 1.], 0.1) else { continue };
+                    c.spawn((Warm, Mesh3d(mesh.clone()), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                }
             }
         }
     }
     state.1 += 1;
     if state.1 == 12 {
-        for (e, m) in &warm {
-            materials.remove(&m.0);
+        for e in &warm {
             c.entity(e).despawn();
         }
     }
 }
 
-/// One drawn piece of a look: its piece's number in the row, which copy or particle of it, and the material only it uses.
+/// One drawn piece of a look: its piece's number in the row and which copy or particle of it. Its material is a shared one.
 #[derive(Component)]
 pub(super) struct LookPart {
     piece: usize,
     copy: u32,
-    material: Handle<StandardMaterial>,
 }
 
 /// What a side's Pokemon gives the look this frame: where its feet are, how tall it is, and the places of its effect joints.
@@ -94,6 +108,48 @@ impl Mon {
         let p = found.copied().unwrap_or(self.feet + Vec3::Y * self.height * 0.5);
         // The ground is the ground: a foot joint never sinks below the feet.
         if word == "feet" { Vec3::new(p.x, self.feet.y + 0.04, p.z) } else { p }
+    }
+}
+
+/// The two models' heights now: the model's own while it is on the stage, else the last it had (a Pokemon that faints in a look
+/// keeps its height: no size pops), else a default.
+fn heights_now(roots: &Query<&models::Character>, catalog: &Option<Res<models::Catalog>>, last: &mut [f32; 2]) -> [f32; 2] {
+    for ch in roots.iter().filter(|c| c.ready) {
+        if let (Some(side), Some(catalog)) = (ch.battle_side(), catalog.as_ref()) {
+            last[side] = catalog.height(&ch.key).max(0.2);
+        }
+    }
+    [if last[0] > 0. { last[0] } else { UNKNOWN_HEIGHT_M }, if last[1] > 0. { last[1] } else { UNKNOWN_HEIGHT_M }]
+}
+
+/// Sets where each Pokemon is away from its spot for this frame's look (before the models place themselves): the user's lunge or
+/// step, the target's push; zero outside a look.
+pub(super) fn body(
+    screen: Res<battle_screen::Screen>,
+    mut director: ResMut<battle_director::Director>,
+    catalog: Option<Res<models::Catalog>>,
+    roots: Query<&models::Character>,
+    mut last: Local<[f32; 2]>,
+) {
+    let look = director.player.look.clone().filter(|_| screen.active);
+    let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
+    let (Some(look), Some(row)) = (look, row) else {
+        if director.player.body != [Vec3::ZERO; 2] {
+            director.player.body = [Vec3::ZERO; 2];
+        }
+        return;
+    };
+    let heights = heights_now(&roots, &catalog, &mut last);
+    let target_side = if look.at_self { look.side } else { look.target };
+    let u = (look.t / look.length).clamp(0., 1.);
+    let (mine, theirs) = body_offsets(&row, look.at_self, battle_stage::spot(look.side), battle_stage::spot(target_side), [heights[look.side], heights[target_side]], u);
+    let mut body = [Vec3::ZERO; 2];
+    body[look.side] += mine;
+    if target_side != look.side {
+        body[target_side] += theirs;
+    }
+    if director.player.body != body {
+        director.player.body = body;
     }
 }
 
@@ -136,17 +192,17 @@ pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, tar
         "step" => dir * ((0.25 * heights[0]).clamp(0.1, 0.5) * step_k(u, h)),
         _ => Vec3::ZERO,
     };
-    let pushed = matches!(row.recipe.as_str(), "strike" | "projectile" | "beam" | "burst" | "wave");
-    let theirs = if pushed { dir * ((0.18 * heights[1]).clamp(0.08, 0.4) * push_k(u, h)) } else { Vec3::ZERO };
+    // The push is a field of the row (a part of the target's height; none for a move that does no damage).
+    let theirs = if row.push > 0. { dir * ((row.push * heights[1]).clamp(0.08, 0.5) * push_k(u, h)) } else { Vec3::ZERO };
     (mine, theirs)
 }
 
-/// Makes every piece of a row as an entity (hidden until it is drawn): a mesh part and its copies, an emitter's particles.
-/// has none. Returns how many.
-pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, materials: &mut Assets<StandardMaterial>, parts: &[Piece]) -> usize {
+/// Makes every piece of a row as an entity (hidden, wearing the clear material, until it is drawn): a mesh part and its copies,
+/// an emitter's particles. No material is made. Returns how many.
+pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardMaterial>, parts: &[Piece]) -> usize {
     let mut made = 0;
     for (i, piece) in parts.iter().enumerate() {
-        let (count, shape_mesh, picture) = match piece {
+        let (count, mesh) = match piece {
             Piece::Mesh(m) => {
                 let mesh = match m.shape {
                     Shape::Sphere => kit.sphere.clone(),
@@ -156,31 +212,22 @@ pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, materials: &mut Assets<S
                     Shape::Slash => kit.slash.clone(),
                     Shape::Glow => kit.quad.clone(),
                 };
-                (m.count.max(1), mesh, (m.shape == Shape::Glow).then(|| kit.picture("soft")))
+                (m.count.max(1), mesh)
             }
             Piece::Emitter(e) => {
                 if e.dense && move_kit::dense_or_own(e) == move_kit::Emitting::Dense {
                     continue;
                 }
-                (e.count, kit.quad.clone(), Some(kit.picture(if e.picture == "type" { "soft" } else { &e.picture })))
+                (e.count, kit.quad.clone())
             }
         };
         for copy in 0..count {
-            let material = materials.add(StandardMaterial {
-                base_color: Color::srgba(1., 1., 1., 0.),
-                base_color_texture: picture.clone(),
-                unlit: true,
-                alpha_mode: AlphaMode::Add,
-                cull_mode: None,
-                double_sided: true,
-                fog_enabled: false,
-                ..default()
-            });
             c.spawn((
-                LookPart { piece: i, copy, material: material.clone() },
-                Mesh3d(shape_mesh.clone()),
-                MeshMaterial3d(material),
+                LookPart { piece: i, copy },
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(clear.clone()),
                 Transform::default(),
+                GlobalTransform::default(),
                 Visibility::Hidden,
                 bevy::light::NotShadowCaster,
                 bevy::light::NotShadowReceiver,
@@ -191,48 +238,49 @@ pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, materials: &mut Assets<S
     made
 }
 
-/// Takes every piece of a look off the stage, and its materials with it.
-pub(super) fn clear_pieces(c: &mut Commands, materials: &mut Assets<StandardMaterial>, parts: &Query<(Entity, &LookPart, &mut Transform, &mut Visibility)>) {
-    for (e, p, ..) in parts {
-        materials.remove(&p.material);
+/// Takes every piece of a look off the stage (the ONE place they go; their materials are shared and stay).
+pub(super) fn clear_pieces(c: &mut Commands, parts: &Query<Entity, With<LookPart>>) {
+    for e in parts {
         c.entity(e).despawn();
     }
 }
 
+/// Draws this frame's look: the pieces are made when a look begins and taken off when it ends, is cut, or the battle's screen goes.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn update(
+pub(super) fn draw(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
-    mut director: ResMut<battle_director::Director>,
-    catalog: Res<models::Catalog>,
-    roots: Query<(Entity, &models::Character, &GlobalTransform)>,
+    director: Res<battle_director::Director>,
+    catalog: Option<Res<models::Catalog>>,
+    roots: Query<(Entity, &models::Character, &GlobalTransform), Without<LookPart>>,
+    characters: Query<&models::Character>,
     children: Query<&Children>,
-    bones: Query<(&Name, &GlobalTransform)>,
-    camera: Query<&GlobalTransform, With<SceneCamera>>,
-    mut parts: Query<(Entity, &LookPart, &mut Transform, &mut Visibility)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    bones: Query<(&Name, &GlobalTransform), Without<LookPart>>,
+    camera: Query<&GlobalTransform, (With<SceneCamera>, Without<LookPart>)>,
+    ids: Query<Entity, With<LookPart>>,
+    mut parts: Query<(&LookPart, &mut Transform, &mut GlobalTransform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
     kit: Res<Kit>,
+    mut mats: ResMut<Materials>,
+    mut assets: ResMut<Assets<StandardMaterial>>,
     mut live: Local<Option<u32>>,
+    mut last: Local<[f32; 2]>,
 ) {
     let look = director.player.look.clone().filter(|_| screen.active);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let (Some(look), Some(row)) = (look, row) else {
-        // No look: nothing of one is left, and every Pokemon stands on its spot.
-        if live.take().is_some() || !parts.is_empty() {
-            clear_pieces(&mut c, &mut materials, &parts);
-        }
-        if director.player.body != [Vec3::ZERO; 2] {
-            director.player.body = [Vec3::ZERO; 2];
+        // No look (it ended, was cut, or the screen went): nothing of one is left.
+        if live.take().is_some() || !ids.is_empty() {
+            clear_pieces(&mut c, &ids);
         }
         return;
     };
-    let kit = &*kit;
-    // The two Pokemon: where they are, how tall, their effect joints (read every frame from the bones).
+    let heights = heights_now(&characters, &catalog, &mut last);
+    // The two Pokemon: where they are, how tall, their effect joints (read this frame, after the transforms were propagated).
     let target_side = if look.at_self { look.side } else { look.target };
     let mon = |side: usize| -> Mon {
         let spot = battle_stage::spot(side) + director.player.body[side];
         let found = roots.iter().find(|(_, ch, _)| ch.ready && ch.battle_side() == Some(side));
-        let Some((entity, ch, at)) = found else { return Mon { feet: spot, height: 0.7, joints: HashMap::new() } };
+        let Some((entity, _, at)) = found else { return Mon { feet: spot, height: heights[side], joints: HashMap::new() } };
         let mut joints = HashMap::new();
         for bone in children.iter_descendants(entity) {
             if let Ok((name, g)) = bones.get(bone) {
@@ -241,28 +289,18 @@ pub(super) fn update(
                 }
             }
         }
-        Mon { feet: at.translation(), height: catalog.height(&ch.key).max(0.2), joints }
+        Mon { feet: at.translation(), height: heights[side], joints }
     };
     let (user, target) = (mon(look.side), if target_side == look.side { mon(look.side) } else { mon(target_side) });
     // A new look: the last one's pieces go, this one's are made.
     if *live != Some(look.serial) {
-        clear_pieces(&mut c, &mut materials, &parts);
+        clear_pieces(&mut c, &ids);
         *live = Some(look.serial);
-        spawn_pieces(&mut c, kit, &mut materials, &row.parts);
+        spawn_pieces(&mut c, &kit, &mats.clear, &row.parts);
+        // (They are drawn from the next frame on.)
+        return;
     }
-    // The bodies (ML-15 a): the user's own way to the target and back, the target's push, and nothing else (FireRed's screen tasks are step L4's).
     let u = (look.t / look.length).clamp(0., 1.);
-    let spots = [battle_stage::spot(look.side), battle_stage::spot(target_side)];
-    let (mine, theirs) = body_offsets(&row, look.at_self, spots[0], spots[1], [user.height, target.height], u);
-    let mut body = [Vec3::ZERO; 2];
-    body[look.side] += mine;
-    if target_side != look.side {
-        body[target_side] += theirs;
-    }
-    if director.player.body != body {
-        director.player.body = body;
-    }
-    // The pieces.
     let place_of = |text: &str| -> Option<Vec3> {
         let a = move_looks::anchor(text)?;
         let m = if a.user { &user } else { &target };
@@ -272,54 +310,76 @@ pub(super) fn update(
     let ramp = move_looks::type_ramp(&row.kind);
     let tint = ramp[1];
     let facing = camera.iter().next().map_or(Quat::IDENTITY, |g| g.compute_transform().rotation);
-    // Sizes follow the larger of the two models (a WEEDLE's shot beside an ONIX is still seen), each piece measured on its own
-    // model but never under half the larger one's height.
-    let larger = user.height.max(target.height);
     let eye = camera.iter().next().map_or(Vec3::ZERO, |g| g.translation());
     // The floor of a part's size: never under about one and a half hundredths of the frame's height on screen (the frame is
     // 2 tan(21 degrees) of the distance high at the battle's camera), so a small part is seen in the wide frame.
     let floor = |p: Vec3| FLOOR_OF_FRAME * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
-    let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(0.5 * larger);
+    // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
+    // lands on the target by the target's.
+    let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
     let at = |p: Place| if p == Place::Start { start } else { end };
     let secs = row.length_secs();
-    for (_, lp, mut tr, mut vis) in &mut parts {
+    for (lp, mut tr, mut global, mut vis, mut handle) in &mut parts {
         let Some(piece) = row.parts.get(lp.piece) else { continue };
-        match piece {
+        let want = match piece {
             Piece::Emitter(e) => {
                 let height = height_of(e.on);
                 let (from, to) = (at(e.from), at(e.to));
                 let origin = |p: f32| move_kit::path_point(e.path, e.bend, from, to, p);
                 let scene = move_kit::Scene { origin: &origin, way: to - from, height, secs, dir: f32::from(row.dir), serial: look.serial, piece: lp.piece as u32 };
-                let Some(pt) = move_kit::particle(e, lp.copy, u, &scene) else {
-                    *vis = Visibility::Hidden;
-                    continue;
-                };
-                // Its colour along the ramp by age; its picture's sheet frame by age.
-                let rgb = move_kit::ramp_colour(&ramp, pt.age, e.white);
-                if let Some(m) = materials.get_mut(&lp.material) {
-                    m.base_color = Color::srgba(rgb[0], rgb[1], rgb[2], pt.alpha);
-                    let name = if e.picture == "type" { move_looks::type_picture(&row.kind) } else { e.picture.as_str() };
-                    let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == name).map_or(1, |(_, f)| *f);
-                    m.base_color_texture = Some(kit.picture(name));
-                    m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::new(1. / frames as f32, 1.), 0., Vec2::new((pt.frame.min(frames - 1)) as f32 / frames as f32, 0.));
-                }
-                *tr = Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * pt.radius.max(floor(pt.pos))));
-                *vis = Visibility::Inherited;
+                move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos), (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
             }
             Piece::Mesh(part) => {
                 let delay = lp.copy as f32 * part.lag;
                 let (s, e) = (part.t0 + delay, (part.t1 + delay).min(1.));
                 if u < s || u > e || e - s < 0.02 {
-                    *vis = Visibility::Hidden;
-                    continue;
+                    None
+                } else {
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, (start, end), (user.feet, height_of(part.on)), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
-                draw_mesh(part, lp, (u - s) / (e - s), &row, (start, end), (user.feet, larger, height_of(part.on)), &floor, tint, facing, &mut materials, &mut tr, &mut vis);
+            }
+        };
+        match want {
+            Some((transform, material)) => {
+                *tr = transform;
+                *global = GlobalTransform::from(transform);
+                if handle.0 != material {
+                    handle.0 = material;
+                }
+                if *vis != Visibility::Inherited {
+                    *vis = Visibility::Inherited;
+                }
+            }
+            None => {
+                if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
             }
         }
     }
 }
 
-/// One mesh part at `w` (0 to 1 of its own life).
+/// One particle: its place and size (clamped like a mesh, under the floor it is the floor) and the shared material for its
+/// picture frame, blend, colour along the ramp and opacity. None when it is clear.
+fn draw_particle(
+    e: &Emitter,
+    pt: &move_kit::Particle,
+    type_ramp: &[[f32; 3]; 3],
+    _tint: [f32; 3],
+    _kind: &str,
+    facing: Quat,
+    floor: f32,
+    (kit, mats, assets): (&Kit, &mut Materials, &mut Assets<StandardMaterial>),
+) -> Option<(Transform, Handle<StandardMaterial>)> {
+    let ramp = e.ramp.map_or(*type_ramp, |r| r.map(|c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]));
+    let rgb = move_kit::ramp_colour(&ramp, pt.age, e.white);
+    let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
+    let material = mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), e.blend != "alpha", rgb, pt.alpha)?;
+    let radius = pt.radius.max(floor).min(1.8);
+    Some((Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * radius)), material))
+}
+
+/// One mesh part at `w` (0 to 1 of its own life): its transform and its shared material (None when it is clear).
 #[allow(clippy::too_many_arguments)]
 fn draw_mesh(
     part: &Part,
@@ -327,26 +387,23 @@ fn draw_mesh(
     w: f32,
     row: &move_looks::Row,
     (start, end): (Vec3, Vec3),
-    (user_feet, larger, height): (Vec3, f32, f32),
+    (user_feet, height): (Vec3, f32),
     floor: &dyn Fn(Vec3) -> f32,
     tint: [f32; 3],
     facing: Quat,
-    materials: &mut Assets<StandardMaterial>,
-    tr: &mut Transform,
-    vis: &mut Visibility,
-) {
+    (kit, mats, assets): (&Kit, &mut Materials, &mut Assets<StandardMaterial>),
+) -> Option<(Transform, Handle<StandardMaterial>)> {
     let at = |p: Place| if p == Place::Start { start } else { end };
     let (from, to) = (at(part.from), at(part.to));
     let reach = to - from;
     let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
-    let r = wanted.max(floor(from.lerp(to, w))).clamp(0.02 * larger.max(0.5), 1.8);
+    let r = wanted.max(floor(from.lerp(to, w))).min(1.8);
     // Colour and opacity.
     let alpha = if part.pulse { part.alpha[0].max(part.alpha[1]) * (std::f32::consts::PI * w).sin() } else { part.alpha[0] + (part.alpha[1] - part.alpha[0]) * w };
     let k = part.white.clamp(0., 1.);
-    let colour = Color::srgba(tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k, alpha.clamp(0., 1.));
-    if let Some(m) = materials.get_mut(&lp.material) {
-        m.base_color = colour;
-    }
+    let rgb = [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k];
+    let picture = (part.shape == Shape::Glow).then_some("soft");
+    let material = mats.get(assets, kit, picture, 0, true, rgb, alpha)?;
     // Where: along the mover's path, round a circle for copies, rising.
     let mut p = move_kit::path_point(part.path, part.bend, from, to, w);
     if part.spread > 0. && part.count > 1 {
@@ -358,7 +415,7 @@ fn draw_mesh(
         p.y = user_feet.y + 0.04 + part.lift * f32::from(row.dir) * height * w;
     }
     let way = if reach.length() > 0.01 { reach.normalize() } else { Vec3::Y };
-    *tr = match part.shape {
+    let transform = match part.shape {
         Shape::Sphere => Transform::from_translation(p).with_scale(Vec3::splat(r)),
         Shape::Glow => Transform::from_translation(p).with_rotation(facing).with_scale(Vec3::splat(2. * r)),
         Shape::Slash => Transform::from_translation(p).with_rotation(facing * Quat::from_rotation_z(0.6)).with_scale(Vec3::splat(2. * r)),
@@ -385,7 +442,7 @@ fn draw_mesh(
             Transform::from_translation((head + tail) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, dir)).with_scale(Vec3::new(r, len, r))
         }
     };
-    *vis = Visibility::Inherited;
+    Some((transform, material))
 }
 
 #[cfg(test)]
@@ -427,36 +484,63 @@ mod tests {
     }
 }
 
+
 #[cfg(test)]
 mod spawn_tests {
     use super::*;
-    use bevy::ecs::system::RunSystemOnce;
 
-    /// The real path of a look's pieces: a row's parts are spawned (a mesh and its copies, every particle of an emitter) and are all gone when the look ends, or is cut off, with their materials; and the next look starts from nothing.
+    /// The real path of a look through `draw` (the one system that makes and takes off the pieces): a look's pieces are made, a new
+    /// look (a new serial) replaces them, a cut (the look gone), and the screen going inactive each leave not one piece, and no
+    /// look makes a material (they are shared).
     #[test]
-    fn a_rows_pieces_are_spawned_and_gone_when_the_look_ends_or_is_cut() {
+    fn the_pieces_of_a_look_are_made_replaced_and_left_none_when_it_ends_is_cut_or_the_screen_goes() {
         let mut world = bevy::ecs::world::World::new();
         world.insert_resource(Assets::<Mesh>::default());
-        world.insert_resource(Assets::<StandardMaterial>::default());
         world.insert_resource(Assets::<Image>::default());
-        for id in ["MOVE_TACKLE", "MOVE_EMBER", "MOVE_HYPER_BEAM", "MOVE_CONFUSION", "MOVE_GROWL", "MOVE_SWORDS_DANCE", "MOVE_SLEEP_POWDER", "MOVE_HARDEN"] {
-            let row = move_looks::looks().row(id).unwrap().clone();
-            let want: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum();
-            let made = world
-                .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<StandardMaterial>>| {
-                    let kit = Kit::new(&mut meshes, &mut images);
-                    spawn_pieces(&mut c, &kit, &mut mats, &row.parts)
-                })
-                .unwrap();
-            assert_eq!(made, want, "{id}");
-            assert_eq!(world.query::<&LookPart>().iter(&world).count(), want, "{id}");
-            assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), want, "{id}: one material each");
-            // The look ends (or is cut): nothing is left, the materials neither.
-            world
-                .run_system_once(|mut c: Commands, mut mats: ResMut<Assets<StandardMaterial>>, parts: Query<(Entity, &LookPart, &mut Transform, &mut Visibility)>| clear_pieces(&mut c, &mut mats, &parts))
-                .unwrap();
-            assert_eq!(world.query::<&LookPart>().iter(&world).count(), 0, "{id}");
-            assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), 0, "{id}");
+        world.insert_resource(Assets::<StandardMaterial>::default());
+        {
+            let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
+            let mut images = world.remove_resource::<Assets<Image>>().unwrap();
+            let mut assets = world.remove_resource::<Assets<StandardMaterial>>().unwrap();
+            let kit = Kit::new(&mut meshes, &mut images);
+            world.insert_resource(Materials::new(&mut assets));
+            world.insert_resource(kit);
+            world.insert_resource(meshes);
+            world.insert_resource(images);
+            world.insert_resource(assets);
         }
+        world.insert_resource(battle_screen::Screen::new(true));
+        world.insert_resource(battle_director::Director::default());
+        let mut schedule = Schedule::default();
+        schedule.add_systems((body, draw).chain());
+        let pieces = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();
+        let look = |serial: u32, id: &str| battle_director::Look { serial, side: 0, target: 1, move_id: id.into(), at_self: false, charging: false, t: 0.2, length: 1. };
+        let counts = |id: &str| {
+            let row = move_looks::looks().row(id).unwrap();
+            row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum::<usize>()
+        };
+        let materials_before = world.resource::<Assets<StandardMaterial>>().len();
+        // A look begins: its pieces are made (the frame after, they are drawn).
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(1, "MOVE_TACKLE"));
+        schedule.run(&mut world);
+        assert_eq!(pieces(&mut world), counts("MOVE_TACKLE"));
+        schedule.run(&mut world);
+        // A new serial: the old pieces are replaced, not added to.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, "MOVE_EMBER"));
+        schedule.run(&mut world);
+        assert_eq!(pieces(&mut world), counts("MOVE_EMBER"));
+        // The look is cut (the director's queue was reset): nothing is left, and no body offset.
+        world.resource_mut::<battle_director::Director>().player.look = None;
+        schedule.run(&mut world);
+        assert_eq!((pieces(&mut world), world.resource::<battle_director::Director>().player.body), (0, [Vec3::ZERO; 2]));
+        // A look whose screen goes inactive.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(3, "MOVE_HYPER_BEAM"));
+        schedule.run(&mut world);
+        assert_eq!(pieces(&mut world), counts("MOVE_HYPER_BEAM"));
+        world.resource_mut::<battle_screen::Screen>().active = false;
+        schedule.run(&mut world);
+        assert_eq!(pieces(&mut world), 0);
+        // A look makes no material of its own.
+        assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), materials_before);
     }
 }

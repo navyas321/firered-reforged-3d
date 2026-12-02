@@ -70,6 +70,9 @@ pub struct Emitter {
     /// "add" (light) or "alpha" (smoke).
     #[serde(default = "add")]
     pub blend: String,
+    /// The type's colour ramp (hot, the type's own, dark), written into the row by the generator.
+    #[serde(default)]
+    pub ramp: Option<[[u8; 3]; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -224,6 +227,10 @@ pub struct Row {
     pub why: String,
     /// The row's parts: its recipe's, made for its size.
     pub parts: Vec<Piece>,
+    /// The camera while the look plays: "user" keeps the view the attack had on that side, "both" holds the two Pokemon.
+    pub view: String,
+    /// How far the target is pushed back at the hit, as a part of its height (0 for a move that does no damage).
+    pub push: f32,
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
@@ -237,6 +244,8 @@ pub struct ChargeTurn {
     pub length: u32,
     pub fast: bool,
     pub parts: Vec<Piece>,
+    pub view: String,
+    pub push: f32,
 }
 
 impl Row {
@@ -324,7 +333,7 @@ impl Looks {
         let mut row = self.moves.get(move_id)?.clone();
         if charging {
             let c = &self.charge_turn;
-            (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast, row.parts) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast, c.parts.clone());
+            (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast, row.parts, row.view, row.push) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast, c.parts.clone(), c.view.clone(), c.push);
         }
         Some(row)
     }

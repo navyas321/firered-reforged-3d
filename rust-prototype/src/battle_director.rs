@@ -1062,8 +1062,12 @@ impl Player {
             Beat::MoveLook { side, target, move_id, class, at_self, charging, turn, .. } => {
                 if !was_looking {
                     self.apply(Beat::Act(Act::Attack { side: *side, class: *class, at_self: *at_self, move_id: move_id.clone() }));
-                    // Both Pokemon are in the picture while a look plays (the user's shot would hide where it is going).
-                    self.view = Some(View::Main);
+                    // The camera is the row's (ML-5): a look on the user alone keeps the view the attack had on its side (set by the
+                    // apply above); one that travels to or lands on the target uses the view that holds both. The view the battle had
+                    // comes back when the beat ends (WaitAct) or is cut (the queue is reset).
+                    if firered_native_prototype::move_looks::looks().row_for(move_id, *charging).is_none_or(|r| r.view == "both") {
+                        self.view = Some(View::Main);
+                    }
                     self.look_serial = self.look_serial.wrapping_add(1);
                     self.start_cues(move_id, *turn, *side, if *at_self { *side } else { *target });
                 }

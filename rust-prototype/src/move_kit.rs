@@ -62,6 +62,51 @@ impl Kit {
     }
 }
 
+/// The shared materials (the COST rule of move_look.rs): one for each picture, sheet frame, blend, and colour and opacity stepped
+/// (colour to 4 bits a channel, opacity to twelfths), made the first time it is wanted and kept. A look makes none of its own.
+#[derive(Resource)]
+pub(super) struct Materials {
+    cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
+    /// What a piece wears before it is drawn (and is not drawn in).
+    pub clear: Handle<StandardMaterial>,
+}
+
+impl Materials {
+    pub fn new(assets: &mut Assets<StandardMaterial>) -> Materials {
+        let clear = assets.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
+        Materials { cache: HashMap::new(), clear }
+    }
+    /// The shared material for a picture (None: plain), its sheet `frame`, additive light or alpha (`add`), a colour and an opacity
+    /// (None when the opacity steps to nothing: it is not drawn).
+    pub fn get(&mut self, assets: &mut Assets<StandardMaterial>, kit: &Kit, picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Handle<StandardMaterial>> {
+        let a = (alpha.clamp(0., 1.) * 12.).round() as u8;
+        if a == 0 {
+            return None;
+        }
+        let q = |c: f32| (c.clamp(0., 1.) * 15.).round() as u8;
+        let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n)).map_or(255, |i| i as u8);
+        let key = (which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]);
+        if let Some(h) = self.cache.get(&key) {
+            return Some(h.clone());
+        }
+        let frames = PICTURES.iter().find(|(p, _)| Some(*p) == picture).map_or(1, |(_, f)| *f).max(1);
+        let handle = assets.add(StandardMaterial {
+            base_color: Color::srgba(f32::from(key.4[0]) / 15., f32::from(key.4[1]) / 15., f32::from(key.4[2]) / 15., f32::from(a) / 12.),
+            base_color_texture: picture.map(|p| kit.picture(p)),
+            uv_transform: bevy::math::Affine2::from_scale_angle_translation(Vec2::new(1. / frames as f32, 1.), 0., Vec2::new((frame.min(frames - 1)) as f32 / frames as f32, 0.)),
+            unlit: true,
+            // Effects are things in the world: depth-tested, never written to depth, never lit (see move_look.rs).
+            alpha_mode: if add { AlphaMode::Add } else { AlphaMode::Blend },
+            cull_mode: None,
+            double_sided: true,
+            fog_enabled: false,
+            ..default()
+        });
+        self.cache.insert(key, handle.clone());
+        Some(handle)
+    }
+}
+
 /// A crescent in the XY plane, a claw's mark: an arc of 130 degrees, thick in the middle and sharp at both ends.
 fn slash_mesh() -> Mesh {
     const STEPS: usize = 24;
@@ -266,6 +311,7 @@ mod tests {
             dense: false,
             dense_kind: String::new(),
             blend: "add".into(),
+            ramp: None,
         }
     }
     fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {
