@@ -191,11 +191,12 @@ def main(romfs, only=None):
             # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
             # in the clip, Let's Go's own) and the size factor a rider is drawn at beside it (the model's own scale over the
             # people's 0.01, so a rider of a Pokemon drawn smaller than it was made is smaller by as much).
-            for k in ('ride_speed', 'ride_scale', 'ride_s'):
+            for k in ('ride_speed', 'ride_scale', 'ride_s', 'ride_low_m'):
                 entry.pop(k, None)
             if 'RideWalk' in info['clips']:
                 entry['ride_speed'] = info['native_speed'].get('RideWalk')
                 entry['ride_scale'] = round(info['scale'] / 0.01, 4)
+                entry['ride_low_m'] = info['ride_low_m']
                 entry['ride_s'] = {k: round(max(1, a['frames'] - 1) / float(a['fps'] or 30), 4) for k, a in clips.items() if k.startswith('Ride') and a is not None}
             sizes += os.path.getsize(dst)
             print('pokemon %d/%d %s: imported (%s, %.2f m)' % (n, len(todo), key, moves, height), flush=True)

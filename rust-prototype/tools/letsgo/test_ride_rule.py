@@ -74,12 +74,15 @@ def test_rideable_needs_the_kinds_motions_on_both_models():
     assert ride_rule.mark_rideable(manifest, 'red') == 1
     assert {e['key']: e.get('rideable') for e in manifest if e.get('dex')} == {'arcanine': True, 'snorlax': False, 'onix': False, 'pidgey': False}
     manifest[0]['clips'].append('Ride0143Walk')
+    manifest[0]['ride_sea'] = [59]
     ride_rule.mark_rideable(manifest, 'red')
     assert manifest[2]['rideable'] is True
+    assert [e.get('ride_medium') for e in manifest[1:3]] == ['water', 'land'], 'a sea state in the player pack makes a water rider'
 
 
 def test_real_packs_eighteen_kinds_have_their_riders():
     if not ROMFS:
+        print('SKIPPED test_real_packs_eighteen_kinds_have_their_riders: no FIRERED_LETSGO_ROMFS (the real packs are not here)')
         return
     arc = os.path.join(ROMFS, 'bin', 'archive')
     kinds = set()
@@ -95,6 +98,7 @@ def test_real_packs_eighteen_kinds_have_their_riders():
     riders = {dex for (dex, kind) in ride_rule.ride_clips(files, named) if kind == 'Walk'}
     assert kinds <= riders and len(kinds) == 18, (sorted(kinds), sorted(riders))
     assert (85, 'Jump') in ride_rule.ride_clips(files, named), 'the rider has the jump of DODRIO'
+    assert ride_rule.sea_kinds(files) == {25, 130, 131}, ride_rule.sea_kinds(files)
 
 
 if __name__ == '__main__':

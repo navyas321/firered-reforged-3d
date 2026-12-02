@@ -422,6 +422,10 @@ jobs:
           # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
           python -I tools/test_walkable_unchanged.py
           if ($LASTEXITCODE) { throw 'the walkable tiles differ from tools/walkable-sets.json (test_walkable_unchanged.py)' }
+          # Riding (R5): the Let's Go importers' made-up-pack tests (the checks over the real packs say they are skipped without the files).
+          python -m pip install --disable-pip-version-check numpy lz4 texture2ddecoder
+          python -I tools/letsgo/test_ride_rule.py
+          if ($LASTEXITCODE) { throw 'ride_rule.py tests failed' }
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }

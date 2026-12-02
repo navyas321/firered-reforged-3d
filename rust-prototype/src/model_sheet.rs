@@ -22,7 +22,8 @@
 //! - `--motion walk|run` (BL-3241) plays that field clip in the pictures that play (front_a/b/c, side, three), not the Idle.
 //! - `--ride` (R5, design 0.13.0 RD-6) draws, for each rideable kind (`--only a,b`), RED on the Pokemon in its riding motions:
 //!   `<key>_<pose>_<view>.png` for the poses ride_idle and ride_walk_0/1/2 (RideWalk at 0, a third and two thirds of its clip)
-//!   and the views side and three, RED drawn at the Pokemon's own scale and raise (Catalog::rider_place); no scale pictures.
+//!   and the views side and three: RED at his own size, the Pokemon at the native size its motions were made for
+//!   (Catalog::rider_place); no scale pictures.
 //! The floor, grid and background are unlit flat colours, so tools/model_sheet.py can separate the
 //! Pokémon from them by colour. Pictures go to the given folder: never committed, never in CI.
 use super::*;
@@ -470,16 +471,18 @@ fn ride_step(
             };
             if sheet.model.is_none() {
                 let place = catalog.rider_place(&key, "red").filter(|_| catalog.rideable(&key));
-                let Some((scale, lift)) = place else {
+                let Some((mount, lift)) = place else {
                     sheet.log.push(format!("{key}: not rideable in this import"));
                     sheet.index += 1;
                     return;
                 };
-                sheet.model = Some(models::spawn(c, catalog, &key, models::Role::Sheet, ORIGIN));
+                let model = models::spawn(c, catalog, &key, models::Role::Sheet, ORIGIN);
+                c.entity(model).insert(Transform::from_translation(ORIGIN).with_scale(Vec3::splat(mount)));
+                sheet.model = Some(model);
                 let red = models::spawn(c, catalog, "red", models::Role::Sheet, ORIGIN);
-                c.entity(red).insert(Transform::from_translation(ORIGIN + Vec3::Y * lift).with_scale(Vec3::splat(scale)));
+                c.entity(red).insert(Transform::from_translation(ORIGIN + Vec3::Y * lift));
                 sheet.rider = Some(red);
-                sheet.log.push(format!("{key}: rider at scale {scale:.3}, raised {lift:.3} m"));
+                sheet.log.push(format!("{key}: mount at {mount:.3} of its drawn size, rider at 1, raised {lift:.3} m"));
                 sheet.since = 0.;
                 return;
             }
@@ -500,9 +503,10 @@ fn ride_step(
             let (clip, long, word) = if walking { ("RideWalk", walk_s, "Walk") } else { ("RideIdle", idle_s, "Idle") };
             let rider_clip = format!("Ride{:04}{word}", catalog.dex(&key));
             // The Pokemon's own height and the rider on top of it frame the picture.
-            let h = catalog.height(&key) + 0.9;
+            let mount = catalog.rider_place(&key, "red").map_or(1., |(m, _)| m);
+            let h = catalog.height(&key) * mount + 0.9;
             if let Ok((mut t, mut p)) = cameras.single_mut() {
-                (*t, *p) = view(view_name, h, catalog.float_height(&key));
+                (*t, *p) = view(view_name, h, catalog.float_height(&key) * mount);
             }
             for (e, which) in [(sheet.model, clip), (sheet.rider, rider_clip.as_str())] {
                 if let Some(ch) = e.and_then(|e| roots.get_mut(e).ok()) {

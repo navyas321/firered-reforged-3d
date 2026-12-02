@@ -133,11 +133,15 @@ def main(romfs):
         try:
             battle = {} if folder == 'ob' else battle_clips(src)
             # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
+            # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
+            sea = None
             if key == table['player']['key'] and table['player'].get('rider'):
                 try:
-                    battle.update(ride_rule.rider_clips(os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', table['player']['rider'] + '.gfpak'), src))
-                except Exception as e:  # the player's model must not be lost for want of his rider's motions
-                    print(key, 'no rider motions:', str(e)[:120] or type(e).__name__)
+                    rider_pack = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', table['player']['rider'] + '.gfpak')
+                    motions, sea = ride_rule.rider(rider_pack, src)
+                except Exception as e:
+                    raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (table['player']['rider'], str(e) or type(e).__name__))
+                battle.update(motions)
             try:
                 info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True, battle_clips=battle)
             except ValueError as e:
@@ -177,6 +181,10 @@ def main(romfs):
         entry.pop('scale', None)
         if row.get('size') is not None:
             entry['scale'] = row['size']
+        # The kinds the files make water riders (a sea-jump state in the rider's config), for ride_rule.mark_rideable.
+        entry.pop('ride_sea', None)
+        if sea is not None:
+            entry['ride_sea'] = sorted(sea)
         if folder == 'ob':
             entry['moves'] = 'static'
         entries[key] = entry

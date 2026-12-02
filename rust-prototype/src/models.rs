@@ -111,8 +111,8 @@ struct Model {
     /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
     /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
     rideable: bool,
-    /// RD-6: the factor a rider is drawn at beside this kind (its model's own size over the people's: a Pokemon drawn smaller than
-    /// it was made carries its rider smaller), 1 where the import says none; and the length in seconds of its RideIdle and RideWalk.
+    /// RD-6: the kind's drawn size over the size it was made at (1 where the import says none; a ridden mount is drawn at the inverse
+    /// of it, the rider at 1), and the length in seconds of its RideIdle and RideWalk.
     ride_scale: f32,
     ride_s: [f32; 2],
     /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
@@ -215,12 +215,14 @@ impl Catalog {
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
         self.0.get(key).map_or([0.; 2], |m| m.ride_s)
     }
-    /// RD-6: where a rider's model stands beside a ridden kind: the factor to draw him at and how high his origin goes. Let's Go's
-    /// rider motions are made in the Pokemon's own root space, so he must have the Pokemon's own scale and raise (his own raise
-    /// at that scale taken off) to sit where they put him.
+    /// RD-6 (amended): the rider is never scaled; the MOUNT is drawn at the size its rider motions were made for, its own native
+    /// size (the importer's `ride_scale` is drawn over native, so the factor is its inverse). Returns that factor for the mount and
+    /// how high the rider's origin goes: the mount's raise at that factor, less his own raise, so the motions (made in the mount's
+    /// root space) put him where Let's Go does.
     pub(super) fn rider_place(&self, kind: &str, rider: &str) -> Option<(f32, f32)> {
         let (k, r) = (self.0.get(kind)?, self.0.get(rider)?);
-        Some((k.ride_scale, k.lift_m - k.ride_scale * r.lift_m))
+        let mount = 1. / k.ride_scale;
+        Some((mount, mount * k.lift_m - r.lift_m))
     }
 }
 /// Models kept loaded beyond the ones on screen (decision D-14).
