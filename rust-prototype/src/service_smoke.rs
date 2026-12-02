@@ -244,6 +244,12 @@ pub(super) fn drive(
                 sm.bow_taken = 0;
             }
             sm.bows_played = sm.bows_played.max(people.iter().map(|c| c.bows_played()).max().unwrap_or(0));
+            // The bow is pictured close: the room's camera looks at her, a few cells high (the same hook as the healing strip's).
+            if sm.bow_from.is_some() && sm.bow_taken < 6 {
+                if let Some(([x, z], _)) = field.actors.displayed(field.selected_person()) {
+                    view.frame = Some((Vec3::new(x, 0.9, z), 2.2));
+                }
+            }
             if let Some(from) = sm.bow_from {
                 if sm.bow_taken < 6 && sm.t >= from + 6 * sm.bow_taken {
                     let name = format!("bow-{}-{}.png", sm.bows_shot, sm.bow_taken);
