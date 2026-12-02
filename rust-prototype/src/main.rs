@@ -14,6 +14,8 @@ mod boxes_screen;
 mod bag_screen;
 mod choice_screen;
 mod choice_smoke;
+mod bill_smoke;
+mod teleporter_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod sound_proof;
@@ -60,6 +62,7 @@ mod grass_smoke;
 mod roaming;
 mod roam_smoke;
 mod walk_stills;
+mod script_stills;
 mod talk_stills;
 mod model_sheet;
 mod model_probe;
@@ -407,14 +410,21 @@ fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) 
     option_screen::set_story(story);
 }
 
-fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
+/// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
+/// waits for an effect has none up (FireRed's closemessage and the message box exist only while a message is printed).
+fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, _field: &field_screen::Field) -> bool {
     p.menu
         || s.game.dialogue.is_some()
-        || (field.active() && !field.effect_playing())
         || slice_start::needs_starter(p, session)
         || !session.error.is_empty()
         || p.speed_hint.left > 0.
         || session.notice.is_some()
+}
+/// The field is free: no script runs and nothing is in the box. The controls bar, the hint and the calm moments of
+/// loading belong to a free field; a script that walks the player, plays an effect or waits has none of them, and no
+/// empty box either (FireRed shows neither during a scene).
+fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
+    !field.active() && !text_box_needed(p, s, session, field)
 }
 impl Simulation {
     /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
@@ -442,11 +452,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 24] = [
+const TEST_FLAGS: [&str; 25] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--own-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -454,6 +464,11 @@ fn test_run(args: &[String]) -> bool {
     args.iter().any(|a| TEST_FLAGS.contains(&a.as_str()) || a.starts_with("--battle"))
 }
 
+/// The height the player is drawn at: the ground the map draws at his place and what lifts him there (a jump's arc,
+/// free movement's own height). The one answer for a played step, a grid step and a script's step.
+fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
+    rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
+}
 fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
@@ -594,6 +609,8 @@ fn main() {
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.1 (LP-14): FireRed's own scripts ask for lists, the one part draws and the keys answer them.
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
+    // Bill's scene in the Sea Cottage, see bill_smoke.
+    let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
@@ -742,7 +759,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !own_smoke && !choice_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !bill_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -774,6 +791,11 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+    }
+    if roam_mode == roam_smoke::Mode::ScriptWalk {
+        // The way the game is played: the third-person camera and free movement.
+        prefs.third_person = true;
+        prefs.free_move = true;
     }
     if team_smoke {
         // Grid movement, nothing to start a battle meanwhile.
@@ -807,9 +829,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || own_smoke {
+    if shop_smoke || choice_smoke || own_smoke || bill_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if choice_smoke { "choice-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if bill_smoke { "bill-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -817,6 +839,8 @@ fn main() {
         prefs.wild_encounters = false;
         prefs.roaming = false;
         prefs.hud_hidden = false;
+        // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
+        prefs.third_person = bill_smoke;
     }
     if battle_flow {
         prefs.path = base.join("battle-flow-config.ini");
@@ -1096,6 +1120,7 @@ fn main() {
                                 && !shop_smoke
                                 && !own_smoke
                                 && !choice_smoke
+                                && !bill_smoke
                                 && !launcher_smoke),
                         ..default()
                     }),
@@ -1202,6 +1227,18 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .insert_resource({
+            // --roam-smoke script-walk <dir> <map> <x> <y> <dx> <dy>
+            let at = |n: usize| args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + n)).cloned();
+            let place = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| {
+                let num = |n: usize| at(n).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                (at(3).unwrap_or_default(), Cell(num(4), num(5)), Cell(num(6), num(7)))
+            });
+            let dir = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| at(2).map_or_else(|| base.join("script-walk"), PathBuf::from));
+            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), base.join("roam-smoke-result.json"))
+        })
+        .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
+        .add_systems(Update, script_stills::capture.after(models::update))
         .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
@@ -1239,6 +1276,10 @@ fn main() {
         .add_systems(PreUpdate, own_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
+        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
+        .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
+        .init_resource::<teleporter_screen::TeleporterDraw>()
+        .add_systems(Update, teleporter_screen::update.after(models::update))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1402,7 +1443,7 @@ fn input(
     }
     // F1 (View on a controller) hides or shows the text box while exploring. It has no effect
     // while the box is needed (a dialogue, a choice, settings), which always show it.
-    if keys.just_pressed(KeyCode::F1) && !text_box_needed(&p, &s, &session, &field) {
+    if keys.just_pressed(KeyCode::F1) && field_free(&p, &s, &session, &field) {
         p.hud_hidden = !p.hud_hidden;
     }
     // A script is running, or a map is being entered (its entry scripts and scenes not yet looked at): the player's keys
@@ -1657,7 +1698,7 @@ fn input(
             title_screen.ask_return();
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
-            field.abandon(&mut s);
+            field.abandon(&mut s, &mut session.state);
             let (map, cell) = s.world.respawn(session.state.respawn);
             let home = map == "home";
             s.place(&map, cell, (!home).then_some(Cell(0, -1)));
@@ -1788,14 +1829,13 @@ fn advance(
             }
             _ => now,
         };
-        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, x, z);
-        s.displayed = Vec3::new(x, height + ground, z);
+        s.displayed = Vec3::new(x, drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, x, z, height), z);
         s.moving = s.free.moving;
         return;
     }
     s.moving = s.game.busy();
     s.displayed = cell_position(s.game.position);
-    s.displayed.y += scenery.ground(p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z);
+    s.displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z, 0.);
     if let Some(m) = &s.game.motion {
         if m.target_map == s.game.map {
             let t = match between {
@@ -1807,10 +1847,7 @@ fn advance(
             } else {
                 cell_position(m.to)
             };
-            if m.jump {
-                displayed.y = (t * std::f32::consts::PI).sin() * 0.6;
-            }
-            displayed.y += scenery.ground(p.letsgo_scenery, &s.game.map, displayed.x, displayed.z);
+            displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, displayed.x, displayed.z, firered_native_prototype::jump_rise(m.jump, t));
             s.displayed = displayed;
         }
     }
