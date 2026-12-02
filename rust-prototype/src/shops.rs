@@ -8,6 +8,7 @@
 //! question, FireRed's lines, the money and the bag. The screens (shop_screen.rs, shop_draw.rs) turn keys into
 //! `Press`es and draw what `Shop` holds.
 use crate::core::{Data, State};
+use crate::list_move::{Shape, Wrap, YES_NO, answer};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -51,7 +52,7 @@ pub struct Shops {
 
 impl Shops {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = crate::made(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
     /// A word of strings.c by its label; the label itself when the import does not hold it (the tests check that every
@@ -229,6 +230,26 @@ pub enum Press {
     NextTab,
 }
 
+crate::directional_press!(Press);
+
+/// BUY, SELL and EXIT are drawn side by side.
+pub const MENU_SHAPE: Shape = Shape::Row;
+
+impl Shop {
+    /// The shape of what is on screen to choose from, when the shop is open.
+    pub fn shape(&self) -> Option<Shape> {
+        if !self.open {
+            return None;
+        }
+        match self.mode {
+            Mode::Menu => Some(MENU_SHAPE),
+            Mode::BuyConfirm { .. } | Mode::SellConfirm { .. } => Some(YES_NO),
+            Mode::Buy | Mode::Sell => Some(Shape::Column),
+            _ => None,
+        }
+    }
+}
+
 /// Where a message goes when it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
@@ -335,12 +356,12 @@ impl Shop {
             Mode::BuyCount { item, .. } => Some(shops.say("gText_Var1CertainlyHowMany", &[&item_name(data, *item)])),
             Mode::BuyConfirm { item, n, .. } => {
                 let total = price(data, *item) * u32::from(*n);
-                Some(shops.say("gText_Var1AndYouWantedVar2", &[&item_name(data, *item), &n.to_string(), &total.to_string()]))
+                Some(shops.say("gText_Var1AndYouWantedVar2", &[&item_name(data, *item), &n.to_string(), &crate::thousands(total)]))
             }
             Mode::SellCount { item, .. } => Some(shops.say("gText_HowManyWouldYouLikeToSell", &[&item_name(data, *item)])),
             Mode::SellConfirm { item, n, .. } => {
                 let pay = sell_price(data, shops, *item) * u32::from(*n);
-                Some(shops.say("gText_ICanPayThisMuch_WouldThatBeOkay", &["", "", &pay.to_string()]))
+                Some(shops.say("gText_ICanPayThisMuch_WouldThatBeOkay", &["", "", &crate::thousands(pay)]))
             }
             Mode::Message(line, _) => Some(line.clone()),
             _ => None,
@@ -354,8 +375,12 @@ impl Shop {
         let wrap = |c: usize, len: usize, back: bool| if len == 0 { 0 } else if back { (c + len - 1) % len } else { (c + 1) % len };
         match self.mode.clone() {
             Mode::Menu => match press {
-                Press::Up => self.menu_cursor = self.menu_cursor.saturating_sub(1),
-                Press::Down => self.menu_cursor = (self.menu_cursor + 1).min(MENU.len() - 1),
+                // BUY, SELL and EXIT are drawn side by side: left and right move them (BL-3244).
+                Press::Up | Press::Down | Press::Left | Press::Right => {
+                    if let Some(d) = press.dir() {
+                        self.menu_cursor = MENU_SHAPE.step(self.menu_cursor, MENU.len(), d, Wrap::Stops);
+                    }
+                }
                 Press::Confirm => match self.menu_cursor {
                     0 => {
                         self.buy_cursor = 0;
@@ -391,7 +416,7 @@ impl Shop {
                 _ => {}
             },
             Mode::BuyConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: !yes },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: press.dir().map_or(yes, |d| answer(yes, d)) },
                 Press::Confirm if yes => {
                     self.mode = match buy(data, state, item, n) {
                         Ok(_) => {
@@ -439,14 +464,14 @@ impl Shop {
                 _ => {}
             },
             Mode::SellConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: !yes },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: press.dir().map_or(yes, |d| answer(yes, d)) },
                 Press::Confirm if yes => {
                     self.mode = match sell(data, shops, state, item, n) {
                         Ok(pay) => {
                             self.sold += u32::from(n);
                             // item_menu.c 1931: the same sound for a sale.
                             crate::sound::ask("shop");
-                            Mode::Message(shops.say("gText_TurnedOverItemsWorthYen", &[&item_name(data, item), "", &pay.to_string()]), Then::Sell)
+                            Mode::Message(shops.say("gText_TurnedOverItemsWorthYen", &[&item_name(data, item), "", &crate::thousands(pay)]), Then::Sell)
                         }
                         Err(SellError::CantBuy) => {
                             Mode::Message(shops.say("gText_OhNoICantBuyThat", &[&item_name(data, item)]), Then::Sell)
@@ -550,13 +575,13 @@ mod tests {
         assert_eq!(MENU.map(|l| shops.say(l, &[])), ["BUY", "SELL", "SEE YA!"]);
         assert_eq!(shops.say("gText_YouDontHaveMoney", &[]), "You don't have enough money.");
         assert_eq!(shops.say("gText_Var1CertainlyHowMany", &["POTION"]), "POTION? Certainly.\nHow many would you like?");
-        assert_eq!(shops.say("gText_Var1AndYouWantedVar2", &["POTION", "2", "600"]), "POTION, and you want 2.\nThat will be ¥600. Okay?");
+        assert_eq!(shops.say("gText_Var1AndYouWantedVar2", &["POTION", "2", "600"]), "POTION, and you want 2.\nThat will be \u{e000}600. Okay?");
         assert_eq!(shops.say("gText_HereYouGoThankYou", &[]), "Here you are!\nThank you!");
         assert_eq!(shops.say("gText_NoMoreRoomForThis", &[]), "You have no more room for this\nitem.");
         assert_eq!(shops.say("gText_AnythingElseICanHelp", &[]), "Is there anything else I can do?");
         assert_eq!(shops.say("gText_OhNoICantBuyThat", &["TOWN MAP"]), "TOWN MAP? Oh, no.\nI can't buy that.");
-        assert_eq!(shops.say("gText_ICanPayThisMuch_WouldThatBeOkay", &["", "", "150"]), "I can pay ¥150.\nWould that be okay?");
-        assert_eq!(shops.say("gText_TurnedOverItemsWorthYen", &["POTION", "", "150"]), "Turned over the POTION(S)\nworth ¥150.");
+        assert_eq!(shops.say("gText_ICanPayThisMuch_WouldThatBeOkay", &["", "", "150"]), "I can pay \u{e000}150.\nWould that be okay?");
+        assert_eq!(shops.say("gText_TurnedOverItemsWorthYen", &["POTION", "", "150"]), "Turned over the POTION(S)\nworth \u{e000}150.");
         assert_eq!(plain(&shops.greeting, &[]), "Hi, there!\nMay I help you?");
         assert_eq!(plain(&shops.goodbye, &[]), "Please come again!");
     }
@@ -612,9 +637,9 @@ mod tests {
         assert_eq!(say(&shop, &shops, &data), "POTION? Certainly.\nHow many would you like?");
         keys(&mut shop, &shops, &data, &mut st, &[Up, Up, Confirm]);
         assert_eq!(shop.mode, Mode::BuyConfirm { item: potion, n: 3, yes: true });
-        assert_eq!(say(&shop, &shops, &data), "POTION, and you want 3.\nThat will be ¥900. Okay?");
+        assert_eq!(say(&shop, &shops, &data), "POTION, and you want 3.\nThat will be \u{e000}900. Okay?");
         // NO goes back to the list and spends nothing.
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!((shop.mode.clone(), st.money, bag_count(&data, &st, "ITEM_POTION")), (Mode::Buy, 3000, 0));
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Up, Confirm, Confirm]);
@@ -628,7 +653,7 @@ mod tests {
         // B leaves the list for the menu with FireRed's question; SEE YA! closes.
         keys(&mut shop, &shops, &data, &mut st, &[Back]);
         assert_eq!((shop.mode.clone(), shop.line.as_str()), (Mode::Menu, "Is there anything else I can do?"));
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Right, Confirm]);
         assert!(!shop.open && shop.just_closed && shop.blocks_field());
     }
 
@@ -726,7 +751,7 @@ mod tests {
         bag.add(&data, events, data.ids["ITEM_TOWN_MAP"], 1);
         bag.add(&data, events, data.ids["ITEM_ANTIDOTE"], 1);
         let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!(shop.mode, Mode::Sell);
         assert_eq!(shop.sell_items(&st, 0), [(potion, 5), (data.ids["ITEM_ANTIDOTE"], 1)]);
         assert_eq!(sell_price(&data, &shops, potion), 150);
@@ -735,13 +760,13 @@ mod tests {
         assert_eq!(shop.mode, Mode::SellCount { item: potion, n: 1, max: 5 });
         assert_eq!(say(&shop, &shops, &data), "POTION?\nHow many would you like to sell?");
         keys(&mut shop, &shops, &data, &mut st, &[Up, Confirm]);
-        assert_eq!(say(&shop, &shops, &data), "I can pay ¥300.\nWould that be okay?");
+        assert_eq!(say(&shop, &shops, &data), "I can pay \u{e000}300.\nWould that be okay?");
         // NO keeps everything.
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!((shop.mode.clone(), st.money, in_bag(&data, &st, potion)), (Mode::Sell, 100, 5));
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Confirm, Confirm]);
-        assert_eq!(say(&shop, &shops, &data), "Turned over the POTION(S)\nworth ¥300.");
+        assert_eq!(say(&shop, &shops, &data), "Turned over the POTION(S)\nworth \u{e000}300.");
         // item_menu.c 1931: SE_SHOP once, for the completed sale only.
         assert_eq!(crate::sound::asked_here(), ["shop"]);
         assert_eq!((st.money, in_bag(&data, &st, potion)), (400, 3));
@@ -750,7 +775,7 @@ mod tests {
         // The ANTIDOTE is one: no quantity, the question at once; selling it takes the slot out of the list.
         keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
         assert_eq!(shop.mode, Mode::SellConfirm { item: data.ids["ITEM_ANTIDOTE"], n: 1, yes: true });
-        assert_eq!(say(&shop, &shops, &data), "I can pay ¥50.\nWould that be okay?");
+        assert_eq!(say(&shop, &shops, &data), "I can pay \u{e000}50.\nWould that be okay?");
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Confirm]);
         assert_eq!((st.money, in_bag(&data, &st, data.ids["ITEM_ANTIDOTE"])), (450, 0));
         assert_eq!(shop.sell_items(&st, 0), [(potion, 3)]);
@@ -774,7 +799,7 @@ mod tests {
         assert_eq!(sell(&data, &shops, &mut st, potion, 99), Ok(14_850));
         assert_eq!((st.money, in_bag(&data, &st, potion)), (999_999, 201));
         let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm, Confirm]);
         assert_eq!(shop.mode, Mode::SellCount { item: potion, n: 1, max: 99 });
         assert_eq!(sell(&data, &shops, &mut st, potion, 202), Err(SellError::NotEnough));
         assert_eq!(sell(&data, &shops, &mut st, data.ids["ITEM_TOWN_MAP"], 1), Err(SellError::CantBuy));
@@ -868,7 +893,7 @@ mod tests {
         bag.add(&data, events, ball, 3);
         for label in shops.marts.keys() {
             let mut shop = open(&shops, &data, label);
-            keys(&mut shop, &shops, &data, &mut st, &[Down, Down, Confirm]);
+            keys(&mut shop, &shops, &data, &mut st, &[Right, Right, Confirm]);
             assert!(!shop.open, "{label}");
             assert_eq!(in_bag(&data, &st, ball), 3, "{label}");
         }
