@@ -2154,8 +2154,8 @@ mod pc_line_tests {
                 match id {
                     "STRINGID_PKMNTRANSFERREDSOMEONESPC" => "{STR_VAR_2} was transferred to\\nSomeone's PC.\\pIt was placed in\\nBOX {STR_VAR_1}.",
                     "STRINGID_PKMNTRANSFERREDBILLSPC" => "{STR_VAR_2} was transferred to\\nBILL'S PC.\\pIt was placed in\\nBOX {STR_VAR_1}.",
-                    "STRINGID_PKMNBOXSOMEONESPCFULL" => "BOX {STR_VAR_3} on\\nSomeone's PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.",
-                    "STRINGID_PKMNBOXBILLSPCFULL" => "BOX {STR_VAR_3} on\\nBILL'S PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.",
+                    "STRINGID_PKMNBOXSOMEONESPCFULL" => "BOX {STR_VAR_3} on\\nSomeone's PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.", // box-name-source: FireRed's string with a placeholder
+                    "STRINGID_PKMNBOXBILLSPCFULL" => "BOX {STR_VAR_3} on\\nBILL'S PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.", // box-name-source: FireRed's string with a placeholder
                     _ => return None,
                 }
                 .to_string(),
