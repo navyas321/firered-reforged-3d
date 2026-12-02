@@ -113,6 +113,9 @@ pub struct Room {
     /// as a fault to fix and the room stays built. The set is "the rooms the newest release shipped as built" and grows
     /// with every release (0.10.3 shipped these ten).
     pub released: bool,
+    /// A released room shipped before RC-11n keeps its plan without the long-piece turn; one that shipped after it (0.10.5's
+    /// Gym and two Marts) shipped WITH the turn, so its plan keeps it. Only read for a released room.
+    pub turned: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +141,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false) })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -344,7 +347,7 @@ pub fn plan(map: &Map) -> Plan {
         _ => None,
     };
     let class = |c: Cell| name(c).and_then(|n| k.kinds.get(n)).map(|i| i.class);
-    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
+    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released && !r.turned);
     let mut out = Plan::default();
     for &c in &cells {
         match &kind_of[&c] {
@@ -733,10 +736,10 @@ mod tests {
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 12;
+    const RELEASED_NOT_BUILT: usize = 5;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_686;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_171;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -749,8 +752,8 @@ mod tests {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        // RC-24: the rooms the newest release (0.10.3) shipped as built are built whatever a later rule says.
-        // The flag is on exactly these ten and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // RC-24: the rooms the newest release (0.10.5) shipped as built are built whatever a later rule says.
+        // The flag is on exactly these thirteen and on no other room, so it cannot be put on one to dodge the bound; the set grows
         // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
@@ -760,11 +763,14 @@ mod tests {
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_RivalsHouse",
+                "PewterCity_Gym",
                 "PewterCity_House1",
                 "PewterCity_House2",
+                "PewterCity_Mart",
                 "Route22_NorthEntrance",
                 "Route2_House",
                 "ViridianCity_House",
+                "ViridianCity_Mart",
                 "ViridianCity_PokemonCenter_1F",
                 "ViridianCity_School",
             ]
@@ -782,11 +788,18 @@ mod tests {
                 "PewterCity_House1",
                 "PewterCity_House2",
                 "PewterCity_Mart",
+                "PewterCity_Museum_2F",
+                "PewterCity_PokemonCenter_2F",
                 "Route22_NorthEntrance",
+                "Route2_EastBuilding",
                 "Route2_House",
+                "Route2_ViridianForest_NorthEntrance",
+                "Route2_ViridianForest_SouthEntrance",
+                "Route4_PokemonCenter_2F",
                 "ViridianCity_House",
                 "ViridianCity_Mart",
                 "ViridianCity_PokemonCenter_1F",
+                "ViridianCity_PokemonCenter_2F",
                 "ViridianCity_School",
             ]
         );
@@ -952,7 +965,7 @@ mod tests {
     }
 
     /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
-    /// file holds 0.10.3's ten rooms' plans; it is replaced when a release ships more).
+    /// file holds the thirteen rooms 0.10.5 shipped: 0.10.3's ten and the Gym and two Marts; it is replaced when a release ships more).
     #[test]
     fn a_released_rooms_plan_is_the_one_that_shipped() {
         let w = world();

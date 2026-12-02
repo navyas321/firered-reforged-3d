@@ -29,7 +29,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon with the ball you choose, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
-- **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
+- **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; Viridian City's old man catches his WEEDLE to show you how; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
@@ -60,14 +60,14 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 |---|---|---|---|---|---|
 | Pallet Town | Partly done | Oak's welcome, your first Pokémon and your rival | Yes | 3 of 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
-| Viridian City | Partly done | OAK's PARCEL | Not yet | 4 of 6 | No wild Pokémon |
+| Viridian City | Partly done | OAK's PARCEL | Not yet | 5 of 6 | No wild Pokémon |
 | Route 22 | Done | Your rival | Yes | All 1 | Yes |
-| Route 2 | Partly done | Yes | Not yet | 1 of 4 | Yes |
+| Route 2 | Partly done | Yes | Not yet | All 4 | Yes |
 | Viridian Forest | Partly done | Its trainers | Not yet | No buildings | Yes |
-| Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 4 of 8 | No wild Pokémon |
+| Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 6 of 8 | No wild Pokémon |
 | Route 3 | Not done | Not yet | Not yet | No buildings | Yes |
 | Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
-| Route 4 | Partly done | Not yet | Yes | Not yet | Yes |
+| Route 4 | Partly done | Not yet | Yes | 1 of 2 | Yes |
 | The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
