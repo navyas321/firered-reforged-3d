@@ -39,13 +39,14 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 2
+RECIPE = 3
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
+STAIRS_BOUND = 0.45  # a staircase kept at its full height is squeezed along its run no further than this (RC-19 ii)
 FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
 ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
 NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
@@ -215,6 +216,18 @@ def squeeze(e, quarter, want):
     sx, sz = min(1.0, want[0] / max(w, 0.01)), min(1.0, want[1] / max(d, 0.01))
     fits = min(sx, sz) >= 0.5 and (w * sx) * (d * sz) >= 0.5 * want[0] * want[1]
     return sx, sz, fits
+
+
+def repeat_squeeze(e, quarter, want):
+    """RC-19 (i): a kind that repeats (bookshelf, counter, display case, shelf, table) is laid as N whole pieces side by
+    side (and in rows) at their true size where its cells are longer than one piece: N = the nearest whole number of pieces,
+    each squeezed only by what the rounding leaves. (sx, sz, fits, N across, N deep); fits when neither is below a half."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    if (quarter or 0) % 2:
+        w, d = d, w
+    nw, nd = max(1, round(want[0] / max(w, 0.01))), max(1, round(want[1] / max(d, 0.01)))
+    sx, sz = min(1.0, want[0] / (nw * max(w, 0.01))), min(1.0, want[1] / (nd * max(d, 0.01)))
+    return sx, sz, min(sx, sz) >= 0.5, nw, nd
 
 
 def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
@@ -564,12 +577,12 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12):
+    def lump_groups(self, bone, want, most=12, contain=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want))
+        key = (bone, tuple(want), contain)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -609,6 +622,12 @@ class Model:
                     filled = (bx1 - bx0) * (bz1 - bz0) >= need
             b = [bx0, bx1, bz0, bz1]
             if (b[1] - b[0]) * (b[3] - b[2]) >= need:
+                # RC-22: what lies within the group's outline at any height (a statue's upper part over its base) is part of
+                # it: the piece is not cut in half.
+                for j, ob in enumerate(boxes if contain else ()):
+                    if j not in joined and ob[0] >= b[0] - 5 and ob[1] <= b[1] + 5 and ob[2] >= b[2] - 5 and ob[3] <= b[3] + 5:
+                        members.append(j)
+                        joined.add(j)
                 found.append((frozenset(members), b))
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
         tops = self.lump_tops(bone)
@@ -1068,6 +1087,72 @@ def room_box(model):
     return model.box
 
 
+def tint_of(model, texture):
+    """The colour Let's Go multiplies a surface's picture by: the vertex colours of the faces that use it, weighted by area
+    (the Pewter Gym's wall and floor are deep blue-grey, drawn bright when the picture is laid alone). None when it is white."""
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    total, acc = 0.0, [0.0, 0.0, 0.0]
+    for mi, f, cols, nr in model.triangles(roots):
+        if 7 not in cols:
+            continue
+        mat = model.m["materials"][mi]
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        if not sh or gf2glb.tex_name(model.m, mat, sh) != texture:
+            continue
+        pa, pb, pc = (cols[0][v] for v in f)
+        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+        a = math.sqrt((uy * vz - uz * vy) ** 2 + (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2) / 2
+        for k in range(3):
+            acc[k] += a * sum(cols[7][v][k] for v in f) / 3 / 255.0
+        total += a
+    if total <= 0:
+        return None
+    t = [x / total for x in acc]
+    # Only the hue: Let's Go's vertex colours are mostly baked shading (a darkening of 0.4 to 0.9 everywhere), which the game's
+    # own indoor light stands for; the colour cast is kept (normalised by its brightest channel).
+    t = [round(x / max(max(t), 1e-6), 3) for x in t]
+    return None if min(t) >= 0.97 else t
+
+
+def ground_texture(model, texdir, above=-1e9):
+    """BL-3235: what a player stands on. Where the room model has a ground of its own (a surface under the ground shader,
+    near the floor: the Pewter Gym's arena field the rocks stand on), its picture is the floor, not the picture of the
+    room shell's floor part (which there is a reflecting, glowing floor that reads as pool water when drawn flat).
+    Returns (texture, cells per repeat) or (None, None)."""
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    area, span = {}, {}
+    for mi, f, cols, nr in model.triangles(roots):
+        mat = model.m["materials"][mi]
+        if not (mat["shader"] or "").startswith("FieldGroundShader"):
+            continue
+        pa, pb, pc = (cols[0][v] for v in f)
+        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        size = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if size < 1e-6 or abs(ny) / size < 0.95 or (pa[1] + pb[1] + pc[1]) / 3 > 50 or (pa[1] + pb[1] + pc[1]) / 3 < above:
+            continue
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        t = gf2glb.tex_name(model.m, mat, sh) if sh else None
+        if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
+            continue
+        area[t] = area.get(t, 0.0) + size / 2
+        uv = cols.get(3)
+        if uv:
+            for x, y in ((f[0], f[1]), (f[1], f[2])):
+                d = math.dist(cols[0][x][:3], cols[0][y][:3])
+                du = math.dist(uv[x][:2], uv[y][:2])
+                if d > 1 and du > 1e-4:
+                    span.setdefault(t, []).append(du / d)
+    if not area:
+        return None, None
+    t = max(area, key=area.get)
+    rates = sorted(span.get(t, [0.01]))
+    per_unit = rates[len(rates) // 2]
+    return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0)
+
+
 def floor_texture(model, texdir):
     """The floor picture when the room has no floor part by name: the material with the most area among its level
     faces at the floor's height, and how many cells one repeat covers."""
@@ -1097,6 +1182,14 @@ def floor_texture(model, texdir):
 def import_rooms(romfs, out, proto=PROTO, log=print):
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
     plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
+    # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
+    pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
+
+    def frozen(room_name):
+        """The ONE place that decides a room is frozen: it is in the pinned file. Every rule that must not change a shipped
+        room asks this."""
+        return room_name in pinned
+
     table = load_json(os.path.join(proto, "room-kinds.json"))
     world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
     work = os.path.join(HERE, "work")
@@ -1158,12 +1251,18 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         entry = {"letsgo": room["letsgo"], "pieces": {}}
         # RC-2: the room's own floor (its floor part's picture) and wall (by shape, wall_texture).
         bone = own.surface("floor")
-        t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
+        # (a ground only counts where it lies at or above the floor part's top: a lawn seen below the floor is not stood on)
+        ftop = own.extent([bone])[1][1] if bone is not None and own.extent([bone]) else 0.0
+        t, cells = ground_texture(own, texdir, ftop - 1.0)
+        if not t:
+            t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
         if t:
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
             how = own.name(bone) if bone is not None else "level faces at the floor's height"
             entry["floor"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{how}"}
+            if tint_of(own, t):
+                entry["floor"]["tint"] = tint_of(own, t)
         else:
             log(f"rooms: {name}: no floor picture (no floor part, no level faces)")
         t, cells, share = wall_texture(own, texdir)
@@ -1173,9 +1272,23 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
+            if tint_of(own, t):
+                entry["wall"]["tint"] = tint_of(own, t)
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
+        # FireRed's spin and stop tiles are the room's own panels (a material named by the kind table), when it has them.
+        for pkind in ("spin arrow", "stop pad"):
+            word = table["kinds"][pkind].get("panel")
+            for mat in own.m["materials"]:
+                if word and mat["name"].startswith(word):
+                    sh, _ = gf2glb.choose(mat["shader"] or "", mat, own.m, 1.0, 0.0)
+                    tx = gf2glb.tex_name(own.m, mat, sh) if sh else None
+                    if tx and os.path.exists(os.path.join(texdir, tx + ".png")):
+                        file = f"{own.folder}_{tx}.png"
+                        shutil.copy2(os.path.join(texdir, tx + ".png"), os.path.join(dest, file))
+                        entry.setdefault("panels", {})[pkind] = "letsgo/rooms/" + file
+                        break
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
         left_why = None
@@ -1188,7 +1301,37 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
             hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"]) == kind]
             found = None
-            if hand:
+            pin = pinned.get(name, {}).get("pieces", {}).get(kind)
+            if frozen(name) and not pin:
+                raise SystemExit(f"rooms: {name} is a released room and the pinned file has no piece for its kind {kind}")
+            if pin:
+                # RC-24: a released room is made of exactly the parts it shipped with, not of what the rules choose now.
+                key, _, names_ = pin["source"].partition(":")
+                part_names = names_.split("+")
+                try:
+                    mdl = model(key)
+                except Exception:
+                    mdl = None
+                bone = under = None
+                if mdl is not None:
+                    pool = [o for _, o, _ in mdl.candidates(words, stairs, table["kinds"][kind].get("parts", {}).get(room["building"], []), info.get("device", False))]
+                    if key == room["letsgo"] and info["class"] == "piece":
+                        for o in list(pool):
+                            part = mdl.objects[o][0] if o in mdl.objects else o
+                            pool += mdl.lump_groups(part, want[:2], contain=False)
+                    named = {mdl.name(o): o for o in pool}
+                    by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
+                    bone = named.get(part_names[0], by_bone.get(part_names[0]))
+                    if len(part_names) > 1:
+                        under = by_bone.get(part_names[1])
+                if bone is None or (len(part_names) > 1 and under is None):
+                    raise SystemExit(f"rooms: {name} is a released room: its {kind} must be the part {pin['source']} as it shipped, and your Let's Go files do not hold that part")
+                if under is not None and info.get("device"):
+                    mdl.narrow_pairs.add((bone, under))
+                if "whole" in pin:
+                    whole[(name, kind)] = tuple(pin["whole"])
+                found = (mdl, bone, mdl.extent([bone] + ([under] if under is not None else [])), under, pin.get("joins"), 1.0, "pinned: as the release shipped it")
+            elif hand:
                 key, bone_name = hand[0]["piece"].split(":")
                 mdl = model(key)
                 bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
@@ -1273,7 +1416,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         if place == "own room" and info["class"] == "piece":
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
-                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2])]
+                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2], contain=not frozen(name))]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -1309,7 +1452,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 across = (ext_m[2][1] - ext_m[2][0] if q % 2 else ext_m[0][1] - ext_m[0][0]) / UNIT
                                 if across > 0.05 and cells[0] / across < 0.75:
                                     continue
-                            if cells is want and len(wants_of.get(kind, [])) > 1:
+                            # (a room the newest release shipped keeps its pieces as shipped, RC-24: no repeat, no lump containment)
+                            if info.get("repeat") and not frozen(name) and cells is want and (name, kind) not in whole and not info.get("group"):
+                                sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
+                                sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+                            elif cells is want and len(wants_of.get(kind, [])) > 1:
                                 sqs = [squeeze(ext_m, q, w) for w in wants_of[kind]]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
                             else:
@@ -1341,7 +1488,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
                         found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept, the room is not built (RC-19)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
-                        unbound[(name, kind)] = whole_s
+                        if stairs and whole_s >= STAIRS_BOUND:
+                            # RC-19 (ii): a way up must reach the height it leads to: a staircase scaled whole would not (Red's
+                            # 1F stairs would stand 1.25 high where the wall is 2.8), so it keeps its full height and is fitted
+                            # along its run; the squeeze (not below 0.45) is the listed fault and the room stays buildable.
+                            found = item[1:] + (place + f", none fits: fitted along its run, full height kept, squeezed to {whole_s:.2f} (a listed fault, bound {STAIRS_BOUND})",)
+                        else:
+                            unbound[(name, kind)] = whole_s
                     else:
                         found = item[1:] + (place + ", none fits: covers under half its cells",)
             if not found:
@@ -1431,7 +1584,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                item["worst"] = round(min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
+                if info.get("repeat") and not frozen(name) and (name, kind) not in whole:
+                    item["repeat"] = True
+                item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True
@@ -1447,6 +1602,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 piece_from_tris(mdl.m, ptex, mirrored(tris, centre[0]), os.path.join(dest, mfile), (centre[0], 0.0, centre[1]))
                 item["mirror"] = "letsgo/rooms/" + mfile
             entry["pieces"][kind] = item
+            pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
+            if pin_size and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
+                raise SystemExit(f"rooms: {name} is a released room: its {kind} was {pin_size} as shipped and the importer made {item['size']}: a rule changed it")
             log(f"rooms: {name}: {kind} <- {item['source']} ({place}), {item['size']}")
         if left_why:
             log(f"rooms: {name}: left, not made: {left_why}")
@@ -1468,6 +1626,32 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     log(f"rooms: pieces below the squeeze bound (RC-19; their rooms are not built): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
+    # To pin the next release's rooms: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B names them; their plan (room-plans.json) and
+    # the parts and sizes of this import are written into room-plans-released.json (then flag them "released" in rooms.json).
+    wanted = [n for n in os.environ.get("FR3D_WRITE_RELEASED_PLANS", "").split(",") if n]
+    if wanted:
+        path = os.path.join(proto, "room-plans-released.json")
+        data = load_json(path)
+        for n in wanted:
+            if n not in manifest["rooms"]:
+                raise SystemExit(f"rooms: FR3D_WRITE_RELEASED_PLANS names {n}, which this import did not make")
+            pieces = {}
+            for kind, v in manifest["rooms"][n]["pieces"].items():
+                e = {"source": v["source"]}
+                if "joined_into" in v:
+                    e["joined_into"] = v["joined_into"]
+                else:
+                    e["size"] = v["size"]
+                    if "joins" in v:
+                        e["joins"] = v["joins"]
+                    if v.get("whole"):
+                        e["whole"] = v["squeeze"]
+                pieces[kind] = e
+            data["rooms"][n] = {"plan": plans[n], "pieces": pieces}
+        data["rooms"] = dict(sorted(data["rooms"].items()))
+        with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
+            f.write(json.dumps(data, indent=1) + chr(10))
+        log(f"rooms: pinned {wanted} in room-plans-released.json")
     return manifest
 
 

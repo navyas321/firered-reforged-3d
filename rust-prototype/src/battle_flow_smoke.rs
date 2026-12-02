@@ -123,6 +123,9 @@ const CASES: [Case; 24] = [
 ];
 
 /// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
+fn case_name_of(sm: &BattleFlowSmoke) -> String {
+    sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default()
+}
 fn case_name(case: Case) -> String {
     format!("{case:?}").to_lowercase()
 }
@@ -139,6 +142,27 @@ fn select_cases(list: Option<&str>) -> (Vec<Case>, Vec<String>) {
     let cases: Vec<Case> = CASES.iter().chain(NAMED_ONLY.iter()).copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
     let failures = if cases.is_empty() { [failures, vec!["--battle-flow-cases names no case".into()]].concat() } else { failures };
     (cases, failures)
+}
+
+/// The beat log as a table: one line per run of frames in the same beat of the same case: its frames, the real seconds, the
+/// virtual clock's relative speed (lowest to highest), the director's input seconds, and the speed factor taken (lowest to highest).
+fn beat_table(log: &[(String, String, f32, f32, f32, f32)]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < log.len() {
+        let key = (&log[i].0, &log[i].1);
+        let end = (i..log.len()).find(|&j| (&log[j].0, &log[j].1) != key).unwrap_or(log.len());
+        let run = &log[i..end];
+        let (real, input): (f32, f32) = run.iter().fold((0., 0.), |a, r| (a.0 + r.2, a.1 + r.4));
+        let range = |f: &dyn Fn(&(String, String, f32, f32, f32, f32)) -> f32| {
+            let lo = run.iter().map(f).fold(f32::MAX, f32::min);
+            let hi = run.iter().map(f).fold(f32::MIN, f32::max);
+            format!("{lo:.2}-{hi:.2}")
+        };
+        lines.push(format!("{} {} frames {} real {real:.2} s virtual speed {} director input {input:.2} s factor {}", key.0, key.1, run.len(), range(&|r| r.3), range(&|r| r.5)));
+        i = end;
+    }
+    lines
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -206,10 +230,21 @@ pub(super) struct BattleFlowSmoke {
     /// Keys pressed while "Forget which move?" was open, this case.
     forget_keys: u32,
     max_hp_before: u16,
+    /// LevelUp: the battle box's (level, HP, maximum HP) and the battle's own (HP, maximum HP) as each "grew to" line
+    /// first shows (BL-3232: the box takes the level with its HP numbers as the full bar empties).
+    box_at_grew: Vec<(u16, u16, u16, u16, u16)>,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
     step_secs: f32,
     failures: Vec<String>,
+    /// Per frame while a battle is on: the case, the beat's name, the real frame time, the virtual clock's relative speed, the
+    /// director's input time and the speed factor its beat took.
+    beat_log: Vec<(String, String, f32, f32, f32, f32)>,
+    /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
+    ball_key: String,
+    ball_shots: u32,
+    /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
+    ball_rest_from: usize,
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
@@ -254,11 +289,21 @@ pub(super) fn drive(
     log: Query<&Text, With<battle_screen::Log>>,
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
+    clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
+    }
+    // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
+    // field enters a battle (the beat log below shows what it does to the battle's pace).
+    let hold_shift = std::env::args().any(|a| a == "--battle-flow-hold-shift");
+    // `--battle-flow-hold-a`: the confirm button (the pad's South and East in a battle page, Space) held from the start to the end.
+    let hold_a = std::env::args().any(|a| a == "--battle-flow-hold-a");
+    if battle.active {
+        let case_name = sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default();
+        sm.beat_log.push((case_name, director.player.beat_name(), clocks.0.delta_secs(), clocks.1.relative_speed(), director.player.last_step.0, director.player.last_step.1));
     }
     sm.frames += 1;
     sm.stage_frames += 1;
@@ -286,7 +331,17 @@ pub(super) fn drive(
         KeyCode::ShiftLeft,
         KeyCode::Escape,
     ] {
+        // A held key stays down: it is pressed once and never released (a press every frame would be a new press every frame).
+        if (hold_shift && k == KeyCode::ShiftLeft) || (hold_a && k == KeyCode::Space) {
+            continue;
+        }
         keys.release(k);
+    }
+    if hold_shift {
+        keys.press(KeyCode::ShiftLeft);
+    }
+    if hold_a {
+        keys.press(KeyCode::Space);
     }
     // The keys a controller's direct buttons stand for (the Jump case).
     for k in super::gamepad::FORGET_JUMP {
@@ -295,6 +350,8 @@ pub(super) fn drive(
     // The step is a held key (a tap only turns the player), released once the step is judged.
     if sm.stage != Stage::Step {
         keys.release(KeyCode::ArrowDown);
+        // The row of moves in "Forget which move?" is stepped by right (BL-3244).
+        keys.release(KeyCode::ArrowRight);
     }
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
@@ -303,6 +360,35 @@ pub(super) fn drive(
             sm.shots.push(name);
         }
     };
+    // `--battle-flow-ball-shots`: a picture each time the ball enters a new phase (in the hand, in flight, opening, at rest), by
+    // quarters of the flight and of the opening, at normal pace with nothing held.
+    if std::env::args().any(|a| a == "--battle-flow-ball-shots") && battle.active {
+        use battle_director::Ball;
+        let phase = match director.player.ball {
+            None => None,
+            Some(Ball::Held) => Some("hand".to_string()),
+            Some(Ball::Flying(k)) => Some(format!("flight{}", (k * 4.) as u32)),
+            Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 4.) as u32)),
+            Some(Ball::Resting(_)) => {
+                if !sm.ball_key.contains("rest") {
+                    sm.ball_rest_from = sm.frames as usize;
+                }
+                Some(format!("rest{}", (sm.frames as usize).saturating_sub(sm.ball_rest_from) / 18))
+            }
+            Some(Ball::Returning(k)) => Some(format!("return{}", (k * 2.) as u32)),
+        };
+        if let Some(phase) = phase {
+            let at = format!("{}-{}", director.player.ball_hand.map_or("x".into(), |h| h.to_string()), phase);
+            if sm.ball_key != at && sm.ball_shots < 40 {
+                sm.ball_key = at.clone();
+                sm.ball_shots += 1;
+                let name = format!("ball-{}-{:02}-{at}", case_name_of(sm), sm.ball_shots);
+                let file = path.with_file_name(format!("battle-flow-{name}.png"));
+                c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+                sm.shots.push(name);
+            }
+        }
+    }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
@@ -316,6 +402,10 @@ pub(super) fn drive(
             "sounds_not_checked": super::sound_proof::NOT_CHECKED,
             "pictures": sm.shots,
             "frames": sm.frames,
+            "hold_shift": std::env::args().any(|a| a == "--battle-flow-hold-shift"),
+            "hold_a": std::env::args().any(|a| a == "--battle-flow-hold-a"),
+            "game_speed": director.player.speed,
+            "beat_log": beat_table(&sm.beat_log),
             "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
         let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
@@ -346,6 +436,14 @@ pub(super) fn drive(
     }
     // A page FireRed's text waits on is passed by a press (one every eight frames), as a player does. OAK's first
     // waiting page is held up first for a picture of it with its prompt (the box shows it).
+    if case == Case::LevelUp && director.player.waiting_for_button() {
+        let grew = director.player.shown.last().and_then(|l| l.replace('\n', " ").strip_prefix("BULBASAUR grew to LV. ").and_then(|n| n.trim_end_matches('!').parse::<u16>().ok()));
+        if let (Some(level), Some(b)) = (grew, director.player.box_of(0)) {
+            if !sm.box_at_grew.iter().any(|(l, ..)| *l == level) {
+                sm.box_at_grew.push((level, b.hp, b.max, battle.battle.mons[0].hp, battle.battle.mons[0].stats[0]));
+            }
+        }
+    }
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
         let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
@@ -595,6 +693,14 @@ pub(super) fn drive(
             sm.then_run = false;
             sm.music_in_battle = None;
             sm.music_seen.clear();
+            // `FR3D_BAR_MOVES` (hidden pictures of the command bar): the lead's four moves, by name, as 'MOVE_A,MOVE_B,MOVE_C,MOVE_D'.
+            if let Ok(list) = std::env::var("FR3D_BAR_MOVES") {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let ids: Vec<u16> = list.split(',').filter_map(|n| data.ids.get(n.trim()).copied()).collect();
+                if let (Some(m), 4) = (state.party.get_mut(0), ids.len()) {
+                    m.set_moves(data, [ids[0], ids[1], ids[2], ids[3]]);
+                }
+            }
             let slot = 0;
             if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {
@@ -787,7 +893,7 @@ pub(super) fn drive(
                     return;
                 }
                 let key = match (case, sm.sub) {
-                    (Case::Forget, 0..=2) => KeyCode::ArrowDown,
+                    (Case::Forget, 0..=2) => KeyCode::ArrowRight,
                     (Case::Forget, _) => KeyCode::Space,
                     (Case::Jump, 0) => super::gamepad::FORGET_JUMP[3],
                     (Case::Jump, _) => super::gamepad::FORGET_JUMP[1],
@@ -1204,6 +1310,14 @@ pub(super) fn drive(
                         up(sm.level_before + 1)
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
+                            // BL-3232: at each "grew to" line the box already shows that level's maximum HP and the current
+                            // HP raised by the same amount (the HP lost stays the same); the last one is the battle's own numbers.
+                            && {
+                                let at = |n: u16| sm.box_at_grew.iter().find(|(l, ..)| *l == n).copied();
+                                let (first, last) = (at(u16::from(sm.level_before) + 1), at(u16::from(sm.level_before) + 2));
+                                first.is_some_and(|(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max - hp == now_max - now_hp)
+                                    && last.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp && first.is_some_and(|(_, _, m1, ..)| max > m1))
+                            }
                             && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
                             && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("BULBASAUR learned LEECH SEED!"))

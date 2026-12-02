@@ -201,8 +201,26 @@ pub(super) fn ball_key(ball: u16) -> &'static str {
 }
 /// The clips the importer gives every ball model, by name (tools/letsgo/import_letsgo_balls.py BALL_CLIPS).
 pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1", "Rock2", "Rock3", "Close", "Click", "Wait"];
-/// The ball model is 8.5 cm across at its own size; the stage draws it as large as the drawn ball was (radius 0.12).
-const BALL_SCALE: f32 = 3.0;
+/// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m), the size Let's Go draws it at. The stage
+/// draws every ball at that size, in the metres the people and the Pokemon stand in (1): the catch is read from the close shot
+/// below (`CATCH_EYE`). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
+const BALL_SCALE: f32 = 1.0;
+/// Where the catch's close camera stands from the ball, by a rule (metres): this far towards the side the player's camera is on,
+/// this far to the side of that line, this far above the ball's centre; and its lens.
+const CATCH_BACK: f32 = 0.40;
+const CATCH_SIDE: f32 = 0.16;
+const CATCH_UP: f32 = 0.11;
+const CATCH_FOV_DEGREES: f32 = 30.;
+/// The player's camera, relative to the stage (the main view's eye).
+const MAIN_EYE: Vec3 = Vec3::new(0.9, 1.5, 5.6);
+
+/// The catch's close view: from the ball's own place, on the side of the stage the player's camera is on (`camera_at`), a little
+/// to the side and above; looking a little above its centre. The eye and the point it looks at.
+pub(super) fn catch_view(ball: Vec3, camera_at: Vec3) -> (Vec3, Vec3) {
+    let toward = Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z).try_normalize().unwrap_or(Vec3::Z);
+    let side = toward.cross(Vec3::Y);
+    (ball + toward * CATCH_BACK + side * CATCH_SIDE + Vec3::Y * CATCH_UP, ball + Vec3::Y * BALL_RADIUS * 0.3)
+}
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
 const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
@@ -307,6 +325,9 @@ pub(super) fn ball_model(
             };
             (i, t)
         });
+        // With no clip asked (in the hand, in flight) the ball is CLOSED: the Open clip at its first frame. Bevy leaves
+        // a stopped clip's last pose on the bones, so a ball used before came back open (BL-3236 point 6).
+        let want = want.or(Some((1, 0.)));
         match want {
             Some((i, t)) => {
                 if clips.current != Some(i) {
@@ -355,12 +376,15 @@ pub(super) fn ball(
         _ => spot(1) + Vec3::new(0.3, 1.4, -1.6),
     };
     let side = director.player.ball_side.min(1);
-    let rest = spot(side) + Vec3::new(0., 0.13, if side == 1 { 0.35 } else { -0.35 });
+    // The ball lies on the ground: its centre is one radius above it.
+    let rest = spot(side) + Vec3::new(0., BALL_RADIUS, if side == 1 { 0.35 } else { -0.35 });
     match b {
         // A trainer's ball: in its hand until the throw lets it go, from the hand's place at that moment to the Pokemon's
         // spot, and back to the hand when the Pokemon is recalled.
         Ball::Held => {
-            t.translation = hand_or_reach(&hands, side);
+            // The hand that holds it: the thrower's (a catch's ball leaves the player's hand while the Pokemon it is thrown
+            // at is on the other side).
+            t.translation = hand_or_reach(&hands, director.player.ball_hand.unwrap_or(side));
             t.rotation = Quat::IDENTITY;
             t.scale = Vec3::ONE;
         }
@@ -438,12 +462,14 @@ pub(super) fn update(
         let red = materials.add(StandardMaterial { base_color: Color::srgb_u8(214, 40, 40), perceptual_roughness: 0.5, ..default() });
         let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
         let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
+        // The drawn fallback ball, every part in the ball's own size: one scale (BALL_RADIUS) for all of them.
+        let k = BALL_RADIUS / 0.12;
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
-            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
-            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123, 0.018))), MeshMaterial3d(dark.clone())));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035, 0.02))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
         });
     }
     let want = screen.active && enabled(&p, &stages);
@@ -477,7 +503,29 @@ const FOV_Y_DEGREES: f32 = 42.;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
 /// name cards, above the text box (the box's top edge is about 0.74 of the way down).
 pub(super) const SAFE_TOP: f32 = 0.17;
-pub(super) const SAFE_BOTTOM: f32 = 0.72;
+
+/// The bottom of the safe part, from the layout's own numbers (never a typed fraction): the top of the battle's text box over the
+/// stage. From the bottom of the screen: the panel's bottom padding, the command bar (two rows of buttons and their gap), the
+/// gap, and the text box (two lines of the battle's type and its padding). Its top is where a Pokemon's feet must stay above.
+pub(super) fn safe_bottom_for(screen_height: f32) -> f32 {
+    use super::ui_tokens as t;
+    let box_h = 2. * t::BATTLE_TEXT_PAD.1 + 2. * t::BATTLE_LINE.size * t::DIALOGUE_LINE;
+    ((screen_height - t::BATTLE_STAGE_BOTTOM - t::BATTLE_BAR_H - t::BATTLE_STAGE_GAP - box_h) / screen_height).clamp(0.3, 0.9)
+}
+/// The safe bottom of the window now (bits of an f32; 0 until the first frame, which is a 720-high window's).
+static SAFE_BOTTOM_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub(super) fn safe_bottom() -> f32 {
+    match SAFE_BOTTOM_BITS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => safe_bottom_for(720.),
+        bits => f32::from_bits(bits),
+    }
+}
+/// Follows the window's height each frame.
+pub(super) fn track_safe_bottom(window: Query<&Window, With<bevy::window::PrimaryWindow>>) {
+    if let Ok(w) = window.single() {
+        SAFE_BOTTOM_BITS.store(safe_bottom_for(w.height()).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
 
 /// Where a standing Pokemon's top and bottom fall on the screen (0 the top edge, 1 the bottom) seen from `eye` towards
 /// `look`; None when it is behind the camera.
@@ -496,13 +544,13 @@ pub(super) fn screen_span(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Opt
 
 /// Does every subject (feet, height) stay whole inside the part of the screen above the text box?
 fn fits(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> bool {
-    subjects.iter().all(|(feet, h)| screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= SAFE_TOP && bottom <= SAFE_BOTTOM))
+    subjects.iter().all(|(feet, h)| screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= SAFE_TOP && bottom <= safe_bottom()))
 }
 
 /// Tilts the view so the subjects, together, sit in the middle of the safe part of the screen.
 fn centre(eye: Vec3, mut look: Vec3, subjects: &[(Vec3, f32)]) -> Vec3 {
     let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
-    let target = (SAFE_TOP + SAFE_BOTTOM) / 2.;
+    let target = (SAFE_TOP + safe_bottom()) / 2.;
     for _ in 0..10 {
         let spans: Vec<(f32, f32)> = subjects.iter().filter_map(|(f, h)| screen_span(eye, look, *f, *h)).collect();
         if spans.len() != subjects.len() {
@@ -649,7 +697,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, fo
             }
             Shot { eye, look, fov: default_fov }
         }
-        View::Main | View::Side(_) => {
+        View::Main | View::Side(_) | View::Ball => {
             let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), 0.7), (spot(1), 0.7)]);
             Shot { eye, look, fov: default_fov }
         }
@@ -668,6 +716,7 @@ pub(super) fn camera(
     mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 2])>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
+    ball: Query<&Transform, (With<BallPart>, Without<SceneCamera>)>,
 ) {
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
@@ -682,6 +731,16 @@ pub(super) fn camera(
     }
     if !on || p.menu {
         return;
+    }
+    // A catch cuts to a close shot of the ball on the ground, from its landing through the rocks and the click or the break-out
+    // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
+    if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
+        if let Ok(b) = ball.single() {
+            let (eye, aim) = catch_view(b.translation, STAGE + MAIN_EYE);
+            *camera.0 = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
+            return;
+        }
     }
     // A trainer's opening cuts to its shots (BL-3233): placed from the trainers' spots and heights, no easing, no drift.
     if let Some(view) = director.player.view.filter(|v| v.is_cut()) {
@@ -846,6 +905,32 @@ pub(super) fn hud_style(
 mod tests {
     use super::*;
 
+    /// The safe zone's bottom is the text box's top from the layout's numbers: at 720 high it lies above the box's top edge (the
+    /// bar's 132 px, the gaps and the two-line box under it), and a taller window gives a larger fraction.
+    #[test]
+    fn the_safe_zone_ends_where_the_text_box_begins() {
+        use super::super::ui_tokens as t;
+        let box_top = |h: f32| h - t::BATTLE_STAGE_BOTTOM - t::BATTLE_BAR_H - t::BATTLE_STAGE_GAP - (2. * t::BATTLE_TEXT_PAD.1 + 2. * t::BATTLE_LINE.size * t::DIALOGUE_LINE);
+        assert!((safe_bottom_for(720.) * 720. - box_top(720.)).abs() < 0.01);
+        assert!(safe_bottom_for(720.) < 0.7, "under the old typed 0.72: the box top was 0.686 of the height before the bar had two rows");
+        assert!(safe_bottom_for(1080.) > safe_bottom_for(720.) && safe_bottom_for(540.) < safe_bottom_for(720.));
+    }
+
+    /// The catch's close camera looks at the ball, stands above the ground, at the shot's distance and on the side of the player's camera.
+    #[test]
+    fn the_catch_camera_is_placed_from_the_ball_by_a_rule() {
+        for ball in [STAGE + Vec3::new(-0.1, BALL_RADIUS, -1.0), STAGE + Vec3::new(1.5, BALL_RADIUS, 2.0), STAGE + Vec3::new(-3., BALL_RADIUS, 0.)] {
+            let camera_at = STAGE + MAIN_EYE;
+            let (eye, aim) = catch_view(ball, camera_at);
+            let to_ball = (ball - eye).normalize();
+            assert!(to_ball.dot((aim - eye).normalize()) > 0.99, "looks at the ball");
+            assert!(eye.y > ball.y - BALL_RADIUS, "above the ground");
+            let away = Vec3::new(eye.x - ball.x, 0., eye.z - ball.z);
+            assert!((away.length() - (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt()).abs() < 1e-4, "the shot's distance");
+            assert!(away.dot(Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z)) > 0., "on the player's camera's side");
+        }
+    }
+
     /// In every battle view the Pokemon the view is of stays whole inside the part of the screen above the text box, by
     /// its own height: a small kind and a large one, from each side, and the main view with both on the stage.
     #[test]
@@ -856,14 +941,14 @@ mod tests {
             for (feet, toward) in [(mine, foe), (foe, mine)] {
                 let (eye, look) = close_view(feet, toward, h);
                 let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
-                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "close view of a {h} m Pokemon: {top:.2} to {bottom:.2}");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= safe_bottom() + 0.001, "close view of a {h} m Pokemon: {top:.2} to {bottom:.2}");
             }
         }
         for (a, b) in [(0.25_f32, 0.25_f32), (0.25, 4.5), (4.5, 0.25), (1.0, 1.0), (4.5, 4.5)] {
             let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(mine, a), (foe, b)]);
             for (feet, h) in [(mine, a), (foe, b)] {
                 let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
-                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "main view of {a} m and {b} m: a {h} m one at {top:.2} to {bottom:.2}");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= safe_bottom() + 0.001, "main view of {a} m and {b} m: a {h} m one at {top:.2} to {bottom:.2}");
             }
         }
     }

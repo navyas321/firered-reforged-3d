@@ -191,6 +191,37 @@ pub fn remember(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usi
     Ok(old)
 }
 
+/// Why FireRed's Move Deleter will not take a move away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The slot holds no move.
+    NoMove,
+    /// "{mon} seems to know only one move..." (FuchsiaCity_House3_Text_MonOnlyKnowsOneMove): never the last move.
+    OnlyMove,
+}
+
+/// FORGET A MOVE (the Move Deleter: party_menu_specials.c MoveDeleterForgetMove, FuchsiaCity_House3 scripts): the move in
+/// `slot` goes, that slot's PP Ups are cleared and the later moves shift up one slot with their PP and PP Ups. A move that
+/// is the Pokémon's only one stays (the script's own refusal). Any move may go, an HM move too. The move is remembered on
+/// the Pokémon as forgotten, so REMEMBER A MOVE ([`remember`]) can bring it back. Returns the move that went.
+pub fn forget(mon: &mut Pokemon, slot: usize) -> Result<u16, Refusal> {
+    let old = mon.moves.get(slot).copied().filter(|&m| m != 0).ok_or(Refusal::NoMove)?;
+    if mon.moves.iter().filter(|&&m| m != 0).count() <= 1 {
+        return Err(Refusal::OnlyMove);
+    }
+    let (mut moves, mut pp, mut bonuses) = ([0u16; 4], [0u8; 4], 0u8);
+    for (to, from) in (0..4).filter(|&s| s != slot).enumerate() {
+        moves[to] = mon.moves[from];
+        pp[to] = mon.pp[from];
+        bonuses |= ((mon.pp_bonuses >> (2 * from)) & 3) << (2 * to);
+    }
+    (mon.moves, mon.pp, mon.pp_bonuses) = (moves, pp, bonuses);
+    if !mon.forgotten.contains(&old) {
+        mon.forgotten.push(old);
+    }
+    Ok(old)
+}
+
 /// A move as battle text shows it: MOVE_THUNDER_WAVE -> "THUNDER WAVE"; an added move by its own name ("U-TURN").
 pub fn move_label(data: &Data, move_id: u16) -> String {
     if move_id > crate::added_moves::FIRERED_LAST {
@@ -376,6 +407,36 @@ mod tests {
         b.owed_moves = vec![[mv(&d, "MOVE_LEECH_SEED"), 7]];
         let back: Pokemon = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
         assert_eq!(back.owed_moves, b.owed_moves);
+    }
+
+    /// FORGET A MOVE (SU-4, FireRed's Move Deleter): the move goes and the later ones shift up with their PP and PP Ups;
+    /// the last move stays; an HM move may go; the move is on the forgotten list and REMEMBER A MOVE brings it back.
+    #[test]
+    fn forgetting_a_move_shifts_the_rest_keeps_the_last_and_can_be_remembered() {
+        let d = data();
+        let mut b = mon(&d, "SPECIES_BULBASAUR", 20);
+        let (tackle, growl, cut, vine) = (mv(&d, "MOVE_TACKLE"), mv(&d, "MOVE_GROWL"), mv(&d, "MOVE_CUT"), mv(&d, "MOVE_VINE_WHIP"));
+        b.moves = [tackle, growl, cut, vine];
+        b.pp = [11, 12, 13, 14];
+        b.pp_bonuses = 0b11_10_01_00;
+        // Forgetting GROWL (slot 1): TACKLE stays, CUT and VINE WHIP move up with their PP and PP Ups.
+        assert_eq!(forget(&mut b, 1), Ok(growl));
+        assert_eq!((b.moves, b.pp), ([tackle, cut, vine, 0], [11, 13, 14, 0]));
+        assert_eq!(b.pp_bonuses, 0b00_11_10_00, "GROWL's PP Ups went, the others moved up with their moves");
+        assert_eq!(b.forgotten, vec![growl]);
+        // An HM move may go (CUT, now slot 1).
+        assert_eq!(forget(&mut b, 1), Ok(cut));
+        // An empty slot is no move.
+        assert_eq!(forget(&mut b, 3), Err(Refusal::NoMove));
+        // Down to one move: it stays, and nothing changed.
+        assert_eq!(forget(&mut b, 1), Ok(vine));
+        let one = b.clone();
+        assert_eq!(forget(&mut b, 0), Err(Refusal::OnlyMove));
+        assert_eq!(b.moves, one.moves);
+        // The forgotten ones are offered again, and remembering one takes it off the list.
+        assert!(rememberable(&d, &b).contains(&growl) && rememberable(&d, &b).contains(&cut));
+        remember(&d, &mut b, growl, None).unwrap();
+        assert!(b.moves.contains(&growl) && !b.forgotten.contains(&growl) && b.forgotten.contains(&cut));
     }
 
     #[test]

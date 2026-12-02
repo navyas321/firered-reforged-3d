@@ -20,6 +20,9 @@ pub struct Data {
     /// The texts this game says differently (own-words.json, own_words.rs), by the address of FireRed's text: the game's line.
     #[serde(skip)]
     pub own: HashMap<u32, String>,
+    /// How many bytes of the archive are FireRed's: the game's own scenes' scripts follow them (own_scenes.rs).
+    #[serde(skip)]
+    pub firered_len: usize,
 }
 
 /// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
@@ -73,11 +76,12 @@ pub const VM_SPECIALS: [&str; 11] = [
 ];
 impl Data {
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/field.json")).expect("Original field script archive");
+        let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/field.json"))).expect("Original field script archive");
         for row in crate::own_words::table() {
             let at = data.label(&row.label).unwrap_or_else(|e| panic!("own-words.json: {e}"));
             data.own.insert(at, row.line);
         }
+        crate::own_scenes::merge_scripts(&mut data);
         data
     }
     /// The game's own line for FireRed's text at `address`, when the table has one (OW-1).
@@ -280,6 +284,12 @@ impl Vm {
         let mut vm = Self::start(data, "EventScript_Return")?;
         vm.pc = Some(address);
         Ok(vm)
+    }
+    /// The battle mode of the `trainerbattle` the script stands at (the byte after the command): a trainer who sees the player is
+    /// fought in the mode his own command names.
+    pub fn peek_battle_mode(&self, data: &Data) -> Option<u8> {
+        self.peek_trainer(data)?;
+        data.bytes.get(self.pc? as usize + 1).copied()
     }
     pub fn peek_trainer(&self, data: &Data) -> Option<u16> {
         let pc = self.pc? as usize;
@@ -1329,7 +1339,7 @@ mod tests {
             None
         };
         assert_eq!(shown("PalletTown_PlayersHouse_2F_EventScript_Sign").as_deref(), Some("Welcome to FireRed Reforged 3D!\\nEnjoy your adventure!"));
-        assert!(shown("PalletTown_PlayersHouse_2F_EventScript_NES").unwrap().starts_with("{PLAYER} played with the Nintendo Switch."));
+        assert!(shown("PalletTown_PlayersHouse_2F_EventScript_NES").unwrap().starts_with("{PLAYER} played with the\\nNintendo Switch."));
         let name = |n: &str| (n == "MENU").then(|| "Enter".to_string());
         assert_eq!(crate::own_words::fill("Press {BUTTON:MENU} to open the MENU!", &name).unwrap(), "Press Enter to open the MENU!");
         assert!(crate::own_words::fill("Press {BUTTON:Z}!", &name).is_err());
