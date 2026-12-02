@@ -155,6 +155,8 @@ pub(super) struct Field {
     shift_pending: bool,
     /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
+    /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
+    pub(super) fade: super::script_music::ScriptFade,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
@@ -240,6 +242,7 @@ impl Field {
             trainer_label: String::new(),
             shift_pending: false,
             pc: Default::default(),
+            fade: Default::default(),
             teleporter: Default::default(),
         }
     }
@@ -324,6 +327,8 @@ impl Field {
         // What a script lit or opened ends with it, in this one place (an end, an early end, "I'm stuck"): the PC's screen goes dark.
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
+        // A fade that was still going stops at once, and a colour it held is gone.
+        self.fade.abandon();
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
     /// script waits can act again after the move.
@@ -1664,7 +1669,6 @@ pub(super) fn update(
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
-    mut script_fade: ResMut<super::script_music::ScriptFade>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     scenery: Option<Res<super::models::Scenery>>,
 ) {
@@ -1677,7 +1681,7 @@ pub(super) fn update(
     // The song a map load (and the return from a battle) starts: the saved one, else the location's own (script_music.rs).
     {
         let default = simulation.world.map(&simulation.game.map).music;
-        script_music.sync(&simulation.game.map.clone(), default, battle.active);
+        script_music.sync(&simulation.game.map.clone(), default, battle.active, session.state.saved_music);
     }
     // Y-6: the scripts' texts say the save's names.
     if field.names[0] != session.state.player_name() || field.names[1] != session.state.rival_name() {
@@ -1784,8 +1788,8 @@ pub(super) fn update(
     field.actor_time += delta;
     // The frames that went by, for the music's fades and the screen's (a script waits for them as FireRed's does).
     let frames = (delta * firered_native_prototype::TICK_HZ) as f32;
-    script_music.tick(frames);
-    script_fade.tick(frames);
+    script_music.tick(frames, sound.sounds.fanfare_waiting());
+    field.fade.tick(frames);
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
@@ -2215,7 +2219,7 @@ pub(super) fn update(
                 }
                 // `fadescreen`: until the palette fade is over (IsPaletteNotActive).
                 Host::WaitScreenFade => {
-                    if script_fade.active() {
+                    if field.fade.active() {
                         return Ok(());
                     }
                 }
@@ -2271,6 +2275,8 @@ pub(super) fn update(
                     if std::mem::take(&mut field.transition) {
                         field.actors.make_from_templates(&session.state);
                         simulation.dirty = true;
+                        // The map's song is picked after its OnTransition script (a `savebgm` there decides it).
+                        script_music.settle();
                     }
                     field.stop();
                     // The player stays held while a map's entry scripts and scenes are still to be looked at.
@@ -2506,6 +2512,8 @@ pub(super) fn update(
                     Host::Music(cmd) => {
                         let default = simulation.world.map(&simulation.game.map).music;
                         script_music.command(cmd, default);
+                        // The saved song is the save's (gSaveBlock1.savedMusic).
+                        session.state.saved_music = script_music.saved();
                         eprintln!("{}", script_music.log.last().map_or("", String::as_str));
                         if matches!(cmd, firered_native_prototype::field::MusicCmd::FadeOut(_)) {
                             field.waiting = Some(Host::WaitMusicPause);
@@ -2513,8 +2521,8 @@ pub(super) fn update(
                         }
                     }
                     Host::FadeScreen { mode, delay } => {
-                        script_fade.start(mode, delay);
-                        eprintln!("{}", script_fade.log.last().map_or("", String::as_str));
+                        field.fade.start(mode, delay);
+                        eprintln!("{}", field.fade.log.last().map_or("", String::as_str));
                         field.waiting = Some(Host::WaitScreenFade);
                         return Ok(());
                     }
@@ -2543,7 +2551,10 @@ pub(super) fn update(
                             )?;
                         }
                         field.actors.sync(&mut simulation.world, &session.state);
+                        // A screen held white goes on into the map: it lifts from white (fade.rs), not from black.
+                        let white = field.fade.white_now();
                         field.stop();
+                        field.fade.hand_white_to_warp(white);
                         // A warp a script makes enters the map as any warp does: its map scripts run (OnTransition
                         // first), and then its people are made (FireRed's LoadMapFromWarp).
                         field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
@@ -2840,7 +2851,7 @@ pub(super) fn update(
     }
     // A fade to black or white keeps the screen that colour until a fade from it, or until the script is over.
     if field.vm.is_none() && field.waiting.is_none() {
-        script_fade.release();
+        field.fade.release();
     }
     if field.actors.fixture {
         // Words with no script (story scripts off): the person spoken to turns to the player.
@@ -3069,7 +3080,6 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
     .init_resource::<super::script_music::ScriptMusic>()
-    .init_resource::<super::script_music::ScriptFade>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
     .insert_resource(ButtonInput::<KeyCode>::default())
@@ -4705,7 +4715,6 @@ mod scripted_walk_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
-        .init_resource::<super::super::script_music::ScriptFade>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -4878,7 +4887,6 @@ mod trainer_music_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
-        .init_resource::<super::super::script_music::ScriptFade>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -4994,7 +5002,6 @@ mod exhibit_tests {
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::script_music::ScriptMusic>()
-        .init_resource::<super::super::script_music::ScriptFade>()
         .init_resource::<super::super::exhibit::View>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -5145,7 +5152,6 @@ mod script_music_tests {
         .init_resource::<crate::team_screen::Team>()
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::script_music::ScriptMusic>()
-        .init_resource::<crate::script_music::ScriptFade>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -5207,7 +5213,7 @@ mod script_music_tests {
         for n in 0..3000 {
             let waiting = app.world().resource::<Simulation>().game.dialogue.is_some();
             frame(&mut app, waiting && n % 4 == 0);
-            let fade = app.world().resource::<crate::script_music::ScriptFade>();
+            let fade = &app.world().resource::<Field>().fade;
             if fade.count as usize > started.len() {
                 started.push(n);
             }
@@ -5225,5 +5231,194 @@ mod script_music_tests {
         // The first fade ends in the very update the script goes on with the second (nothing takes a frame between them: removeobject).
         assert_eq!(started[1] - started[0], 23, "to black: BeginNormalPaletteFade 0 to 16 at delay 0 is 23 frames");
         assert_eq!(ended[0] - started[1], 23, "and back from black: 23 frames");
+    }
+}
+
+/// The scripts' songs reach the music itself (BL-3335): the real field update, then the real music system, from the player's A (or
+/// from the map's own entry); what is asserted is the song the game WANTS (`Music::wanted`) and the volume, not the script music's own
+/// state. No window, no sound: the music is silent, its choice is kept for the tests.
+#[cfg(test)]
+mod songs_reach_the_music_tests {
+    use super::*;
+    use crate::music::{Music, MAP_SONGS};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).
+    fn songs(tag: &str, skip: &[&str]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("fr3d-songs-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        for f in MAP_SONGS.iter().map(|(_, f)| *f).chain(["battle_trainer", "battle_wild", "victory_trainer", "victory_wild", "caught"]) {
+            if !skip.contains(&f) {
+                std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+            }
+        }
+        dir
+    }
+
+    fn app(world: &firered_native_prototype::World, map: &str, at: Cell, facing: Cell, dir: &std::path::Path, vars: &[(u16, u16)], battles: bool) -> App {
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut game = Game::new(world, map);
+        game.position = at;
+        game.facing = facing;
+        let mut session = Session::new_game_as(Default::default(), &mut game, world, firered_native_prototype::core::Play::Story);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        for (var, value) in vars {
+            session.state.events.var_set(*var, *value).unwrap();
+        }
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = true;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(battles, Default::default(), false))
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .init_resource::<crate::battle_director::Director>()
+        .init_resource::<crate::evolution_screen::Evolution>()
+        .insert_resource(crate::welcome_screen::WelcomeScreen::new(intro))
+        .insert_resource(Music::new(dir.to_path_buf(), true))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, (crate::sound_device::advance, update, crate::music::update).chain());
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        app
+    }
+
+    /// One FireRed frame; A pressed when asked.
+    fn frame(app: &mut App, press: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / firered_native_prototype::TICK_HZ));
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            if press {
+                keys.press(KeyCode::Space);
+            }
+        }
+        app.update();
+    }
+
+    fn wanted(app: &App) -> &'static str {
+        app.world().resource::<Music>().wanted.unwrap_or("(none)")
+    }
+
+    fn volume(app: &App) -> f32 {
+        app.world().resource::<crate::script_music::ScriptMusic>().volume()
+    }
+
+    /// Plays frames, A on the first and on every fourth frame a line waits; the songs wanted in their order (a repeat is one), each with
+    /// the frame it began and the lowest volume it had; ends when `done` says so or after `limit` frames.
+    fn play(app: &mut App, limit: u32, done: impl Fn(&App) -> bool) -> Vec<(&'static str, u32, f32)> {
+        let mut seen: Vec<(&'static str, u32, f32)> = Vec::new();
+        let mut ended: Option<u32> = None;
+        for n in 0..limit {
+            // A every fourth frame, as a player taps: it starts the talk (once the map's entry is over) and reads the lines on.
+            frame(app, n % 4 == 0 && ended.is_none());
+            let (song, vol) = (wanted(app), volume(app));
+            match seen.last_mut() {
+                Some(last) if last.0 == song => last.2 = last.2.min(vol),
+                _ => seen.push((song, n, vol)),
+            }
+            if ended.is_none() && n > 20 && done(app) {
+                ended = Some(n);
+            }
+            // After the script, long enough for a fade it started to finish (fadedefaultbgm: 128 frames).
+            if ended.is_some_and(|e| n >= e + 200) {
+                break;
+            }
+        }
+        seen
+    }
+
+    fn jigglypuff(world: &firered_native_prototype::World, dir: &std::path::Path) -> App {
+        // Where A reaches it: the cell below it, facing up (the singer stands at (2, 2)).
+        app(world, "pewter_center", Cell(2, 3), Cell(0, -1), dir, &[], false)
+    }
+
+    /// Pewter's singing JIGGLYPUFF, from A on it: the Center's song falls to nothing in the 64 frames the script waits (`fadeoutbgm 0`),
+    /// its own song then sounds at full volume for the 455 frames of `delay`, and the Center's song comes back (and is the one the
+    /// save keeps). The song the game wants is what is asserted.
+    #[test]
+    fn jigglypuffs_song_reaches_the_music_and_the_centers_song_is_kept_in_the_save() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let dir = songs("jiggly", &[]);
+        let mut a = jigglypuff(&world, &dir);
+        let seen = play(&mut a, 2500, |a| a.world().resource::<Session>().state.saved_music == 303 && !a.world().resource::<Field>().active());
+        let order: Vec<&str> = seen.iter().map(|s| s.0).collect();
+        assert_eq!(order, ["song-303", "song-276", "song-303"], "the Center's, JIGGLYPUFF's, the Center's again: {seen:?}");
+        assert_eq!(seen[0].2, 0., "the Center's song fell to silence before the next began (fadeoutbgm)");
+        assert_eq!(seen[1].2, 1., "JIGGLYPUFF's song at full volume");
+        let sung = seen[2].1 - seen[1].1;
+        assert!(sung >= 455, "`delay 455` after the song starts: {sung}");
+        assert_eq!(a.world().resource::<Session>().state.saved_music, 303, "the save keeps the Center's song");
+        let _ = std::fs::remove_dir_all(dir);
+        // The same without the song's file: silence for its whole stretch, one line and one number.
+        let dir = songs("jiggly-missing", &["song-276"]);
+        let mut a = jigglypuff(&world, &dir);
+        let seen = play(&mut a, 2500, |a| a.world().resource::<Session>().state.saved_music == 303 && !a.world().resource::<Field>().active());
+        let order: Vec<&str> = seen.iter().map(|s| s.0).collect();
+        assert_eq!(order, ["song-303", "", "song-303"], "silence where JIGGLYPUFF's song is missing: {seen:?}");
+        assert_eq!(a.world().resource::<crate::script_music::ScriptMusic>().unrendered, [276], "named once");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// OAK's lab as the story enters it (the scene variable at 1): the map's OnTransition script saves OAK's song, and the lab plays it
+    /// from the first frame of the entry, not the lab's own; it is the save's.
+    #[test]
+    fn oaks_lab_plays_oaks_song_as_the_story_enters_it() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let dir = songs("lab", &[]);
+        // VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB = 1: OAK walked his player in.
+        let mut a = app(&world, "lab", Cell(6, 12), Cell(0, -1), &dir, &[(0x4055, 1)], false);
+        let seen = play(&mut a, 60, |_| false);
+        assert_eq!(seen.first().map(|s| s.0), Some("song-302"), "OAK's song from the entry: {seen:?}");
+        assert_eq!(a.world().resource::<Session>().state.saved_music, 302);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The early rival on Route 22 (`playbgm MUS_ENCOUNTER_RIVAL`, the battle, `playbgm MUS_RIVAL_EXIT`, `fadedefaultbgm`): the songs
+    /// the game wants, in FireRed's order, the battle's song fading out for 80 frames after the battle before the map's starts.
+    #[test]
+    fn the_rivals_entrance_asks_the_songs_in_firereds_order() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let dir = songs("rival", &[]);
+        // VAR_MAP_SCENE_ROUTE22 = 1; the player arrives on the rival's trigger (33, 5).
+        let mut a = app(&world, "route22", Cell(33, 5), Cell(1, 0), &dir, &[(0x4054, 1)], true);
+        let seen = play(&mut a, 6000, |a| a.world().resource::<Session>().state.events.var_get(0x4054) == Ok(2) && !a.world().resource::<Field>().active());
+        // (The map's own song may not have been heard before the entry's trigger began the rival's.)
+        let order: Vec<&str> = seen.iter().map(|s| s.0).filter(|s| !s.starts_with("victory")).skip_while(|s| *s == "song-293").collect();
+        assert_eq!(order, ["song-315", "battle_trainer", "song-293", "song-316", "song-293"], "{seen:?}");
+        // The battle's song fell for 80 frames before the map's came (battle_trainer lasts through them).
+        let fight = seen.iter().position(|s| s.0 == "battle_trainer").unwrap();
+        assert!(seen[fight].2 < 0.1, "the battle's song faded out after the battle: {seen:?}");
+        assert!(seen[fight + 1].1 - seen[fight].1 >= 80, "...for at least 80 frames: {seen:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

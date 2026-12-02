@@ -54,6 +54,8 @@ pub(super) struct Music {
     /// The last theme logged, and the trainer's song last logged as asked (the hidden runs read these lines).
     logged: Option<&'static str>,
     logged_encounter: Option<u16>,
+    /// The song the battle played last: it fades out after the battle (script_music.rs, battle_fading).
+    last_battle: Option<&'static str>,
     /// What the music was asked for and when (seconds): the trainer's song when asked, and each theme as it changed. The hidden
     /// run reads it.
     pub timeline: Vec<(f64, String)>,
@@ -72,6 +74,7 @@ impl Music {
             tail: None,
             logged: None,
             logged_encounter: None,
+            last_battle: None,
             timeline: Vec::new(),
             base,
             current: None,
@@ -192,6 +195,7 @@ pub(super) fn update(
 ) {
     // The map's own song, or the one a script asked for and FireRed's overworld keeps (script_music.rs).
     let default = s.world.map(&s.game.map).music;
+    script.note_battle(battle.active);
     let (song, from_script) = script.field_song(default);
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
     let mut theme = theme(song, battle.active, &battle.battle, director.player.ball_in_play(), director.win_music() || !battle.integrated, director.player.songs_stopped);
@@ -218,6 +222,17 @@ pub(super) fn update(
                 NO_SONG
             }
         };
+    }
+    // The battle's song fades out after the battle (FadeOutMapMusic(5)) before the map's starts from the top; the volume is the
+    // script music's (the fade's steps).
+    if battle.active {
+        music.last_battle = Some(theme);
+    } else if script.battle_fading() {
+        if let Some(t) = music.last_battle {
+            theme = t;
+        }
+    } else {
+        music.last_battle = None;
     }
     // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {

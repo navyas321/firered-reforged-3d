@@ -418,6 +418,8 @@ jobs:
           # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
           python -I tools/test_script_coverage.py
           if ($LASTEXITCODE) { throw 'a covered script uses a command, special or movement action the runner lacks (test_script_coverage.py)' }
+          python -I tools/test_script_songs.py
+          if ($LASTEXITCODE) { throw 'a script asks for a song Setup does not render (test_script_songs.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
           # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
           python -I tools/test_walkable_unchanged.py

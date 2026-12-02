@@ -1314,7 +1314,6 @@ fn main() {
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
         .init_resource::<script_music::ScriptMusic>()
-        .init_resource::<script_music::ScriptFade>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))

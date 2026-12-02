@@ -9,6 +9,17 @@
 //! `fadeinbgm` brings it back. A script's song survives until the next map load or battle, as FireRed's does: nothing ends it
 //! when the script does.
 //!
+//! The saved song is the save's (`State::saved_music`, gSaveBlock1.savedMusic): a new game and a loaded one start with the save's.
+//! A map load picks its song AFTER the map's OnTransition script (`settle`), so OAK's lab, whose entry script saves OAK's song,
+//! plays it from the entry. After a battle the battle's song fades out for 80 frames (FadeOutMapMusic(5)) before the map's starts
+//! from the top. The next song of a fade waits for a fanfare (MapMusicMain's state 6).
+//!
+//! Not built yet, and where it plugs in (`map_loaded`): the songs of surfing (MUS_SURF) and of the bicycles
+//! (Overworld_MusicCanOverrideMapMusic), which wait for surf and the bicycle; FLAG_DONT_TRANSITION_MUSIC (set by the Pallet Town
+//! script that walks OAK's player into the lab and by the Cinnabar Pokemon Center's, cleared in the lab and in Cinnabar) only stops
+//! the fade-out of the old map's song before a warp and on a map connection, which this game does not do (a map load changes songs
+//! at the load).
+//!
 //! The screen side is `BeginNormalPaletteFade(all, delay, 0, 16 or 16, 0, black or white)`: the blend steps by two sixteenths
 //! (more with a negative delay), a step costs two frames and `delay` waiting frames, and the fade is over five frames after its
 //! last step. The script waits for it; a fade TO a colour stays on the screen until a fade FROM it or the script's end.
@@ -23,6 +34,8 @@ pub const NO_SONG: u16 = 0;
 const FADE_STEPS: f32 = 16.;
 /// FadeOutAndPlayNewMapMusic(song, 8) (overworld.c 1093, 1100): the fade-out's speed, in frames a step.
 const MAP_FADE_SPEED: f32 = 8.;
+/// FadeOutMapMusic(5) at a battle's end (battle_main.c 3851): sixteen steps of five frames.
+const BATTLE_FADE_SPEED: f32 = 5.;
 
 /// A music command of a script (the field reads it from the bytes: field.rs).
 pub use firered_native_prototype::field::MusicCmd as Cmd;
@@ -44,8 +57,14 @@ pub struct ScriptMusic {
     /// The song that sounds now (0: none), and whether a script chose it (the map's own song is the importer's business).
     sounding: u16,
     from_script: bool,
-    /// gSaveBlock1.savedMusic.
+    /// gSaveBlock1.savedMusic: kept in the save (`State::saved_music`); `sync` takes it from there every frame and the field
+    /// writes it back after each command, so a new game and a loaded one never inherit the last game's.
     saved: u16,
+    /// The battle that just ended: its song fades out for FadeOutMapMusic(5)'s 80 frames (battle_main.c 3851) before the map's
+    /// (or the saved) song starts from the top. Frames since the battle ended.
+    tail: Option<f32>,
+    /// The location's own song, as `sync` last saw it (for the end of the battle's fade).
+    default: u16,
     /// A song waiting for the fade-out in progress: (song, from the script, frames elapsed in the fade).
     next: Option<(u16, bool, f32)>,
     temporary: Option<Temporary>,
@@ -75,27 +94,76 @@ impl ScriptMusic {
         1. - self.quiet
     }
 
-    #[cfg(test)]
     pub fn saved(&self) -> u16 {
         self.saved
     }
 
     /// Follows the map and the battle: a new map, or the return from a battle, is a map load (Overworld_PlaySpecialMapMusic):
     /// the saved song if there is one, else the location's.
-    pub fn sync(&mut self, map: &str, default: u16, in_battle: bool) {
+    ///
+    /// `saved` is the save's own (`State::saved_music`): another game (a new one, a loaded one) shows as a different number and is
+    /// a map load of its own, so no song of the game before survives into it.
+    pub fn sync(&mut self, map: &str, default: u16, in_battle: bool, saved: u16) {
+        self.default = default;
         let returned = self.in_battle && !in_battle;
         self.in_battle = in_battle;
         if in_battle {
             return;
         }
-        if self.map != map || returned {
+        let other_game = self.saved != saved;
+        self.saved = saved;
+        if returned {
+            self.battle_ended();
+            return;
+        }
+        if self.tail.is_some() {
+            return;
+        }
+        if self.map != map || other_game {
             self.map = map.to_string();
             self.map_loaded(default);
         }
     }
 
+    /// The music's own view of the battle (music.rs asks every frame): the battle's end starts the fade-out of its song in the very
+    /// frame the screen says so, however the systems are ordered.
+    pub fn note_battle(&mut self, active: bool) {
+        if self.in_battle && !active {
+            self.battle_ended();
+        }
+        self.in_battle = active;
+    }
+
+    /// The battle's song fades out first (sound.c FadeOutMapMusic: sCurrentMapMusic = 0), then the map's starts.
+    fn battle_ended(&mut self) {
+        self.tail = Some(0.);
+        self.next = None;
+        self.temporary = None;
+        self.paused = false;
+        self.quiet = 0.;
+    }
+
+    /// After the map's OnTransition script (RunOnTransitionMapScript comes before Overworld_PlaySpecialMapMusic in a map load):
+    /// the song is picked again, so a `savebgm` of the entry script (OAK's lab saves OAK's song) is what plays.
+    pub fn settle(&mut self) {
+        if self.tail.is_none() && !self.in_battle {
+            self.map_loaded(self.default);
+        }
+    }
+
+    /// The battle's song still fades out (the music keeps the battle's theme until this ends).
+    pub fn battle_fading(&self) -> bool {
+        self.tail.is_some()
+    }
+
     fn map_loaded(&mut self, default: u16) {
+        // Overworld_PlaySpecialMapMusic (overworld.c 1014): the saved song, else (not built yet: surfing, MUS_SURF; the
+        // bicycles' own songs, Overworld_MusicCanOverrideMapMusic) the location's own. Surf and the bicycle plug in here, when
+        // the player can surf and ride; `gDisableMapMusicChangeOnMapLoad` too. FLAG_DONT_TRANSITION_MUSIC is not read: it only
+        // stops the fade-out of the old map's song before a warp and on a map connection (TryFadeOutOldMapMusic,
+        // Overworld_TryMapConnectionMusicTransition), and this game changes songs at the load.
         let (song, from_script) = if self.saved != 0 { (self.saved, true) } else { (default, false) };
+        self.tail = None;
         self.current = song;
         self.sounding = song;
         self.from_script = from_script;
@@ -113,6 +181,7 @@ impl ScriptMusic {
                 if save {
                     self.saved = song;
                 }
+                self.tail = None;
                 // PlayNewMapMusic: at once, whatever was fading.
                 self.next = None;
                 self.temporary = None;
@@ -150,6 +219,7 @@ impl ScriptMusic {
 
     /// FadeOutAndPlayNewMapMusic(song, 8): the current song fades out over sixteen steps of eight frames, then `song` starts.
     fn fade_out_and_play(&mut self, song: u16, from_script: bool) {
+        self.tail = None;
         self.current = 0;
         self.next = Some((song, from_script, 0.));
     }
@@ -160,12 +230,32 @@ impl ScriptMusic {
     }
 
     /// Frames pass.
-    pub fn tick(&mut self, frames: f32) {
+    ///
+    /// `fanfare` is a fanfare still playing: the next song waits for it (MapMusicMain's state 6, IsFanfareTaskInactive).
+    pub fn tick(&mut self, frames: f32, fanfare: bool) {
         self.clock += frames;
+        if let Some(t) = self.tail {
+            let t = t + frames;
+            let steps = (t / BATTLE_FADE_SPEED).floor().min(FADE_STEPS);
+            if steps >= FADE_STEPS {
+                let default = self.default;
+                self.map_loaded(default);
+                self.log.push(format!("script music [frame {}]: the battle's song has faded out, the map's starts", self.clock as u32));
+            } else {
+                self.tail = Some(t);
+                self.quiet = steps / FADE_STEPS;
+            }
+            return;
+        }
         if let Some((song, from_script, elapsed)) = self.next {
             let elapsed = elapsed + frames;
             let steps = (elapsed / MAP_FADE_SPEED).floor().min(FADE_STEPS);
-            if steps >= FADE_STEPS {
+            if steps >= FADE_STEPS && fanfare {
+                // Stopped, and the fanfare plays out first: silence until it is over.
+                self.next = Some((song, from_script, elapsed));
+                self.sounding = 0;
+                self.quiet = 0.;
+            } else if steps >= FADE_STEPS {
                 // The fade is over; the new song starts (sMapMusicState 6: PlayBGM when the old one has stopped).
                 self.next = None;
                 self.current = song;
@@ -235,6 +325,8 @@ pub struct ScriptFade {
     pub log: Vec<String>,
     /// Fades begun (the runs' count).
     pub count: u32,
+    /// A script warped away from a screen held white: the new map lifts from white (fade.rs takes this once).
+    carry_white: bool,
 }
 
 impl ScriptFade {
@@ -267,6 +359,26 @@ impl ScriptFade {
                 self.held = Some(self.mode);
             }
         }
+    }
+
+    /// The script ended (or was abandoned) while a fade ran: it stops at once, and no colour is held.
+    pub fn abandon(&mut self) {
+        self.elapsed = None;
+        self.held = None;
+    }
+
+    /// The screen is held white, or is fading to white.
+    pub fn white_now(&self) -> bool {
+        self.held == Some(FADE_TO_WHITE) || (self.elapsed.is_some() && self.mode == FADE_TO_WHITE)
+    }
+
+    /// A warp the script made while the screen was white: the map it enters lifts from white, not from black.
+    pub fn hand_white_to_warp(&mut self, white: bool) {
+        self.carry_white = white;
+    }
+
+    pub fn take_white(&mut self) -> bool {
+        std::mem::take(&mut self.carry_white)
     }
 
     /// The script is over or the map was loaded: the screen is not held coloured any more.
@@ -303,8 +415,8 @@ pub struct FadeOverlay;
 
 /// The colour over everything while a fade runs or holds: over the scene and the field's HUD, under the menus (as the way-through
 /// fade of fade.rs), so no layer changes its order.
-pub fn draw(mut c: Commands, fade: Res<ScriptFade>, mut overlay: Query<(Entity, &mut BackgroundColor), With<FadeOverlay>>) {
-    let (white, alpha) = fade.overlay();
+pub fn draw(mut c: Commands, field: Res<super::field_screen::Field>, mut overlay: Query<(Entity, &mut BackgroundColor), With<FadeOverlay>>) {
+    let (white, alpha) = field.fade.overlay();
     match overlay.single_mut() {
         Ok((entity, mut fill)) => {
             if alpha <= 0. {
@@ -336,7 +448,7 @@ mod tests {
 
     fn run(m: &mut ScriptMusic, frames: u32) {
         for _ in 0..frames {
-            m.tick(1.);
+            m.tick(1., false);
         }
     }
 
@@ -345,7 +457,7 @@ mod tests {
     #[test]
     fn a_played_song_is_at_once_and_the_default_returns_after_its_fade() {
         let mut m = ScriptMusic::new();
-        m.sync("lab", 300, false);
+        m.sync("lab", 300, false, m.saved());
         assert_eq!(m.field_song(300), (300, false));
         m.command(Cmd::Play { song: 315, save: false }, 300);
         assert_eq!((m.field_song(300), m.volume()), ((315, true), 1.));
@@ -365,16 +477,17 @@ mod tests {
     #[test]
     fn a_saved_song_is_the_maps_until_it_is_cleared() {
         let mut m = ScriptMusic::new();
-        m.sync("lab", 300, false);
+        m.sync("lab", 300, false, m.saved());
         m.command(Cmd::Save(302), 300);
         assert_eq!(m.field_song(300), (300, false), "saving plays nothing yet");
-        m.sync("route", 291, false);
+        m.sync("route", 291, false, m.saved());
         assert_eq!(m.field_song(291), (302, true));
-        m.sync("route", 291, true);
-        m.sync("route", 291, false);
+        m.sync("route", 291, true, m.saved());
+        m.sync("route", 291, false, m.saved());
+        run(&mut m, 80);
         assert_eq!(m.field_song(291), (302, true), "after a battle too");
         m.command(Cmd::Save(0), 291);
-        m.sync("home", 300, false);
+        m.sync("home", 300, false, m.saved());
         assert_eq!(m.field_song(300), (300, false));
     }
 
@@ -383,7 +496,7 @@ mod tests {
     #[test]
     fn a_fade_out_pauses_and_the_script_waits_for_it() {
         let mut m = ScriptMusic::new();
-        m.sync("lab", 300, false);
+        m.sync("lab", 300, false, m.saved());
         m.command(Cmd::FadeOut(0), 300);
         run(&mut m, 63);
         assert!(!m.paused_or_stopped());
@@ -398,6 +511,49 @@ mod tests {
         assert!(!m.paused_or_stopped());
         run(&mut m, 1);
         assert!(m.paused_or_stopped(), "speed 2: 16 steps of 8 frames");
+    }
+
+    /// A battle's end fades the battle's song out over 80 frames (FadeOutMapMusic(5)); then the map's song starts from the top.
+    #[test]
+    fn the_battles_song_fades_out_before_the_maps_starts() {
+        let mut m = ScriptMusic::new();
+        m.sync("route", 291, false, 0);
+        m.sync("route", 291, true, 0);
+        m.sync("route", 291, false, 0);
+        assert!(m.battle_fading());
+        run(&mut m, 79);
+        assert!(m.battle_fading() && m.volume() < 0.1, "still fading at frame 79: {}", m.volume());
+        run(&mut m, 1);
+        assert!(!m.battle_fading() && m.volume() == 1.);
+        assert_eq!(m.field_song(291), (291, false), "the map's own song, from the top");
+    }
+
+    /// The song a fade waits to start holds for a fanfare (MapMusicMain state 6).
+    #[test]
+    fn the_next_song_waits_for_a_fanfare() {
+        let mut m = ScriptMusic::new();
+        m.sync("lab", 300, false, 0);
+        m.command(Cmd::Play { song: 315, save: false }, 300);
+        m.command(Cmd::FadeDefault, 300);
+        for _ in 0..200 {
+            m.tick(1., true);
+        }
+        assert_eq!(m.field_song(300).0, 0, "the fanfare plays over silence");
+        m.tick(1., false);
+        assert_eq!(m.field_song(300), (300, false));
+    }
+
+    /// The saved song is the save's: another game (a different number in the save) is a new load, nothing carries over.
+    #[test]
+    fn the_saved_song_belongs_to_the_save() {
+        let mut m = ScriptMusic::new();
+        m.sync("lab", 300, false, 0);
+        m.command(Cmd::Save(302), 300);
+        m.sync("lab", 300, false, 302);
+        m.settle();
+        assert_eq!(m.field_song(300), (302, true), "the entry script's savebgm decides the song after OnTransition");
+        m.sync("lab", 300, false, 0);
+        assert_eq!(m.field_song(300), (300, false), "a new game or a loaded save with none: the map's own");
     }
 
     #[test]
