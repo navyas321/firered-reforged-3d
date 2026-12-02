@@ -136,9 +136,32 @@ impl Default for DenseSettings {
     }
 }
 
-/// The soft round dot every emitter without a picture of its own is drawn with.
+/// What the module keeps between emitters: the soft round dot every emitter without a picture of its own is drawn with,
+/// and the effect assets already made (the library compiles a shader for each distinct description, a hitch the first time
+/// it is drawn: the same spec twice reuses its asset, and so its shader).
 #[derive(Resource, Default)]
-pub struct DenseDot(pub Handle<Image>);
+pub struct DenseKit {
+    dot: Handle<Image>,
+    cache: std::collections::HashMap<u64, Handle<EffectAsset>>,
+}
+
+/// A key for a spec: everything that makes the asset different (not where the emitter sits).
+fn key_of(spec: &DenseSpec) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (spec.kind as u8).hash(&mut h);
+    for (t, c) in &spec.colors {
+        t.to_bits().hash(&mut h);
+        for v in c.to_array() {
+            v.to_bits().hash(&mut h);
+        }
+    }
+    for v in [spec.size.0, spec.size.1, spec.rate, spec.life, spec.speed, spec.spread, spec.gravity, spec.direction.x, spec.direction.y, spec.direction.z] {
+        v.to_bits().hash(&mut h);
+    }
+    spec.additive.hash(&mut h);
+    h.finish()
+}
 
 /// Whether DENSE PARTICLES is on for a player who has no saved choice: decided by the frame-time counts (dense_smoke.rs,
 /// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC.
@@ -161,7 +184,7 @@ pub struct DensePlugin;
 impl Plugin for DensePlugin {
     fn build(&self, app: &mut App) {
         // The library tolerates a GPU it cannot use (its `finish` then registers no render systems), so it is always added.
-        app.add_plugins(HanabiPlugin).init_resource::<DenseSettings>().init_resource::<DenseDot>().add_systems(Startup, make_dot);
+        app.add_plugins(HanabiPlugin).init_resource::<DenseSettings>().init_resource::<DenseKit>().add_systems(Startup, make_dot);
     }
     fn finish(&self, app: &mut App) {
         let usable = app.get_sub_app(RenderApp).is_some_and(|r| gpu_can_run(r.world()));
@@ -182,7 +205,7 @@ fn gpu_can_run(render: &World) -> bool {
     render.get_resource::<RenderAdapter>().is_some_and(|a| a.get_downlevel_capabilities().flags.contains(bevy::render::render_resource::DownlevelFlags::COMPUTE_SHADERS))
 }
 
-fn make_dot(mut images: ResMut<Assets<Image>>, mut dot: ResMut<DenseDot>) {
+fn make_dot(mut images: ResMut<Assets<Image>>, mut kit: ResMut<DenseKit>) {
     const N: u32 = 32;
     let mut data = Vec::with_capacity((N * N * 4) as usize);
     for y in 0..N {
@@ -195,7 +218,7 @@ fn make_dot(mut images: ResMut<Assets<Image>>, mut dot: ResMut<DenseDot>) {
             data.extend_from_slice(&[255, 255, 255, (a * 255.) as u8]);
         }
     }
-    dot.0 = images.add(Image::new(
+    kit.dot = images.add(Image::new(
         Extent3d { width: N, height: N, depth_or_array_layers: 1 },
         TextureDimension::D2,
         data,
@@ -216,7 +239,7 @@ pub fn follow_option(prefs: Res<super::Preferences>, mut settings: ResMut<DenseS
 pub struct Dense<'w> {
     settings: Res<'w, DenseSettings>,
     effects: ResMut<'w, Assets<EffectAsset>>,
-    dot: Res<'w, DenseDot>,
+    kit: ResMut<'w, DenseKit>,
 }
 
 impl Dense<'_> {
@@ -226,19 +249,19 @@ impl Dense<'_> {
     }
     /// `spawn_dense` with this parameter's own pieces.
     pub fn spawn(&mut self, commands: &mut Commands, spec: &DenseSpec, on: Entity) -> Option<Entity> {
-        spawn_dense(commands, &mut self.effects, &self.settings, &self.dot, spec, on)
+        spawn_dense(commands, &mut self.effects, &self.settings, &mut self.kit, spec, on)
     }
 }
 
 /// Attaches an emitter described by `spec` to `on` (a joint, a projectile) and returns it, or `None` when dense particles
 /// are off or cannot run on this GPU. The caller despawns the returned entity like any other part (and it goes when
 /// `on` goes: it is a child).
-pub fn spawn_dense(commands: &mut Commands, effects: &mut Assets<EffectAsset>, settings: &DenseSettings, dot: &DenseDot, spec: &DenseSpec, on: Entity) -> Option<Entity> {
+pub fn spawn_dense(commands: &mut Commands, effects: &mut Assets<EffectAsset>, settings: &DenseSettings, kit: &mut DenseKit, spec: &DenseSpec, on: Entity) -> Option<Entity> {
     if !settings.enabled || !settings.usable {
         return None;
     }
-    let picture = spec.picture.clone().unwrap_or_else(|| dot.0.clone());
-    let effect = effects.add(effect_asset(spec));
+    let picture = spec.picture.clone().unwrap_or_else(|| kit.dot.clone());
+    let effect = kit.cache.entry(key_of(spec)).or_insert_with(|| effects.add(effect_asset(spec))).clone();
     let e = commands
         .spawn((
             Name::new(format!("dense {:?}", spec.kind)),
@@ -334,19 +357,19 @@ mod tests {
         let mut world = World::new();
         let on = world.spawn_empty().id();
         let mut effects = Assets::<EffectAsset>::default();
-        let dot = DenseDot::default();
+        let mut kit = DenseKit::default();
         let spec = DenseSpec::of(DenseKind::Fire);
         let before = world.entities().len();
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut c = Commands::new(&mut queue, &world);
-        assert!(spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: false, usable: true }, &dot, &spec, on).is_none());
-        assert!(spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: true, usable: false }, &dot, &spec, on).is_none());
+        assert!(spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: false, usable: true }, &mut kit, &spec, on).is_none());
+        assert!(spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: true, usable: false }, &mut kit, &spec, on).is_none());
         queue.apply(&mut world);
         assert_eq!(world.entities().len(), before, "nothing was spawned");
         assert_eq!(effects.len(), 0, "and no effect asset was made");
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut c = Commands::new(&mut queue, &world);
-        let e = spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: true, usable: true }, &dot, &spec, on);
+        let e = spawn_dense(&mut c, &mut effects, &DenseSettings { enabled: true, usable: true }, &mut kit, &spec, on);
         queue.apply(&mut world);
         assert!(e.is_some_and(|e| world.get::<ChildOf>(e).is_some_and(|p| p.parent() == on)), "an emitter child of the entity");
         assert_eq!(effects.len(), 1);

@@ -54,6 +54,9 @@ pub(super) struct DenseSmoke {
     index: usize,
     pictures: Vec<String>,
     notes: Vec<String>,
+    /// The worst frame in the first second of each still's emitter (a spec the library has not built yet, at rate times two).
+    still_worst: Vec<f32>,
+    still_peak: f32,
     /// (mean, worst) of the plain and the dense run, milliseconds.
     plain: (f32, f32),
     dense: (f32, f32),
@@ -139,6 +142,8 @@ pub(super) fn drive(
                 smoke.sub = 1;
                 smoke.since = 0.;
             }
+            // The wild battle's text waits for a key (A) before its menu comes up.
+            1 if !director.choosing() && smoke.frames % 15 == 0 => keys.press(KeyCode::Digit1),
             1 if (director.choosing() && smoke.since > 3.0) || smoke.since > LOAD_TIMEOUT => {
                 if !director.choosing() {
                     smoke.notes.push("the battle's menu never came up".into());
@@ -184,7 +189,6 @@ pub(super) fn drive(
                     let (kind, _) = KINDS[i % 4];
                     let mut spec = DenseSpec::of(kind);
                     spec.offset = Vec3::new((i / 8) as f32 * 0.15 - 0.1, 0.35 + (i / 4 % 2) as f32 * 0.25, 0.);
-                    spec.direction = Vec3::new(0., 1., (i % 3) as f32 * 0.4 - 0.4);
                     match dense.spawn(&mut c, &spec, spots[i % spots.len()]) {
                         Some(e) => smoke.emitters.push(e),
                         None => smoke.notes.push(format!("emitter {i}: spawn_dense answered None with the row on")),
@@ -246,7 +250,9 @@ pub(super) fn drive(
                     smoke.sub = 1;
                     smoke.since = 0.;
                 }
+                1 if smoke.since <= 1.0 => smoke.still_peak = smoke.still_peak.max(dt * 1000.),
                 1 if smoke.since > 1.6 => {
+                    smoke.still_worst.push(std::mem::take(&mut smoke.still_peak));
                     let file = format!("dense-{name}.png");
                     c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(&file)));
                     smoke.pictures.push(file);
@@ -292,6 +298,7 @@ fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>
         "budget_ms": BUDGET_MS,
         "allows_default_on": allows,
         "default_in_code": dense::DENSE_DEFAULT,
+        "first_second_of_a_new_spec_worst_ms": smoke.still_worst,
         "pictures": smoke.pictures,
         "notes": smoke.notes,
     });
