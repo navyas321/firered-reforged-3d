@@ -1475,7 +1475,7 @@ pub(super) fn drive(
                 let music_ok = !matches!(case, Case::Catch | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
                 let ok = moved && lines_ok && opening && sounds_ok && music_ok && waits_ok;
                 if !ok {
-                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));
+                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}; level {} -> {:?}, max HP before {}, box at each grew line (level, hp, max, battle hp, battle max) {:?}", sm.music_seen, proof.faults, sm.lines, sm.level_before, session.state.party.first().map(|m| (m.level, m.stats[0])), sm.max_hp_before, sm.box_at_grew));
                 }
                 let timeline: Vec<String> = sm
                     .timeline
