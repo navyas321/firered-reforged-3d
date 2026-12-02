@@ -151,7 +151,7 @@ pub(super) fn drive(
                 smoke.menu_up = director.choosing();
                 if !smoke.menu_up {
                     // Informational: the counts are taken on the battle stage with its models either way.
-                    smoke.notes.push(format!("the battle's menu was not up when the counts began (it stood at {})", director.standing_at()));
+                    smoke.notes.push(format!("the battle's menu was not up when the counts began (it stood at {})", director.player.standing_at()));
                 }
                 if models_q.iter().filter(|(_, m)| m.is_battle(0) || m.is_battle(1)).count() < 2 {
                     smoke.notes.push("fewer than two models on the battle stage".into());
