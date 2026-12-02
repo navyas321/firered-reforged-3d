@@ -141,6 +141,9 @@ pub(super) fn drive(
                 (KeyCode::ArrowUp, 1),
                 (KeyCode::Space, 2),
             ];
+            if st.frame % 120 == 0 {
+                eprintln!("[town-stills] step {} want {:?} locked {} active {} busy {} dialogue {} open {} waiting {}", st.town_step, st.want, s.game.script_locked, field.active(), s.game.busy(), s.game.dialogue.is_some(), town.open, field.waiting_on());
+            }
             if st.want.is_some() {
                 return;
             }
