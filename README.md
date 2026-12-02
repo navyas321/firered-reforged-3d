@@ -60,7 +60,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
 | Viridian City | Partly done | OAK's PARCEL | Not yet | 5 of 6 | No wild Pokémon |
 | Route 22 | Done | Your rival | Yes | All 1 | Yes |
-| Route 2 | Partly done | Yes | Not yet | All 4 | Yes |
+| Route 2 | Done | Yes | Yes | All 4 | Yes |
 | Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
 | Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 6 of 8 | No wild Pokémon |
 | Route 3 | Partly done | Not yet | Yes | No buildings | Yes |

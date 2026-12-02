@@ -42,9 +42,9 @@
   {
     "area": "Route 2",
     "buildings": "Yes",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "All 4",
-    "state": "Partly done",
+    "state": "Done",
     "story": "Yes",
     "walk_around": "Yes",
     "wild_battles": "Yes"
