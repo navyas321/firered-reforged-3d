@@ -1451,7 +1451,7 @@ fn input(
     if buttons.just_pressed(MouseButton::Left) && !p.menu {
         p.captured = true;
     }
-    if keys.just_pressed(KeyCode::KeyZ) && !p.menu && !battle.active {
+    if keys.just_pressed(KeyCode::KeyZ) && !p.menu && !battle.active && field_screen::field_free(&field, &s.game) {
         p.game_speed = next_game_speed(p.game_speed);
         if !p.speed_hint.given {
             p.speed_hint = SpeedHint { given: true, left: 6. };
@@ -1460,7 +1460,7 @@ fn input(
     if p.speed_hint.left > 0. {
         p.speed_hint.left -= time.delta_secs();
     }
-    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
+    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active && field_screen::field_free(&field, &s.game) {
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
@@ -1485,7 +1485,7 @@ fn input(
     };
     // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
-    if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
+    if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && field_screen::field_free(&field, &s.game) && !team.blocks_field() && !menu.blocks_field() {
         if start_menu::quick_save_direct(&session) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));

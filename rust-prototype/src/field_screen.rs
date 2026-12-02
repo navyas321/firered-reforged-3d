@@ -1613,6 +1613,16 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
 /// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
 
+/// The field is free (field_control_avatar.c: input is not processed while a script's context is enabled): no script runs or waits
+/// (a chooser, a naming screen, a shop, a message), no trainer has seen the player, no map is being entered, nothing holds the
+/// player's body, and no line is up. Only then do the keys that act on the field act (quick save, the start menu, the team and
+/// its shortcuts, the game speed, the practice battle); while it is not, they do nothing: no sound, no half-open menu. A player's
+/// own step is not a hold (a key pressed mid-step is taken). OPTION (Tab) is the one way that stays: it only changes settings and
+/// holds I'M STUCK, the way out of a script that never ends (BL-2932).
+pub(super) fn field_free(field: &Field, game: &firered_native_prototype::Game) -> bool {
+    !field.active() && !field.sighting() && !field.entering() && !game.script_locked && game.dialogue.is_none()
+}
+
 pub(super) fn update(
     mut field: ResMut<Field>,
     mut simulation: ResMut<Simulation>,
@@ -4379,7 +4389,7 @@ mod chooser_tests {
 
     /// Runs the grooming script to its end, answering what it asks like a player; `pick` is the chooser's keys (Down count,
     /// then A, or B when None). Returns (the lines it said, the friendship of both Pokemon before and after, VAR_0x8004).
-    fn groom(pick: Option<usize>) -> (Vec<String>, [u8; 2], [u8; 2], u16) {
+    fn groom(pick: Option<usize>, f5: bool) -> (Vec<String>, [u8; 2], [u8; 2], u16) {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
@@ -4423,8 +4433,24 @@ mod chooser_tests {
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
-        .add_systems(Update, update);
-        let (mut said, mut opened, mut ended) = (Vec::new(), false, false);
+        // The game's own input system (main.rs `input`) runs beside the field's, with the screens it reads.
+        .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<super::super::gamepad::Pad>()
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::start_menu::StartMenu>()
+        .init_resource::<super::super::bag_screen::BagScreen>()
+        .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::pokedex_screen::PokedexScreen>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::report::ReportScreen>()
+        .init_resource::<super::super::launcher::Launcher>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap()))
+        .add_message::<AppExit>()
+        .add_systems(Update, (update, super::super::input).chain());
+        app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
+        let (mut said, mut opened, mut ended, mut pressed_f5) = (Vec::new(), false, false, false);
         for frame in 0..4000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
@@ -4452,6 +4478,16 @@ mod chooser_tests {
                 // The script waits while the chooser is open: the field does not run (waitstate).
                 assert!(app.world().resource::<Team>().mode == Mode::Choose && app.world().resource::<Field>().active());
                 opened = true;
+                if f5 && !pressed_f5 {
+                    // F5 while the script waits in the chooser: nothing saves, no menu opens, the chooser stays as it was.
+                    pressed_f5 = true;
+                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F5);
+                    app.update();
+                    let world = app.world();
+                    assert!(world.resource::<Session>().notice.is_none(), "F5 saved while a script waited");
+                    assert!(!world.resource::<super::super::start_menu::StartMenu>().open, "F5 opened the SAVE menu while a script waited");
+                    assert!(world.resource::<Team>().open && world.resource::<Field>().active(), "the chooser and the script stand");
+                }
                 let mut world_mut = app.world_mut();
                 let mut team = std::mem::take(&mut *world_mut.resource_mut::<Team>());
                 assert_eq!(team.cursor, 0, "InitPartyMenu leaves the cursor on the first card");
@@ -4483,12 +4519,12 @@ mod chooser_tests {
     fn daisy_grooms_the_pokemon_the_chooser_gave_and_a_cancel_gets_her_line() {
         // Slot 2 chosen: VAR_0x8004 is 1 (FireRed counts from 0), her "looking nice" lines are said, and the second
         // Pokemon's friendship rises (DaisyMassageServices) while the first one's stays.
-        let (said, before, after, slot) = groom(Some(1));
+        let (said, before, after, slot) = groom(Some(1), true);
         assert_eq!(slot, 1);
         assert!(said.iter().any(|l| l.contains("get it looking")) && said.iter().any(|l| l.contains("There you go! All done.")), "{said:?}");
         assert!(after[1] > before[1] && after[0] == before[0], "{before:?} {after:?}");
         // B: FireRed's SLOT_CANCEL (7) and the script's own cancel line; nobody is groomed.
-        let (said, before, after, slot) = groom(None);
+        let (said, before, after, slot) = groom(None, false);
         assert_eq!(slot, team_screen::CHOOSE_CANCEL);
         assert!(said.iter().any(|l| l.contains("You don't need any grooming done?")), "{said:?}");
         assert!(!said.iter().any(|l| l.contains("get it looking")) && after == before, "{said:?}");
