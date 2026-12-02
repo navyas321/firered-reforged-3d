@@ -59,6 +59,8 @@ pub(super) struct Field {
     before: Option<State>,
     name: String,
     pub(super) waiting: Option<Host>,
+    /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
+    pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
     choice: Option<ChoiceList>,
     /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
@@ -104,7 +106,7 @@ pub(super) struct Field {
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
-    script_label: String,
+    pub(super) script_label: String,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
@@ -187,6 +189,7 @@ impl Field {
             before: None,
             name: String::new(),
             waiting: None,
+            lesson_row: None,
             choice: None,
             choice_answer: None,
             buttons: Default::default(),
@@ -2729,7 +2732,7 @@ pub(super) fn update(
                         // StartOldManTutorialBattle (battle_setup.c 301): the old man's lesson, a battle the script waits for.
                         "StartOldManTutorialBattle" => {
                             // A lesson that cannot be set up is skipped and the script goes on: it always ends.
-                            match super::scripted_battle::start(&mut battle, &session, &super::scripted_battle::OLD_MAN) {
+                            match super::scripted_battle::start(&mut battle, &session, field.lesson_row.unwrap_or(&super::scripted_battle::OLD_MAN)) {
                                 Ok(()) => {
                                     field.waiting = Some(Host::OldManLesson);
                                     return Ok(());

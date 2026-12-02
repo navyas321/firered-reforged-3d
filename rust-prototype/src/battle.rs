@@ -2044,6 +2044,17 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
     })
 }
 
+/// A scripted side's throw (BL-3248): its line (the string id of "The old man used {item}!"), how many times the ball shakes before the click,
+/// the catch's string id and the pause that follows it (frames of 60 a second). The row of a scripted battle holds it; the throw is
+/// `Battle::scripted_throw`, one for every scripted battle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptedThrow {
+    pub used: &'static str,
+    pub shakes: u8,
+    pub caught: &'static str,
+    pub pause_frames: u16,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
     pub mons: [Mon; 2],
@@ -3057,20 +3068,19 @@ impl Battle {
     /// BattleScript_OldMan_Pokedude_CaughtMessage's "Gotcha!" (STRINGID_GOTCHAPKMNCAUGHT2, ending in a pause of 127 frames, no
     /// button), the outcome B_OUTCOME_CAUGHT. It always succeeds, rolls nothing and touches no bag: nothing of the player's is
     /// in the battle.
-    pub fn old_man_throw(&mut self, ball: u16, item_name: &str) -> Result<(), String> {
-        let used = crate::engine::text_of(engine_data()?, "STRINGID_OLDMANUSEDITEM", &[("{B_LAST_ITEM}", item_name)])
-            .ok_or("The line STRINGID_OLDMANUSEDITEM is missing from the battle data.")?;
-        self.say(used, Some("STRINGID_OLDMANUSEDITEM"));
+    pub fn scripted_throw(&mut self, t: &ScriptedThrow, ball: u16, item_name: &str) -> Result<(), String> {
+        let used = crate::engine::text_of(engine_data()?, t.used, &[("{B_LAST_ITEM}", item_name)]).ok_or_else(|| format!("The line {} is missing from the battle data.", t.used))?;
+        self.say(used, Some(t.used));
         self.show(ShowEvent::BallThrow { ball });
-        for _ in 0..3 {
+        for _ in 0..t.shakes {
             self.show(ShowEvent::BallRock);
         }
         self.show(ShowEvent::BallClick);
         self.mons[1].poke_ball = ball;
         self.caught = true;
         self.winner = Some(0);
-        self.say(format!("Gotcha! {} was caught!", self.mons[1].name), Some("STRINGID_GOTCHAPKMNCAUGHT2"));
-        self.show(ShowEvent::Pause { frames: 127 });
+        self.say(format!("Gotcha! {} was caught!", self.mons[1].name), Some(t.caught));
+        self.show(ShowEvent::Pause { frames: t.pause_frames });
         Ok(())
     }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
@@ -5511,7 +5521,7 @@ mod tests {
         for seed in 0..200 {
             let mut b = Battle::wild(&d, me.clone(), foe.clone(), 3, seed);
             let calls = b.rng.calls;
-            b.old_man_throw(4, "POKé BALL").unwrap();
+            b.scripted_throw(&ScriptedThrow { used: "STRINGID_OLDMANUSEDITEM", shakes: 3, caught: "STRINGID_GOTCHAPKMNCAUGHT2", pause_frames: 127 }, 4, "POKé BALL").unwrap();
             assert_eq!((b.caught, b.winner, b.rng.calls), (true, Some(0), calls), "caught with no roll, seed {seed}");
             let events = b.show_events();
             let lines: Vec<(String, Option<String>)> = events.iter().filter_map(|e| if let ShowEvent::Line { text, id } = e { Some((text.clone(), id.clone())) } else { None }).collect();

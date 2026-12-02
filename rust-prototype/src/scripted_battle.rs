@@ -24,6 +24,7 @@
 use super::battle_director::{Beat, Fx, View};
 use super::battle_screen::{BagPick, Screen};
 use bevy::prelude::*;
+use firered_native_prototype::battle::ScriptedThrow;
 use firered_native_prototype::core::Data;
 use firered_native_prototype::sound::CryMode;
 
@@ -60,6 +61,8 @@ pub(super) struct Row {
     pub question: &'static str,
     /// The timed actions, in order.
     pub actions: &'static [(u32, Act)],
+    /// What the side's throw says and how it plays (`Battle::scripted_throw`).
+    pub throw: ScriptedThrow,
     /// A scripted battle that has not ended after this many seconds of its own clock is ended (it always ends).
     pub limit_secs: f32,
 }
@@ -82,6 +85,7 @@ pub(super) const OLD_MAN: Row = Row {
         (128 + 408, Act::CloseBag),
         (128 + 408, Act::Throw("ITEM_POKE_BALL")),
     ],
+    throw: ScriptedThrow { used: "STRINGID_OLDMANUSEDITEM", shakes: 3, caught: "STRINGID_GOTCHAPKMNCAUGHT2", pause_frames: 127 },
     limit_secs: 60.,
 };
 
@@ -242,7 +246,7 @@ fn apply(screen: &mut Screen, data: &Data, act: Act) -> Result<(), String> {
         Act::Throw(name) => {
             let ball = data.id(name)?;
             let shown = super::bag_screen::item_name(data, ball);
-            screen.battle.old_man_throw(ball, &shown)?;
+            screen.battle.scripted_throw(&scene.row.throw, ball, &shown)?;
         }
     }
     Ok(())
@@ -274,125 +278,157 @@ mod tests {
         }
     }
 
-    /// BL-3248, from the player's A on the old man (his object's own script, with the scene variable as Oak's lab leaves it: 1) to the
-    /// TEACHY TV in the BAG, through the game's own field script, battle screen and director, frame by frame with no window: the lesson
-    /// is a battle whose lines come in FireRed's order (the menu, the BAG's own two items, the ball), the player's party, BAG, POKeDEX,
-    /// money, boxes and counters are the same after it but for what the script sets (the scene variable, the TEACHY TV), and it ends by
-    /// itself. With an empty set of boxes and with a full party over full boxes.
-    #[test]
-    fn the_old_man_s_lesson_changes_nothing_of_the_players_but_what_the_script_sets() {
-        for full in [false, true] {
-            let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-            let mut game = Game::new(&world, "pallet");
-            let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
-            let trainer_id = session.state.trainer_id;
-            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, trainer_id).unwrap();
-            session.state.party = vec![mon.clone(); if full { 6 } else { 1 }];
-            if full {
-                for slots in session.state.storage.boxes.iter_mut() {
-                    for slot in slots.iter_mut() {
-                        *slot = Some(mon.clone().into());
-                    }
+    /// What one run of the old man's script showed.
+    struct Played {
+        saw_battle: bool,
+        lines: Vec<String>,
+        bags: (bool, bool),
+        ended: bool,
+        diffs: Vec<String>,
+    }
+
+    /// The old man's own script (his object's label, which A on him runs: `a_on_a_person_runs_that_person_s_own_script` and the team smoke's
+    /// A press), with the scene variable as Oak's lab leaves it (1), through the field script, battle screen and director frame by frame with
+    /// no window, to the TEACHY TV, on a save with `full` team and boxes or empty ones, playing `row` when one is named. The save after is
+    /// compared with the save before plus what the script itself sets (the scene variable 0x4051 = 2, the TEACHY TV).
+    fn play(full: bool, row: Option<&'static Row>) -> Played {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let first = world.maps.first().expect("the world holds a map").id.clone();
+        let mut game = Game::new(&world, &first);
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let trainer_id = session.state.trainer_id;
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, trainer_id).unwrap();
+        session.state.party = vec![mon.clone(); if full { 6 } else { 1 }];
+        if full {
+            for slots in session.state.storage.boxes.iter_mut() {
+                for slot in slots.iter_mut() {
+                    *slot = Some(mon.clone().into());
                 }
             }
-            session.state.events.var_set(0x4051, 1).unwrap();
-            let before = session.state.clone();
-            game.pending_script = Some(("ViridianCity_EventScript_TutorialOldMan".into(), "old man".into()));
-            let mut prefs = Preferences::load(Default::default());
-            prefs.field_scripts = true;
-            prefs.battle_slice = true;
-            prefs.actor_scenes = false;
-            prefs.music = false;
-            let mut app = App::new();
-            app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
-            let server = app.world().resource::<AssetServer>().clone();
-            app.insert_resource(Simulation {
-                went_through: false,
-                free: firered_native_prototype::free::Controller::new(&game),
-                free_vector: [0.; 2],
-                free_active: false,
-                free_prev: None,
-                world: world.clone(),
-                game,
-                displayed: Vec3::ZERO,
-                blend: true,
-                ticks: 0,
-                accumulator: 0.,
-                controls: Input::default(),
-                moving: false,
-                dirty: false,
-            })
-            .insert_resource(session)
-            .insert_resource(prefs)
-            .insert_resource(field_screen::Field::new(0))
-            .insert_resource(field_screen::Replay::new(false, Default::default(), false))
-            .insert_resource(Screen::new(false))
-            .insert_resource(super::super::roaming::Roamers::new(1))
-            .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
-            .init_resource::<super::super::team_screen::Team>()
-            .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
-            .insert_resource(ButtonInput::<KeyCode>::default())
-            .insert_resource(Time::<()>::default())
-            .init_resource::<super::super::battle_director::Director>()
-            .init_resource::<super::super::battle_stage::Stages>()
-            .insert_resource(super::super::models::Catalog::empty(server))
-            .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, drive, super::super::battle_director::run).chain());
-            let (mut seen_battle, mut lines, mut bag_seen) = (false, Vec::new(), (false, false));
-            let mut ended_at = None;
-            for frame in 0..30_000u32 {
-                {
-                    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-                    keys.clear();
-                    keys.release(KeyCode::Space);
-                    // A passes FireRed's lines, as a player passes them (the battle's own lines pass by themselves).
-                    if frame % 9 == 0 {
-                        keys.press(KeyCode::Space);
-                    }
+        }
+        session.state.events.var_set(0x4051, 1).unwrap();
+        let before = session.state.clone();
+        game.pending_script = Some(("ViridianCity_EventScript_TutorialOldMan".into(), "old man".into()));
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.battle_slice = true;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut field = field_screen::Field::new(0);
+        field.lesson_row = row;
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(field)
+        .insert_resource(field_screen::Replay::new(false, Default::default(), false))
+        .insert_resource(Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::battle_stage::Stages>()
+        .insert_resource(super::super::models::Catalog::empty(server))
+        .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, drive, super::super::battle_director::run).chain());
+        let mut played = Played { saw_battle: false, lines: Vec::new(), bags: (false, false), ended: false, diffs: Vec::new() };
+        let mut after_script = 0;
+        for frame in 0..30_000u32 {
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.clear();
+                keys.release(KeyCode::Space);
+                // A passes FireRed's lines, as a player passes them (the battle's own lines pass by themselves).
+                if frame % 9 == 0 {
+                    keys.press(KeyCode::Space);
                 }
-                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
-                app.update();
-                let screen = app.world().resource::<Screen>();
-                if screen.active && screen.demo.is_some() {
-                    seen_battle = true;
-                    lines = app.world().resource::<super::super::battle_director::Director>().player.shown.clone();
-                    if let Some(bag) = &screen.bag {
-                        // The BAG holds the old man's own items: a POTION, then a POKe BALL (never the player's).
-                        let data = &app.world().resource::<persistence::Session>().data;
-                        let items = screen.demo.as_ref().unwrap().items(data, bag.pocket);
-                        let names: Vec<String> = items.iter().map(|(id, _)| super::super::bag_screen::item_name(data, *id)).collect();
-                        bag_seen.0 |= bag.pocket == 0 && names == ["POTION"];
-                        bag_seen.1 |= bag.pocket == 2 && names == ["POKé BALL"];
-                    }
+            }
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+            app.update();
+            let screen = app.world().resource::<Screen>();
+            if screen.active && screen.demo.is_some() {
+                played.saw_battle = true;
+                played.lines = app.world().resource::<super::super::battle_director::Director>().player.shown.clone();
+                if let Some(bag) = &screen.bag {
+                    // The BAG holds the old man's own items: a POTION, then a POKe BALL (never the player's).
+                    let data = &app.world().resource::<persistence::Session>().data;
+                    let items = screen.demo.as_ref().unwrap().items(data, bag.pocket);
+                    let names: Vec<String> = items.iter().map(|(id, _)| super::super::bag_screen::item_name(data, *id)).collect();
+                    played.bags.0 |= bag.pocket == 0 && names == ["POTION"];
+                    played.bags.1 |= bag.pocket == 2 && names == ["POKé BALL"];
                 }
-                if seen_battle && !screen.active && app.world().resource::<field_screen::Field>().waiting.is_none() && !app.world().resource::<field_screen::Field>().active() {
-                    ended_at = Some(frame);
+            }
+            let field = app.world().resource::<field_screen::Field>();
+            if !screen.active && field.waiting.is_none() && !field.active() {
+                // The script's last lines are passed; a few frames more and it is over.
+                after_script += 1;
+                if after_script > 30 {
+                    played.ended = true;
                     break;
                 }
             }
-            {
-                let (f, sc, sim, ses) = (app.world().resource::<field_screen::Field>(), app.world().resource::<Screen>(), app.world().resource::<Simulation>(), app.world().resource::<persistence::Session>());
-                assert!(ended_at.is_some(), "the lesson and the script end by themselves (full {full}): seen {seen_battle}, field active {}, waiting {:?}, battle {}, dialogue {:?}, pending {:?}, error {:?} {:?}", f.active(), f.waiting, sc.active, sim.game.dialogue, sim.game.pending_script, ses.error, sc.error);
-            }
-            let has = |t: &str| lines.iter().any(|l| l.contains(t));
-            assert!(has("Wild WEEDLE appeared!") && has("What will the") && has("The old man used POK") && has("Gotcha!"), "{lines:?}");
-            assert!(!has("Go! ") && !has("added to your team") && !has("sent to the PC") && !has("transferred"), "nothing of the player's is sent out or kept: {lines:?}");
-            assert!(bag_seen.0 && bag_seen.1, "the BAG showed the old man's own items: {bag_seen:?}");
-            // The save: the same but for the scene variable (VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN, vars.h 133: 0x4051 = 2) and the TEACHY TV.
-            let session = app.world().resource::<persistence::Session>();
-            let mut expected = before;
-            let tv = expected_item(&session.data);
-            let firered_native_prototype::core::State { events, bag, .. } = &mut expected;
-            events.var_set(0x4051, 2).unwrap();
-            assert!(bag.add(&session.data, events, tv, 1));
-            let (a, b) = (serde_json::to_value(&expected).unwrap(), serde_json::to_value(&session.state).unwrap());
-            let mut diffs = Vec::new();
-            json_diff("state", &a, &b, &mut diffs);
-            diffs.retain(|d| !d.starts_with("state.play_seconds"));
-            assert!(diffs.is_empty(), "full {full}: {diffs:?}");
+        }
+        let session = app.world().resource::<persistence::Session>();
+        let mut expected = before;
+        let tv = session.data.id("ITEM_TEACHY_TV").unwrap();
+        let firered_native_prototype::core::State { events, bag, .. } = &mut expected;
+        events.var_set(0x4051, 2).unwrap();
+        assert!(bag.add(&session.data, events, tv, 1));
+        let (a, b) = (serde_json::to_value(&expected).unwrap(), serde_json::to_value(&session.state).unwrap());
+        json_diff("state", &a, &b, &mut played.diffs);
+        played.diffs.retain(|d| !d.starts_with("state.play_seconds"));
+        played
+    }
+
+    /// BL-3248, from the old man's script (the label A on him runs) to the TEACHY TV, through the game's own field script, battle screen and
+    /// director: the lesson is a battle whose lines come in FireRed's order (the menu, the BAG's own two items, the ball), the player's party, BAG,
+    /// POKeDEX, money, boxes and counters are the same after it but for what the script sets, and it ends by itself; with an empty set of boxes
+    /// and with a full party over full boxes.
+    #[test]
+    fn the_old_man_s_lesson_changes_nothing_of_the_players_but_what_the_script_sets() {
+        for full in [false, true] {
+            let p = play(full, None);
+            assert!(p.ended && p.saw_battle, "the lesson and the script end by themselves (full {full})");
+            let has = |t: &str| p.lines.iter().any(|l| l.contains(t));
+            assert!(has("Wild WEEDLE appeared!") && has("What will the") && has("The old man used POK") && has("Gotcha!"), "{:?}", p.lines);
+            assert!(!has("Go! ") && !has("added to your team") && !has("sent to the PC") && !has("transferred"), "nothing of the player's is sent out or kept: {:?}", p.lines);
+            assert!(p.bags.0 && p.bags.1, "the BAG showed the old man's own items: {:?}", p.bags);
+            assert!(p.diffs.is_empty(), "full {full}: {:?}", p.diffs);
         }
     }
 
-    fn expected_item(data: &Data) -> u16 {
-        data.id("ITEM_TEACHY_TV").unwrap()
+    /// A lesson always ends (field_screen.rs, `end`): a throw that errors, a setup that fails and the limit of its own clock each end the
+    /// battle, the script goes on, the TEACHY TV is given, and the save is otherwise the same.
+    #[test]
+    fn a_lesson_that_cannot_go_on_ends_and_the_script_goes_on() {
+        const BAD_THROW: Row = Row { actions: &[(64, Act::Highlight), (128, Act::Throw("ITEM_NO_SUCH_BALL"))], ..OLD_MAN };
+        const BAD_SETUP: Row = Row { wild: "NOSUCHMON", ..OLD_MAN };
+        const SHORT_CLOCK: Row = Row { limit_secs: 1., ..OLD_MAN };
+        for (what, row, battle) in [("a throw error", &BAD_THROW, true), ("a failed setup", &BAD_SETUP, false), ("the limit of its clock", &SHORT_CLOCK, true)] {
+            let p = play(true, Some(row));
+            assert!(p.ended, "{what}: the script goes on to its end");
+            assert_eq!(p.saw_battle, battle, "{what}");
+            assert!(!p.lines.iter().any(|l| l.contains("Gotcha!")), "{what}: no catch: {:?}", p.lines);
+            assert!(p.diffs.is_empty(), "{what}: the TEACHY TV is given and nothing else changed: {:?}", p.diffs);
+        }
     }
 }

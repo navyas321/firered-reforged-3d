@@ -54,6 +54,9 @@ pub(super) struct TeamSmoke {
     lesson_lines: Vec<String>,
     lesson_stills: u32,
     lesson_battle: bool,
+    /// The A-press proof: the people to try (map, the cell to stand on, the way to face, their script) and where it stands.
+    a_cases: Vec<(String, firered_native_prototype::Cell, firered_native_prototype::Cell, String)>,
+    a_try: usize,
 }
 
 impl TeamSmoke {
@@ -1736,8 +1739,60 @@ pub(super) fn drive(
         505 => {
             let answer = session.state.events.var_get(0x8004).unwrap_or(99);
             sm.check("B answers SLOT_CANCEL (7) and closes the screen", !team.open && answer == 7, format!("open {}, VAR_0x8004 {answer}", team.open));
-            sm.step = if sm.lesson { 410 } else { 99 };
+            sm.step = if sm.lesson { 420 } else { 99 };
             sm.wait = 5;
+        }
+        // A on a person runs that person's own script (BL-3248, rule 16): from the real A key (Space) through the key table and the field's update
+        // to the person's script label having started. Nothing is named: the first people of the world's maps that have a script and no service.
+        420 => {
+            sm.a_cases.clear();
+            sm.a_try = 0;
+            'maps: for m in &s.world.maps {
+                for n in m.npcs.iter().filter(|n| !n.script.is_empty() && m.service(n).is_none() && n.graphics != "OBJ_EVENT_GFX_MOM") {
+                    if m.npcs.iter().filter(|o| o.at == n.at).count() != 1 {
+                        continue;
+                    }
+                    for d in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+                        let (from, face) = (firered_native_prototype::Cell(n.at.0 + d.0, n.at.1 + d.1), firered_native_prototype::Cell(-d.0, -d.1));
+                        sm.a_cases.push((m.id.clone(), from, face, n.script.clone()));
+                    }
+                    if sm.a_cases.len() >= 48 {
+                        break 'maps;
+                    }
+                }
+            }
+            sm.step = 421;
+        }
+        421 => {
+            let Some((map, from, face, _)) = sm.a_cases.get(sm.a_try).cloned() else {
+                sm.check("A on a person runs that person's own script (a real A press, the key table, the field's update)", false, format!("none of {} places worked", sm.a_cases.len()));
+                sm.step = 410;
+                return;
+            };
+            s.game.dialogue = None;
+            s.game.script_locked = false;
+            s.game.pending_script = None;
+            s.place(&map, from, Some(face));
+            sm.step = 422;
+            sm.wait = 25;
+        }
+        422 => {
+            keys.press(KeyCode::Space);
+            sm.step = 423;
+            sm.wait = 6;
+        }
+        423 => {
+            let script = sm.a_cases[sm.a_try].3.clone();
+            if field.script_label == script {
+                let map = sm.a_cases[sm.a_try].0.clone();
+                sm.check("A on a person runs that person's own script (a real A press, the key table, the field's update)", true, format!("{map}: {script}"));
+                s.game.dialogue = None;
+                s.game.script_locked = false;
+                sm.step = 410;
+            } else {
+                sm.a_try += 1;
+                sm.step = 421;
+            }
         }
         // The old man's lesson (BL-3248): the script from his offer to the TEACHY TV, with the battle between.
         // The player's party, bag, POKeDEX, money and counters are the same after it but for what the script itself sets.
@@ -1815,7 +1870,7 @@ pub(super) fn drive(
         // picture per step of the scene's table (a to g); the last case is stopped by a tap of B in the white.
         400 => {
             let Some(&(from, _, level, _)) = STRIP.get(sm.strip_case) else {
-                sm.step = if sm.lesson { 410 } else { 99 };
+                sm.step = if sm.lesson { 420 } else { 99 };
                 return;
             };
             let persistence::Session { data, state, .. } = &mut *session;

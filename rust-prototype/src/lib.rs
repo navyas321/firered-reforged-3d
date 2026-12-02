@@ -1246,7 +1246,7 @@ mod tests {
                 if m.npcs.iter().filter(|o| o.at == n.at).count() != 1 {
                     continue;
                 }
-                let mut g = Game::new(&w, &m.name);
+                let mut g = Game::new(&w, &m.id);
                 g.field_scripts = true;
                 g.interact_at(&w, n.at);
                 assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some(n.script.as_str()), "{} {}", m.name, n.name);
