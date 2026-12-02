@@ -170,17 +170,17 @@ pub fn ends_hidden(move_id: &str, turn: usize, ctx: &Ctx) -> bool {
     let Some(turns) = table().get(move_id) else { return false };
     let Some(t) = turns.get(turn) else { return false };
     let far = t.tasks.iter().map(|x| x.frame + x.frames()).fold(t.length, f32::max) + 600.;
-    evaluate_turn(t, ctx, far, false, turns.len() == 1 || turn >= 1).pose[ctx.attacker].visible < 0.5
+    evaluate_turn(t, ctx, far, false, turns.len() == 1 || turn >= 1, f32::INFINITY).pose[ctx.attacker].visible < 0.5
 }
 
 /// What the move's turn shows at `frame` of the look's clock (60 a second from the turn's start); `held`: the user is already
 /// gone when the turn begins (the release turn of a move whose charge turn took it away).
-pub fn evaluate(move_id: &str, turn: usize, ctx: &Ctx, frame: f32, held: bool) -> Out {
+pub fn evaluate(move_id: &str, turn: usize, ctx: &Ctx, frame: f32, held: bool, limit: f32) -> Out {
     let turns = table().get(move_id);
     match turns.and_then(|t| t.get(turn)) {
         // A turn that hides its user and never shows it (a one-turn move, or a release turn) shows it again as the turn ends; only a charge
         // turn that has a release after it leaves it gone.
-        Some(t) => evaluate_turn(t, ctx, frame, held, turns.is_some_and(|ts| ts.len() == 1 || turn >= 1)),
+        Some(t) => evaluate_turn(t, ctx, frame, held, turns.is_some_and(|ts| ts.len() == 1 || turn >= 1), limit),
         None => Out::REST,
     }
 }
@@ -226,7 +226,9 @@ fn shake_wave(f: f32, delay: f32, count: f32, mirrored: bool) -> f32 {
     if mirrored { if even { 1. } else { -1. } } else if even { 1. } else { 0. }
 }
 
-fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool, auto_show: bool) -> Out {
+/// `limit`: how many frames the look lasts (the look is cut at its row's length, which is not FireRed's): a hide or a show later than
+/// that happens as the look ends, so a charge turn always takes its user away inside its look.
+fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool, auto_show: bool, limit: f32) -> Out {
     let mut out = Out::REST;
     if held {
         out.pose[ctx.attacker] = Pose::GONE;
@@ -239,12 +241,13 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool, auto_show: bool) -> Ou
         let mut since = f32::NEG_INFINITY;
         let mut events: Vec<&Task> = t.tasks.iter().filter(|x| (x.kind == "battler_hide" || x.kind == "battler_show") && sides(x.text("who"), ctx).contains(&side)).collect();
         events.sort_by(|a, b| a.frame.total_cmp(&b.frame));
-        for e in events.iter().filter(|e| e.frame <= f) {
+        let at = |e: &Task| e.frame.min((limit - 2. * LEAVE_FRAMES).max(0.));
+        for e in events.iter().filter(|e| at(e) <= f) {
             visible = if e.kind == "battler_hide" { 0. } else { 1. };
             style = how_style(e.text("how"));
-            since = e.frame;
+            since = at(e);
         }
-        let end = t.length.max(events.last().map_or(0., |e| e.frame + LEAVE_FRAMES));
+        let end = limit.min(t.length.max(events.last().map_or(0., |e| e.frame + LEAVE_FRAMES))) + if limit.is_finite() { LEAVE_FRAMES } else { 0. };
         if auto_show && visible < 0.5 && f >= end {
             visible = 1.;
             style = "";
@@ -668,7 +671,7 @@ mod tests {
         let mut gone = Vec::new();
         for (id, turns) in table() {
             for (i, _) in turns.iter().enumerate() {
-                let o = evaluate(id, i, &c, 100_000., false);
+                let o = evaluate(id, i, &c, 100_000., false, 1e9);
                 if o.pose[c.attacker].visible < 0.5 {
                     gone.push((id.clone(), i, turns.len()));
                     let mut o2 = o.clone();
@@ -685,7 +688,7 @@ mod tests {
         assert!(gone.iter().any(|(id, ..)| id == "MOVE_DIG") && gone.iter().any(|(id, ..)| id == "MOVE_FLY"), "{gone:?}");
         // The release turn, begun gone, brings it back.
         for id in ["MOVE_DIG", "MOVE_FLY"] {
-            assert!(evaluate(id, 1, &c, 100_000., true).pose[0].visible > 0.5, "{id}");
+            assert!(evaluate(id, 1, &c, 100_000., true, 1e9).pose[0].visible > 0.5, "{id}");
         }
     }
 
@@ -696,7 +699,7 @@ mod tests {
         let c = ctx();
         let mut moved = false;
         for f in 0..200 {
-            let o = evaluate("MOVE_EARTHQUAKE", 0, &c, f as f32, false);
+            let o = evaluate("MOVE_EARTHQUAKE", 0, &c, f as f32, false, 1e9);
             assert_eq!(o.camera, [0.; 3]);
             if o.ground[0] != 0. {
                 moved = true;
@@ -710,12 +713,12 @@ mod tests {
     #[test]
     fn dig_goes_down_and_comes_back_up() {
         let c = ctx();
-        let charge = |f| evaluate("MOVE_DIG", 0, &c, f, false).pose[0];
+        let charge = |f| evaluate("MOVE_DIG", 0, &c, f, false, 1e9).pose[0];
         assert_eq!(charge(0.).visible, 1.);
         assert!(charge(100_000.).visible < 0.5);
         let mid = (0..400).map(|f| charge(f as f32)).find(|p| p.visible > 0.5 && p.offset[1] < -0.05);
         assert!(mid.is_some(), "it sinks before it is gone");
-        let up = |f| evaluate("MOVE_DIG", 1, &c, f, true).pose[0];
+        let up = |f| evaluate("MOVE_DIG", 1, &c, f, true, 1e9).pose[0];
         assert!(up(0.).visible < 0.5);
         assert!(up(100.).visible > 0.5);
     }

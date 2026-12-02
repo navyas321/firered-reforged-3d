@@ -85,7 +85,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
     last.charging = look.charging;
     last.ends_hidden = move_tasks::ends_hidden(&look.move_id, turn, &ctx);
     let held = player.held_gone[look.side];
-    let mut out = move_tasks::evaluate(&look.move_id, turn, &ctx, look.t * move_tasks::FRAMES_PER_SEC, held);
+    let mut out = move_tasks::evaluate(&look.move_id, turn, &ctx, look.t * move_tasks::FRAMES_PER_SEC, held, look.length * move_tasks::FRAMES_PER_SEC);
     // The other side, if its own charge took it away, is still gone while this look plays.
     if player.held_gone[1 - look.side] {
         out.pose[1 - look.side] = move_tasks::Pose::GONE;
