@@ -789,7 +789,8 @@ fn main() {
             prefs.pokemon_models = false;
         }
         prefs.quick_start = true;
-        prefs.third_person = false;
+        // The strip of fishing is taken from the game's own field camera, behind RED.
+        prefs.third_person = roam_mode == roam_smoke::Mode::Fish;
         prefs.free_move = false;
         prefs.menu = false;
     }

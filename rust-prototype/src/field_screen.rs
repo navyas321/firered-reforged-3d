@@ -67,6 +67,10 @@ pub(super) struct Field {
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
+    /// A line the field shows that waits for no button (fishing's dots): no wait mark and no Continue prompt (#255).
+    pub(super) no_button: bool,
+    /// The wild battle about to start is a fished one: on water, for the conditions that ask (the DIVE BALL under MODERN).
+    pub(super) wild_on_water: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
     /// multiple choice that follows (cleared by closemessage).
     last_page: String,
@@ -157,7 +161,7 @@ impl Field {
     /// movement, a sound) waits for no button: the wait mark and the Continue prompt are not shown (FireRed's waitmessage
     /// is not a button wait).
     pub(super) fn waits_for_button(&self) -> bool {
-        button_wait(self.waiting.as_ref())
+        !self.no_button && button_wait(self.waiting.as_ref())
     }
     /// The local id of the person talked to (the nurse, for the healing scene).
     pub(super) fn selected_person(&self) -> u16 {
@@ -175,6 +179,8 @@ impl Field {
             buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
+            no_button: false,
+            wild_on_water: false,
             last_page: String::new(),
             comparison: 0,
             actors: Actors::default(),
@@ -1389,7 +1395,10 @@ pub(super) fn begin_wild_battle(
         .ok_or("Missing source catch rate")?
         .parse::<u16>()
         .map_err(|_| "Invalid source catch rate")?;
-    let catch_context = wild_catch_context(data, state, wild.species)?;
+    // FireRed's StartWildBattle sets nothing for a fished battle (the terrain is the player's own tile as ever); the newest
+    // games' DIVE BALL asks whether the battle is on water, which a fished one is.
+    let mut catch_context = wild_catch_context(data, state, wild.species)?;
+    catch_context.on_water = std::mem::take(&mut field.wild_on_water);
     state.pokedex.set_seen(wild.species, wild.personality)?;
     state.meet_here(&simulation.game.map, wild.species);
     battle.battle = firered_native_prototype::battle::Battle::wild(

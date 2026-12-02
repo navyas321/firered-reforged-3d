@@ -24,6 +24,7 @@ pub(super) enum Phase {
 }
 
 struct Active {
+    ring: Handle<StandardMaterial>,
     run: Run,
     rod: Rod,
     has_table: bool,
@@ -55,6 +56,10 @@ impl FishingScene {
 #[derive(Component)]
 pub(super) struct Bobber;
 
+/// The ring that spreads over the water where the float went under.
+#[derive(Component)]
+pub(super) struct Ring;
+
 /// The keys that dismiss FireRed's text (A or B).
 const PRESS: [KeyCode; 4] = [KeyCode::Space, KeyCode::Enter, KeyCode::Backspace, KeyCode::ShiftLeft];
 
@@ -71,7 +76,8 @@ pub(super) fn drive(
     scenery: Res<models::Scenery>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut c: Commands,
-    mut bobbers: Query<&mut Transform, With<Bobber>>,
+    mut bobbers: Query<&mut Transform, (With<Bobber>, Without<Ring>)>,
+    mut rings: Query<&mut Transform, With<Ring>>,
 ) {
     let scene = &mut *scene;
     if let Some(rod) = scene.start.take() {
@@ -80,7 +86,21 @@ pub(super) fn drive(
             let water = s.game.position.offset(facing);
             let ground = scenery.ground(p.letsgo_scenery, &s.game.map, water.0 as f32, water.1 as f32);
             let base = Vec3::new(water.0 as f32, ground + 0.03, water.1 as f32);
+            let ring = materials.add(StandardMaterial {
+                base_color: Color::srgba(1., 1., 1., 0.),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            let ring_mat = ring.clone();
             let bobber = c.spawn((Bobber, Transform::from_translation(base), Visibility::Inherited, GlobalTransform::default())).with_children(|b| {
+                // The ring lies flat on the water, a little under the float's height; it is drawn from the bite on.
+                b.spawn((
+                    Ring,
+                    Mesh3d(meshes.add(Annulus::new(0.2, 0.26).mesh().resolution(40))),
+                    MeshMaterial3d(ring_mat),
+                    Transform::from_xyz(0., 0., 0.).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::ZERO),
+                ));
                 let red = materials.add(StandardMaterial { base_color: Color::srgb(0.86, 0.12, 0.1), perceptual_roughness: 0.6, ..default() });
                 let white = materials.add(StandardMaterial { base_color: Color::srgb(0.95, 0.95, 0.92), perceptual_roughness: 0.6, ..default() });
                 b.spawn((Mesh3d(meshes.add(Sphere::new(0.16).mesh().uv(16, 10))), MeshMaterial3d(red), Transform::from_xyz(0., 0.06, 0.)));
@@ -88,7 +108,7 @@ pub(super) fn drive(
             }).id();
             let key = fishing::table_key(&s.world, &s.game.map);
             let has_table = field.encounter_data.encounters.get(&key).is_some_and(|e| e.fishing.is_some());
-            scene.active = Some(Active { run: Run::new(rod), rod, has_table, bobber, base, acc: 0., bitten: false, t: 0. });
+            scene.active = Some(Active { ring, run: Run::new(rod), rod, has_table, bobber, base, acc: 0., bitten: false, t: 0. });
             scene.phase = Phase::Cast;
             scene.dots = 0;
             scene.casts += 1;
@@ -96,6 +116,8 @@ pub(super) fn drive(
         }
     }
     let Some(a) = scene.active.as_mut() else { return };
+    // The dots wait for no button: no wait mark and no prompt; the line does (the rule of #255).
+    field.no_button = !matches!(scene.phase, Phase::OnHook | Phase::NoBite);
     // The text waits for A or B; nothing else of the field hears the key meanwhile.
     let press = PRESS.iter().any(|k| keys.just_pressed(*k));
     keys.clear();
@@ -139,14 +161,26 @@ pub(super) fn drive(
     if let Ok(mut t) = bobbers.get_mut(a.bobber) {
         let bob = (a.t * 2.2).sin() * 0.012;
         // At the bite the float is pulled under and jerks.
-        let dip = if a.bitten { -0.07 + (a.t * 21.).sin() * 0.025 } else { 0. };
+        // At the bite the float is pulled under the surface (the water of this pond is flat, so under means below it) and
+        // a ring spreads from it, over and over while the line waits.
+        let dip = if a.bitten { -0.2 + (a.t * 21.).sin() * 0.02 } else { 0. };
         t.translation = a.base + Vec3::Y * (bob + dip);
+    }
+    if a.bitten {
+        let phase = (a.t * 1.3).fract();
+        for mut r in &mut rings {
+            r.scale = Vec3::splat(0.4 + 2.2 * phase);
+        }
+        if let Some(m) = materials.get_mut(&a.ring) {
+            m.base_color = Color::srgba(1., 1., 1., 0.85 * (1. - phase));
+        }
     }
     if !finished && !encounter {
         return;
     }
     let (bobber, rod) = (a.bobber, a.rod);
     scene.active = None;
+    field.no_button = false;
     c.entity(bobber).despawn();
     s.game.dialogue = None;
     if finished {
@@ -165,6 +199,7 @@ pub(super) fn drive(
         .map(|t| fishing::catch_of(t, rod, &mut || session.state.rng.next16()));
     match (picked, slot) {
         (Some((species, level)), Some(slot)) => {
+            field.wild_on_water = true;
             match field_screen::begin_wild_battle(&species, level, slot, &mut field, &mut s, &mut session, &mut battle) {
                 Ok(()) => {
                     scene.phase = Phase::Battle;
