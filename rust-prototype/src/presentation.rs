@@ -2153,6 +2153,45 @@ const CLOSE_HIDE: f32 = 0.95;
 pub(super) fn close_camera(boom: f32) -> (f32, bool) {
     ((CLOSE_FROM - boom).max(0.) * CLOSE_LIFT, boom < CLOSE_HIDE)
 }
+/// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
+/// that it cannot sit inside buildings. Past the map's edge the neighbour's trees and walls count too (S3, SW-9).
+pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
+    let m = world.map(map);
+    let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
+    let mut distance = 4.6;
+    for step in 3..47 {
+        let t = step as f32 * 0.1;
+        let point = target + direction * t;
+        let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
+        let ground = scenery.ground(letsgo, &m.id, point.x - o.x, point.z - o.z);
+        let up = point.y - ground;
+        let (px, pz) = (point.x - o.x, point.z - o.z);
+        let building = m.props.iter().any(|v| {
+            ["house", "lab"].contains(&v.kind.as_str())
+                && px >= v.at.0 as f32 - 0.7
+                && px <= (v.at.0 + v.size.0) as f32 - 0.3
+                && pz >= v.at.1 as f32 - 0.7
+                && pz <= (v.at.1 + v.size.1) as f32 - 0.3
+                && up < 3.9
+        });
+        // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
+        let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
+        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else { 3.6 };
+        if building || solid {
+            distance = (t - 0.25).max(0.25);
+            break;
+        }
+    }
+    distance
+}
+/// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z), and
+/// lifted a little when the boom is short (close_camera).
+pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
+    let mut eye = target + direction * boom;
+    eye.y = eye.y.max(ground_at(eye.x, eye.z) + 0.6);
+    eye.y += close_camera(boom).0;
+    eye
+}
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
 /// The map and cell under a point of the current map's frame (S3, SW-9): the current map's own, or, past its
 /// edge, the connected neighbour's that the point falls in. `near` is `neighbourhood(.., 1)`.
@@ -2542,52 +2581,16 @@ pub(super) fn animate(
             p.pitch.sin(),
             p.angle.cos() * p.pitch.cos(),
         );
-        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings. Past the map's
-        // edge the neighbour's trees and walls count too (S3, SW-9).
-        let around = if m.indoor { vec![(s.game.map.clone(), Vec3::ZERO)] } else { neighbourhood(&s.world, &s.game.map, 1) };
-        let mut distance = 4.6;
-        for step in 3..47 {
-            let t = step as f32 * 0.1;
-            let point = target + direction * t;
-            let (m, cell, o) = cell_anywhere(&s.world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
-            let ground = scenery.ground(p.letsgo_scenery, &m.id, point.x - o.x, point.z - o.z);
-            let up = point.y - ground;
-            let (px, pz) = (point.x - o.x, point.z - o.z);
-            let building = m.props.iter().any(|v| {
-                ["house", "lab"].contains(&v.kind.as_str())
-                    && px >= v.at.0 as f32 - 0.7
-                    && px <= (v.at.0 + v.size.0) as f32 - 0.3
-                    && pz >= v.at.1 as f32 - 0.7
-                    && pz <= (v.at.1 + v.size.1) as f32 - 0.3
-                    && up < 3.9
-            });
-            // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
-            let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
-            let solid = m.in_bounds(cell)
-                && tall
-                && !m.terrain_walkable(cell)
-                && up
-                    < if m.indoor {
-                        if cell.1 < 2 { 2.8 } else { 0.65 }
-                    } else {
-                        3.6
-                    };
-            if building || solid {
-                distance = (t - 0.25).max(0.25);
-                break;
-            }
-        }
+        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings (clear_boom).
+        let distance = clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction);
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
         rig.1 = boom;
-        // Ride over Let's Go terrain instead of collapsing into the player on slopes.
-        let mut eye = target + direction * boom;
-        let floor = scenery.ground(p.letsgo_scenery, &s.game.map, eye.x, eye.z) + 0.6;
-        eye.y = eye.y.max(floor);
-        // Pushed in against a tree or a wall: rise over RED, and stop drawing him before the view is inside him.
-        let (lift, hide) = close_camera(boom);
-        eye.y += lift;
+        // Ride over Let's Go terrain instead of collapsing into the player on slopes; pushed in against a tree or a wall: rise
+        // over RED, and stop drawing him before the view is inside him.
+        let eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        let hide = close_camera(boom).1;
         near = hide;
         if close.0 != near {
             close.0 = near;
