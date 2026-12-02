@@ -1183,6 +1183,10 @@ impl Player {
             // The after-catch screens answer for themselves (after_catch.rs sets `flow_done`).
             Beat::Flow(stage) => {
                 let done = std::mem::take(&mut self.flow_done);
+                // The screen is answered: it is no longer open, or the next frame opens it again (a first catch's page counted twice).
+                if done {
+                    self.flow = None;
+                }
                 // FD-1 (CreateMonPicSprite after DexScreen_RegisterMonToPokedex): the battle comes back with the caught Pokemon standing where
                 // the foe stood, the ball gone, until the nickname question.
                 if done && *stage == FlowStage::Dex {
