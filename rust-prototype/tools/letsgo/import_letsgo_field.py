@@ -53,6 +53,7 @@ MAPS = {
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
+    'viridian': dict(),
     'viridian_forest': dict(),
     'route3': dict(),
 }
@@ -60,7 +61,6 @@ MAPS = {
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
 # A map moves from here to MAPS when its scenery is checked and shipped.
 UPCOMING = {
-    'viridian': dict(),
     'route2': dict(),
     'pewter': dict(),
     'mt_moon_1f': dict(),
