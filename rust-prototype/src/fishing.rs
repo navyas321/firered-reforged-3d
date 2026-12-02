@@ -31,17 +31,23 @@ pub enum Rod {
 }
 
 impl Rod {
-    /// The item's secondary id (OLD ROD 0, GOOD ROD 1, SUPER ROD 2: ItemId_GetSecondaryId, passed to StartFishing).
+    /// The item's secondary id as the import writes it, a name (ItemId_GetSecondaryId, passed to StartFishing): the one place a
+    /// rod's name becomes the rod.
+    pub fn from_secondary(name: &str) -> Option<Self> {
+        match name {
+            "OLD_ROD" => Some(Self::Old),
+            "GOOD_ROD" => Some(Self::Good),
+            "SUPER_ROD" => Some(Self::Super),
+            _ => None,
+        }
+    }
+    /// The rod an item is: FieldUseFunc_Rod with its secondary id.
     pub fn of_item(data: &crate::core::Data, item: u16) -> Option<Self> {
         let it = data.items.get(&item)?;
         if it.fields.get("fieldUseFunc").and_then(|v| v.as_str()) != Some("FieldUseFunc_Rod") {
             return None;
         }
-        match it.fields.get("secondaryId").and_then(|v| v.as_u64())? {
-            0 => Some(Self::Old),
-            1 => Some(Self::Good),
-            _ => Some(Self::Super),
-        }
+        Self::from_secondary(it.fields.get("secondaryId").and_then(|v| v.as_str())?)
     }
     /// The rod's name in the fishing table's `rods`.
     pub fn key(self) -> &'static str {
@@ -53,19 +59,12 @@ impl Rod {
     }
 }
 
-/// Water terrain a rod may be cast on: FireRed reads the metatile's terrain attribute (TILE_TERRAIN_WATER), which the
-/// import does not carry; the water behaviours stand for it: POND, FAST and DEEP water and the ocean (the waterfall is
-/// refused first, CanFish).
-fn water(behavior: u16) -> bool {
-    matches!(behavior, 0x10 | 0x11 | 0x12 | 0x15)
-}
-
 /// CanFish for a player on foot (item_use.c 297-322, IsPlayerFacingSurfableFishableWater): the cell in front is water, and
 /// the player stands at height 3 where the water is lower (a collision of the elevation kind). The player never surfs or
 /// dives in this game, so those branches do not apply.
 pub fn can_fish(world: &World, map: &str, at: Cell, facing: Cell, elevation: u8) -> bool {
     let Some((target, q)) = world.destination(map, at.offset(facing)) else { return false };
-    elevation == 3 && collision(world, map, at, elevation, facing) == Collision::Elevation && water(world.map(&target).behavior(q))
+    elevation == 3 && collision(world, map, at, elevation, facing) == Collision::Elevation && world.map(&target).water(q)
 }
 
 /// [`can_fish`] for the game's own player.
@@ -229,9 +228,18 @@ impl Run {
     }
 }
 
+/// Whether the map's fishing table has a group for the rod (a table without it can never bite: no bite, never a panic).
+pub fn has_group(table: &FishingGroup, rod: Rod) -> bool {
+    table.rods.get(rod.key()).is_some_and(|r| !r.slots.is_empty() && r.slots.iter().all(|&i| i < table.slots.len()))
+}
+
 /// ChooseWildMonIndex_Fishing and GenerateFishingEncounter: the slot among the rod's own by the chances of the file's fields
-/// (Random() % 100 against the rod's running totals), and the level by ChooseWildMonLevel.
-pub fn catch_of(table: &FishingGroup, rod: Rod, random: &mut dyn FnMut() -> u16) -> (String, u8) {
+/// (Random() % 100 against the rod's running totals), and the level by ChooseWildMonLevel. None where the table has no group
+/// for the rod.
+pub fn catch_of(table: &FishingGroup, rod: Rod, random: &mut dyn FnMut() -> u16) -> Option<(String, u8)> {
+    if !has_group(table, rod) {
+        return None;
+    }
     let r = &table.rods[rod.key()];
     let roll = u32::from(random()) % 100;
     let mut total = 0;
@@ -245,7 +253,7 @@ pub fn catch_of(table: &FishingGroup, rod: Rod, random: &mut dyn FnMut() -> u16)
     }
     let slot = &table.slots[pick];
     let level = choose_level(slot, &mut || u32::from(random()));
-    (slot.species.clone(), level)
+    Some((slot.species.clone(), level))
 }
 
 #[cfg(test)]
@@ -305,7 +313,7 @@ mod tests {
                 [Event::Cast, Event::BoxOpen, Event::Bite, Event::OnHook, Event::Encounter] => {
                     bites += 1;
                     let mut rng = crate::core::Rng { state: seed ^ 0x5555, calls: 0 };
-                    let (species, level) = catch_of(table, Rod::Old, &mut || rng.next16());
+                    let (species, level) = catch_of(table, Rod::Old, &mut || rng.next16()).unwrap();
                     let slot = old.iter().map(|&i| &table.slots[i]).find(|s| s.species == species).expect("a slot of the old rod");
                     assert!((slot.min_level..=slot.max_level).contains(&level));
                 }
@@ -326,11 +334,19 @@ mod tests {
         let mut rng = crate::core::Rng { state: 9, calls: 0 };
         let mut seen = std::collections::HashMap::new();
         for _ in 0..20_000 {
-            let (s, _) = catch_of(table, Rod::Super, &mut || rng.next16());
+            let (s, _) = catch_of(table, Rod::Super, &mut || rng.next16()).unwrap();
             *seen.entry(s).or_insert(0u32) += 1;
         }
         let share = |name: &str| f64::from(*seen.get(name).unwrap_or(&0)) / 200.;
         let (first, last) = (&table.slots[table.rods["super_rod"].slots[0]].species, &table.slots[*table.rods["super_rod"].slots.last().unwrap()].species);
         assert!(first != last && (share(first) - 40.).abs() < 5., "{first} {}", share(first));
+        // A table without the rod's group is no bite, never a panic.
+        let mut bare = table.clone();
+        bare.rods.remove("super_rod");
+        assert!(!has_group(&bare, Rod::Super) && catch_of(&bare, Rod::Super, &mut || 1).is_none() && has_group(&bare, Rod::Old));
+        // The rod's name in the data is the rod (the import writes the secondary id as a name).
+        let core = crate::core::Data::source();
+        let rods: Vec<Option<Rod>> = ["ITEM_OLD_ROD", "ITEM_GOOD_ROD", "ITEM_SUPER_ROD", "ITEM_POTION"].iter().map(|n| Rod::of_item(&core, core.ids[*n])).collect();
+        assert_eq!(rods, vec![Some(Rod::Old), Some(Rod::Good), Some(Rod::Super), None]);
     }
 }

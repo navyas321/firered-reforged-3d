@@ -51,6 +51,17 @@ fn count_args() -> &'static (String, bool, Option<PathBuf>) {
 const FISH_STILLS: [&str; 6] = ["cast", "dots-a", "dots-b", "bite", "hook", "battle"];
 #[derive(Default)]
 struct FishStats {
+    /// The rod is in the bag; the player has turned to land once; FireRed's refusal was shown, and the line shown.
+    gave: bool,
+    turned: bool,
+    refused: bool,
+    refusal: String,
+    /// The cell and the direction of the water the player stands at, and the BAG keys' step and wait (frames).
+    spot: Option<(Cell, Cell)>,
+    step: u8,
+    wait: u32,
+    /// The fished battle's kind and level are in the old rod's slots.
+    catch_ok: Option<bool>,
     taken: usize,
     phase: super::fishing_scene::Phase,
     since: f32,
@@ -230,12 +241,13 @@ pub(super) fn drive(
     mut sm: ResMut<RoamSmoke>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     battle: Res<battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
     mut fishing: ResMut<super::fishing_scene::FishingScene>,
+    (bag, menu): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>),
 ) {
     if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
         return;
@@ -295,6 +307,7 @@ pub(super) fn drive(
                 let Some((at, facing)) = found else { return };
                 s.place(map, at, Some(facing));
                 s.game.elevation = 3;
+                sm.fish.spot = Some((at, facing));
                 set_stage(&mut sm, Stage::Fish);
                 return;
             }
@@ -395,18 +408,115 @@ pub(super) fn drive(
         }
         Stage::Count => sm.seconds += time.delta_secs(),
         Stage::Fish => {
-            sm.seconds += time.delta_secs();
-            let now = sm.seconds;
-            // After the camera has arrived, cast; again after a cast that did not bite or a battle that was run from.
-            if sm.seconds > 3. && !fishing.busy() && sm.fish.taken < FISH_STILLS.len() && fishing.casts < 12 && !s.game.script_locked {
-                fishing.start = Some(firered_native_prototype::fishing::Rod::Old);
+            // The strip goes through the player's own keys: the START MENU, the BAG's KEY ITEMS, the OLD ROD, USE. First
+            // facing land (FireRed's refusal), then facing the water (the cast), again after a cast that did not bite.
+            use super::fishing_scene::Phase;
+            let now = sm.seconds + time.delta_secs();
+            sm.seconds = now;
+            let rod = session.data.ids["ITEM_OLD_ROD"];
+            if !sm.fish.gave {
+                // The rod is in the bag, as the fishing guru's script puts it there.
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.bag.add(data, &mut state.events, rod, 1);
+                sm.fish.gave = true;
             }
-            // The line waits for a press: given a moment after it is shown.
-            if matches!(fishing.phase, super::fishing_scene::Phase::OnHook | super::fishing_scene::Phase::NoBite) {
-                let since = sm.fish.since;
-                if since > 0.9 && sm.fish.pressed_at.is_none_or(|t| now - t > 1.) && sm.fish.taken >= if fishing.phase == super::fishing_scene::Phase::OnHook { 5 } else { 0 } {
-                    keys.press(KeyCode::Space);
-                    sm.fish.pressed_at = Some(now);
+            let mut tap = |k: KeyCode| {
+                keys.release(k);
+                keys.press(k);
+            };
+            if fishing.busy() || fishing.phase != Phase::Idle {
+                // A cast is out: the line waits for a press, given a moment after it is shown.
+                if matches!(fishing.phase, Phase::OnHook | Phase::NoBite) {
+                    let since = sm.fish.since;
+                    if since > 0.9 && sm.fish.pressed_at.is_none_or(|t| now - t > 1.) && sm.fish.taken >= if fishing.phase == Phase::OnHook { 5 } else { 0 } {
+                        tap(KeyCode::Space);
+                        sm.fish.pressed_at = Some(now);
+                    }
+                }
+                sm.fish.step = 0;
+            } else if now > 3. && sm.fish.taken < FISH_STILLS.len() && fishing.casts < 14 {
+                sm.fish.wait = sm.fish.wait.saturating_sub(1);
+                if sm.fish.wait == 0 {
+                    let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+                    match sm.fish.step {
+                        0 => {
+                            if !sm.fish.refused && !sm.fish.turned {
+                                if let Some((_, facing)) = sm.fish.spot {
+                                    s.game.facing = Cell(-facing.0, -facing.1);
+                                }
+                                sm.fish.turned = true;
+                            }
+                            tap(KeyCode::Enter);
+                            sm.fish.step = 1;
+                            sm.fish.wait = 20;
+                        }
+                        1 => {
+                            if !menu.open {
+                                sm.fish.step = 0;
+                            } else if menu.current(true, has_dex) == Some(super::start_menu::Entry::Bag) {
+                                tap(KeyCode::Space);
+                                sm.fish.step = 2;
+                                sm.fish.wait = 20;
+                            } else {
+                                tap(KeyCode::ArrowDown);
+                                sm.fish.wait = 8;
+                            }
+                        }
+                        2 => {
+                            if bag.open && bag.pocket != 1 {
+                                tap(KeyCode::KeyE);
+                                sm.fish.wait = 8;
+                            } else if bag.open {
+                                sm.fish.step = 3;
+                            }
+                        }
+                        3 => {
+                            let want = super::bag_screen::items(&session, 1).iter().position(|(id, _)| *id == rod).unwrap_or(0);
+                            let at = bag.cursors[1];
+                            if at < want {
+                                tap(KeyCode::ArrowDown);
+                                sm.fish.wait = 6;
+                            } else if at > want {
+                                tap(KeyCode::ArrowUp);
+                                sm.fish.wait = 6;
+                            } else {
+                                tap(KeyCode::Space);
+                                sm.fish.step = 4;
+                                sm.fish.wait = 10;
+                            }
+                        }
+                        4 => {
+                            // USE.
+                            tap(KeyCode::Space);
+                            sm.fish.step = 5;
+                            sm.fish.wait = 15;
+                        }
+                        5 => {
+                            if let super::bag_screen::Mode::Message(m) = &bag.mode {
+                                // FireRed's refusal facing land, as the BAG says it.
+                                sm.fish.refused |= m.contains("isn't the time to use that");
+                                sm.fish.refusal = m.clone();
+                                tap(KeyCode::ShiftLeft);
+                                sm.fish.step = 6;
+                                sm.fish.wait = 10;
+                            } else if !bag.open {
+                                sm.fish.step = 0;
+                            }
+                        }
+                        _ => {
+                            // Out of the BAG and the menu again, then facing the water.
+                            if bag.open || menu.open {
+                                tap(KeyCode::ShiftLeft);
+                                sm.fish.wait = 12;
+                            } else {
+                                if let Some((_, facing)) = sm.fish.spot {
+                                    s.game.facing = facing;
+                                }
+                                sm.fish.step = 0;
+                                sm.fish.wait = 20;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -429,7 +539,7 @@ pub(super) fn check(
     warmer: Res<super::models::Warmer>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
-    fishing: Res<super::fishing_scene::FishingScene>,
+    (fishing, field): (Res<super::fishing_scene::FishingScene>, Res<super::field_screen::Field>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
@@ -581,6 +691,16 @@ pub(super) fn check(
                 5 => phase == Phase::Battle && since > 1.0,
                 _ => false,
             };
+            if phase == Phase::Battle && sm.fish.catch_ok.is_none() {
+                // The kind and level are drawn from this map's old-rod slots.
+                let key = firered_native_prototype::fishing::table_key(&s.world, &s.game.map);
+                let ok = fishing.last_catch.as_ref().is_some_and(|(species, level)| {
+                    field.encounter_data.encounters.get(&key).and_then(|e| e.fishing.as_ref()).is_some_and(|t| {
+                        t.rods["old_rod"].slots.iter().map(|&i| &t.slots[i]).any(|sl| &sl.species == species && (sl.min_level..=sl.max_level).contains(level))
+                    })
+                });
+                sm.fish.catch_ok = Some(ok);
+            }
             if due {
                 if let Some(dir) = fish_args().clone() {
                     let _ = std::fs::create_dir_all(&dir);
@@ -590,9 +710,12 @@ pub(super) fn check(
                 sm.fish.taken += 1;
             }
             if sm.fish.taken >= FISH_STILLS.len() && since > 1.6 || sm.frame > 60_000 || error.is_some() {
-                let note = format!("fishing: {} pictures, {} casts, {} battles", sm.fish.taken, fishing.casts, fishing.battles);
+                let note = format!(
+                    "fishing: {} pictures, {} casts, {} battles; refusal facing land {:?} ({}); the fished battle {:?} in the old rod's slots: {:?}",
+                    sm.fish.taken, fishing.casts, fishing.battles, sm.fish.refused, sm.fish.refusal, fishing.last_catch, sm.fish.catch_ok
+                );
                 sm.notes.push(note);
-                finish = Some(error.is_none() && sm.fish.taken == FISH_STILLS.len());
+                finish = Some(error.is_none() && sm.fish.taken == FISH_STILLS.len() && sm.fish.refused && sm.fish.catch_ok == Some(true));
             }
         }
         Mode::Count => {

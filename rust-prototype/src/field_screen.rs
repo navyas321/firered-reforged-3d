@@ -47,6 +47,13 @@ pub(super) fn white_out(
 }
 
 
+/// What a line the field shows waits for (Field::text_wait).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextWait {
+    Button,
+    Nothing,
+}
+
 /// Whether a script stopped at `waiting` is waiting for the player's button.
 fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
@@ -67,8 +74,9 @@ pub(super) struct Field {
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
-    /// A line the field shows that waits for no button (fishing's dots): no wait mark and no Continue prompt (#255).
-    pub(super) no_button: bool,
+    /// What the line in the box waits for: a button (the default: the wait mark and the Continue prompt show, #255) or
+    /// nothing (fishing's dots: neither shows).
+    pub(super) text_wait: TextWait,
     /// The wild battle about to start is a fished one: on water, for the conditions that ask (the DIVE BALL under MODERN).
     pub(super) wild_on_water: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
@@ -161,7 +169,7 @@ impl Field {
     /// movement, a sound) waits for no button: the wait mark and the Continue prompt are not shown (FireRed's waitmessage
     /// is not a button wait).
     pub(super) fn waits_for_button(&self) -> bool {
-        !self.no_button && button_wait(self.waiting.as_ref())
+        self.text_wait == TextWait::Button && button_wait(self.waiting.as_ref())
     }
     /// The local id of the person talked to (the nurse, for the healing scene).
     pub(super) fn selected_person(&self) -> u16 {
@@ -179,7 +187,7 @@ impl Field {
             buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
-            no_button: false,
+            text_wait: TextWait::Button,
             wild_on_water: false,
             last_page: String::new(),
             comparison: 0,
@@ -1338,8 +1346,8 @@ fn wild_catch_context(
         // FireRed has no underwater map type, so Dive Ball remains x1.
         underwater: false,
         target_previously_caught: state.pokedex.caught(species),
-        // CT-6i: "on the water" is false until the game has water to meet a Pokemon on (no surfing or fishing
-        // encounter exists yet); the DIVE BALL's Modern condition waits for it.
+        // CT-6i: "on the water": false here; a fished battle sets it (begin_wild_battle, Field::wild_on_water) and a surfing
+        // one will; the DIVE BALL's Modern condition reads it.
         on_water: false,
         // CT-6d: the kinds caught, from the POKeDEX (the National list), for the critical capture's chance.
         kinds_caught: state.pokedex.count(true, true),
