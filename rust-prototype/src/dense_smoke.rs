@@ -37,6 +37,8 @@ enum Stage {
     EnableOn,
     OnWarm,
     On,
+    /// The plain run again after the dense one (a cut look: the emitters are gone): the machine's own noise in the same minutes.
+    OffAfter,
     Stills,
     Done,
 }
@@ -62,6 +64,8 @@ pub(super) struct DenseSmoke {
     still_peak: f32,
     /// (mean, worst) of the plain and the dense run, milliseconds.
     plain: (f32, f32),
+    off_after: Option<serde_json::Value>,
+    plain_after: (f32, f32),
     dense: (f32, f32),
     /// The same for the first second after the emitters started.
     warm_m: (f32, f32),
@@ -242,9 +246,19 @@ pub(super) fn drive(
                 if seen != smoke.emitters.len() {
                     smoke.notes.push(format!("{} emitters spawned, {seen} in the world at the end", smoke.emitters.len()));
                 }
+                // The look is cut: the emitters go at once (dense::cut_dense).
                 for e in smoke.emitters.drain(..) {
-                    c.entity(e).despawn();
+                    dense::cut_dense(&mut c, e);
                 }
+                smoke.next(Stage::OffAfter);
+            }
+        }
+        Stage::OffAfter => {
+            smoke.ms.push(dt * 1000.);
+            if smoke.since >= SEGMENT {
+                let (j, m) = stats(&smoke.ms);
+                smoke.off_after = Some(j);
+                smoke.plain_after = m;
                 smoke.next(Stage::Stills);
             }
         }
@@ -303,7 +317,9 @@ pub(super) fn drive(
 /// Writes the result and ends the run (after a moment for the last picture to be saved).
 fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>, exit: &mut MessageWriter<AppExit>) {
     let measured = smoke.off.is_some() && (smoke.on.is_some() || !usable);
-    let (pm, pw) = smoke.plain;
+    // The plain run is measured before and after the dense one, and the dense run is held against the worse of the two: the
+    // machine is shared (other builds, imports and games run on it), and its own noise in those minutes is not dense's cost.
+    let (pm, pw) = (smoke.plain.0.max(smoke.plain_after.0), smoke.plain.1.max(smoke.plain_after.1));
     let (dm, dw) = smoke.dense;
     // On by default only if no frame costs more than the budget over the plain run: the worst frame of the dense run (its first
     // second, when the library builds what it needs, and the five counted seconds) against the plain run's worst, and the mean
@@ -327,6 +343,7 @@ fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>
         "gpu": info.map(|i| i.name.clone()),
         "emitters": 16,
         "off": smoke.off,
+        "off_after": smoke.off_after,
         "on_warmup_second": smoke.warm,
         "on": smoke.on,
         "mean_over_plain_ms": over_mean,
