@@ -78,6 +78,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         for (kind, n) in move_tasks::kind_counts(&look.move_id, turn) {
             *player.tasks_played.entry(kind).or_default() += n;
         }
+        player.tasks_inexact += move_tasks::inexact_count(&look.move_id, turn);
         last.serial = Some(look.serial);
     }
     last.side = look.side;

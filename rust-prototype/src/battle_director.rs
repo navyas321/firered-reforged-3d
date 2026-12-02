@@ -723,6 +723,8 @@ pub(super) struct Player {
     pub held_gone: [bool; 2],
     /// How many tasks the looks played, by the data's kind (what the hidden run reports).
     pub tasks_played: std::collections::BTreeMap<String, u32>,
+    /// How many of those the data marks inexact (they play at their frame all the same).
+    pub tasks_inexact: u32,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -756,8 +758,10 @@ impl Player {
     pub fn begin(&mut self, beats: Vec<Beat>) {
         // What the run has counted is kept (the hidden run reads it after a battle was begun again).
         let played = std::mem::take(&mut self.tasks_played);
+        let inexact = self.tasks_inexact;
         *self = Self::default();
         self.tasks_played = played;
+        self.tasks_inexact = inexact;
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
     }

@@ -159,6 +159,12 @@ pub fn kind_counts(move_id: &str, turn: usize) -> BTreeMap<String, u32> {
     m
 }
 
+/// How many of the turn's tasks the data marks `exact: false` (the best reading: a task after an estimated wait); they play at their
+/// frame all the same.
+pub fn inexact_count(move_id: &str, turn: usize) -> u32 {
+    table().get(move_id).and_then(|t| t.get(turn)).map_or(0, |t| t.tasks.iter().filter(|x| x.v.get("exact").and_then(Value::as_bool) == Some(false)).count() as u32)
+}
+
 /// Whether the turn's tasks leave the user gone at their end (a charge turn that hides it and has no show before the end).
 pub fn ends_hidden(move_id: &str, turn: usize, ctx: &Ctx) -> bool {
     let Some(t) = table().get(move_id).and_then(|t| t.get(turn)) else { return false };
@@ -391,6 +397,17 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
                 let a = a.clamp(0., 1.) * 0.85;
                 if a > out.tint[3] {
                     out.tint = [c, c, c, a];
+                }
+            }
+            "screen_overlay" => {
+                // White lines falling over the attacker through a window mask (FireRed draws them on a 2D layer): a faint white veil that
+                // pulses for the task's own length, over the picture.
+                let frames = x.frames();
+                if df <= frames {
+                    let a = 0.16 * (std::f32::consts::PI * df / frames).sin();
+                    if a > out.tint[3] {
+                        out.tint = [1., 1., 1., a];
+                    }
                 }
             }
             "invert" => {

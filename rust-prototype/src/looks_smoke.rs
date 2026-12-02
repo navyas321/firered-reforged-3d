@@ -93,6 +93,7 @@ pub(super) struct LooksSmoke {
     models_checked: u32,
     /// The tasks the looks played, by kind (the director's count), and each side's rest scale before the case.
     tasks_played: BTreeMap<String, u32>,
+    tasks_inexact: u32,
     rest_scale: [f32; 2],
     shots: Vec<String>,
     done: bool,
@@ -171,6 +172,7 @@ pub(super) fn drive(
     sm.frames += 1;
     sm.phase_frames += 1;
     sm.tasks_played = director.player.tasks_played.clone();
+    sm.tasks_inexact = director.player.tasks_inexact;
     sm.missing = sound.sounds.missing_sounds().len() as u32;
     sm.installed = sound.sounds.has_files();
     keys.release(KeyCode::Digit1);
@@ -195,6 +197,7 @@ pub(super) fn drive(
             "looks_drawn": sm.drawn,
             "sound_cues_asked": sm.cues_total,
             "screen_tasks_played": sm.tasks_played,
+            "screen_tasks_inexact": sm.tasks_inexact,
             "sound_set_installed": sm.installed,
             "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
@@ -302,6 +305,12 @@ pub(super) fn drive(
             // (one look for each hit the engine reports); a two-turn move's two turns; and, for one move in sixty-seven, a look
             // cut off by the battle ending. A picture run plays the plain look only.
             let mut kinds = vec![Kind::Plain];
+            // A picture run plays a two-turn move's two turns or a multi-hit move's hits (the stills are taken in each look), else the plain look.
+            if sm.pictures && row.two_turn {
+                kinds = vec![Kind::TwoTurn];
+            } else if sm.pictures && row.multi {
+                kinds = vec![Kind::Multi];
+            }
             if !sm.pictures {
                 kinds.push(Kind::NoEffect);
                 if row.multi {
@@ -357,6 +366,7 @@ pub(super) fn drive(
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {
                     sm.serials.push(l.serial);
+                    sm.stills = 0;
                     sm.charge_flags.push(l.charging);
                     // ML-6: every look asks for at least one of its move's own sounds.
                     sm.cues_total += director.player.look_cues as u32;
@@ -377,7 +387,7 @@ pub(super) fn drive(
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = row.hit as f32 / row.length as f32;
                     while sm.stills < STILLS.len() && u >= if STILLS[sm.stills] == 0. { hit } else { STILLS[sm.stills] } {
-                        let name = format!("looks-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.stills + 1);
+                        let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
                         sm.stills += 1;
