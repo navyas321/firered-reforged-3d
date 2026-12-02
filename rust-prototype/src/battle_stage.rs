@@ -242,8 +242,21 @@ pub(super) struct BallModel {
     /// as it is loaded (a scene's handle keeps only the scene), so asking for it afresh each frame never found it, the
     /// clips never came in and the drawn stand-in ball (a sphere with no lid) was shown for every opening (BL-3242).
     gltf: Handle<bevy::gltf::Gltf>,
+    /// The lid's turn when the model came in (its bind pose, closed), and whether it was ever off it while the ball fell or
+    /// rocked: those clips turn the ball's waist and nothing else, so a lid left open by an earlier clip stayed open (BL-3242).
+    lid_closed: Option<Quat>,
+    lid_open_at_rest: bool,
+    /// Some part of the drawn stand-in was seen while the model was shown (the hidden run fails on it).
+    stand_in_drawn: bool,
 }
 impl BallModel {
+    /// The lid stood open while the ball fell or rocked (the hidden run fails on it).
+    pub(super) fn lid_open_at_rest(&self) -> bool {
+        self.lid_open_at_rest
+    }
+    pub(super) fn stand_in_drawn(&self) -> bool {
+        self.stand_in_drawn
+    }
     /// The model is drawn: its clips are in and it is not hidden (the hidden run checks that an opening shows it, BL-3242).
     pub(super) fn is_shown(&self, visibility: &Visibility) -> bool {
         self.ready && *visibility != Visibility::Hidden
@@ -255,6 +268,9 @@ pub(super) struct BallClips {
     key: &'static str,
     nodes: [AnimationNodeIndex; 9],
     current: Option<usize>,
+    /// Every part of the model as it came in (the bind pose): a clip that does not turn a part leaves it as the clip before
+    /// it left it, so each clip starts from this.
+    bind: Vec<(Entity, Transform)>,
 }
 
 /// Brings the ball's model and its clips in for the ball item the director is showing, and poses the clip the director
@@ -270,9 +286,10 @@ pub(super) fn ball_model(
     mut parent: Query<(Entity, &mut Transform), With<BallPart>>,
     mut models: Query<(Entity, &mut BallModel, &mut Visibility), Without<DrawnBall>>,
     mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
+    drawn_seen: Query<&InheritedVisibility, With<DrawnBall>>,
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
-    bones: Query<(&Name, &Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
+    mut bones: Query<(&Name, &mut Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
 ) {
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
         for (name, t, target, parent) in &bones {
@@ -299,7 +316,7 @@ pub(super) fn ball_model(
         let scene = catalog.scene(key);
         c.entity(parent).with_children(|p| {
             p.spawn((
-                BallModel { key, ready: false, gltf: catalog.gltf(key) },
+                BallModel { key, ready: false, gltf: catalog.gltf(key), lid_closed: None, lid_open_at_rest: false, stand_in_drawn: false },
                 SceneRoot(scene),
                 Transform::from_translation(Vec3::NEG_Y * BALL_RADIUS).with_scale(Vec3::splat(BALL_SCALE)),
                 Visibility::Hidden,
@@ -324,9 +341,11 @@ pub(super) fn ball_model(
             }
             let (graph, indices) = AnimationGraph::from_clips(names);
             let graph = graphs.add(graph);
+            let bind: Vec<(Entity, Transform)> = children.iter_descendants(entity).filter_map(|e| bones.get(e).ok().map(|(_, t, _, _)| (e, *t))).collect();
+            model.lid_closed = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None }));
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None, bind: bind.clone() }));
                     model.ready = true;
                     ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
@@ -336,6 +355,14 @@ pub(super) fn ball_model(
         let this = on && model.key == key;
         *visibility = if this { Visibility::Inherited } else { Visibility::Hidden };
         shown |= this;
+        // While the ball falls or rocks its lid is shut: the proof of the reset below.
+        if this && matches!(director.player.ball_clip, Some((super::battle_director::BallClip::Fall | super::battle_director::BallClip::Rock(_), t)) if t > 0.05) {
+            let lid = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
+            if let (Some(lid), Some(closed)) = (lid, model.lid_closed) {
+                model.lid_open_at_rest |= lid.angle_between(closed) > 0.1;
+            }
+            model.stand_in_drawn |= drawn_seen.iter().any(|v| v.get());
+        }
     }
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
         ball_log(&format!("opening: on {on} has {has} shown {shown}"));
@@ -379,6 +406,11 @@ pub(super) fn ball_model(
         match want {
             Some((i, t)) => {
                 if clips.current != Some(i) {
+                    for (e, bind) in &clips.bind {
+                        if let Ok((_, mut t, _, _)) = bones.get_mut(*e) {
+                            *t = *bind;
+                        }
+                    }
                     player.stop_all();
                     player.play(clips.nodes[i]);
                     clips.current = Some(i);
@@ -516,9 +548,11 @@ pub(super) fn update(
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
             b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
-            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+            // Every part of the stand-in is marked: a model of the ball hides them all (the white half, the band and the button stayed
+            // drawn under the model's own ball, which looked like a second ball stacked below it, BL-3242).
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
         });
     }
     let want = screen.active && enabled(&p, &stages);

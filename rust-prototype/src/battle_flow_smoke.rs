@@ -248,6 +248,10 @@ pub(super) struct BattleFlowSmoke {
     ball_model_exists: bool,
     ball_opening_seen: bool,
     ball_model_drawn: bool,
+    /// A ball's lid stood open while it fell or rocked (the clips of the fall turn the waist only; BL-3242).
+    ball_lid_open_at_rest: bool,
+    /// The stand-in ball was drawn under the model of the ball while it fell or rocked.
+    ball_stand_in_drawn: bool,
     /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
     ball_rest_from: usize,
     done: bool,
@@ -303,6 +307,8 @@ pub(super) fn drive(
         return;
     }
     sm.ball_model_exists |= !ball_models.is_empty();
+    sm.ball_lid_open_at_rest |= ball_models.iter().any(|(m, _)| m.lid_open_at_rest());
+    sm.ball_stand_in_drawn |= ball_models.iter().any(|(m, _)| m.stand_in_drawn());
     if matches!(director.player.ball, Some(battle_director::Ball::Opening(k)) if k > 0.3) {
         sm.ball_opening_seen = true;
         sm.ball_model_drawn |= ball_models.iter().any(|(m, v)| m.is_shown(v));
@@ -400,6 +406,12 @@ pub(super) fn drive(
     }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
+        if sm.ball_stand_in_drawn {
+            sm.failures.push("the drawn stand-in ball was seen under the model of the ball (a second ball)".into());
+        }
+        if sm.ball_lid_open_at_rest {
+            sm.failures.push("a ball's lid stood open while it fell or rocked".into());
+        }
         if sm.ball_model_exists && sm.ball_opening_seen && !sm.ball_model_drawn {
             sm.failures.push("a ball opened, and the ball's model was not what was drawn (its clips never came in)".into());
         }
