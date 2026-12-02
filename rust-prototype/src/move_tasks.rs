@@ -137,6 +137,17 @@ pub fn turn_count(move_id: &str) -> usize {
     table().get(move_id).map_or(0, Vec::len)
 }
 
+/// Which of a move's turn entries plays for the engine's turn number (sB_ANIM_TURN): the entry numbered so; otherwise a move with two
+/// entries alternates by the lowest bit and any other plays its last (the same rule as move_sounds::turn_index; the two data files
+/// are made by one walker, but each is indexed by its own turn numbers).
+pub fn turn_index(move_id: &str, turn: u8) -> usize {
+    let Some(turns) = table().get(move_id) else { return 0 };
+    if let Some(i) = turns.iter().position(|t| t.turn == Some(u32::from(turn))) {
+        return i;
+    }
+    if turns.len() == 2 { usize::from(turn & 1) } else { turns.len().saturating_sub(1) }
+}
+
 /// The kinds a turn plays, counted by the data's own names (`mon_shake`, `body_move` ...): what a run reports.
 pub fn kind_counts(move_id: &str, turn: usize) -> BTreeMap<String, u32> {
     let mut m = BTreeMap::new();
@@ -234,7 +245,7 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
                     "up" => p.offset[1] += 2.2 * h * k,
                     "down" => p.offset[1] -= 1.1 * h * k,
                     "spin" => {
-                        p.yaw += std::f32::consts::TAU * 2. * k;
+                        p.yaw += std::f32::consts::TAU * (2. * k).fract();
                         p.scale = [1. - k; 3];
                     }
                     _ => p.scale = [(1. - k).max(0.001); 3],
@@ -242,11 +253,12 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
             }
             // Back: it comes down from above, up from below, or grows back, over LEAVE_FRAMES.
             (true, s) if since.is_finite() => {
+                p.visible = 1.;
                 match s {
                     "up" => p.offset[1] += 2.2 * h * (1. - k),
                     "down" => p.offset[1] -= 1.1 * h * (1. - k),
                     "spin" => {
-                        p.yaw += std::f32::consts::TAU * 2. * (1. - k);
+                        p.yaw += std::f32::consts::TAU * (2. * (1. - k)).fract();
                         p.scale = [k.max(0.001); 3];
                     }
                     _ => p.scale = [k.max(0.001); 3],
@@ -328,10 +340,8 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
                 if x.kind == "ground_shake" {
                     // The ground and both models standing on it.
                     let m = w * amp / 64. * 0.8;
+                    // (The models standing on it shake by the mon_shake FireRed puts on all battlers beside it.)
                     out.ground[0] += m;
-                    for side in [0usize, 1] {
-                        out.pose[side].offset[0] += m;
-                    }
                 } else {
                     let m = w * amp / 64. * 0.6;
                     if x.text("axis").contains('y') { out.camera[1] += m } else { out.camera[0] += m }
@@ -405,7 +415,7 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
                     match x.text("how") {
                         "teleport" => {
                             let k = bump(df, 0., 24.);
-                            p.yaw += std::f32::consts::TAU * 2. * rise(df, 0., 24.);
+                            p.yaw += std::f32::consts::TAU * (2. * rise(df, 0., 24.)).fract();
                             p.scale = [1. - 0.8 * k; 3];
                         }
                         "minimize" => {
@@ -445,6 +455,7 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
     bg.sort_by(|a, b| a.frame.total_cmp(&b.frame));
     let mut cur: Option<([f32; 3], f32)> = None; // colour, the frame it began
     let mut off_at: Option<f32> = None;
+    let end = t.length.max(t.tasks.iter().map(|x| x.frame).fold(0., f32::max));
     for b in bg {
         if b.frame > f {
             break;
@@ -460,7 +471,8 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
     }
     if let Some((rgb, began)) = cur {
         let on = rise(f, began, BACKDROP_FADE);
-        let off = off_at.map_or(0., |o| rise(f, o, BACKDROP_FADE));
+        // With no restore of its own the backdrop fades out as the turn ends.
+        let off = rise(f, off_at.unwrap_or(end), BACKDROP_FADE);
         let alpha = (on * (1. - off)) * 0.6;
         if alpha > 0.002 {
             let mut slide = 0.;
@@ -608,13 +620,17 @@ mod tests {
         Ctx { attacker: 0, target: 1, heights: [1., 1.], toward: [[0., 0., -1.], [0., 0., 1.]] }
     }
 
-    /// Every one of the 536 moves has tasks rows, and the same number of turns as its sounds (the two data files walk the same scripts).
+    /// Every one of the 536 moves has tasks rows, and every engine turn number picks an entry that exists.
     #[test]
-    fn every_move_has_rows_and_the_same_turns_as_its_sounds() {
+    fn every_move_has_rows_and_every_turn_number_picks_one() {
         assert_eq!(table().len(), 536);
         for id in crate::move_sounds::move_ids() {
-            assert_eq!(turn_count(id), crate::move_sounds::turn_count(id), "{id}");
+            assert!(turn_count(id) >= 1, "{id}");
+            for n in 0..6u8 {
+                assert!(turn_index(id, n) < turn_count(id), "{id} turn {n}");
+            }
         }
+        assert_eq!([turn_index("MOVE_DIG", 0), turn_index("MOVE_DIG", 1)], [0, 1]);
     }
 
     /// Everything ends exactly at rest: a long time after the tasks, every pose, tint, shake and backdrop is gone, for every turn of
@@ -657,8 +673,7 @@ mod tests {
             assert_eq!(o.camera, [0.; 3]);
             if o.ground[0] != 0. {
                 moved = true;
-                assert_eq!(o.pose[0].offset[0], o.ground[0]);
-                assert_eq!(o.pose[1].offset[0], o.ground[0]);
+                assert!(o.pose[0].offset[0] != 0. && o.pose[1].offset[0] != 0., "both models shake with it");
             }
         }
         assert!(moved);

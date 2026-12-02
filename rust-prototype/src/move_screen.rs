@@ -13,7 +13,7 @@
 //! shown again by rule when the battle ends, it faints or it is switched (battle_director.rs clears the hold).
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
-use firered_native_prototype::{move_sounds, move_tasks};
+use firered_native_prototype::move_tasks;
 
 /// The full-window tint node (spawned with the director's black one).
 #[derive(Component)]
@@ -73,7 +73,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         [d.x, d.y, d.z]
     };
     let ctx = move_tasks::Ctx { attacker: look.side, target: target_side, heights, toward: [toward(0), toward(1)] };
-    let turn = move_sounds::turn_index(&look.move_id, look.turn).min(move_tasks::turn_count(&look.move_id).saturating_sub(1));
+    let turn = move_tasks::turn_index(&look.move_id, look.turn);
     if last.serial != Some(look.serial) {
         for (kind, n) in move_tasks::kind_counts(&look.move_id, turn) {
             *player.tasks_played.entry(kind).or_default() += n;
