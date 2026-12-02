@@ -1334,7 +1334,7 @@ pub(super) fn update(
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
-                // Not drawn while the camera is pushed right up to him (presentation::close_camera).
+                // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
                 p.red_model && !close.0
             }
             Role::Npc(id) => {
