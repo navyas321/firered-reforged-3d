@@ -866,6 +866,14 @@ pub(super) fn foe_trainer_key(catalog: &Catalog, spec: Option<&str>) -> Option<&
     let key = if spec.starts_with("TRAINER_PIC_") { firered_native_prototype::people_models::pic_key(spec) } else { npc_key(spec) };
     key.filter(|k| catalog.has(k))
 }
+/// A thing or a Pokemon placed as an object, not a person (the people table's kind, BL-3184): it never plays a talking move, rests
+/// this far above the ground (a ball on a table), and is drawn whether or not the people's models are on; a Pokemon's model
+/// follows the POKEMON models setting instead.
+#[derive(Component)]
+pub(super) struct Thing {
+    pub rest: f32,
+    pub pokemon: bool,
+}
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
         Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
@@ -1128,7 +1136,7 @@ pub(super) fn update(
     mut c: Commands,
     s: Res<Simulation>, p: Res<Preferences>, time: Res<Time>,
     field: Res<field_screen::Field>, battle: Res<battle_screen::Screen>, catalog: Res<Catalog>,
-    mut roots: Query<(Entity, &mut Character, &mut Transform, &mut Visibility)>,
+    mut roots: Query<(Entity, &mut Character, &mut Transform, &mut Visibility, Option<&Thing>)>,
     mut playback: Query<(&mut AnimationPlayer, &mut AnimationTransitions, &mut Playback)>,
     preview: Res<AnimationPreview>,
     mut cameras: Query<&mut Camera, With<PreviewCamera>>,
@@ -1166,7 +1174,7 @@ pub(super) fn update(
     let mut previews = [false; 2];
     // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
     let foe_trainer: Option<&str> = foe_trainer_key(&catalog, battle.trainer_graphics.as_deref());
-    for (entity, mut root, mut transform, mut visibility) in &mut roots {
+    for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
             transform.translation += shift.0;
@@ -1188,7 +1196,7 @@ pub(super) fn update(
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
                     if let Some((at, facing)) = field.actors.displayed(id) {
-                        transform.translation = Vec3::new(at[0], 0.025 + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), at[1]);
+                        transform.translation = Vec3::new(at[0], 0.025 + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         transform.rotation = if root.previous.is_none() { goal }
@@ -1201,7 +1209,11 @@ pub(super) fn update(
                         continue;
                     }
                 }
-                p.trainer_models
+                match thing {
+                    Some(t) if t.pokemon => p.pokemon_models,
+                    Some(_) => true,
+                    None => p.trainer_models,
+                }
             }
             Role::Wild(id) => {
                 let Some((at, r)) = roamers.drawn(id) else {
@@ -1365,7 +1377,8 @@ pub(super) fn update(
         root.rate = mover.rate;
         root.mover = mover;
         // A person standing while their line prints plays their talking move (a pack with none stands, attach_clips).
-        if matches!(root.role, Role::Npc(id) if talking == Some(id)) && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
+        // (Only a person: a thing or a Pokemon placed as an object never gestures, whatever clips its model has.)
+        if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
             root.motion = TALK;
         }
         if let Some((clip, until)) = root.action {
@@ -1395,7 +1408,7 @@ pub(super) fn update(
     }
     let mut finished = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
-        let Ok((_, root, _, _)) = roots.get(playback.owner) else { continue };
+        let Ok((_, root, _, _, _)) = roots.get(playback.owner) else { continue };
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
@@ -1444,7 +1457,7 @@ pub(super) fn update(
         }
     }
     for owner in finished {
-        if let Ok((_, mut root, _, _)) = roots.get_mut(owner) {
+        if let Ok((_, mut root, _, _, _)) = roots.get_mut(owner) {
             // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
             // back to the idle; a faint stays down.
             root.acting = false;
