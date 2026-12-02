@@ -232,6 +232,7 @@ mod tests {
         assert_eq!([p.mon_pose[0], p.mon_pose[1]], [move_tasks::Pose::REST; 2], "cut: shown again");
         assert_eq!(p.held_gone, [false, false]);
         // A faint (or a switch) while it is held ends the hold.
+        p.step(0.01, false, false);
         p.held_gone = [true, false];
         p.chosen(vec![Beat::Act(battle_director::Act::Faint { side: 0 })]);
         p.step(1. / 60., false, false);
