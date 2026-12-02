@@ -113,6 +113,9 @@ pub struct Room {
     /// as a fault to fix and the room stays built. The set is "the rooms the newest release shipped as built" and grows
     /// with every release (0.10.3 shipped these ten).
     pub released: bool,
+    /// A released room shipped before RC-11n keeps its plan without the long-piece turn; one that shipped after it (0.10.5's
+    /// Gym and two Marts) shipped WITH the turn, so its plan keeps it. Only read for a released room.
+    pub turned: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +141,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false) })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -344,7 +347,7 @@ pub fn plan(map: &Map) -> Plan {
         _ => None,
     };
     let class = |c: Cell| name(c).and_then(|n| k.kinds.get(n)).map(|i| i.class);
-    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
+    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released && !r.turned);
     let mut out = Plan::default();
     for &c in &cells {
         match &kind_of[&c] {
