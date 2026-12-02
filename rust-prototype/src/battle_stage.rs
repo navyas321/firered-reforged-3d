@@ -318,7 +318,11 @@ pub(super) fn ball_model(
             p.spawn((
                 BallModel { key, ready: false, gltf: catalog.gltf(key), lid_closed: None, lid_open_at_rest: false, stand_in_drawn: false },
                 SceneRoot(scene),
-                Transform::from_translation(Vec3::NEG_Y * BALL_RADIUS).with_scale(Vec3::splat(BALL_SCALE)),
+                // The model's own clips (the closed pose, the fall, the rocks, the opening) all stand the ball one radius above its
+                // bind pose (the file's lowest point is 0.0423 m above the model's origin in every clip, 0 in the bind pose), so the
+                // model hangs two radii below the ball's centre: one for the ball's own half height, one for the clips' lift
+                // (at one radius only, the ball floated a radius above its shadow, BL-3242).
+                Transform::from_translation(Vec3::NEG_Y * (BALL_RADIUS * 2.)).with_scale(Vec3::splat(BALL_SCALE)),
                 Visibility::Hidden,
             ));
         });
