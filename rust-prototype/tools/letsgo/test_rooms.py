@@ -22,7 +22,7 @@ def squeeze_mismatches(rooms):
     bad, checked = [], 0
     for name, room in rooms.items():
         for kind, item in room["pieces"].items():
-            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or not item.get("want") or not any(item["want"]):
+            if "counted" not in item or "whole" in item or "joins" in item or "unbound" in item or "repeat" in item or not item.get("want") or not any(item["want"]):
                 continue
             w, d = item["size"][0], item["size"][2]
             need = [min(1.0, item["want"][0] / max(w, 0.01)), min(1.0, item["want"][1] / max(d, 0.01))]
@@ -280,11 +280,12 @@ class Rules(unittest.TestCase):
         # RC-24: a room released as built keeps its status whatever the bound says; its squeeze is listed as a fault.
         listed = load("rooms.json")["rooms"]
         self.assertEqual(sorted(r["map"] for r in listed if r.get("released")),
-                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"],
-                         "RC-24: the released set is the four of 0.10.2 and no other room")
+                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "PalletTown_RivalsHouse", "PewterCity_House1", "PewterCity_House2",
+                          "Route22_NorthEntrance", "Route2_House", "ViridianCity_House", "ViridianCity_PokemonCenter_1F", "ViridianCity_School"],
+                         "RC-24: the released set is the ten rooms 0.10.3 shipped as built (the newest release's; it grows with each release)")
         status = {r["map"]: r.get("status") or r.get("released") for r in listed}
         bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
-               if not status.get(n) and (i.get("worst", 1.0) < 0.5 or "unbound" in i)]
+               if not status.get(n) and (i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) or "unbound" in i)]
         self.assertEqual(bad, [])
 
     def test_rc22_a_part_that_floats_over_the_rest_of_its_piece_and_a_loose_chip_are_left_off(self):
@@ -304,6 +305,53 @@ class Rules(unittest.TestCase):
     def test_rc20_a_table_is_plain_outside_a_house(self):
         t = load("room-kinds.json")["kinds"]
         self.assertEqual(t["table"]["plain"], ["house"])
+
+    def test_rc20_no_kind_borrows_another_kinds_words(self):
+        # A shelf is not a glass case and a glass case is not a shelf: the Marts' shelves were long glass cases.
+        t = load("room-kinds.json")["kinds"]
+        self.assertNotIn("showcase", t["shelf"]["letsgo"])
+        self.assertNotIn("shelf", t["display case"]["letsgo"])
+
+    def test_rc19_a_repeated_kind_is_whole_pieces_none_squeezed_below_half(self):
+        # RC-19 (i), numbers worked by hand. A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells:
+        # 2.92 / 1.5 = 1.95 -> 2 pieces across, 0.92 / 0.65 = 1.4 -> 1 row; across, 2 x 1.5 = 3.0 on 2.92 squeezes each to
+        # 2.92 / 3.0 = 0.973; deep, 0.65 fits (1.0).
+        R = self.R
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 150], [0, 100], [0, 65]), 0, (2.92, 0.92))
+        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
+        # The same piece as Let's Go made it turned a quarter (65 along x, 150 along z): the quarter turn swaps its sides first.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 65], [0, 100], [0, 150]), 1, (2.92, 0.92))
+        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
+        # A 3.8 wide case on one 0.92 cell: one piece, squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
+        self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
+
+    def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
+        # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full
+        # height, squeezed to no less than 0.45 (the listed fault); below that its room is not built.
+        import import_letsgo_rooms as R
+        self.assertEqual(R.STAIRS_BOUND, 0.45)
+        status = {r["map"]: r.get("status") or r.get("released") for r in load("rooms.json")["rooms"]}
+        for name, room in last_import().items():
+            for kind, item in room["pieces"].items():
+                if kind.startswith(("stairs", "escalator")) and not status.get(name):
+                    self.assertGreaterEqual(item.get("worst", 1.0), R.STAIRS_BOUND, (name, kind))
+
+    def test_the_pinned_rooms_are_the_released_rooms(self):
+        # RC-24: the rooms in room-plans-released.json and the rooms rooms.json flags "released" are the same rooms, by name,
+        # and each pinned piece names its part (and a fitted size unless it is drawn with another).
+        pinned = load("room-plans-released.json")["rooms"]
+        flagged = sorted(r["map"] for r in load("rooms.json")["rooms"] if r.get("released"))
+        self.assertEqual(sorted(pinned), flagged)
+        for name, entry in pinned.items():
+            for kind, piece in entry["pieces"].items():
+                self.assertIn(":", piece["source"], (name, kind))
+                self.assertTrue("size" in piece or "joined_into" in piece, (name, kind))
+
+    def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
+        t = load("room-kinds.json")["kinds"]
+        self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))
+        self.assertTrue(t["stop pad"]["panel"].startswith("panel_"))
 
 
 if __name__ == "__main__":

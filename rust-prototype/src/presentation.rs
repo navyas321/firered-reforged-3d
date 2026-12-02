@@ -39,6 +39,8 @@ pub(super) struct NpcPart {
     offset: Vec3,
     emote: bool,
     model: Option<Entity>,
+    /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
+    pokemon: bool,
 }
 #[derive(Resource)]
 pub(super) struct Art {
@@ -71,6 +73,8 @@ pub(super) struct Art {
     /// The "!" over a head (BL-3219): a red unlit mark and its white unlit outline (a hull drawn from inside).
     mat_mark: Handle<StandardMaterial>,
     mat_mark_edge: Handle<StandardMaterial>,
+    /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
+    thing_map: Handle<StandardMaterial>,
 }
 const GRASS: usize = 0;
 const PATH: usize = 1;
@@ -406,6 +410,7 @@ pub(super) fn setup(
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
+        thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
         color: Color::WHITE,
@@ -905,6 +910,42 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
         _ => {}
     }
 }
+/// BL-3184 (people-models.json, one table): a thing or a Pokemon FireRed places, drawn as what it is and never as a person. What is
+/// drawn is `people_models::plan`'s decision, carried out here: its model where the player has it, a flat slab (the TOWN MAP: a plain
+/// slab the game draws, not a picture of a map), or a small neutral post. A Pokemon also gets the post, shown while the POKEMON
+/// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>) {
+    use firered_native_prototype::people_models::{Plan, plan, table};
+    let t = table();
+    let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
+    let drawn = plan(graphics, room_has, |key| catalog.has(key));
+    let mut pokemon = false;
+    let mut model = None;
+    if let Plan::Model { key, pokemon: is_pokemon } = drawn {
+        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (0.025 + rest));
+        c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon }));
+        if !is_pokemon {
+            return;
+        }
+        (pokemon, model) = (true, Some(entity));
+    }
+    if matches!(drawn, Plan::Nothing) {
+        return;
+    }
+    // A slab or a post (and a Pokemon's, for when its models are off): they stand on the ground, rest on their furniture, and follow
+    // their object as a person's parts do (NpcPart sets the height from its offset, so the ground is in it).
+    let (offset, size, flat) = match drawn {
+        Plan::Flat(_) => (Vec3::new(0., at.y + rest + 0.03, 0.), Vec3::new(0.55, 0.03, 0.42), true),
+        _ => (Vec3::new(0., at.y + rest + 0.25, 0.), Vec3::new(0.12, 0.5, 0.12), false),
+    };
+    let base = Vec3::new(at.x, 0., at.z);
+    let part = if flat {
+        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.thing_map.clone()), Transform::from_translation(base + offset + origin()).with_scale(size))).id()
+    } else {
+        block(c, a, base + offset, size, STONE)
+    };
+    c.entity(part).insert(NpcPart { id, offset, emote: false, model, pokemon });
+}
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
         (
@@ -961,6 +1002,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 offset,
                 emote: false,
                 model,
+                pokemon: false,
             });
         }
     }
@@ -985,6 +1027,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             offset: Vec3::new(0., 0.008, 0.),
             emote: false,
             model, // the imported model casts a real shadow; hide the block plate with it
+            pokemon: false,
         });
         emote_marks(c, a, pos, |c, e, offset| {
             c.entity(e).insert((
@@ -993,6 +1036,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                     offset,
                     emote: true,
                     model: None,
+                    pokemon: false,
                 },
                 Visibility::Hidden,
             ));
@@ -1847,7 +1891,34 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     floor.spawn(c, meshes, look.floor.0.clone());
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
-    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
+    // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
+    // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
+    // 0x56 up, 0x57 down, 0x58 stop).
+    if !look.panels.is_empty() {
+        let w = m.width();
+        let mut arrows = Quads::default();
+        let mut stops = Quads::default();
+        for (i, b) in m.behaviors.iter().enumerate() {
+            let (cx, cz) = ((i % w) as f32, (i / w) as f32);
+            let (lo, hi) = ([cx - 0.5, cz - 0.5], [cx + 0.5, cz + 0.5]);
+            let p = [Vec3::new(lo[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, lo[1]), Vec3::new(hi[0], 0.014, hi[1]), Vec3::new(lo[0], 0.014, hi[1])];
+            let uv = match b {
+                0x54 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                0x55 => [[1., 0.], [0., 0.], [0., 1.], [1., 1.]],
+                0x56 => [[1., 0.], [1., 1.], [0., 1.], [0., 0.]],
+                0x57 => [[0., 1.], [0., 0.], [1., 0.], [1., 1.]],
+                0x58 => [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                _ => continue,
+            };
+            if *b == 0x58 { stops.quad(p, Vec3::Y, uv) } else { arrows.quad(p, Vec3::Y, uv) }
+        }
+        if let Some(mat) = look.panels.get("spin arrow") {
+            arrows.spawn(c, meshes, mat.clone());
+        }
+        if let Some(mat) = look.panels.get("stop pad") {
+            stops.spawn(c, meshes, mat.clone());
+        }
+    } else if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
         let (mw, mh) = (m.width() as f32, m.height() as f32);
         let mut marks = Quads::default();
         for cell in &plan.marked {
@@ -1905,7 +1976,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
         // piece keeps its height and may be squeezed along its depth or width alone.
-        let scale = if matches!(p.class, Class::Cover | Class::Cushion) {
+        // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
+        let repeat = (art.repeat && whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
+            .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
+        let scale = if let Some((nw, nd)) = repeat {
+            squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
+        } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
@@ -1924,8 +2000,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
         } else if p.against_wall && p.stairs.is_none() {
-            // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17).
-            at -= front * ((want_d - art.size.z * scale.z) / 2. + art.base_back * scale.z);
+            // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
+            // repeated piece's rows together stand against it.
+            let rows = repeat.map_or(1, |(_, nd)| nd) as f32;
+            at -= front * ((want_d - rows * art.size.z * scale.z) / 2. + art.base_back * scale.z);
         }
         let rotation = Quat::from_rotation_y(side.yaw());
         let mirror = partner.is_some() && {
@@ -1959,6 +2037,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             ] {
                 block(c, a, at, size, DARK);
             }
+        }
+        if let Some((nw, nd)) = repeat {
+            let (cw, cd) = (want_w / nw as f32, art.size.z * scale.z);
+            let used_d = nd as f32 * cd;
+            for ix in 0..nw {
+                for iz in 0..nd {
+                    let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - used_d / 2.);
+                    c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
+                }
+            }
+            continue;
         }
         c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
     }
@@ -2063,6 +2152,45 @@ const CLOSE_HIDE: f32 = 0.95;
 /// What a short boom does: how far the eye rises, and whether RED is hidden. A full boom changes nothing.
 pub(super) fn close_camera(boom: f32) -> (f32, bool) {
     ((CLOSE_FROM - boom).max(0.) * CLOSE_LIFT, boom < CLOSE_HIDE)
+}
+/// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
+/// that it cannot sit inside buildings. Past the map's edge the neighbour's trees and walls count too (S3, SW-9).
+pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
+    let m = world.map(map);
+    let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
+    let mut distance = 4.6;
+    for step in 3..47 {
+        let t = step as f32 * 0.1;
+        let point = target + direction * t;
+        let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
+        let ground = scenery.ground(letsgo, &m.id, point.x - o.x, point.z - o.z);
+        let up = point.y - ground;
+        let (px, pz) = (point.x - o.x, point.z - o.z);
+        let building = m.props.iter().any(|v| {
+            ["house", "lab"].contains(&v.kind.as_str())
+                && px >= v.at.0 as f32 - 0.7
+                && px <= (v.at.0 + v.size.0) as f32 - 0.3
+                && pz >= v.at.1 as f32 - 0.7
+                && pz <= (v.at.1 + v.size.1) as f32 - 0.3
+                && up < 3.9
+        });
+        // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
+        let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
+        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else { 3.6 };
+        if building || solid {
+            distance = (t - 0.25).max(0.25);
+            break;
+        }
+    }
+    distance
+}
+/// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z), and
+/// lifted a little when the boom is short (close_camera).
+pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
+    let mut eye = target + direction * boom;
+    eye.y = eye.y.max(ground_at(eye.x, eye.z) + 0.6);
+    eye.y += close_camera(boom).0;
+    eye
 }
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
 /// The map and cell under a point of the current map's frame (S3, SW-9): the current map's own, or, past its
@@ -2297,6 +2425,10 @@ pub(super) fn rebuild(
         let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
+        if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None);
+            continue;
+        }
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift));
             c.entity(entity).insert(Geometry);
@@ -2304,8 +2436,21 @@ pub(super) fn rebuild(
         });
         character(&mut c, &a, at, false, 0, model);
     }
+    // BL-3184: what a thing rests on is the furniture on its cell: the built room's piece at its measured top, else a table's height.
+    let room = rooms.look(m).filter(|_| preferences.letsgo_scenery);
+    let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
+    let people = firered_native_prototype::people_models::table();
     for n in &m.npcs {
         if n.invisible {
+            continue;
+        }
+        if !people.is_person(&n.graphics) {
+            let rest = plan
+                .as_ref()
+                .and_then(|p| firered_native_prototype::rooms::surface_at(p, n.at))
+                .map_or(0., |piece| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| art.size.y + art.bottom));
+            let ground = scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p));
             continue;
         }
         let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
@@ -2351,7 +2496,9 @@ pub(super) fn animate(
     }
     for (part, mut transform, mut visible) in &mut npcs {
         if !part.emote {
-            *visible = if p.trainer_models && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
+            // A person's model follows the people's setting, a Pokemon placed as an object's the POKEMON models setting (BL-3184).
+            let models_on = if part.pokemon { p.pokemon_models } else { p.trainer_models };
+            *visible = if models_on && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
                 Visibility::Hidden
             } else { Visibility::Inherited };
         }
@@ -2412,6 +2559,8 @@ pub(super) fn animate(
             (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| Vec3::new(at[0], 1.15, at[1])),
             _ => None,
         };
+        // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
+        let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
         let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
@@ -2424,52 +2573,16 @@ pub(super) fn animate(
             p.pitch.sin(),
             p.angle.cos() * p.pitch.cos(),
         );
-        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings. Past the map's
-        // edge the neighbour's trees and walls count too (S3, SW-9).
-        let around = if m.indoor { vec![(s.game.map.clone(), Vec3::ZERO)] } else { neighbourhood(&s.world, &s.game.map, 1) };
-        let mut distance = 4.6;
-        for step in 3..47 {
-            let t = step as f32 * 0.1;
-            let point = target + direction * t;
-            let (m, cell, o) = cell_anywhere(&s.world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
-            let ground = scenery.ground(p.letsgo_scenery, &m.id, point.x - o.x, point.z - o.z);
-            let up = point.y - ground;
-            let (px, pz) = (point.x - o.x, point.z - o.z);
-            let building = m.props.iter().any(|v| {
-                ["house", "lab"].contains(&v.kind.as_str())
-                    && px >= v.at.0 as f32 - 0.7
-                    && px <= (v.at.0 + v.size.0) as f32 - 0.3
-                    && pz >= v.at.1 as f32 - 0.7
-                    && pz <= (v.at.1 + v.size.1) as f32 - 0.3
-                    && up < 3.9
-            });
-            // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
-            let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
-            let solid = m.in_bounds(cell)
-                && tall
-                && !m.terrain_walkable(cell)
-                && up
-                    < if m.indoor {
-                        if cell.1 < 2 { 2.8 } else { 0.65 }
-                    } else {
-                        3.6
-                    };
-            if building || solid {
-                distance = (t - 0.25).max(0.25);
-                break;
-            }
-        }
+        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings (clear_boom).
+        let distance = clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction);
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
         rig.1 = boom;
-        // Ride over Let's Go terrain instead of collapsing into the player on slopes.
-        let mut eye = target + direction * boom;
-        let floor = scenery.ground(p.letsgo_scenery, &s.game.map, eye.x, eye.z) + 0.6;
-        eye.y = eye.y.max(floor);
-        // Pushed in against a tree or a wall: rise over RED, and stop drawing him before the view is inside him.
-        let (lift, hide) = close_camera(boom);
-        eye.y += lift;
+        // Ride over Let's Go terrain instead of collapsing into the player on slopes; pushed in against a tree or a wall: rise
+        // over RED, and stop drawing him before the view is inside him.
+        let eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        let hide = close_camera(boom).1;
         near = hide;
         if close.0 != near {
             close.0 = near;

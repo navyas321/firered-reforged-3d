@@ -21,6 +21,8 @@ import numpy as np
 
 # A foot is a bone named ...Foot... that is not an effect locator (Eff..., loc_...).
 FOOT_WORDS = ('Foot',)
+# The helper node char2glb puts under a scaled joint (BL-3241, char2glb.HELPER_SUFFIX) is never a joint of its own.
+HELPER_SUFFIX = '__scale'
 # Planted: the foot's height within this fraction of its own travel (and at least PLANT_MIN_M) above its lowest.
 PLANT_TOL_M = 0.012    # a sole point is planted within this of the lowest point of any foot over the cycle
 SOLE_BAND_M = 0.03     # the vertices of a foot that count as its sole: within this of its lowest in the bind pose
@@ -91,7 +93,7 @@ class Rig:
 
     def feet(self):
         return [i for i, n in enumerate(self.names)
-                if any(w in n for w in FOOT_WORDS) and not n.startswith(('Eff', 'loc_', 'Cam')) and i in self.parent]
+                if any(w in n for w in FOOT_WORDS) and not n.startswith(('Eff', 'loc_', 'Cam')) and not n.endswith(HELPER_SUFFIX) and i in self.parent]
 
     def subtree(self, node):
         out, todo = {node}, [node]
