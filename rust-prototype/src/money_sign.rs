@@ -1,208 +1,95 @@
 //! The Poke Dollar sign (BL-3245, the owner: "make it the actual poke dollar symbol everywhere in all ui").
 //!
-//! ONE way to write money: `firered_native_prototype::money(n)` gives FireRed's own money character with the grouped number
-//! ("¥1,240"), and FireRed's own texts carry the same character (gText_PokedollarVar1 and the lines of the field and the
-//! battle). Every text that reaches a screen goes through `display` (main.rs `font_safe`), which writes the sign as `SIGN`:
-//! a capital P of the text's own font, in its own colour, weight and size and on its own baseline, followed by a no-break
-//! space. The UI font (Poppins) has no Poke Dollar, and a font is not added: this module draws what a P lacks, FireRed's
-//! two bars through its stem, as two thin rectangles of the text's colour over the P. It finds each P from the glyphs the
-//! text layout made (`TextLayoutInfo`), so the sign sits in a running line of the field's or the battle's box as well as in a
-//! pill, wherever the text wraps, at every size, and nothing here knows which screen a text is on.
+//! The sign is a REAL GLYPH: one glyph in the project's own tiny fonts (fonts/fr3d-signs-medium.ttf and -bold.ttf, made by
+//! tools/make_signs_font.py from the measures of the bundled Poppins), at the private-use code point U+E000. A text that
+//! holds `POKE_DOLLAR` is laid out, coloured, faded, scaled, wrapped and clipped like any other text, on any screen and in
+//! any frame; nothing else is drawn. The text layout reaches the glyph by itself: the two fonts are put into the text
+//! layout's font database at the start, and a character the text's own font (Poppins) lacks is looked for in the other fonts
+//! of the database, the one of the text's weight first (the test below lays text out through Bevy's own pipeline and
+//! decides this).
+//!
+//! FireRed's own texts carry its money character; the data loaders write the sign for it as the data is read
+//! (`firered_native_prototype::made`), and `money()` writes it, so no text of the game holds another money character.
 use bevy::prelude::*;
-use bevy::text::TextLayoutInfo;
-use bevy::ui::widget::TextUiReader;
-use bevy::ui::{ComputedNode, UiGlobalTransform, UiSystems};
+use bevy::text::CosmicFontSystem;
 
-/// The sign inside a shown text: the P that the bars are drawn over, and the space that follows it (the one place the
-/// pattern is written; `find` looks for it in every text).
-pub const SIGN: &str = "P\u{00A0}";
+/// The signs fonts, embedded.
+pub const SIGNS_MEDIUM: &[u8] = include_bytes!("../fonts/fr3d-signs-medium.ttf");
+pub const SIGNS_BOLD: &[u8] = include_bytes!("../fonts/fr3d-signs-bold.ttf");
 
-/// The text a player reads for `text`: FireRed's money character becomes the sign.
-pub fn display(text: &str) -> String {
-    text.replace(firered_native_prototype::POKE_DOLLAR, SIGN)
-}
-
-/// Where a sign's P stands in its text, in the text's physical pixels from its top left corner, and its colour.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Sign {
-    pub centre: Vec2,
-    pub size: Vec2,
-    pub colour: Color,
-}
-
-/// One glyph of a laid-out text: its hard line, its byte in that line, its place, its size, the span it is in.
-pub struct Glyph {
-    pub line: usize,
-    pub byte: usize,
-    pub centre: Vec2,
-    pub size: Vec2,
-    pub span: usize,
-}
-
-/// The signs in a text: every glyph that is the P of a `SIGN`, with the colour of its span. `lines` is the whole text
-/// (the spans one after the other); a hard line is what lies between line feeds.
-pub fn signs_in(text: &str, colours: &[Color], glyphs: &[Glyph]) -> Vec<Sign> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    glyphs
-        .iter()
-        .filter(|g| lines.get(g.line).and_then(|l| l.get(g.byte..)).is_some_and(|rest| rest.starts_with(SIGN)))
-        .map(|g| Sign { centre: g.centre, size: g.size, colour: colours.get(g.span).copied().unwrap_or(Color::WHITE) })
-        .collect()
-}
-
-/// The two bars of the sign over its P, as (left, top, width, height) in the same pixels as the P's box. FireRed's sign is
-/// a P with a double bar: both bars cross the stem, reach a little to its left, and end inside the bowl.
-pub fn bars(sign: &Sign) -> [Vec4; 2] {
-    let (w, h) = (sign.size.x, sign.size.y);
-    let left = sign.centre.x - w / 2.;
-    let top = sign.centre.y - h / 2.;
-    let thick = (h * 0.085).round().max(1.);
-    let x = (left - w * 0.14).round();
-    let width = (w * 0.98).round();
-    [0.34, 0.52].map(|at| Vec4::new(x, (top + h * at - thick / 2.).round(), width, thick))
-}
-
-/// A text's signs and the rectangles drawn for them (two each), which are children of the text's parent.
-#[derive(Component)]
-pub struct Signs {
-    pub list: Vec<Sign>,
-    pub bars: Vec<Entity>,
-}
-
-/// A rectangle of a sign, for the text it belongs to.
-#[derive(Component)]
-pub struct Bar(pub Entity);
-
-/// Looks for signs in every text whose layout just changed and makes or removes the rectangles drawn for them.
-pub fn find(
-    mut commands: Commands,
-    mut reader: TextUiReader,
-    changed: Query<(Entity, &TextLayoutInfo, Option<&Signs>, Option<&ChildOf>), (With<Text>, Changed<TextLayoutInfo>)>,
-) {
-    for (e, info, had, parent) in &changed {
-        let mut text = String::new();
-        let mut colours = Vec::new();
-        let mut i = 0;
-        while let Some(t) = reader.get_text(e, i).map(str::to_owned) {
-            text.push_str(&t);
-            colours.push(reader.get_color(e, i).unwrap_or(Color::WHITE));
-            i += 1;
-        }
-        let glyphs: Vec<Glyph> = if text.contains(SIGN) {
-            info.glyphs.iter().map(|g| Glyph { line: g.line_index, byte: g.byte_index, centre: g.position, size: g.size, span: g.span_index }).collect()
-        } else {
-            vec![]
-        };
-        let list = signs_in(&text, &colours, &glyphs);
-        let Some(parent) = parent.map(|p| p.parent()) else { continue };
-        let mut bars = had.map(|s| s.bars.clone()).unwrap_or_default();
-        let want = list.len() * 2;
-        while bars.len() > want {
-            if let Some(b) = bars.pop() {
-                commands.entity(b).despawn();
-            }
-        }
-        while bars.len() < want {
-            let b = commands
-                .spawn((Node { position_type: PositionType::Absolute, ..default() }, BackgroundColor(Color::WHITE), Bar(e)))
-                .id();
-            commands.entity(parent).add_child(b);
-            bars.push(b);
-        }
-        if list.is_empty() {
-            commands.entity(e).remove::<Signs>();
-        } else {
-            commands.entity(e).insert(Signs { list, bars });
-        }
+/// Puts the two signs fonts into the text layout's font database (before any text is laid out).
+pub fn register(font_system: &mut CosmicFontSystem) {
+    for bytes in [SIGNS_MEDIUM, SIGNS_BOLD] {
+        font_system.0.db_mut().load_font_data(bytes.to_vec());
     }
 }
 
-/// Puts the rectangles where their text's signs are, every frame (the text may move in its parent without its layout changing).
-pub fn place(
-    texts: Query<(&Signs, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, &ChildOf)>,
-    parents: Query<(&ComputedNode, &UiGlobalTransform)>,
-    mut bars: Query<(&mut Node, &mut BackgroundColor, &mut Visibility), With<Bar>>,
-) {
-    for (signs, node, at, visible, parent) in &texts {
-        let Ok((parent_node, parent_at)) = parents.get(parent.parent()) else { continue };
-        // The text's top left corner in its parent's, in physical pixels.
-        let origin = (at.translation - node.size() / 2.) - (parent_at.translation - parent_node.size() / 2.);
-        let to_logical = node.inverse_scale_factor();
-        for (sign, pair) in signs.list.iter().zip(signs.bars.chunks(2)) {
-            for (rect, bar) in bars_of(sign).into_iter().zip(pair) {
-                let Ok((mut n, mut colour, mut shown)) = bars.get_mut(*bar) else { continue };
-                let (left, top) = ((origin.x + rect.x) * to_logical, (origin.y + rect.y) * to_logical);
-                let (width, height) = (rect.z * to_logical, rect.w * to_logical);
-                n.left = px(left);
-                n.top = px(top);
-                n.width = px(width);
-                n.height = px(height);
-                if colour.0 != sign.colour {
-                    colour.0 = sign.colour;
-                }
-                let want = if visible.get() { Visibility::Inherited } else { Visibility::Hidden };
-                if *shown != want {
-                    *shown = want;
-                }
-            }
-        }
-    }
-}
-
-fn bars_of(sign: &Sign) -> [Vec4; 2] {
-    bars(sign)
-}
-
-/// Removes the rectangles of a text that is gone or no longer has a sign.
-pub fn sweep(mut commands: Commands, bars: Query<(Entity, &Bar)>, texts: Query<&Signs>) {
-    for (e, Bar(owner)) in &bars {
-        if !texts.get(*owner).is_ok_and(|s| s.bars.contains(&e)) {
-            commands.entity(e).despawn();
-        }
-    }
+fn start(mut font_system: ResMut<CosmicFontSystem>) {
+    register(&mut font_system);
 }
 
 pub struct MoneySignPlugin;
 
 impl Plugin for MoneySignPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, (find, place, sweep).chain().after(UiSystems::PostLayout));
+        app.add_systems(Startup, start);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::text::{ComputedTextBlock, Justify, LineBreak, TextBounds, TextFont, TextPipeline};
 
-    fn glyph(line: usize, byte: usize, x: f32) -> Glyph {
-        Glyph { line, byte, centre: Vec2::new(x, 20.), size: Vec2::new(12., 16.), span: 0 }
-    }
-
-    /// FireRed's money character becomes the sign and leaves no other money mark; the sign is found in the laid-out
-    /// glyphs of a running line, on its second hard line and after a span's start, by the P and the space after it.
-    #[test]
-    fn the_sign_is_found_in_a_running_line_and_a_word_with_a_p_is_not() {
-        let shown = display("RED got ¥1,240\nfor winning! POKé BALL");
-        assert!(!shown.contains(['¥', '$']) && shown.contains(SIGN), "{shown:?}");
-        // Line 0 "RED got P\u{a0}1,240": the P is the byte 8; line 1 has a P at byte 0 ("POKé" would not be, no space after).
-        let glyphs = [glyph(0, 8, 90.), glyph(1, 14, 30.)];
-        let signs = signs_in(&shown, &[Color::BLACK], &glyphs);
-        assert_eq!(signs.len(), 1);
-        assert_eq!((signs[0].centre.x, signs[0].colour), (90., Color::BLACK));
-        // A text with no sign has none.
-        assert!(signs_in("POKé BALL", &[], &[glyph(0, 0, 5.)]).is_empty());
-    }
-
-    /// The two bars lie across the P's stem and inside its height, one above the other, and keep to the P's width.
-    #[test]
-    fn the_two_bars_cross_the_stem_inside_the_p() {
-        for (w, h) in [(7., 11.), (12., 16.), (20., 28.)] {
-            let sign = Sign { centre: Vec2::new(50., 40.), size: Vec2::new(w, h), colour: Color::BLACK };
-            let [a, b] = bars(&sign);
-            let (left, top) = (50. - w / 2., 40. - h / 2.);
-            assert!(a.x <= left && a.x + a.z >= left + 1., "reaches across the stem: {a:?}");
-            assert!(a.y >= top && b.y + b.w <= top + h && a.y + a.w <= b.y, "inside the height, one above the other: {a:?} {b:?}");
-            assert!(a.w >= 1. && a.z <= w + 1., "{a:?}");
+    /// What each glyph of `text` laid out in `poppins` at `size` came out as: the font's family and weight, and its width.
+    fn lay_out(poppins: &[u8], text: &str, size: f32) -> Vec<(String, u16, f32)> {
+        let mut fonts = Assets::<Font>::default();
+        let handle = fonts.add(Font::try_from_bytes(poppins.to_vec()).expect("Poppins"));
+        let font = TextFont { font: handle, font_size: size, ..default() };
+        let mut system = CosmicFontSystem::default();
+        register(&mut system);
+        let mut block = ComputedTextBlock::default();
+        let mut pipeline = TextPipeline::default();
+        pipeline
+            .update_buffer(&fonts, std::iter::once((Entity::PLACEHOLDER, 0, text, &font, Color::WHITE)), LineBreak::NoWrap, Justify::Left, TextBounds::UNBOUNDED, 1.0, &mut block, &mut system)
+            .expect("the text lays out");
+        let mut out = Vec::new();
+        for run in block.buffer().layout_runs() {
+            for g in run.glyphs {
+                let face = system.0.db().face(g.font_id).expect("a face");
+                out.push((face.families[0].0.clone(), face.weight.0, g.w));
+            }
         }
+        out
+    }
+
+    /// Through Bevy's real text layout: "¥600" made with the sign (U+E000) lays out as the sign's glyph from the signs font of
+    /// the text's weight, then the digits from Poppins, at 18 and 24 pixels, Medium and Bold, every glyph with a width.
+    #[test]
+    fn the_sign_lays_out_from_the_signs_font_of_the_texts_weight() {
+        let text = format!("{}600", firered_native_prototype::POKE_DOLLAR);
+        for (poppins, weight) in [(crate::ui_tokens::POPPINS_MEDIUM, 500), (crate::ui_tokens::POPPINS_BOLD, 700)] {
+            for size in [18., 24.] {
+                let glyphs = lay_out(poppins, &text, size);
+                assert_eq!(glyphs.len(), 4, "{glyphs:?}");
+                let (family, w, width) = &glyphs[0];
+                assert!(family.starts_with("FR3D Signs"), "the sign comes from the signs font, not {family:?}: {glyphs:?}");
+                assert_eq!(*w, weight, "the sign's weight follows the text's: {glyphs:?}");
+                assert!(*width > size * 0.4, "the sign has a width at {size}: {width}");
+                assert!(glyphs[1..].iter().all(|(family, w, width)| family.starts_with("Poppins") && *w == weight && *width > 0.), "{glyphs:?}");
+            }
+        }
+    }
+
+    /// The two fonts checked in are what tools/make_signs_font.py makes (the script's own --check): a font drawn by hand
+    /// that drifts from the script, or a script changed without its output, fails here.
+    #[test]
+    fn the_checked_in_signs_fonts_are_what_the_script_makes() {
+        let python = ["python", "python3", "py"]
+            .into_iter()
+            .find(|p| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success()))
+            .expect("python, which the data steps need as well");
+        let out = std::process::Command::new(python).args(["-I", "tools/make_signs_font.py", "--check"]).output().expect("the script runs");
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
 }

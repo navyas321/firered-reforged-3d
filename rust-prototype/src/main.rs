@@ -2043,7 +2043,7 @@ fn speed_badge(
 /// The bundled UI font has no accented glyphs; show "Pokemon" instead of a missing box.
 fn font_safe_spans(mut q: Query<&mut TextSpan, Changed<TextSpan>>) {
     for mut t in &mut q {
-        if t.0.contains(['¥', '\u{2640}', '\u{2642}']) {
+        if t.0.contains(['\u{2640}', '\u{2642}']) {
             let fixed = font_safe(&t.0);
             if fixed != t.0 {
                 t.0 = fixed;
@@ -2053,7 +2053,7 @@ fn font_safe_spans(mut q: Query<&mut TextSpan, Changed<TextSpan>>) {
 }
 fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
     for mut t in &mut q {
-        if t.0.contains(['¥', '\u{2640}', '\u{2642}']) {
+        if t.0.contains(['\u{2640}', '\u{2642}']) {
             let fixed = font_safe(&t.0);
             if fixed != t.0 {
                 t.0 = fixed;
@@ -2068,8 +2068,6 @@ fn font_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
-            // FireRed's money character becomes the Poke Dollar the game draws (money_sign.rs, BL-3245).
-            '¥' => out.push_str(money_sign::SIGN),
             // No glyph in Poppins: "NIDORAN F", "NIDORAN M".
             '\u{2640}' => out.push_str(" F"),
             '\u{2642}' => out.push_str(" M"),
@@ -2199,8 +2197,12 @@ mod font_safe_tests {
         let mut bad: std::collections::BTreeMap<char, String> = Default::default();
         let bold = ttf_parser::Face::parse(super::ui_tokens::POPPINS_BOLD, 0).unwrap();
         let medium = ttf_parser::Face::parse(super::ui_tokens::POPPINS_MEDIUM, 0).unwrap();
+        // The sign is a glyph of the signs fonts (money_sign.rs), in both weights.
+        let signs_bold = ttf_parser::Face::parse(super::money_sign::SIGNS_BOLD, 0).unwrap();
+        let signs_medium = ttf_parser::Face::parse(super::money_sign::SIGNS_MEDIUM, 0).unwrap();
+        assert!(signs_bold.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some() && signs_medium.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some());
         let mut check = |text: &str, from: &str| {
-            let lacks = |c: &char| !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
+            let lacks = |c: &char| *c != firered_native_prototype::POKE_DOLLAR && !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
             for c in super::font_safe(text).chars().filter(lacks) {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
@@ -2275,7 +2277,7 @@ mod font_safe_tests {
         assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKé BALLS.");
         assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKéMON and Pokémon…");
         assert_eq!(super::font_safe("“Hi” ‘there’"), "“Hi” ‘there’");
-        assert_eq!(super::font_safe("It cost ¥500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost P\u{a0}500! NIDORAN F and NIDORAN M");
+        assert_eq!(super::font_safe("It cost 500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost 500! NIDORAN F and NIDORAN M");
     }
 }
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the

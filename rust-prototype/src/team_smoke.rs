@@ -402,7 +402,7 @@ pub(super) fn drive(
         13 => {
             sm.check("Esc closes", !team.open, format!("open = {}", team.open));
             // Not during text.
-            s.game.dialogue = Some(("SIGN".into(), vec!["You got ¥3,608\nfor winning!".into()], 0));
+            s.game.dialogue = Some(("SIGN".into(), vec!["You got \u{e000}3,608\nfor winning!".into()], 0));
             keys.press(KeyCode::KeyT);
             sm.step = 14;
             sm.wait = 6;

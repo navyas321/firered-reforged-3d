@@ -644,7 +644,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                             x.spawn(kit.text(t::HEADER_INFO, "SEEN 23   OWN 9", on_fill(Accent::Leaf)));
                         });
                         parts::header(h, kit, Accent::Gold, Icon::Trainer, firered_native_prototype::core::DEFAULT_PLAYER_NAME, |x| {
-                            parts::info_chip(x, kit, Icon::Coin, "¥1,240", None);
+                            parts::info_chip(x, kit, Icon::Coin, "\u{e000}1,240", None);
                         });
                         parts::header(h, kit, Accent::Teal, Icon::Save, "SAVE", |_| {});
                         parts::header(h, kit, Accent::Slate, Icon::Options, "OPTION", |x| parts::tabs(x, kit, Accent::Slate, &["GAME", "SOUND", "CONTROLS"], 1, "Q", "E"));
@@ -666,7 +666,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                 });
                 section(col, kit, "Chips: place and time, money; status; gender; the eighteen types", |r| {
                     parts::info_chip(r, kit, Icon::Place, "ROUTE 1", Some("3:42"));
-                    parts::info_chip(r, kit, Icon::Coin, "¥1,240", None);
+                    parts::info_chip(r, kit, Icon::Coin, "\u{e000}1,240", None);
                     for w in ["PSN", "PAR", "SLP", "BRN", "FRZ", "FNT"] {
                         parts::status_badge(r, kit.fonts, w, t::CARD_BADGE_H);
                     }

@@ -161,7 +161,7 @@ pub(super) fn drive(
                     12 => shot(sm, &mut c, "shop-menu"),
                     20 => press(&mut keys, KeyCode::Space),
                     32 => {
-                        let want = [("POKé BALL", "¥200"), ("POTION", "¥300"), ("ANTIDOTE", "¥100"), ("PARLYZ HEAL", "¥200"), ("CANCEL", "")];
+                        let want = [("POKé BALL", "\u{e000}200"), ("POTION", "\u{e000}300"), ("ANTIDOTE", "\u{e000}100"), ("PARLYZ HEAL", "\u{e000}200"), ("CANCEL", "")];
                         let rows: Vec<(&str, &str)> = sh.rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
                         sm.check("BUY lists FireRed's four items and CANCEL at FireRed's prices", sh.mode == "buy" && rows == want, format!("{rows:?}"));
                         shot(sm, &mut c, "shop-buy");
@@ -173,12 +173,12 @@ pub(super) fn drive(
                         press(&mut keys, KeyCode::ArrowUp);
                     }
                     76 => {
-                        sm.check("how many: two POTIONs come to ¥600", sh.quantity.as_deref() == Some("×02   ¥600"), format!("{:?}", sh.quantity));
+                        sm.check("how many: two POTIONs come to \u{e000}600", sh.quantity.as_deref() == Some("×02   \u{e000}600"), format!("{:?}", sh.quantity));
                         shot(sm, &mut c, "shop-count");
                     }
                     84 => press(&mut keys, KeyCode::Space),
                     96 => {
-                        sm.check("the question: FireRed's, with the total", dialog == "POTION, and you want 2.\nThat will be ¥600. Okay?", format!("{dialog:?}"));
+                        sm.check("the question: FireRed's, with the total", dialog == "POTION, and you want 2.\nThat will be \u{e000}600. Okay?", format!("{dialog:?}"));
                         shot(sm, &mut c, "shop-confirm");
                     }
                     104 => press(&mut keys, KeyCode::Space),
@@ -208,21 +208,21 @@ pub(super) fn drive(
                     192 => press(&mut keys, KeyCode::Space),
                     204 => {
                         let first = sh.rows.first().cloned().unwrap_or_default();
-                        sm.check("SELL lists the bag's POTIONs and what the clerk pays, half", sh.mode == "sell" && first.0 == "POTION" && first.1 == "×2   ¥150", format!("{:?}", sh.rows));
+                        sm.check("SELL lists the bag's POTIONs and what the clerk pays, half", sh.mode == "sell" && first.0 == "POTION" && first.1 == "×2   \u{e000}150", format!("{:?}", sh.rows));
                     }
                     210 => shot(sm, &mut c, "shop-sell"),
                     216 => press(&mut keys, KeyCode::Space),
                     228 => press(&mut keys, KeyCode::ArrowUp),
                     240 => press(&mut keys, KeyCode::Space),
                     252 => {
-                        sm.check("SELL asks: I can pay ¥300", dialog == "I can pay ¥300.\nWould that be okay?", format!("{dialog:?}"));
+                        sm.check("SELL asks: I can pay \u{e000}300", dialog == "I can pay \u{e000}300.\nWould that be okay?", format!("{dialog:?}"));
                         shot(sm, &mut c, "shop-sell-confirm");
                     }
                     260 => press(&mut keys, KeyCode::Space),
                     272 => {
                         sm.check(
                             "YES: FireRed's line, the POTIONs gone, the money in",
-                            dialog == "Turned over the POTION(S)\nworth ¥300." && in_bag(&session.data, &session.state, potion) == 0 && money == 2700,
+                            dialog == "Turned over the POTION(S)\nworth \u{e000}300." && in_bag(&session.data, &session.state, potion) == 0 && money == 2700,
                             format!("{dialog:?}, {} POTION, money {money}", in_bag(&session.data, &session.state, potion)),
                         );
                     }

@@ -76,7 +76,7 @@ pub const VM_SPECIALS: [&str; 11] = [
 ];
 impl Data {
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/field.json")).expect("Original field script archive");
+        let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/field.json"))).expect("Original field script archive");
         for row in crate::own_words::table() {
             let at = data.label(&row.label).unwrap_or_else(|e| panic!("own-words.json: {e}"));
             data.own.insert(at, row.line);

@@ -766,7 +766,8 @@ mod tests {
     fn widest_line(face: &ttf_parser::Face, text: &str, size: f32) -> f32 {
         let em = f32::from(face.units_per_em());
         text.split('\n')
-            .map(|l| l.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / em * size)
+            // The sign is a glyph of the signs font, as wide as the P of Poppins it is drawn to sit beside.
+            .map(|l| l.chars().map(|c| face.glyph_index(if c == firered_native_prototype::POKE_DOLLAR { 'P' } else { c }).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / em * size)
             .fold(0., f32::max)
     }
 
