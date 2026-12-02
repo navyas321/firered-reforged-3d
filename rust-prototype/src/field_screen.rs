@@ -149,6 +149,10 @@ pub(super) struct Field {
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
 }
 impl Field {
+    /// A script applies the movement at `address` to the person `id`: the bows in it are counted for them (actors.rs).
+    fn count_bows(&mut self, id: u16, address: u32) {
+        self.actors.count_bows(&self.data, id, address);
+    }
     /// Whether the line in the box waits for a button press: a script's own wait for one (waitmessage, waitbutton, a list)
     /// or no wait at all (a line of the game's own). A line held up by anything else a script waits for (an effect, a
     /// movement, a sound) waits for no button: the wait mark and the Continue prompt are not shown (FireRed's waitmessage
@@ -2203,7 +2207,7 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
-                        field.actors.count_bows(&field.data, id, address);
+                        field.count_bows(id, address);
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
