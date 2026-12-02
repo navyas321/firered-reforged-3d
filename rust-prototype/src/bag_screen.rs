@@ -267,6 +267,7 @@ pub(super) fn controls(
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
     (sim, mut escape): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>),
+    mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -312,6 +313,7 @@ pub(super) fn controls(
                     Ok(dest) => {
                         let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
                         escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
+                        menu.leave_for_field();
                         bag.open = false;
                         bag.just_closed = true;
                         bag.mode = Mode::List;
