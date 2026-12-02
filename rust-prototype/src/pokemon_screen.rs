@@ -204,6 +204,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::TeachAsk(_) | Mode::TeachStop(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::Choose => vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseMove(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Teach(..) => vec![p(a, "FORGET"), p(b, "DO NOT LEARN")],
@@ -236,7 +237,8 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
         }
         Mode::Teach(..) => "Which move should be forgotten?".into(),
         Mode::List if team.picked.is_some() => "Move to where?".into(),
-        Mode::List => "Choose a POKéMON.".into(),
+        // gText_ChoosePokemon (strings.c 309): the line of the list and of the script's chooser.
+        Mode::List | Mode::Choose => "Choose a POKéMON.".into(),
         Mode::Actions(_) => format!("Do what with {name}?"),
         // Up and down move the highlighted move here, so the way to the other Pokemon is said (SU-1).
         Mode::Summary(2) => format!("{name}'s moves. INFO or SKILLS: Up / Down change POKéMON."),
@@ -477,7 +479,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
-                                Mode::List | Mode::Actions(_) | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                Mode::List | Mode::Actions(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
                                     for slot in team_screen::known_slots(m) {
                                         let id = m.moves[slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
@@ -581,7 +583,7 @@ pub(super) fn draw(
                                 parts::panel_button(r, &kit, "YES", yes, accent);
                                 parts::panel_button(r, &kit, "NO", !yes, accent);
                             });
-                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
+                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (i, a) in ACTIONS.iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);

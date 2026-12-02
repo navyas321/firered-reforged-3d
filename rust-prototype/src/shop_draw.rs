@@ -84,9 +84,9 @@ pub(super) fn window_top(cursor: usize, rows: usize) -> usize {
 /// What the screen shows for the shop as it stands.
 pub(super) fn shown(shop: &Shop, shops: &Shops, data: &Data, state: &State, money: u32, pad_ui: bool, pad: &super::gamepad::Pad) -> Shown {
     let name = |id: u16| shops::item_name(data, id);
-    let dollars = |n: u32| shops.say("gText_PokedollarVar1", &[&n.to_string()]);
+    let dollars = |n: u32| shops.say("gText_PokedollarVar1", &[&firered_native_prototype::thousands(n)]);
     let mut s = Shown {
-        money: format!("¥{}", super::start_menu::group_thousands(money)),
+        money: firered_native_prototype::money(money),
         prompts: prompts(shop, pad_ui, pad),
         line: shop.line.clone(),
         dialog: shop.question(shops, data),

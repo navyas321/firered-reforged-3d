@@ -27,6 +27,9 @@ enum Stage {
     Full,
     /// No balls and no money.
     Net,
+    /// B-14, with `--trainer-music` (the smokes' own row, `trainer-music-smoke`): only this stage runs. A trainer of the Viridian
+    /// Forest spots the player, a battle follows: the songs asked for.
+    Spot,
     Done,
 }
 
@@ -37,6 +40,8 @@ pub(super) struct ShopSmoke {
     /// Frames in this stage, and since the shop opened (None before).
     t: u32,
     open_t: Option<u32>,
+    /// The frame the trainer's battle began (the Spot stage).
+    battle_from: Option<u32>,
     frames: u32,
     talked: bool,
     lines: Vec<String>,
@@ -70,9 +75,10 @@ pub(super) fn drive(
     mut sm: ResMut<ShopSmoke>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
-    p: Res<Preferences>,
+    mut p: ResMut<Preferences>,
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
+    (mut battle, music): (ResMut<super::battle_screen::Screen>, Res<super::music::Music>),
     mut exit: MessageWriter<AppExit>,
     (screen, draw): (Res<ShopScreen>, Res<ShopDraw>),
 ) {
@@ -122,6 +128,11 @@ pub(super) fn drive(
             if sm.t < 30 {
                 return;
             }
+            if std::env::args().any(|a| a == "--trainer-music") {
+                session.state.play = Some(Play::Story);
+                sm.next(Stage::Spot);
+                return;
+            }
             // A Story game (the scripts are on by --field-scripts): the money to buy with, an empty bag, the clerk.
             session.state.play = Some(Play::Story);
             session.state.money = 3000;
@@ -161,7 +172,7 @@ pub(super) fn drive(
                     12 => shot(sm, &mut c, "shop-menu"),
                     20 => press(&mut keys, KeyCode::Space),
                     32 => {
-                        let want = [("POKé BALL", "¥200"), ("POTION", "¥300"), ("ANTIDOTE", "¥100"), ("PARLYZ HEAL", "¥200"), ("CANCEL", "")];
+                        let want = [("POKé BALL", "\u{e000}200"), ("POTION", "\u{e000}300"), ("ANTIDOTE", "\u{e000}100"), ("PARLYZ HEAL", "\u{e000}200"), ("CANCEL", "")];
                         let rows: Vec<(&str, &str)> = sh.rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
                         sm.check("BUY lists FireRed's four items and CANCEL at FireRed's prices", sh.mode == "buy" && rows == want, format!("{rows:?}"));
                         shot(sm, &mut c, "shop-buy");
@@ -173,15 +184,19 @@ pub(super) fn drive(
                         press(&mut keys, KeyCode::ArrowUp);
                     }
                     76 => {
-                        sm.check("how many: two POTIONs come to $600", sh.quantity.as_deref() == Some("×02   ¥600"), format!("{:?}", sh.quantity));
+                        sm.check("how many: two POTIONs come to \u{e000}600", sh.quantity.as_deref() == Some("×02   \u{e000}600"), format!("{:?}", sh.quantity));
                         shot(sm, &mut c, "shop-count");
                     }
                     84 => press(&mut keys, KeyCode::Space),
                     96 => {
-                        sm.check("the question: FireRed's, with the total", dialog == "POTION, and you want 2.\nThat will be ¥600. Okay?", format!("{dialog:?}"));
+                        sm.check("the question: FireRed's, with the total", dialog == "POTION, and you want 2.\nThat will be \u{e000}600. Okay?", format!("{dialog:?}"));
                         shot(sm, &mut c, "shop-confirm");
                     }
                     104 => press(&mut keys, KeyCode::Space),
+                    // BL-3245: the money pill while it counts down (the pill is rebuilt as its number changes): three pictures with
+                    // the one at 124 below.
+                    107 => shot(sm, &mut c, "shop-counting-1"),
+                    112 => shot(sm, &mut c, "shop-counting-2"),
                     116 => {
                         sm.check("YES: FireRed's line, the POTIONs in the bag, the money paid", dialog == "Here you are!\nThank you!" && in_bag(&session.data, &session.state, potion) == 2 && money == 2400, format!("{dialog:?}, {} POTION, money {money}", in_bag(&session.data, &session.state, potion)));
                     }
@@ -208,21 +223,21 @@ pub(super) fn drive(
                     192 => press(&mut keys, KeyCode::Space),
                     204 => {
                         let first = sh.rows.first().cloned().unwrap_or_default();
-                        sm.check("SELL lists the bag's POTIONs and what the clerk pays, half", sh.mode == "sell" && first.0 == "POTION" && first.1 == "×2   ¥150", format!("{:?}", sh.rows));
+                        sm.check("SELL lists the bag's POTIONs and what the clerk pays, half", sh.mode == "sell" && first.0 == "POTION" && first.1 == "×2   \u{e000}150", format!("{:?}", sh.rows));
                     }
                     210 => shot(sm, &mut c, "shop-sell"),
                     216 => press(&mut keys, KeyCode::Space),
                     228 => press(&mut keys, KeyCode::ArrowUp),
                     240 => press(&mut keys, KeyCode::Space),
                     252 => {
-                        sm.check("SELL asks: I can pay $300", dialog == "I can pay ¥300.\nWould that be okay?", format!("{dialog:?}"));
+                        sm.check("SELL asks: I can pay \u{e000}300", dialog == "I can pay \u{e000}300.\nWould that be okay?", format!("{dialog:?}"));
                         shot(sm, &mut c, "shop-sell-confirm");
                     }
                     260 => press(&mut keys, KeyCode::Space),
                     272 => {
                         sm.check(
                             "YES: FireRed's line, the POTIONs gone, the money in",
-                            dialog == "Turned over the POTION(S)\nworth ¥300." && in_bag(&session.data, &session.state, potion) == 0 && money == 2700,
+                            dialog == "Turned over the POTION(S)\nworth \u{e000}300." && in_bag(&session.data, &session.state, potion) == 0 && money == 2700,
                             format!("{dialog:?}, {} POTION, money {money}", in_bag(&session.data, &session.state, potion)),
                         );
                     }
@@ -306,12 +321,73 @@ pub(super) fn drive(
                 },
             }
         }
+        // B-14: the Viridian Forest's trainer who sees two or more cells. The player is set in his sight with a strong team; his "!"
+        // asks for his song, the battle for the battle's, and the field's song is asked for again when it ends.
+        Stage::Spot => {
+            if sm.t == 1 {
+                p.actor_scenes = true;
+                p.field_scripts = true;
+                let persistence::Session { data, state, .. } = &mut *session;
+                let mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, 4, 40, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+                state.party.insert(0, mon);
+                s.place("viridian_forest", Cell(1, 1), None);
+                return;
+            }
+            if sm.t == 60 {
+                // The people of the forest are made: the player goes where one of them sees two cells.
+                let found = field.actors.actors.iter().find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2).map(|a| (a.at, a.facing, a.object.trainer_sight as i32));
+                let Some((at, facing, sight)) = found else {
+                    sm.check("a trainer of the forest stands where he can see the player", false, "none found".into());
+                    finish(sm, &path, &session, &mut exit);
+                    return;
+                };
+                s.place("viridian_forest", Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight), Some(Cell(-facing.0, -facing.1)));
+                return;
+            }
+            if sm.t > 60 {
+                if battle.active {
+                    sm.talked = true;
+                    // The battle runs for a while; then the player wins it, as the grass smoke's whiteout loses one: the result is set
+                    // and the field's script goes on (the battle's own turns are the battle smokes').
+                    if sm.battle_from.is_none() {
+                        shot(sm, &mut c, "shop-trainer-spot");
+                    }
+                    let from = *sm.battle_from.get_or_insert(sm.t);
+                    if sm.t >= from + 120 {
+                        battle.battle.winner = Some(0);
+                        battle.active = false;
+                    }
+                } else if !sm.talked && sm.t % 12 == 0 {
+                    // The trainer's first line, and the pages after it, until his battle begins.
+                    keys.press(KeyCode::Space);
+                }
+                let ended = sm.talked && !battle.active;
+                if ended && sm.open_t.is_none() {
+                    sm.open_t = Some(sm.t);
+                }
+                if sm.open_t.is_some_and(|at| sm.t > at + 90) || sm.t > 6000 {
+                    let line: Vec<&str> = music.timeline.iter().map(|(_, t)| t.as_str()).collect();
+                    let spotted = line.iter().position(|t| t.starts_with("encounter song-28"));
+                    let fights = line.iter().position(|t| *t == "theme battle_trainer");
+                    let after = fights.and_then(|f| line.iter().skip(f + 1).find(|t| t.starts_with("theme") && **t != "theme battle_trainer"));
+                    let log: Vec<String> = music.timeline.iter().map(|(at, t)| format!("{at:.2}s {t}")).collect();
+                    eprintln!("[trainer-music] {}", log.join("; "));
+                    sm.check(
+                        "a trainer who spots the player asks for his song, the battle for its own, the field for its own again",
+                        matches!((spotted, fights), (Some(a), Some(b)) if a < b) && after.is_some(),
+                        log.join("; "),
+                    );
+                    finish(sm, &path, &session, &mut exit);
+                }
+            }
+        }
         Stage::Done => {}
     }
 }
 
 fn finish(sm: &mut ShopSmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
-    let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 15;
+    let only_music = std::env::args().any(|a| a == "--trainer-music");
+    let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= if only_music { 1 } else { 15 };
     let json = serde_json::json!({
         "passed": passed,
         "checks": sm.checks,
@@ -320,7 +396,7 @@ fn finish(sm: &mut ShopSmoke, path: &std::path::Path, session: &persistence::Ses
         "error": (!session.error.is_empty()).then(|| session.error.clone()),
     });
     let _ = crate::smoke_report::write(path, serde_json::to_string_pretty(&json).unwrap_or_default());
-    println!("shop smoke: {}", if passed { "PASS" } else { "FAIL" });
+    println!("{}: {}", if only_music { "trainer music smoke" } else { "shop smoke" }, if passed { "PASS" } else { "FAIL" });
     sm.stage = Stage::Done;
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
 }
