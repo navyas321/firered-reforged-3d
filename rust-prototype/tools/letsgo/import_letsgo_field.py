@@ -168,6 +168,58 @@ def blend_edges(fm, grid, res, residuals, rows=3):
                     grid[j][i] = round(grid[j][i] + r * (1 - d / rows), 3)
 
 
+CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
+
+
+def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
+    """A walkable cell never rises more than the walk allows in one step where FireRed has no ledge, at a border: the
+    centres of two cells either side of a border (both walkable, no ledge) differ by at most `cap`. The edge's own height
+    is kept (the seam stays level, WR-7); where the centres differ more, the map's ground is eased toward the neighbour's
+    centre over the rows nearest the border (nothing at the edge, the whole excess at the cell's centre, none from `rows`).
+    Only against a neighbour already made; one rule for every border. Changes `grid`; returns the cells eased."""
+    H, W = len(grid), len(grid[0])
+    eased = 0
+    for c in fm['connections']:
+        nb = made.get(c['map'])
+        if nb is None or c['map'] not in maps:
+            continue
+        nm = maps[c['map']]
+        fixes = []
+        for a, b, both in world_fit.shared_edge(fm, nm, c):
+            if not both or fm['tiles'][a[1]][a[0]] == 'L' or nm['tiles'][b[1]][b[0]] == 'L':
+                continue
+            own = terrain.sample(res, grid, a[0], a[1])
+            theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
+            step = own - theirs
+            if abs(step) > cap:
+                fixes.append((a[0] if c['direction'] in ('up', 'down') else a[1], -(step - math.copysign(cap, step))))
+        if not fixes:
+            continue
+        fixes.sort()
+        eased += len(fixes)
+        def at(k):
+            if k <= fixes[0][0] - 1:
+                return 0.0
+            if k >= fixes[-1][0] + 1:
+                return 0.0
+            for (k0, r0), (k1, r1) in zip(fixes, fixes[1:]):
+                if k0 <= k <= k1:
+                    return r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
+            return fixes[0][1] * (1 - abs(k - fixes[0][0])) if k < fixes[0][0] else fixes[-1][1] * (1 - abs(k - fixes[-1][0]))
+        for j in range(H):
+            for i in range(W):
+                x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
+                if 0 < d < rows:
+                    w = d / 0.5 if d < 0.5 else (rows - d) / (rows - 0.5)
+                    r = at(x if c['direction'] in ('up', 'down') else z)
+                    if r:
+                        grid[j][i] = round(grid[j][i] + r * w, 3)
+    if eased:
+        log(f"{fm['id']}: {eased} border cell(s) where the ground stepped more than {cap} between two cells' centres: eased")
+    return eased
+
+
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
@@ -578,6 +630,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         offset, residuals = edge_level(fm, new, res, maps, made, log, later)
         new = [[round(v + offset, 3) for v in row] for row in new]
         blend_edges(fm, new, res, residuals)
+        soften_edges(fm, new, res, maps, made, log=log)
         grid = new
         ledge_ground(fm, grid, res, log)
     else:
@@ -589,6 +642,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         grid = [[round(v + offset, 3) for v in row] for row in own_grid]
         level = [row[:] for row in grid]
         blend_edges(fm, grid, res, residuals)
+        soften_edges(fm, grid, res, maps, made, log=log)
         ledge_ground(fm, grid, res, log)
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
         if any(any(r) for r in diff):
