@@ -134,40 +134,45 @@ mod tests {
             Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions and riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
-        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2; from recipe 8, nothing.
+        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum; from recipe 9, nothing.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":7}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one, Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City and Let's Go's scenery on Route 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one, Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2 and doors that work everywhere from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City and Let's Go's scenery on Route 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2 and doors that work everywhere from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City and Let's Go's scenery on Route 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2 and doors that work everywhere from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City and Let's Go's scenery on Route 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2 and doors that work everywhere from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Pewter City and Let's Go's scenery on Route 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2 and doors that work everywhere from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 2 and doors that work everywhere from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":8}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add doors that work everywhere from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":9}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.

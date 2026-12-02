@@ -6,6 +6,7 @@ pub mod added_moves;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
+pub mod doors;
 pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
@@ -354,6 +355,8 @@ impl World {
         for m in &mut w.maps {
             rooms::complete_stair_warps(m);
         }
+        // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
+        doors::complete_door_warps(&mut w.maps);
         w.validate()?;
         Ok(w)
     }
