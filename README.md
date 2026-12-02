@@ -37,55 +37,20 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
 
-**The story begins**
-
-| | | |
-|---|---|---|
-| ![Professor Oak's welcome](docs/screenshots/reforged-oak-welcome.jpg) | ![Naming yourself](docs/screenshots/reforged-naming.jpg) | ![The school's blackboard](docs/screenshots/reforged-blackboard.jpg) |
-| *Professor Oak welcomes you to the world of Pokémon.* | *You name yourself and your rival.* | *Viridian City's school: the blackboard asks with FireRed's own list of topics.* |
-
-**Real rooms**
-
-| | | |
-|---|---|---|
-| ![Your bedroom](docs/screenshots/reforged-bedroom.jpg) | ![Home](docs/screenshots/reforged-home.jpg) | ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) |
-| *Your bedroom, where a new game starts.* | *The ground floor of your house, with Mom.* | *Viridian City's Pokémon Center: your team's balls on the machine while the nurse heals them.* |
-| ![Your rival's house](docs/screenshots/reforged-rivals-house.jpg) | ![Viridian City's school](docs/screenshots/reforged-school.jpg) | ![Route 22's gate](docs/screenshots/reforged-gate.jpg) |
-| *Your rival's house, next door.* | *Viridian City's school, with its blackboard.* | *The gate on Route 22.* |
-| ![Pewter City's Gym](docs/screenshots/reforged-pewter-gym.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) | |
-| *Pewter City's Gym: a sand floor, its two statues and Brock at the far end.* | *Viridian City's Mart, with Let's Go's own shelves.* | |
+## A look at the game
 
 | | |
 |---|---|
-| ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 1](docs/screenshots/reforged-route1.jpg) |
-| *Pallet Town in Let's Go's scenery, laid out exactly as FireRed's map.* | *Route 1 runs straight on from Pallet Town, with no loading in between.* |
-| ![Route 22](docs/screenshots/reforged-route22.jpg) | ![Route 4](docs/screenshots/reforged-route4.jpg) |
-| *Route 22 in Let's Go's scenery: its ledges, its fence and the gate house on its own door.* | *Route 4 under Mt. Moon's cliffs.* |
-| ![A battle](docs/screenshots/reforged-battle.jpg) | ![The start menu](docs/screenshots/reforged-menu.jpg) |
-| *Battles use FireRed's moves and numbers, with the Pokémon as 3D models.* | *FireRed's start menu with your team's pictures, in a modern look.* |
-| ![A trainer spots you](docs/screenshots/reforged-trainer-spots.jpg) | ![The Mart](docs/screenshots/reforged-shop.jpg) |
-| *A trainer spots you, walks up and challenges you.* | *The Mart sells FireRed's own items at FireRed's prices.* |
-| ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) | ![A status badge](docs/screenshots/reforged-status-badge.jpg) |
-| *A trainer's battle opens with the two of you face to face, as in Let's Go.* | *A poisoned Pokémon wears its badge, in FireRed's colours.* |
-| ![The TM CASE](docs/screenshots/reforged-tm-case.jpg) | ![A Great Ball in a catch](docs/screenshots/reforged-ball.jpg) |
-| *The TM CASE: teach a TM or HM, with FireRed's own questions when a move must go.* | *Let's Go's own balls at their true size, shown close up as you catch a Pokémon.* |
-| ![Choosing a ball](docs/screenshots/reforged-choose-ball.jpg) | ![The experience bar](docs/screenshots/reforged-exp-bar.jpg) |
-| *The battle's buttons: your moves above; the ball you chose with its count, the BAG, POKéMON and RUN below.* | *After a win the experience bar fills at FireRed's pace, with its sound.* |
-| ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
-| *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's RULES: pick MODERN or FIRERED ORIGINAL, or change any rule and the preset reads CUSTOM.* |
-| ![In a tree's shade](docs/screenshots/reforged-shade.jpg) | ![A Pokémon evolving](docs/screenshots/reforged-evolve.jpg) |
-| *Step under a tree and your character is in its shade too: darker, with its colours kept.* | *An evolution: lights gather, the Pokémon turns white, and the new one comes out of the light.* |
+| ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 22](docs/screenshots/reforged-route22.jpg) |
+| *Pallet Town, laid out exactly as FireRed's map.* | *Route 22 in Let's Go's scenery.* |
+| ![A battle](docs/screenshots/reforged-battle.jpg) | ![A catch](docs/screenshots/reforged-ball.jpg) |
+| *A battle: FireRed's moves and numbers, 3D Pokémon.* | *A catch, with Let's Go's own ball at its true size.* |
+| ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Pewter City's Gym](docs/screenshots/reforged-pewter-gym.jpg) |
+| *Healing at a Pokémon Center: your team's balls on the machine.* | *Pewter City's Gym, built from Let's Go's furniture.* |
+| ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
+| *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
 
-### The screens
-
-Every screen works with the keyboard, the mouse or a controller alone, and shows the keys or buttons in your hands.
-
-| | | |
-|---|---|---|
-| ![The first screen](docs/screenshots/screen-first.jpg) | ![LOAD GAME](docs/screenshots/screen-load-game.jpg) | ![The start menu](docs/screenshots/screen-start-menu.jpg) |
-| *The first screen: CONTINUE plays on from your newest save.* | *LOAD GAME: the autosave and your three saves.* | *The start menu, with your team.* |
-| ![OPTION](docs/screenshots/screen-option.jpg) | ![The POKéMON screen](docs/screenshots/screen-pokemon.jpg) | ![The POKéDEX](docs/screenshots/screen-pokedex.jpg) |
-| *OPTION, here on CONTROLS: seven groups, and a line saying what each row does.* | *POKéMON: your team, and the summary of the one you pick.* | *The POKéDEX, with the 3D model of a Pokémon you have caught.* |
+**[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
 
 ## How far you can go today
 
