@@ -2627,7 +2627,7 @@ mod tests {
     /// holds both Pokemon and the view returns the same way.
     #[test]
     fn a_look_gives_back_the_view_when_it_ends_or_is_cut() {
-        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false };
+        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0 };
         // HARDEN is on the user alone: the side view while it plays; a switch cuts it; the view is back.
         let mut p = Player::default();
         p.begin(vec![look("MOVE_HARDEN"), Beat::Line("after".into()), Beat::Choose]);
@@ -2647,7 +2647,7 @@ mod tests {
         assert!(p.look.is_none() && p.view == Some(View::Main), "{:?}", p.view);
         // A look that lands on the target holds both Pokemon (the main view) while it plays.
         let mut p = Player::default();
-        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false }, Beat::Choose]);
+        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 }, Beat::Choose]);
         p.step(0.05, false, false);
         assert_eq!(p.view, Some(View::Main));
     }
