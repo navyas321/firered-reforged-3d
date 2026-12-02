@@ -15,6 +15,7 @@ mod bag_screen;
 mod choice_screen;
 mod choice_smoke;
 mod bill_smoke;
+mod pc_smoke;
 mod teleporter_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -445,11 +446,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 25] = [
+const TEST_FLAGS: [&str; 26] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -599,6 +600,8 @@ fn main() {
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // Bill's scene in the Sea Cottage, see bill_smoke.
     let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
+    // The Center's PC, see pc_smoke.
+    let pc_smoke = args.iter().any(|a| a == "--pc-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
@@ -747,7 +750,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !bill_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -812,9 +815,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || own_smoke || bill_smoke {
+    if shop_smoke || choice_smoke || own_smoke || bill_smoke || pc_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if bill_smoke { "bill-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -823,7 +826,7 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
-        prefs.third_person = bill_smoke;
+        prefs.third_person = bill_smoke || pc_smoke;
     }
     if battle_flow {
         prefs.path = base.join("battle-flow-config.ini");
@@ -1104,6 +1107,7 @@ fn main() {
                                 && !own_smoke
                                 && !choice_smoke
                                 && !bill_smoke
+                                && !pc_smoke
                                 && !launcher_smoke),
                         ..default()
                     }),
@@ -1251,6 +1255,8 @@ fn main() {
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
+        .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
+        .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .add_systems(Update, roam_smoke::check)

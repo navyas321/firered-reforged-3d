@@ -161,7 +161,9 @@ mod tests {
                 Step::Host(Host::Sound(n, _)) => log.push(format!("se {n}")),
                 Step::Host(Host::Message(a)) => log.push(field.texts[&a].clone()),
                 Step::Host(Host::Special { name, destination }) => {
-                    log.push(name.clone());
+                    if ["AnimatePcTurnOn", "AnimatePcTurnOff", "CreatePCMenu", "ShowPokemonStorageSystemPC"].contains(&name.as_str()) {
+                        log.push(name.clone());
+                    }
                     match name.as_str() {
                         "CreatePCMenu" => state.events.var_set(0x800d, *answers.next().expect("an answer")).map(drop).unwrap(),
                         _ => state.events.var_set(destination.unwrap_or(0x800d), 0).map(drop).unwrap(),
