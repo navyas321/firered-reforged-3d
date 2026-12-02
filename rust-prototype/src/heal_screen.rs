@@ -29,14 +29,16 @@ pub(super) fn seat(top: f32, at: [f32; 2]) -> Vec3 {
     Vec3::new(at[0], top + LIFT, at[1])
 }
 
-/// The close view of the machine's balls: the camera on the machine's front side looking along it, the box of the six places (and the
-/// balls' own size) widened so that the row spans a third of the picture's width, from slightly above.
-pub(super) fn balls_view(machine: &heal_scene::Machine, spots: &[[f32; 2]], top: f32, aspect: f32) -> super::exhibit::Closeup {
+/// The close view of the machine's balls: the camera on the machine's front side looking along it, the box of the machine's SIX places
+/// (and the balls' own size) widened so that the row spans a third of the picture's width, from slightly above. The same framing
+/// whatever the team's size (as Let's Go's own healing shot): one function gives the six places, the view is made from all six.
+pub(super) fn balls_view(machine: &heal_scene::Machine, top: f32, aspect: f32) -> super::exhibit::Closeup {
+    let spots = heal_scene::places(machine, heal_scene::PLACES);
     let front = machine.front.step();
     let ahead = Vec3::new(-(front.0 as f32), 0., -(front.1 as f32)).normalize_or_zero();
     let right = ahead.cross(Vec3::Y).normalize_or_zero();
     let (mut across, mut deep) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN));
-    for at in spots {
+    for at in &spots {
         let p = Vec3::new(at[0], 0., at[1]);
         let (a, d) = (p.dot(right), p.dot(ahead));
         across = (across.0.min(a), across.1.max(a));
@@ -217,7 +219,7 @@ pub(super) fn update(
     match (frame, heal.scene.as_ref()) {
         (Some(_), Some(sc)) => {
             let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
-            exhibit.framed = Some(balls_view(&sc.machine, &sc.spots, sc.top, aspect));
+            exhibit.framed = Some(balls_view(&sc.machine, sc.top, aspect));
             heal.framed = true;
         }
         _ if heal.framed => {
@@ -293,19 +295,22 @@ mod tests {
     use super::*;
 
     /// The close view: the camera is on the machine's front side, above the balls, and every ball is in the picture with the row about a
-    /// third of its width (one, three and six balls).
+    /// third of its width, the same for any team (the view is of the six places).
     #[test]
     fn the_close_view_has_the_row_of_balls_a_third_of_the_picture_wide() {
         let m = heal_scene::Machine { rect: firered_native_prototype::rooms::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::rooms::Side::South };
         let top = 0.945;
-        for n in [3, 6] {
+        let look = balls_view(&m, top, 16. / 9.);
+        // The view is the same whatever the team's size; each ball a team puts down is in the picture.
+        for n in 1..=6 {
             let spots = heal_scene::places(&m, n);
-            let look = balls_view(&m, &spots, top, 16. / 9.);
             assert!(look.eye.z > spots[0][1] && look.eye.y > top, "on the machine's front side, above");
             let xs: Vec<f32> = spots.iter().map(|at| super::super::exhibit::ndc(look.eye, look.target, seat(top, *at) + Vec3::Y * BALL_RADIUS, 16. / 9.).expect("in front of the camera").x).collect();
             let span = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
             assert!(xs.iter().all(|x| x.abs() < 1.), "every ball is in the picture: {xs:?}");
-            assert!((0.5..=0.9).contains(&span), "the row spans {span} of the picture's width (0 to 2): about a third of it");
+            if n == 6 {
+                assert!((0.5..=0.9).contains(&span), "the row spans {span} of the picture's width (0 to 2): about a third of it");
+            }
         }
     }
 
