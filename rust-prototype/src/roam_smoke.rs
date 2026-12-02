@@ -273,9 +273,12 @@ pub(super) fn drive(
             }
             let map = sm.mode.map();
             if sm.mode == Mode::Escape {
-                // Route 4, one step south of the cave's mouth, facing north.
-                s.place(map, Cell(19, 6), Some(Cell(0, -1)));
-                s.game.elevation = s.world.map(map).elevation(Cell(19, 6));
+                // The POKeMON CENTER first (the refusal), then Route 4, one step south of the cave's mouth, facing north.
+                let center = "route4_center";
+                let at = s.world.map(center).spawn;
+                s.place(center, at, None);
+                sm.esc.phase = 2;
+                sm.esc.wait = 40;
                 set_stage(&mut sm, Stage::Escape);
                 return;
             }
@@ -401,7 +404,6 @@ pub(super) fn drive(
                     sm.esc.phase = 1;
                     sm.esc.step = 0;
                     sm.esc.wait = 40;
-                    sm.esc.ropes_before = ropes(&session);
                 }
                 return;
             }
@@ -418,16 +420,11 @@ pub(super) fn drive(
                 if sm.esc.step == 6 && s.game.dialogue.is_some() && sm.esc.wait == 0 {
                     tap(KeyCode::Space);
                     sm.esc.step = 7;
-                } else if sm.esc.step == 7 && s.game.map == "route4" && !s.game.busy() {
+                } else if sm.esc.step == 7 && s.game.map == "route4" {
+                    // Where the warp put him (a trainer may see him afterwards: that is FireRed's own rule).
                     sm.esc.landed = Some((s.game.map.clone(), s.game.position));
                     sm.esc.ropes_after = Some(ropes(&session));
-                    // On to the POKeMON CENTER.
-                    let center = "route4_center";
-                    let at = s.world.map(center).spawn;
-                    s.place(center, at, None);
-                    sm.esc.phase = 2;
-                    sm.esc.step = 0;
-                    sm.esc.wait = 40;
+                    sm.esc.phase = 3;
                 }
                 return;
             }
@@ -485,13 +482,27 @@ pub(super) fn drive(
                 }
                 5 => {
                     if let super::bag_screen::Mode::Message(m) = &bag.mode {
-                        // In the CENTER: FireRed's refusal, nothing used up.
+                        // In the CENTER: FireRed's refusal, nothing used up; then out of the menus and on to Route 4.
                         sm.esc.refused = m.contains("isn't the time to use that");
                         sm.esc.refusal = m.clone();
                         sm.esc.ropes_end = Some(ropes(&session));
-                        sm.esc.phase = 3;
+                        sm.esc.ropes_before = ropes(&session);
+                        sm.esc.step = 8;
+                        sm.esc.wait = 10;
                     } else if !bag.open && sm.esc.phase == 1 {
                         sm.esc.step = 6;
+                        sm.esc.wait = 40;
+                    }
+                }
+                8 => {
+                    if bag.open || menu.open {
+                        tap(KeyCode::ShiftLeft);
+                        sm.esc.wait = 12;
+                    } else {
+                        s.place("route4", Cell(19, 6), Some(Cell(0, -1)));
+                        s.game.elevation = s.world.map("route4").elevation(Cell(19, 6));
+                        sm.esc.phase = 0;
+                        sm.esc.step = 0;
                         sm.esc.wait = 40;
                     }
                 }
@@ -655,10 +666,10 @@ pub(super) fn check(
                     && e.landed == Some(("route4".to_string(), Cell(19, 6)))
                     && e.facings.len() >= 3
                     && e.refused
-                    && e.ropes_end == e.ropes_after;
+                    && e.ropes_end == Some(e.ropes_before);
                 let note = format!(
-                    "escape: line {:?}; ropes {} -> {:?}; landed {:?}; {} facings in the spin; the CENTER's answer {:?} (refused {}), ropes after it {:?}",
-                    e.line, e.ropes_before, e.ropes_after, e.landed, e.facings.len(), e.refusal, e.refused, e.ropes_end
+                    "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; end state map {} at {:?}, locked {}, battle {}",
+                    e.refusal, e.refused, e.ropes_end, e.line, e.ropes_before, e.ropes_after, e.facings.len(), e.landed, s.game.map, s.game.position, s.game.script_locked, battle.active
                 );
                 sm.notes.push(note);
                 finish = Some(error.is_none() && ok);
