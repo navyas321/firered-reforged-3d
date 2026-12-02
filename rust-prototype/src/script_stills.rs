@@ -205,10 +205,10 @@ fn finish(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
             ok = false;
             st.notes.push(format!("{} {}: the controls bar is drawn while the script runs", p["label"], p["n"]));
         }
-        // No still is skipped: what is drawn is right in every frame. The boom is the rig's (0.25 to 4.6, eased out of a
+        // No still is skipped: what is drawn is right in every frame. The boom is the rig's (0.25 to 4.6; measured from the drawn eye, which rises over higher ground, so up to 5.0; eased out of a
         // push-in, so a little over) and the eye is above his head's height.
         let boom = p["boom"].as_f64().unwrap_or(0.);
-        if !(0.2..=4.8).contains(&boom) {
+        if !(0.2..=5.0).contains(&boom) {
             ok = false;
             st.notes.push(format!("{} {}: the camera is {boom:.2} from what it follows", p["label"], p["n"]));
         }
