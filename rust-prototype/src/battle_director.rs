@@ -344,8 +344,10 @@ pub(super) enum View {
     Close,
     /// The foe's trainer whole, as the ball leaves its hand.
     Mid,
-    /// A catch, close: the ball on the ground from its landing through the rocks and the click or the break-out (Let's Go
-    /// shows its catch from near the ball); the throw's flight and a send-out or a return keep the wide view.
+    /// A catch, close: the ball on the ground from its landing through the rocks and the click or the lid's opening (Let's Go
+    /// shows its catch from near the ball); the throw's flight and a send-out or a return keep the wide view. ONE rule keeps a
+    /// Pokemon out of the lens: a Pokemon's `inside` value changes only while the view is the wide one (the break-out returns to
+    /// the wide view as the Pokemon starts to come out, as a send-out does), so the close camera never has a Pokemon in front of it.
     Ball,
 }
 impl View {
@@ -1073,12 +1075,20 @@ impl Player {
             Beat::BreakOut => {
                 // The ball bursts open: LoadBallParticleGfx's SE_BALL_OPEN.
                 self.at(before, 0., Ask::Hook("ball.open"));
-                self.view = Some(View::Ball);
-                let k = (self.t / OPEN_SECS).min(1.);
-                self.ball = Some(Ball::Opening(k));
-                self.ball_clip = Some((BallClip::Open, self.t.min(OPEN_SECS)));
-                self.inside[1] = 1. - k;
-                if self.t >= OPEN_SECS {
+                // The lid opens in the close shot, the Pokemon inside; then, in the wide view, it comes out over as long again.
+                let out = self.t - OPEN_SECS;
+                if out < 0. {
+                    self.view = Some(View::Ball);
+                    self.ball = Some(Ball::Opening(self.t / OPEN_SECS));
+                    self.ball_clip = Some((BallClip::Open, self.t));
+                    self.inside[1] = 1.;
+                } else {
+                    self.view = Some(View::Main);
+                    self.ball = Some(Ball::Opening(1.));
+                    self.ball_clip = Some((BallClip::Open, OPEN_SECS));
+                    self.inside[1] = 1. - (out / OPEN_SECS).min(1.);
+                }
+                if out >= OPEN_SECS {
                     self.ball = None;
                     self.ball_clip = None;
                     self.inside[1] = 0.;
@@ -1209,6 +1219,10 @@ impl Player {
                 }
             }
         };
+        // The close shot never has a Pokemon in front of it: while it is up, the foe's Pokemon is inside its ball.
+        if self.view == Some(View::Ball) {
+            self.inside[1] = 1.;
+        }
         if done {
             match &beat {
                 Beat::LineOut(_, side) => {
@@ -2454,6 +2468,29 @@ mod tests {
         assert_eq!(caught.last(), Some(&Some(View::Main)), "the wide view for the next line: {caught:?}");
         let (broke, _) = views(vec![Beat::Throw(4), Beat::Rock, Beat::BreakOut, Beat::Line("Aargh!".into()), Beat::Choose]);
         assert!(broke.contains(&Some(View::Ball)) && broke.last() == Some(&Some(View::Main)), "{broke:?}");
+        // The rule: the Pokemon comes out only in the wide view, after 0, 1, 2 and 3 rocks.
+        for rocks in 0..4 {
+            let mut p = Player::default();
+            let mut beats = vec![Beat::Throw(4)];
+            beats.extend(std::iter::repeat_n(Beat::Rock, rocks));
+            beats.extend([Beat::BreakOut, Beat::Line("Aargh!".into()), Beat::Choose]);
+            p.begin(beats);
+            p.release = [0.5, 0.5];
+            p.inside = [1., 0.];
+            let (mut out_in_close, mut came_out) = (false, false);
+            for _ in 0..4000 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                if p.inside[1] < 1. && p.view == Some(View::Ball) {
+                    out_in_close = true;
+                }
+                came_out |= p.inside[1] == 0. && p.ball.is_none() && p.view == Some(View::Main);
+                if p.choosing() {
+                    break;
+                }
+            }
+            assert!(!out_in_close, "after {rocks} rocks the Pokemon came out in the close shot");
+            assert!(came_out, "after {rocks} rocks the Pokemon came out, in the wide view");
+        }
         let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
         let (sent, _) = views(vec![Beat::SendOut(mon, 4), Beat::Choose]);
         assert!(!sent.contains(&Some(View::Ball)), "a send-out keeps the wide view: {sent:?}");

@@ -205,9 +205,22 @@ pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1"
 /// draws every ball at that size, in the metres the people and the Pokemon stand in (1): the catch is read from the close shot
 /// below (`CATCH_EYE`). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
 const BALL_SCALE: f32 = 1.0;
-/// Where the catch's close camera stands from the ball (metres, from the ball's centre: to the side, above, in front), and its lens.
-const CATCH_EYE: Vec3 = Vec3::new(0.16, 0.11, 0.40);
+/// Where the catch's close camera stands from the ball, by a rule (metres): this far towards the side the player's camera is on,
+/// this far to the side of that line, this far above the ball's centre; and its lens.
+const CATCH_BACK: f32 = 0.40;
+const CATCH_SIDE: f32 = 0.16;
+const CATCH_UP: f32 = 0.11;
 const CATCH_FOV_DEGREES: f32 = 30.;
+/// The player's camera, relative to the stage (the main view's eye).
+const MAIN_EYE: Vec3 = Vec3::new(0.9, 1.5, 5.6);
+
+/// The catch's close view: from the ball's own place, on the side of the stage the player's camera is on (`camera_at`), a little
+/// to the side and above; looking a little above its centre. The eye and the point it looks at.
+pub(super) fn catch_view(ball: Vec3, camera_at: Vec3) -> (Vec3, Vec3) {
+    let toward = Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z).try_normalize().unwrap_or(Vec3::Z);
+    let side = toward.cross(Vec3::Y);
+    (ball + toward * CATCH_BACK + side * CATCH_SIDE + Vec3::Y * CATCH_UP, ball + Vec3::Y * BALL_RADIUS * 0.3)
+}
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
 const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
@@ -701,8 +714,8 @@ pub(super) fn camera(
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
         if let Ok(b) = ball.single() {
-            let aim = b.translation + Vec3::Y * BALL_RADIUS * 0.3;
-            *camera.0 = Transform::from_translation(b.translation + CATCH_EYE).looking_at(aim, Vec3::Y);
+            let (eye, aim) = catch_view(b.translation, STAGE + MAIN_EYE);
+            *camera.0 = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
             return;
         }
@@ -869,6 +882,21 @@ pub(super) fn hud_style(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The catch's close camera looks at the ball, stands above the ground, at the shot's distance and on the side of the player's camera.
+    #[test]
+    fn the_catch_camera_is_placed_from_the_ball_by_a_rule() {
+        for ball in [STAGE + Vec3::new(-0.1, BALL_RADIUS, -1.0), STAGE + Vec3::new(1.5, BALL_RADIUS, 2.0), STAGE + Vec3::new(-3., BALL_RADIUS, 0.)] {
+            let camera_at = STAGE + MAIN_EYE;
+            let (eye, aim) = catch_view(ball, camera_at);
+            let to_ball = (ball - eye).normalize();
+            assert!(to_ball.dot((aim - eye).normalize()) > 0.99, "looks at the ball");
+            assert!(eye.y > ball.y - BALL_RADIUS, "above the ground");
+            let away = Vec3::new(eye.x - ball.x, 0., eye.z - ball.z);
+            assert!((away.length() - (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt()).abs() < 1e-4, "the shot's distance");
+            assert!(away.dot(Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z)) > 0., "on the player's camera's side");
+        }
+    }
 
     /// In every battle view the Pokemon the view is of stays whole inside the part of the screen above the text box, by
     /// its own height: a small kind and a large one, from each side, and the main view with both on the stage.
