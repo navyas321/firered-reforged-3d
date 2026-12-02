@@ -55,6 +55,12 @@ pub(super) struct ServiceSmoke {
     shot_taken: bool,
     /// The healing scene (BL-3194): the strip's pictures taken, the team healed while it still played, and the scene's frames seen.
     heal_shots: usize,
+    /// The bows seen (the nurse's Movement_Bow), the frame the last began and the pictures taken of it (her Bow clip, 0.4 s).
+    bows_shot: u32,
+    bow_from: Option<u32>,
+    bow_taken: u32,
+    /// The bows played on her model (the Bow clip, once each).
+    bows_played: u32,
     healed_in_scene: bool,
     /// FireRed's line stayed in the box through the effect, and its picture (taken with the panels shown) was taken.
     line_up: bool,
@@ -112,6 +118,14 @@ fn healed(session: &persistence::Session) -> bool {
     !session.state.party.is_empty() && session.state.party.iter().all(|m| m.hp == m.stats[0])
 }
 
+/// The balls the team of the run was caught in (item numbers): three by default (POKe, GREAT, ULTRA); `--service-smoke-team N` makes
+/// the team N (1 to 6) for the pictures of one and of six balls on the machine.
+fn team_balls() -> Vec<u16> {
+    let args: Vec<String> = std::env::args().collect();
+    let n = args.iter().position(|a| a == "--service-smoke-team").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<usize>().ok()).unwrap_or(3).clamp(1, 6);
+    [4, 3, 2, 1, 12, 4][..n].to_vec()
+}
+
 /// Plays the keys and checks each stage (PreUpdate, after the controller translation).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
@@ -130,7 +144,7 @@ pub(super) fn drive(
     catalog: Res<super::models::Catalog>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
-    (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
+    (texts, window, people): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -198,7 +212,7 @@ pub(super) fn drive(
             // A team of three, each caught in another ball: POKe BALL, GREAT BALL, ULTRA BALL (item numbers 4, 3, 2).
             let first = session.state.party[0].clone();
             session.state.party.truncate(1);
-            for ball in [3, 2] {
+            for ball in team_balls().into_iter().skip(1) {
                 let mut mon = first.clone();
                 mon.poke_ball = ball;
                 session.state.party.push(mon);
@@ -235,7 +249,6 @@ pub(super) fn drive(
                     sm.line_shot = true;
                 }
             }
-            view.frame = sound.sounds.heal_frame().map(|_| (Vec3::new(heal.seen.centre[0] - 0.3, heal.seen.top, heal.seen.centre[1] - 0.2), 3.4));
             if let Some(f) = sound.sounds.heal_frame() {
                 sm.scene_frames = sm.scene_frames.max(f);
                 sm.healed_in_scene |= healed(&session);
@@ -245,8 +258,29 @@ pub(super) fn drive(
                     sm.heal_shots += 1;
                 }
             }
+            // Her bow: a picture every six frames from its beginning (bow-N-K.png).
+            if heal.seen.bows > sm.bows_shot {
+                sm.bows_shot = heal.seen.bows;
+                sm.bow_from = Some(sm.t);
+                sm.bow_taken = 0;
+            }
+            sm.bows_played = sm.bows_played.max(people.iter().map(|c| c.bows_played()).max().unwrap_or(0));
+            // The bow is pictured close: the room's camera looks at her, a few cells high (the same hook as the healing strip's).
+            if sm.bow_from.is_some() && sm.bow_taken < 5 {
+                if let Some(([x, z], _)) = field.actors.displayed(field.selected_person()) {
+                    view.frame = Some((Vec3::new(x, 0.9, z), 2.2));
+                }
+            }
+            if let Some(from) = sm.bow_from {
+                if sm.bow_taken < 5 && sm.t >= from + 12 * sm.bow_taken.min(4) - u32::from(sm.bow_taken == 4) {
+                    let name = format!("bow-{}-{}.png", sm.bows_shot, sm.bow_taken);
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(name.clone())));
+                    sm.shots.push(name);
+                    sm.bow_taken += 1;
+                }
+            }
             // The text after the heal stays up until its picture is taken.
-            let hold = sm.healed_at.is_some_and(|h| sm.t < h + 90) && !sm.shot_taken;
+            let hold = (sm.healed_at.is_some_and(|h| sm.t < h + 90) && !sm.shot_taken) || (sm.bow_from.is_some() && sm.bow_taken < 5);
             if sm.healed_at.is_some_and(|h| sm.t > h + 20) && s.game.dialogue.is_some() {
                 shot(sm, &mut c, "service-nurse");
             }
@@ -297,13 +331,14 @@ pub(super) fn drive(
                 );
                 let seen = heal.seen.clone();
                 // Each ball is its kind's model where the install has it, the POKe BALL's where it has not, a plain ball with neither.
-                let want: Vec<Option<&str>> = ["ball_poke", "ball_great", "ball_ultra"]
+                let want: Vec<Option<&str>> = team_balls()
                     .into_iter()
+                    .map(|item| ["ball_poke", "ball_great", "ball_ultra", "ball_master", "ball_premier"][[4, 3, 2, 1, 12].iter().position(|i| *i == item).unwrap_or(0)])
                     .map(|kind| [kind, "ball_poke"].into_iter().find(|k| catalog.has(k)))
                     .collect();
                 sm.check(
-                    "the balls of the three are put on the machine, each the model of its kind (POKe, GREAT, ULTRA)",
-                    seen.started && seen.balls == 3 && seen.keys == want,
+                    "the balls of the team are put on the machine, each the model of its kind (POKe, GREAT, ULTRA, MASTER, PREMIER)",
+                    seen.started && seen.balls == want.len() && seen.keys == want,
                     format!("{seen:?}, wanted {want:?}"),
                 );
                 sm.check("the machine pulses and the balls glow", seen.glow > 0.9 && seen.pad > 0.4, format!("glow {} pad {}", seen.glow, seen.pad));
@@ -311,6 +346,11 @@ pub(super) fn drive(
                     "the nurse bows once and turns to the machine (her model is in the game)",
                     seen.bows == 1 && seen.person && seen.turned,
                     format!("model {} turned {} bows {}", seen.person, seen.turned, seen.bows),
+                );
+                sm.check(
+                    "the bow is played once on her model (with the story scripts off the movement is not carried out: its 48 frames are the unit test's)",
+                    sm.bows_played == 1,
+                    format!("bows played {}", sm.bows_played),
                 );
                 sm.check(
                     "the scene lasts FireRed's 82 + 160 sixtieths and the team is healed only after it",
@@ -520,6 +560,12 @@ pub(super) fn drive(
                 "a loss wakes the player at the last Center used",
                 s.game.map == "viridian_center" && s.game.position == Cell(7, 4) && lines.contains("whited out"),
                 format!("at {} {:?}; {lines}", s.game.map, s.game.position),
+            );
+            // The white-out's own script (white_out.inc) bows by the same movement path: a second bow, counted and played.
+            sm.check(
+                "the white-out's nurse bows too (Movement_Bow in white_out.inc, the same path)",
+                people.iter().map(|c| c.bows_played()).max().unwrap_or(0) >= 2,
+                format!("played on her model {}", people.iter().map(|c| c.bows_played()).max().unwrap_or(0)),
             );
             sm.check(
                 "then the nurse plays FireRed's after-whiteout scene",

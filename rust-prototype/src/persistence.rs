@@ -654,6 +654,7 @@ pub(super) fn update(
     mut session: ResMut<Session>,
     simulation: Res<Simulation>,
     battle: Res<super::battle_screen::Screen>,
+    (field, director): (Res<super::field_screen::Field>, Res<super::battle_director::Director>),
     time: Res<Time>,
     mut last: Local<Option<(String, bool, u32)>>,
     mut due: Local<bool>,
@@ -675,7 +676,7 @@ pub(super) fn update(
         }
     }
     *last = Some(now);
-    if *due && quiet(battle.active, game) {
+    if *due && super::field_screen::may_save(&field, game, battle.active, director.returning()) {
         *due = false;
         if let Err(e) = session.save_recovery(game) {
             session.error = format!("The autosave could not be written: {e}");
@@ -691,8 +692,9 @@ pub(super) fn on_exit(
     simulation: Res<Simulation>,
     battle: Res<super::battle_screen::Screen>,
     prefs: Res<Preferences>,
+    (field, director): (Res<super::field_screen::Field>, Res<super::battle_director::Director>),
 ) {
-    if exits.read().next().is_some() && !prefs.menu && quiet(battle.active, &simulation.game) {
+    if exits.read().next().is_some() && !prefs.menu && super::field_screen::may_save(&field, &simulation.game, battle.active, director.returning()) {
         let _ = session.save_recovery(&simulation.game);
     }
 }

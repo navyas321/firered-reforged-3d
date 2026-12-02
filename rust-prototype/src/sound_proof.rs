@@ -22,7 +22,7 @@ pub(super) struct Proof {
 /// What the rules do not check (WS-11d), said in every result.
 pub(super) const NOT_CHECKED: [&str; 7] = [
     "a plain hit's SE_EFFECTIVE: the lines do not tell a damaging move with no effectiveness line from a status move",
-    "each move's own sounds (its animation's)",
+    "each move's own sounds (its animation's) are played by move_sounds.rs and proved by their own log (battle_director.rs's tests and the looks smoke), not by these lines",
     "the later bounces of a thrown ball (SE_BALL_BOUNCE_2 to 4)",
     "the experience bar's sound (SE_EXP) until WS-7",
     "the low-HP beep's loop until WS-8 (only that it is asked and then stopped)",

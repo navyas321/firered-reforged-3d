@@ -2,9 +2,9 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-![Your character on Route 1 with wild Pidgey walking and flying around](docs/screenshots/reforged-wild.jpg)
+![Four views of the game: wild Pidgey on Route 1, a trainer's battle, the gate house on Route 22 and Pewter City's Gym](docs/screenshots/reforged-hero.jpg)
 
-*Route 1, with wild Pidgey in and above the grass around you.*
+*Wild Pokémon out in the grass, FireRed's battles, and Let's Go's scenery and rooms.*
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -29,7 +29,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon with the ball you choose, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
-- **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; people you talk to stand still, face you and gesture as they speak. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
+- **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; Viridian City's old man catches his WEEDLE to show you how; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
@@ -37,51 +37,20 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
 
-**The story begins**
-
-| | | |
-|---|---|---|
-| ![Professor Oak's welcome](docs/screenshots/reforged-oak-welcome.jpg) | ![Naming yourself](docs/screenshots/reforged-naming.jpg) | ![The school's blackboard](docs/screenshots/reforged-blackboard.jpg) |
-| *Professor Oak welcomes you to the world of Pokémon.* | *You name yourself and your rival.* | *Viridian City's school: the blackboard asks with FireRed's own list of topics.* |
-
-**Real rooms**
-
-| | | |
-|---|---|---|
-| ![Your bedroom](docs/screenshots/reforged-bedroom.jpg) | ![Home](docs/screenshots/reforged-home.jpg) | ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) |
-| *Your bedroom, where a new game starts.* | *The ground floor of your house, with Mom.* | *Viridian City's Pokémon Center: your team's balls on the machine while the nurse heals them.* |
-| ![Your rival's house](docs/screenshots/reforged-rivals-house.jpg) | ![Viridian City's school](docs/screenshots/reforged-school.jpg) | ![Route 22's gate](docs/screenshots/reforged-gate.jpg) |
-| *Your rival's house, next door.* | *Viridian City's school, with its blackboard.* | *The gate on Route 22.* |
+## A look at the game
 
 | | |
 |---|---|
-| ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 1](docs/screenshots/reforged-route1.jpg) |
-| *Pallet Town in Let's Go's scenery, laid out exactly as FireRed's map.* | *Route 1 runs straight on from Pallet Town, with no loading in between.* |
-| ![A battle](docs/screenshots/reforged-battle.jpg) | ![The start menu](docs/screenshots/reforged-menu.jpg) |
-| *Battles use FireRed's moves and numbers, with the Pokémon as 3D models.* | *FireRed's start menu with your team's pictures, in a modern look.* |
-| ![A trainer spots you](docs/screenshots/reforged-trainer-spots.jpg) | ![The Mart](docs/screenshots/reforged-shop.jpg) |
-| *A trainer spots you, walks up and challenges you.* | *The Mart sells FireRed's own items at FireRed's prices.* |
-| ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) | ![A status badge](docs/screenshots/reforged-status-badge.jpg) |
-| *A trainer's battle opens with the two of you face to face, as in Let's Go.* | *A poisoned Pokémon wears its badge, in FireRed's colours.* |
-| ![The TM CASE](docs/screenshots/reforged-tm-case.jpg) | ![The real Poké Ball](docs/screenshots/reforged-ball.jpg) |
-| *The TM CASE: teach a TM or HM, with FireRed's own questions when a move must go.* | *Let's Go's own Poké Ball, rocking on the ground as you catch a Pokémon.* |
-| ![Choosing a ball](docs/screenshots/reforged-choose-ball.jpg) | ![The experience bar](docs/screenshots/reforged-exp-bar.jpg) |
-| *Choose which ball to throw right in the battle: left and right change it, and the count is shown.* | *After a win the experience bar fills at FireRed's pace, with its sound.* |
-| ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
-| *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's RULES: pick MODERN or FIRERED ORIGINAL, or change any rule and the preset reads CUSTOM.* |
-| ![In a tree's shade](docs/screenshots/reforged-shade.jpg) | ![A Pokémon evolving](docs/screenshots/reforged-evolve.jpg) |
-| *Step under a tree and your character is in its shade too: darker, with its colours kept.* | *An evolution: lights gather, the Pokémon turns white, and the new one comes out of the light.* |
+| ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 22](docs/screenshots/reforged-route22.jpg) |
+| *Pallet Town, laid out exactly as FireRed's map.* | *Route 22 in Let's Go's scenery.* |
+| ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) | ![A catch](docs/screenshots/reforged-ball.jpg) |
+| *A trainer's battle opens face to face, as in Let's Go.* | *A catch, with Let's Go's own ball at its true size.* |
+| ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) |
+| *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
+| ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
+| *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
 
-### The screens
-
-Every screen works with the keyboard, the mouse or a controller alone, and shows the keys or buttons in your hands.
-
-| | | |
-|---|---|---|
-| ![The first screen](docs/screenshots/screen-first.jpg) | ![LOAD GAME](docs/screenshots/screen-load-game.jpg) | ![The start menu](docs/screenshots/screen-start-menu.jpg) |
-| *The first screen: CONTINUE plays on from your newest save.* | *LOAD GAME: the autosave and your three saves.* | *The start menu, with your team.* |
-| ![OPTION](docs/screenshots/screen-option.jpg) | ![The POKéMON screen](docs/screenshots/screen-pokemon.jpg) | ![The POKéDEX](docs/screenshots/screen-pokedex.jpg) |
-| *OPTION, here on CONTROLS: seven groups, and a line saying what each row does.* | *POKéMON: your team, and the summary of the one you pick.* | *The POKéDEX, with the 3D model of a Pokémon you have caught.* |
+**[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
 
 ## How far you can go today
 
@@ -92,13 +61,13 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Pallet Town | Partly done | Oak's welcome, your first Pokémon and your rival | Yes | 3 of 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
 | Viridian City | Partly done | OAK's PARCEL | Not yet | 4 of 6 | No wild Pokémon |
-| Route 22 | Partly done | Your rival | Not yet | All 1 | Yes |
+| Route 22 | Done | Your rival | Yes | All 1 | Yes |
 | Route 2 | Partly done | Yes | Not yet | 1 of 4 | Yes |
 | Viridian Forest | Partly done | Its trainers | Not yet | No buildings | Yes |
 | Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 4 of 8 | No wild Pokémon |
 | Route 3 | Not done | Not yet | Not yet | No buildings | Yes |
 | Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
-| Route 4 | Not done | Not yet | Not yet | Not yet | Yes |
+| Route 4 | Partly done | Not yet | Yes | Not yet | Yes |
 | The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
@@ -107,7 +76,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 ## What's coming
 
-- **A real world:** the other rooms built like the first ten, and Let's Go's scenery from Viridian City to Route 4.
+- **A real world:** the other rooms built like the first thirteen, and Let's Go's scenery in Viridian City, Pewter City and the routes between them.
 - **The story goes on** after the BOULDERBADGE.
 - **Battles worth watching:** move animations and each move's own sound, Mega Evolution and Alolan forms.
 

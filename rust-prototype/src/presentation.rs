@@ -1162,7 +1162,11 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
-            let k = if rise > STEEP { 2 } else { 0 };
+            // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
+            // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
+            let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
+            let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
+            let k = if rise > STEEP && !walked { 2 } else { 0 };
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1234,6 +1238,32 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
 /// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
 /// this ground's finer steps at a ledge: there the line of sight went out under the fill at a shallow angle.
+/// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
+/// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
+/// ground's faces (spawn_ground).
+fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights) {
+    for (level, cells) in &g.ponds {
+        let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        for &(x, z) in cells {
+            let first = pos.len() as u32;
+            for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                pos.push([x as f32 + dx, *level, z as f32 + dz]);
+                nrm.push([0., 1., 0.]);
+                uv.push([x as f32 + dx, z as f32 + dz]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        if idx.is_empty() {
+            continue;
+        }
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    }
+}
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
@@ -1300,6 +1330,9 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         _ => m.props.iter().filter(|p| ["house", "lab"].contains(&p.kind.as_str()))
             .map(|p| [p.at.0 as f32 - 0.5, (p.at.0 + p.size.0) as f32 - 0.5, p.at.1 as f32 - 0.5, (p.at.1 + p.size.1) as f32 - 0.5]).collect(),
     };
+    // SF-6, S-15: where the import fills the blocking cells its models leave bare with the area's own Let's Go things (the
+    // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
+    // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
     for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
@@ -1333,13 +1366,15 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
 /// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
 /// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
 /// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
-fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>) {
+fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, drawn: &[Cell]) {
     /// The opening's width and height, the frame's post and lintel (tiles).
     const WIDE: f32 = 0.8;
     const HIGH: f32 = 1.1;
     const POST: f32 = 0.1;
     const DEEP: f32 = 0.16;
-    let doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
+    let mut doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
+    // SF-4: an entry a Let's Go building stands on has that building's own door.
+    doors.retain(|d| !d.span.iter().chain(d.members.iter()).any(|c| drawn.contains(c)));
     // WR-16: an open entry tile is the building's porch: a wall of the building's height on each free side face
     // (world_fill::porch_walls), from the building's face to the doorway, inside the tile's edge.
     const THICK: f32 = 0.12;
@@ -1533,6 +1568,10 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let terrain = ground.is_some();
     let lift = |x: f32, z: f32| ground.map_or(0., |g| g.at(x, z));
     let lg_tree_near = |x: f32, z: f32| ground.is_some_and(|g| g.trees.iter().any(|t| t.distance(Vec2::new(x, z)) < 1.6));
+    // SF-6, SF-8: an import that names what fills each bare blocking cell leaves the kit no tree, stone or fence to
+    // place; one that names the tall-grass cells without Let's Go grass gets the kit's grass on those alone.
+    let lg_fills = ground.is_some_and(|g| g.fills.is_some());
+    let kit_grass_at = |x: i32, z: i32| ground.and_then(|g| g.grass_missing.as_ref()).map_or(true, |cells| cells.contains(&(x, z)));
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
@@ -1632,7 +1671,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 });
                 // A tree by the tileset its number belongs to (W2: 0x2aa is no tree in Cerulean City's).
                 let tree_tile = super::world_fill::is_tree(m, mid);
-                if tree_tile && !covered {
+                if lg_fills && tile == b'X' {
+                    // spawn_fillers stands the area's own thing here (SF-6).
+                } else if tree_tile && !covered {
                     // Dressed with the kit (on Let's Go's ground or its own), a tree stands over the blocked cells of
                     // its block, not over FireRed's walkable tree tops (WR-4); otherwise in the middle of the block.
                     if let Some((tx, tz)) = super::world_fill::tree_spot(m, x as i32, z as i32, terrain || kit) {
@@ -1690,7 +1731,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         BARK,
                     );
                 }
-                if tile == b'g' && kit {
+                if tile == b'g' && kit && !kit_grass_at(x as i32, z as i32) {
+                    // Let's Go's own encounter grass is drawn here (SF-8).
+                } else if tile == b'g' && kit {
                     piece(c, &a.kit_grass_piece, p + Vec3::Y * lift(p.x, p.z), x * 7 + z * 13, 1., 0.07);
                 } else if tile == b'g' {
                     for dx in [-0.28, 0., 0.28] {
@@ -1738,7 +1781,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     }
     // FireRed's fence runs outdoors, as Let's Go's white fence (LS-5): whole sections, each stretched by
     // the same factor so they start and end with the run (scenery_fit::spans), standing on the ground.
-    if let (true, Some((fence, len))) = (kit, &a.kit_fence) {
+    if let (true, false, Some((fence, len))) = (kit, lg_fills, &a.kit_fence) {
         for run in super::scenery_fit::runs(m) {
             let (factor, starts) = super::scenery_fit::spans(*len, &run);
             let (from, to) = run.edges();
@@ -2177,7 +2220,14 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
         // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
         let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
         let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else { 3.6 };
-        if building || solid {
+        // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
+        // and the camera keeps its distance.
+        // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
+        // cell), not nearer the eye than the fade starts (the last tenth of the way); anything else (a kit stand-in, the
+        // game's filler) pulls the camera in as it always did.
+        let faded = letsgo && !m.indoor && t < 4.6 * 0.9
+            && scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5);
+        if (building || solid) && !faded {
             distance = (t - 0.25).max(0.25);
             break;
         }
@@ -2354,13 +2404,14 @@ pub(super) fn rebuild(
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
-                spawn_kit_doors(&mut c, &a, map, &s.world, ground);
+                spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery.doors.get(id.as_str()).map_or(&[], |v| v.as_slice()));
             }
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
             if lg && kit.ready {
                 if let Some(g) = ground {
                     spawn_floor(&mut c, &a, &mut meshes, map, g, own);
+                    spawn_ponds(&mut c, &a, &mut meshes, g);
                 }
                 if let (false, Some(g)) = (overlay, ground) {
                     // The ground of the map beside this one at a point of this map's frame.
@@ -2372,7 +2423,15 @@ pub(super) fn rebuild(
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay);
-                if let (true, Some(g)) = (own, ground) {
+                if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
+                    // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
+                    for &(x, z) in cells {
+                        let p = Vec3::new(x as f32, ground.map_or(0., |g| g.at(x as f32, z as f32)), z as f32);
+                        piece(&mut c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
+                    }
+                }
+                // (a map made before the new importer keeps its old rule: lips only on its own ground)
+                if let Some(g) = ground.filter(|g| own || g.walked_ground) {
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
             }
@@ -2404,7 +2463,7 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it and no outdoor sun colour (the map's own
     // indoor mark decides, FireRed's MAP_TYPE_INDOOR).
     let built = m.indoor;
-    clear.0 = if built { Color::BLACK } else { Color::srgb_u8(137, 201, 225) };
+    clear.0 = super::letsgo_material::outside(built, false);
     for mut sun in &mut sun {
         sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };
     }
@@ -2487,6 +2546,7 @@ pub(super) fn animate(
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
     view: Res<super::world_shots::ViewOverride>,
+    exhibit: Res<super::exhibit::View>,
 ) {
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -2537,6 +2597,13 @@ pub(super) fn animate(
             Visibility::Inherited
         };
     }
+    // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
+    // again the frame after (nothing is kept).
+    if let Some(look) = exhibit.closeup.or(exhibit.framed) {
+        *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        return;
+    }
     let mut near = false;
     let m = s.world.map(&s.game.map);
     if p.third_person {
@@ -2581,7 +2648,12 @@ pub(super) fn animate(
         rig.1 = boom;
         // Ride over Let's Go terrain instead of collapsing into the player on slopes; pushed in against a tree or a wall: rise
         // over RED, and stop drawing him before the view is inside him.
-        let eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        let mut eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        // S-12: on a Let's Go outdoor map (where the fade runs) the ground never pulls the eye under a minimum height above
+        // RED's head; elsewhere (rooms, kit maps) the camera is what it was.
+        if p.letsgo_scenery && !m.indoor && scenery.scenes.contains_key(s.game.map.as_str()) {
+            eye.y = eye.y.max(target.y + 0.25);
+        }
         let hide = close_camera(boom).1;
         near = hide;
         if close.0 != near {
