@@ -28,6 +28,7 @@ mod battle_stage;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
 mod exhibit;
@@ -1196,6 +1197,7 @@ fn main() {
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
+        .init_resource::<letsgo_material::FadeBuffer>()
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
@@ -1340,7 +1342,7 @@ fn main() {
                 field_screen::replay,
                 (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1388,7 +1390,7 @@ fn input(
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
-        if save {
+        if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
         }
@@ -1399,7 +1401,7 @@ fn input(
     // A save that fails keeps the game open, with the reason shown.
     if let Some(launcher::Act::Leave { save }) = title_screen.pending {
         title_screen.pending = None;
-        match if save { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
+        match if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
@@ -1519,7 +1521,7 @@ fn input(
     if p.speed_hint.left > 0. {
         p.speed_hint.left -= time.delta_secs();
     }
-    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
+    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active && field_screen::field_takes_keys(&field, &s.game) {
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
@@ -1544,7 +1546,7 @@ fn input(
     };
     // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
-    if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
+    if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
@@ -1724,7 +1726,7 @@ fn input(
         }
         if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
             p.menu = false;
-            title_screen.ask_return();
+            title_screen.ask_return(field_screen::may_save(&field, &s.game, battle.active, director.returning()));
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s, &mut session.state);

@@ -153,9 +153,6 @@ STUB_GROUPS = {
         'dofieldeffect FLDEFF_USE_WATERFALL': 'no waterfall scene (EventScript_Waterfall)',
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
-    "Viridian's old man (the catching lesson)": {
-        'StartOldManTutorialBattle': "the lesson battle (the old man catching a WEEDLE) does not play: the player is told he will be shown and then just gets the TEACHY TV",
-    },
     'the PCs in the field': {
         'PlayerPC': "the PC menu's {PLAYER}'s PC row (the item storage): one line says it is not in the game yet, and the script returns to the menu",
         'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row (only after the game is cleared, which the game has no end for yet): one line, then LOG OFF',

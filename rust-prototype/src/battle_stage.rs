@@ -204,7 +204,7 @@ pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1"
 /// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m), the size Let's Go draws it at. The stage
 /// draws every ball at that size, in the metres the people and the Pokemon stand in (1): the catch is read from the close shot
 /// below (`CATCH_EYE`). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
-const BALL_SCALE: f32 = 1.0;
+pub(super) const BALL_SCALE: f32 = 1.0;
 /// Where the catch's close camera stands from the ball, by a rule (metres): this far towards the side the player's camera is on,
 /// this far to the side of that line, this far above the ball's centre; and its lens.
 const CATCH_BACK: f32 = 0.40;
@@ -214,15 +214,68 @@ const CATCH_FOV_DEGREES: f32 = 30.;
 /// The player's camera, relative to the stage (the main view's eye).
 const MAIN_EYE: Vec3 = Vec3::new(0.9, 1.5, 5.6);
 
-/// The catch's close view: from the ball's own place, on the side of the stage the player's camera is on (`camera_at`), a little
-/// to the side and above; looking a little above its centre. The eye and the point it looks at.
-pub(super) fn catch_view(ball: Vec3, camera_at: Vec3) -> (Vec3, Vec3) {
+/// How far the ball's shadow reaches from its foot, in ball radii (the lowest point on the screen the shot must keep above the text box).
+const CATCH_SHADOW: f32 = 1.5;
+/// The room kept between the ball's lowest point and the text box's top edge, and between its top and the cards, as a fraction of the
+/// screen's height.
+const CATCH_MARGIN: f32 = 0.03;
+
+/// Where points fall on the screen (0 the top edge, 1 the bottom) seen from `eye` towards `look` with the vertical lens `fov`;
+/// the highest and the lowest of them. None when one is behind the camera.
+fn span_of(eye: Vec3, look: Vec3, fov: f32, points: &[Vec3]) -> Option<(f32, f32)> {
+    let forward = (look - eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let up = right.cross(forward);
+    let half = (fov / 2.).tan();
+    let mut span = (f32::MAX, f32::MIN);
+    for p in points {
+        let v = *p - eye;
+        let z = v.dot(forward);
+        if z <= 0.05 {
+            return None;
+        }
+        let y = 0.5 - v.dot(up) / z / (2. * half);
+        span = (span.0.min(y), span.1.max(y));
+    }
+    Some(span)
+}
+
+/// The ball's top, and the lowest point of it and its shadow (the shadow's edge nearest the camera), for the rest pose at `ball`.
+fn catch_points(ball: Vec3, toward: Vec3) -> [Vec3; 2] {
+    [ball + Vec3::Y * BALL_RADIUS, ball - Vec3::Y * BALL_RADIUS + toward * (BALL_RADIUS * CATCH_SHADOW)]
+}
+
+/// The catch's close view, by one rule: from the ball's own place, on the side of the stage the player's camera is on (`camera_at`),
+/// a little to the side and above; aimed so the whole ball and its shadow sit in the middle of the free part of the screen, above
+/// the text box (whose top edge is `safe_bottom`, from the layout's own numbers) and under the cards, with a margin, and drawn back
+/// only as far as that needs. The eye and the point it looks at.
+pub(super) fn catch_view(ball: Vec3, camera_at: Vec3, safe_bottom: f32) -> (Vec3, Vec3) {
     let toward = Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z).try_normalize().unwrap_or(Vec3::Z);
     let side = toward.cross(Vec3::Y);
-    (ball + toward * CATCH_BACK + side * CATCH_SIDE + Vec3::Y * CATCH_UP, ball + Vec3::Y * BALL_RADIUS * 0.3)
+    let fov = CATCH_FOV_DEGREES.to_radians();
+    let points = catch_points(ball, toward);
+    let (top_line, bottom_line) = (SAFE_TOP + CATCH_MARGIN, safe_bottom - CATCH_MARGIN);
+    let mut k = 1.;
+    let mut best = (ball, ball);
+    for _ in 0..24 {
+        let eye = ball + (toward * CATCH_BACK + side * CATCH_SIDE + Vec3::Y * CATCH_UP) * k;
+        let mut look = ball + Vec3::Y * BALL_RADIUS * 0.3;
+        let seen = (eye - look).length() * 2. * (fov / 2.).tan();
+        for _ in 0..8 {
+            let Some((top, bottom)) = span_of(eye, look, fov, &points) else { break };
+            // Too low on the screen: look lower, and it rises.
+            look.y -= ((top + bottom) / 2. - (top_line + bottom_line) / 2.) * seen;
+        }
+        best = (eye, look);
+        if span_of(eye, look, fov, &points).is_some_and(|(top, bottom)| top >= top_line && bottom <= bottom_line) {
+            break;
+        }
+        k *= 1.1;
+    }
+    best
 }
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
-const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
+pub(super) const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
 /// A line of a hidden close-up run's ball log (`--battle-flow-ball-close`): the file `ball-clip.log` in the run's folder.
 fn ball_log(line: &str) {
@@ -833,7 +886,7 @@ pub(super) fn camera(
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
         if let Ok(b) = ball.single() {
-            let (eye, aim) = catch_view(b.translation, STAGE + MAIN_EYE);
+            let (eye, aim) = catch_view(b.translation, STAGE + MAIN_EYE, safe_bottom());
             *camera.0 = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
             return;
@@ -911,8 +964,9 @@ pub(super) fn hud_style(
     mut hud_hidden: Local<bool>,
     mut last: Local<Option<bool>>,
     director: Res<super::battle_director::Director>,
-    mut cards_hidden: Local<bool>,
+    mut cards_hidden: Local<(bool, bool)>,
     mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
+    cards: Query<(&battle_screen::MonImage, &ChildOf)>,
 ) {
     // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
     let empty = screen.active && director.opening() && !director.player.showing_line();
@@ -924,10 +978,13 @@ pub(super) fn hud_style(
     }
     // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
     let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
-    if cut != *cards_hidden {
-        *cards_hidden = cut;
-        for (_, parent) in images.iter() {
-            c.entity(parent.parent()).insert(if cut { Visibility::Hidden } else { Visibility::Inherited });
+    // A scripted battle (scripted_battle.rs) has no Pokemon of the player's: its card is not drawn at all.
+    let lesson = screen.active && screen.demo.is_some();
+    if (cut, lesson) != *cards_hidden {
+        *cards_hidden = (cut, lesson);
+        for (image, parent) in &cards {
+            let hide = cut || (lesson && image.0 == 0);
+            c.entity(parent.parent()).insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let on = enabled(&p, &stages);
@@ -1018,13 +1075,38 @@ mod tests {
     fn the_catch_camera_is_placed_from_the_ball_by_a_rule() {
         for ball in [STAGE + Vec3::new(-0.1, BALL_RADIUS, -1.0), STAGE + Vec3::new(1.5, BALL_RADIUS, 2.0), STAGE + Vec3::new(-3., BALL_RADIUS, 0.)] {
             let camera_at = STAGE + MAIN_EYE;
-            let (eye, aim) = catch_view(ball, camera_at);
+            let (eye, aim) = catch_view(ball, camera_at, safe_bottom_for(720.));
             let to_ball = (ball - eye).normalize();
-            assert!(to_ball.dot((aim - eye).normalize()) > 0.99, "looks at the ball");
+            assert!(to_ball.dot((aim - eye).normalize()) > 0.98, "looks at the ball");
             assert!(eye.y > ball.y - BALL_RADIUS, "above the ground");
             let away = Vec3::new(eye.x - ball.x, 0., eye.z - ball.z);
-            assert!((away.length() - (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt()).abs() < 1e-4, "the shot's distance");
+            assert!(away.length() >= (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt() - 2e-3, "no nearer than the shot's distance (f32 at the stage steps by 0.00024)");
             assert!(away.dot(Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z)) > 0., "on the player's camera's side");
+        }
+    }
+
+    /// In the catch's close view the whole ball and its shadow stay inside the free part of the screen, above the text box (whose top
+    /// is the layout's own number for the window's height) and under the cards, with a margin: at 16:9 and 4:3, small and large
+    /// windows, for balls resting in different places (BL-3242). The lens is vertical, so the screen's width does not move a point
+    /// up or down; the heights decide, and both shapes are run through the real projection.
+    #[test]
+    fn the_catch_view_keeps_the_resting_ball_and_its_shadow_above_the_text_box() {
+        for (w, h) in [(1280., 720.), (960., 720.), (1920., 1080.), (1440., 1080.), (854., 480.), (640., 480.)] {
+            let safe = safe_bottom_for(h);
+            for rest in [STAGE + Vec3::new(-0.1, BALL_RADIUS, -1.0), STAGE + Vec3::new(1.5, BALL_RADIUS, 2.0), STAGE + Vec3::new(-3., BALL_RADIUS, 0.)] {
+                let camera_at = STAGE + MAIN_EYE;
+                let (eye, aim) = catch_view(rest, camera_at, safe);
+                let toward = Vec3::new(camera_at.x - rest.x, 0., camera_at.z - rest.z).normalize();
+                let view = Mat4::look_at_rh(eye, aim, Vec3::Y);
+                let proj = Mat4::perspective_rh(CATCH_FOV_DEGREES.to_radians(), w / h, 0.01, 600.);
+                for p in catch_points(rest, toward) {
+                    let clip = proj * view * p.extend(1.);
+                    let (x, y) = (clip.x / clip.w, 0.5 - clip.y / clip.w / 2.);
+                    assert!(clip.w > 0. && x.abs() < 1., "in front and inside the width at {w}x{h}");
+                    assert!(y <= safe - CATCH_MARGIN + 1e-3, "{w}x{h}: a point of the ball or its shadow at {y:.3}, the box's top at {safe:.3}");
+                    assert!(y >= SAFE_TOP + CATCH_MARGIN - 1e-3, "{w}x{h}: a point at {y:.3} under the cards ({SAFE_TOP})");
+                }
+            }
         }
     }
 
