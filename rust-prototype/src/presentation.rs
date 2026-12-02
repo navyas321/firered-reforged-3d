@@ -73,6 +73,10 @@ pub(super) struct Art {
     /// The "!" over a head (BL-3219): a red unlit mark and its white unlit outline (a hull drawn from inside).
     mat_mark: Handle<StandardMaterial>,
     mat_mark_edge: Handle<StandardMaterial>,
+    /// The Vermilion Gym's electric beams (T-5, R4): the lit bar, its white core and the half-lit flicker, all unlit.
+    beam_full: Handle<StandardMaterial>,
+    beam_core: Handle<StandardMaterial>,
+    beam_half: Handle<StandardMaterial>,
     /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
     thing_map: Handle<StandardMaterial>,
 }
@@ -170,6 +174,47 @@ fn rounded_plate(lo: Vec2, hi: Vec2, radius: f32, y: f32) -> Mesh {
 /// The doormats of an indoor map (BL-3056, design BL-2859 V-2a): one across all the cells of each way out,
 /// in Let's Go's look (rounded, a red weave inside a lighter border, flat on the floor); an exit's mat
 /// reaches the wall. No arrows.
+/// The Vermilion Gym's beams, as the map's own tiles show them now (gym_beams.rs): a post at each end of each row and, between them,
+/// a glowing bar (kit shapes, no game file): the whole bar while the lock is closed, a short dim flicker of it after the first
+/// switch, nothing after the second. The bar is drawn where FireRed blocks the cells, so what stops the player is what he sees.
+fn spawn_gym_beams(c: &mut Commands, a: &Art, beams: &firered_native_prototype::gym_beams::Beams) {
+    use firered_native_prototype::gym_beams::{Glow, POSTS};
+    const HEIGHT: f32 = 0.55;
+    let lit = |c: &mut Commands, x: f32, z: f32, length: f32, glow: Glow| {
+        let (outer, thick) = match glow {
+            Glow::Full => (&a.beam_full, 0.1),
+            Glow::Half => (&a.beam_half, 0.07),
+            Glow::Off => return,
+        };
+        // The full bar has a white core; the flicker has none.
+        for (material, size) in [(outer, thick), (&a.beam_core, thick * 0.4)].into_iter().take(if glow == Glow::Full { 2 } else { 1 }) {
+            c.spawn((
+                geo(),
+                Mesh3d(a.cube.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(Vec3::new(x, HEIGHT, z) + origin()).with_scale(Vec3::new(length, size, size)),
+                NotShadowCaster,
+            ));
+        }
+    };
+    for post in &beams.posts {
+        let (x, z) = (post.0 as f32, post.1 as f32);
+        block(c, a, Vec3::new(x, 0.4, z), Vec3::new(0.24, 0.8, 0.24), DARK);
+        block(c, a, Vec3::new(x, 0.86, z), Vec3::new(0.16, 0.12, 0.16), GOLD);
+    }
+    for (cell, glow) in &beams.bars {
+        let (x, z) = (cell.0 as f32, cell.1 as f32);
+        // Half the beam: the middle half of the cell, so the bar is a dashed line of lit pieces.
+        let length = if *glow == Glow::Half { 0.5 } else { 1.0 };
+        lit(c, x, z, length, *glow);
+    }
+    // The stubs between each post and the first bar cell (the post stands on the cell's middle; the bar starts at its edge).
+    for row in beams.posts.iter().map(|p| p.1).collect::<std::collections::BTreeSet<_>>() {
+        let glow_at = |x: i32| beams.bars.iter().find(|b| b.0 == firered_native_prototype::Cell(x, row)).map_or(Glow::Off, |b| b.1);
+        lit(c, POSTS[0] as f32 + 0.25, row as f32, 0.5, glow_at(POSTS[0] + 1));
+        lit(c, POSTS[1] as f32 - 0.25, row as f32, 0.5, glow_at(POSTS[1] - 1));
+    }
+}
 fn spawn_markers(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
     spawn_mats(c, a, meshes, &firered_native_prototype::mats(m));
 }
@@ -409,6 +454,9 @@ pub(super) fn setup(
         }),
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
+        beam_full: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.86, 0.2), unlit: true, ..default() }),
+        beam_core: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.98, 0.85), unlit: true, ..default() }),
+        beam_half: materials.add(StandardMaterial { base_color: Color::srgb(0.85, 0.5, 0.12), unlit: true, ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
         thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
@@ -2375,6 +2423,10 @@ pub(super) fn rebuild(
                 if let (true, Some(g)) = (own, ground) {
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
+            }
+            // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
+            if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
+                spawn_gym_beams(&mut c, &a, &beams);
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));

@@ -30,6 +30,9 @@ enum Stage {
     /// B-14, with `--trainer-music` (the smokes' own row, `trainer-music-smoke`): only this stage runs. A trainer of the Viridian
     /// Forest spots the player, a battle follows: the songs asked for.
     Spot,
+    /// T-5 (R4), with `--gym-beams`: only this stage runs. The Vermilion Gym's beams as a player sees them: on at entry, half after the
+    /// first switch, gone after the second, and LT. SURGE reached; four pictures.
+    Gym,
     Done,
 }
 
@@ -42,6 +45,8 @@ pub(super) struct ShopSmoke {
     open_t: Option<u32>,
     /// The frame the trainer's battle began (the Spot stage).
     battle_from: Option<u32>,
+    /// The Gym stage: the step it is at, the frame that step began, whether its script has been seen running, the two switch cans.
+    gym: (u8, u32, bool, [u16; 2]),
     frames: u32,
     talked: bool,
     lines: Vec<String>,
@@ -131,6 +136,11 @@ pub(super) fn drive(
             if std::env::args().any(|a| a == "--trainer-music") {
                 session.state.play = Some(Play::Story);
                 sm.next(Stage::Spot);
+                return;
+            }
+            if std::env::args().any(|a| a == "--gym-beams") {
+                session.state.play = Some(Play::Story);
+                sm.next(Stage::Gym);
                 return;
             }
             // A Story game (the scripts are on by --field-scripts): the money to buy with, an empty bag, the clerk.
@@ -381,12 +391,111 @@ pub(super) fn drive(
                 }
             }
         }
+        Stage::Gym => gym(sm, &mut c, &mut keys, &mut s, &mut p, &mut session, &field, &path, &mut exit),
         Stage::Done => {}
     }
 }
 
+/// T-5 (R4): the gym's puzzle played with the real keys, a picture at each of the four moments (on, half, off, LT. SURGE reached),
+/// the beams each picture shows read from the map's own tiles as the drawing reads them.
+#[allow(clippy::too_many_arguments)]
+fn gym(
+    sm: &mut ShopSmoke,
+    c: &mut Commands,
+    keys: &mut ButtonInput<KeyCode>,
+    s: &mut Simulation,
+    p: &mut Preferences,
+    session: &mut persistence::Session,
+    field: &field_screen::Field,
+    path: &std::path::Path,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    use firered_native_prototype::gym_beams::{Beams, Glow};
+    const GYM: &str = "vermilion_gym";
+    let shot = |sm: &mut ShopSmoke, c: &mut Commands, name: &str| {
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+        sm.shots.push(format!("{name}.png"));
+    };
+    let glow = |s: &Simulation| Beams::of(s.world.map(GYM)).and_then(|b| b.state());
+    if sm.t == 1 {
+        p.actor_scenes = true;
+        p.field_scripts = true;
+        let persistence::Session { data, state, .. } = &mut *session;
+        let mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, 4, 60, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+        state.party.insert(0, mon);
+        // The gym's three trainers have been fought, so none of them stops the player where the pictures are taken.
+        let probe = firered_native_prototype::field::Data::source();
+        for npc in &s.world.map(GYM).npcs {
+            if let Some(id) = firered_native_prototype::field::Vm::start(&probe, &npc.script).ok().and_then(|vm| vm.peek_trainer(&probe)) {
+                state.events.flag_set(0x500 + id);
+            }
+        }
+        s.place(GYM, Cell(5, 9), Some(Cell(0, -1)));
+        return;
+    }
+    let (step, since, _, cans) = sm.gym;
+    let at = sm.t - since.min(sm.t);
+    // The switch cans' own cells: stand below the can and press A facing it, then read its lines until the script is done.
+    let press_can = |sm: &mut ShopSmoke, s: &mut Simulation, keys: &mut ButtonInput<KeyCode>, can: u16, next: u8| {
+        let (_, since, seen, cans) = sm.gym;
+        if sm.t == since + 1 {
+            let at = s.world.map(GYM).signs.iter().find(|x| x.script == format!("VermilionCity_Gym_EventScript_TrashCan{can}")).map(|x| x.at);
+            if let Some(at) = at {
+                s.place(GYM, Cell(at.0, at.1 + 1), Some(Cell(0, -1)));
+            }
+        } else if sm.t == since + 20 {
+            keys.press(KeyCode::Space);
+        } else if sm.t > since + 20 {
+            let active = field.active() || s.game.dialogue.is_some() || s.game.script_locked;
+            if active {
+                sm.gym.2 = true;
+                if sm.t % 12 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+            } else if seen {
+                s.place(GYM, Cell(5, 9), Some(Cell(0, -1)));
+                sm.gym = (next, sm.t, false, cans);
+            }
+        }
+    };
+    match step {
+        // The map is loaded and its entry scripts have run: the beams are on.
+        0 if sm.t == 150 => {
+            let events = &session.state.events;
+            sm.gym.3 = [events.var_get(0x4000).unwrap_or(0), events.var_get(0x4001).unwrap_or(0)];
+            sm.check("the beams are on at entry, the way blocked", glow(s) == Some(Glow::Full) && !s.world.map(GYM).walkable(Cell(5, 6)), format!("{:?} cans {:?}", glow(s), sm.gym.3));
+            shot(sm, c, "gym-1-on");
+            sm.gym.0 = 1;
+            sm.gym.1 = sm.t;
+        }
+        1 => press_can(sm, s, keys, cans[0], 2),
+        2 if at == 40 => {
+            sm.check("after the first switch the beams are half on, the way still blocked", glow(s) == Some(Glow::Half) && !s.world.map(GYM).walkable(Cell(5, 6)), format!("{:?}", glow(s)));
+            shot(sm, c, "gym-2-half");
+            sm.gym.0 = 3;
+            sm.gym.1 = sm.t;
+        }
+        3 => press_can(sm, s, keys, cans[1], 4),
+        4 if at == 40 => {
+            sm.check("after the second switch the beams are gone, the way open", glow(s) == Some(Glow::Off) && (4..=6).all(|x| (6..=7).all(|y| s.world.map(GYM).walkable(Cell(x, y)))), format!("{:?}", glow(s)));
+            shot(sm, c, "gym-3-off");
+            s.place(GYM, Cell(5, 3), Some(Cell(0, -1)));
+            sm.gym.0 = 5;
+            sm.gym.1 = sm.t;
+        }
+        5 if at == 40 => {
+            shot(sm, c, "gym-4-surge");
+            sm.gym.0 = 6;
+            sm.gym.1 = sm.t;
+        }
+        6 if at == 30 => finish(sm, path, session, exit),
+        _ => {}
+    }
+}
+
 fn finish(sm: &mut ShopSmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
-    let only_music = std::env::args().any(|a| a == "--trainer-music");
+    let gym = std::env::args().any(|a| a == "--gym-beams");
+    let only_music = gym || std::env::args().any(|a| a == "--trainer-music");
     let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= if only_music { 1 } else { 15 };
     let json = serde_json::json!({
         "passed": passed,
@@ -396,7 +505,7 @@ fn finish(sm: &mut ShopSmoke, path: &std::path::Path, session: &persistence::Ses
         "error": (!session.error.is_empty()).then(|| session.error.clone()),
     });
     let _ = crate::smoke_report::write(path, serde_json::to_string_pretty(&json).unwrap_or_default());
-    println!("{}: {}", if only_music { "trainer music smoke" } else { "shop smoke" }, if passed { "PASS" } else { "FAIL" });
+    println!("{}: {}", if gym { "gym beams smoke" } else if only_music { "trainer music smoke" } else { "shop smoke" }, if passed { "PASS" } else { "FAIL" });
     sm.stage = Stage::Done;
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
 }
