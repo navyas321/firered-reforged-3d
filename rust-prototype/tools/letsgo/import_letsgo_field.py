@@ -444,7 +444,7 @@ def water_files(field, area):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.gfpak') and scenery_kinds.kind(f[:-6]) == 'water')
 
 
-def candidates(models, row_models, entry, own=None):
+def candidates(models, row_models, entry, own=None, fm=None):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
     the doors of the entry's kind in the map's own models (unpaired ones first), then in the same area's models, then
     in any model of the table; nearest first within each. [(model record, door)]."""
@@ -468,7 +468,21 @@ def candidates(models, row_models, entry, own=None):
         if key not in seen:
             seen.add(key)
             res.append(c)
+    want = opening_wanted(fm, entry) if fm is not None else None
+    if want:
+        # S-20: a building stands on the far side of its entry from the ground one walks on: a door that opens towards that
+        # ground first (a walk-through gate has one of each; the one facing away put the building over the path).
+        res = res[:1 if own else 0] + sorted(res[1 if own else 0:], key=lambda c: c[1].get('opening') != want)
     return res
+
+
+def opening_wanted(fm, entry):
+    """The side ('up', 'down', 'left', 'right') of an entry on which one walks up to it: where a cell beside its own cells
+    is a cell one walks on; None when that is not one side only."""
+    cells = {tuple(c) for c in entry['cells']}
+    sides = {(0, -1): 'up', (0, 1): 'down', (-1, 0): 'left', (1, 0): 'right'}
+    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)}
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def landmark(entry):
@@ -623,7 +637,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
-        cands = candidates(models, md_list, e, own)
+        cands = candidates(models, md_list, e, own, fm)
         pl = place_building(models, cands, e, fm, ground_final, log) if cands else None
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
@@ -668,6 +682,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         tx, tz = root[0], root[1]
         m = rec['m']
         gone = md['gone']
+        if not fm['connections']:
+            # S-19: a map joined to no other has no neighbour whose buildings stand beyond its edge: a building part wholly
+            # outside the map is a piece of the model with no place in FireRed (Viridian Forest's own south gate stands beyond
+            # its edge and was not used: its roof floated in the sky).
+            gone = gone | {p['key'] for p in md['aparts'] if p['kind'] == 'building' and not inside(p['centre'])}
         placed = taken.get(rec['name'], set())
         old = md['grid']
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
