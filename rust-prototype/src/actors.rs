@@ -1756,8 +1756,10 @@ mod tests {
             strings: [String; 3],
             lines: Vec<String>,
         }
-        let visit = |state: &mut State, actors: &mut Actors, game: &mut Game| -> Visit {
-            game.interact_at(&world, tree_cell);
+        let visit = |state: &mut State, actors: &mut Actors, game: &mut Game, world: &mut World| -> Visit {
+            // A Story game's people are the actors: the field puts the ones that are there on the map (`Actors::sync`) before A.
+            actors.sync(world, state);
+            game.interact_at(world, tree_cell);
             let (label, _) = game.pending_script.take().expect("A on the tree starts its script");
             assert_eq!(label, "EventScript_CutTree");
             let tree = actors.actors.iter().find(|a| a.object.script == label && a.at == tree_cell && a.present).expect("the tree stands there").object.local_id;
@@ -1782,7 +1784,7 @@ mod tests {
                             if !actors.moving(tree) {
                                 break;
                             }
-                            actors.tick(&scripts, game, &hold.around(&world, true, tree)).unwrap();
+                            actors.tick(&scripts, game, &hold.around(&*world, true, tree)).unwrap();
                         }
                     }
                     Step::Host(Host::Object { command, id, .. }) if command == "removeobject" => actors.remove(id, state),
@@ -1809,20 +1811,20 @@ mod tests {
         // Without the badge: FireRed's refusal, no question, the tree stays.
         let (mut state, mut actors, mut game) = start();
         state.party[0].moves[1] = core.ids["MOVE_CUT"];
-        let v = visit(&mut state, &mut actors, &mut game);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no badge: {:?}", v.lines);
         assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"], "FireRed's one refusal");
         // With the badge but no Pokemon that knows CUT: the same refusal.
         let (mut state, mut actors, mut game) = start();
         state.events.flag_set(0x821);
-        let v = visit(&mut state, &mut actors, &mut game);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no move: {:?}", v.lines);
         assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"]);
         // With both: the question, the effect for party slot 0, the cut and the tree gone, its cell open.
         let (mut state, mut actors, mut game) = start();
         state.events.flag_set(0x821);
         state.party[0].moves[1] = core.ids["MOVE_CUT"];
-        let v = visit(&mut state, &mut actors, &mut game);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(v.asked && v.effect_slot == Some(0), "asked {}, effect {:?}", v.asked, v.effect_slot);
         assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"), "the nickname and the move name, buffered for FireRed's line");
         assert!(v.cut_frames > 0 && v.cut_frames < CUT_TREE_FRAMES, "the cut movement played ({} frames seen)", v.cut_frames);
