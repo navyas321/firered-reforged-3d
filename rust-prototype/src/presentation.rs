@@ -1165,7 +1165,7 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
-            let walked = m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
+            let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
             let k = if rise > STEEP && !walked { 2 } else { 0 };
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
@@ -2222,7 +2222,11 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
         let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else { 3.6 };
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
         // and the camera keeps its distance.
-        let faded = letsgo && !m.indoor && scenery.scenes.contains_key(m.id.as_str());
+        // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
+        // cell), not nearer the eye than the fade starts (the last tenth of the way); anything else (a kit stand-in, the
+        // game's filler) pulls the camera in as it always did.
+        let faded = letsgo && !m.indoor && t < 4.6 * 0.9
+            && scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5);
         if (building || solid) && !faded {
             distance = (t - 0.25).max(0.25);
             break;
@@ -2235,8 +2239,6 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
     let mut eye = target + direction * boom;
     eye.y = eye.y.max(ground_at(eye.x, eye.z) + 0.6);
-    // S-12: the ground never pulls the eye under a minimum height above RED's head.
-    eye.y = eye.y.max(target.y + 0.25);
     eye.y += close_camera(boom).0;
     eye
 }
@@ -2428,7 +2430,8 @@ pub(super) fn rebuild(
                         piece(&mut c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
                     }
                 }
-                if let Some(g) = ground {
+                // (a map made before the new importer keeps its old rule: lips only on its own ground)
+                if let Some(g) = ground.filter(|g| own || g.walked_ground) {
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
             }
@@ -2645,7 +2648,12 @@ pub(super) fn animate(
         rig.1 = boom;
         // Ride over Let's Go terrain instead of collapsing into the player on slopes; pushed in against a tree or a wall: rise
         // over RED, and stop drawing him before the view is inside him.
-        let eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        let mut eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        // S-12: on a Let's Go outdoor map (where the fade runs) the ground never pulls the eye under a minimum height above
+        // RED's head; elsewhere (rooms, kit maps) the camera is what it was.
+        if p.letsgo_scenery && !m.indoor && scenery.scenes.contains_key(s.game.map.as_str()) {
+            eye.y = eye.y.max(target.y + 0.25);
+        }
         let hide = close_camera(boom).1;
         near = hide;
         if close.0 != near {

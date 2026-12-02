@@ -892,13 +892,19 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     for f in heights['fill']:
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
-    under = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and heights['cover'][z][x] < 0.5]
+    # Measured from what was made: every blocked cell is covered (a Let's Go thing or fill, cover 0.5 or more) or left to the
+    # game's own filler (the game stands one on each cell the file leaves under half covered); a cell that is neither is bare.
+    blocked = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X'}
+    covered = {(x, z) for x, z in blocked if heights['cover'][z][x] >= 0.5}
+    filler = {(x, z) for x, z in blocked if heights['cover'][z][x] < 0.5}
+    bare = blocked - covered - filler
     drawn_by = sum(1 for f in heights['fill'] if f.get('drawn'))
-    log(f'{mid}: cells one walks on that wore a cliff face\'s picture: before {len(faces_before)}, after 0')
+    log(f"{mid}: cells one walks on that wore a cliff face's picture: before {len(faces_before)}, after 0")
     heights['faces_before'] = len(faces_before)
-    log(f'{mid}: blocked cells {sum(r.count("X") for r in fm["tiles"])}: under half covered by the models {drawn_by + len(under)}, '
-        f'drawn by a Let\'s Go fill {drawn_by}, left to the game\'s own filler {len(under)}, nothing drawn on them 0')
-    heights['bare'] = 0
+    log(f"{mid}: blocked cells {len(blocked)}: under half covered by the models {drawn_by + len(filler)}, drawn by a Let's Go fill {drawn_by}, "
+        f"left to the game's own filler {len(filler)}, nothing drawn on them {len(bare)}")
+    heights['bare'] = len(bare)
+    heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],

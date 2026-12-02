@@ -343,15 +343,21 @@ pub(super) fn fade(
     p: Res<Preferences>,
     s: Res<Simulation>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
+    battle: Res<battle_screen::Screen>,
     mut field: ResMut<Assets<FieldMaterial>>,
     mut strength: Local<f32>,
     mut last: Local<Option<(Vec4, Vec4)>>,
 ) {
-    let outdoors = p.letsgo_scenery && p.third_person && !s.world.map(&s.game.map).indoor;
+    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor;
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let step = time.delta_secs() / FADE_SECONDS;
+    let before = *strength;
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
+    // Idle: nothing to fade now and nothing was faded the frame before (indoors, in a battle, off): no work at all.
+    if *strength == 0. && before == 0. && last.is_none_or(|l| l.0.w == 0.) {
+        return;
+    }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
     let head = s.displayed + Vec3::Y * 1.15;
     let want = (eye.extend(*strength), head.extend(FADE_RADIUS));

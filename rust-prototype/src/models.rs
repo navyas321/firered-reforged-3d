@@ -523,12 +523,15 @@ pub(super) struct Heights {
     pub grass_missing: Option<Vec<(i32, i32)>>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
+    /// S-16: the importer that made this file lays the ground picture on every walkable quad (field `walked_ground`); a file
+    /// made before it (the released maps) is drawn by the old rules.
+    pub walked_ground: bool,
 }
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false }
     }
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
@@ -869,6 +872,7 @@ fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -
                     fills,
                     grass_missing,
                     ponds,
+                    walked_ground: h["walked_ground"].as_bool() == Some(true),
                 });
             }
         }
@@ -1684,6 +1688,9 @@ mod tests {
         assert_eq!(g("a", 0., -0.5), 0.5);
         assert_eq!(g("a", 0., -3.), 0.5);
         assert_eq!(g("a", 5., 1.5), 0.0);
+        // A released-style height file (none of the fields the new importer writes) is drawn by the old rules.
+        let old = sc.heights.get("a").unwrap();
+        assert!(!old.walked_ground && old.ponds.is_empty(), "a file without the new fields keeps the old drawing");
         std::fs::remove_dir_all(&dir).ok();
     }
 

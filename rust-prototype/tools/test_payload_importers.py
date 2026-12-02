@@ -21,7 +21,7 @@ def staged_layout():
     return {
         'letsgo': {f.name for f in make_payload.letsgo_files()},
         'letsgo_released': {f.name for f in make_payload.letsgo_released_files()},
-        '': {'import_battle_art.py', 'import_music.py', 'import_sound.py'},
+        '': set(make_payload.TOP_IMPORTERS),
     }
 
 

@@ -173,6 +173,9 @@ def letsgo_files():
     return sorted(files)
 
 
+TOP_IMPORTERS = ('import_battle_art.py', 'import_music.py', 'import_sound.py')   # the importers that sit beside tools/letsgo
+
+
 def letsgo_released_files():
     """The importer as released (tools/letsgo_released), which tools/letsgo/import_letsgo_field.py runs for the maps
     already released: git's list of its files. Without it Setup's scenery import fails on every player's PC."""
@@ -187,7 +190,7 @@ def stage_import_tools():
     repo = STAGE / 'importer' / 'repo'
     tools = repo / 'rust-prototype' / 'tools'
     (tools / 'letsgo').mkdir(parents=True)
-    for name in ('import_battle_art.py', 'import_music.py', 'import_sound.py'):
+    for name in TOP_IMPORTERS:
         shutil.copy2(PROTO / 'tools' / name, tools / name)
     wanted = letsgo_files()
     for f in wanted:
