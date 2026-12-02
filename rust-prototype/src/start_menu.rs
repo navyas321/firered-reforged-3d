@@ -685,7 +685,7 @@ pub(super) fn draw(
         })
         .collect();
     let time = play_clock(session.state.play_seconds);
-    let money = format!("${}", group_thousands(session.state.money));
+    let money = firered_native_prototype::money(session.state.money);
     use bevy::input::gamepad::GamepadButton as Gb;
     let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.picking.is_some() || menu.asking.is_some() || menu.leaving.is_some()) {
         (true, false) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")],
@@ -948,18 +948,6 @@ pub(super) fn status_word(status: u32) -> Option<&'static str> {
 }
 
 /// 1240 -> "1,240".
-pub(super) fn group_thousands(n: u32) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1134,7 +1122,6 @@ mod tests {
             assert!(!e.help().is_empty() && !e.label().is_empty());
         }
         assert_eq!(Entry::Pokemon.help(), "Check and organize POKéMON that are traveling with you in your party.");
-        assert_eq!(group_thousands(1240), "1,240");
         assert_eq!(play_clock(3 * 3600 + 42 * 60 + 17), "3:42");
         assert_eq!(play_clock(59), "0:00");
     }

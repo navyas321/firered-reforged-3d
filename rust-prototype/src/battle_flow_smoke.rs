@@ -243,6 +243,8 @@ pub(super) struct BattleFlowSmoke {
     /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
     ball_key: String,
     ball_shots: u32,
+    /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
+    ball_rest_from: usize,
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
@@ -365,7 +367,12 @@ pub(super) fn drive(
             Some(Ball::Held) => Some("hand".to_string()),
             Some(Ball::Flying(k)) => Some(format!("flight{}", (k * 4.) as u32)),
             Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 4.) as u32)),
-            Some(Ball::Resting(_)) => Some("rest".to_string()),
+            Some(Ball::Resting(_)) => {
+                if !sm.ball_key.contains("rest") {
+                    sm.ball_rest_from = sm.frames as usize;
+                }
+                Some(format!("rest{}", (sm.frames as usize).saturating_sub(sm.ball_rest_from) / 18))
+            }
             Some(Ball::Returning(k)) => Some(format!("return{}", (k * 2.) as u32)),
         };
         if let Some(phase) = phase {
@@ -684,6 +691,14 @@ pub(super) fn drive(
             sm.then_run = false;
             sm.music_in_battle = None;
             sm.music_seen.clear();
+            // `FR3D_BAR_MOVES` (hidden pictures of the command bar): the lead's four moves, by name, as 'MOVE_A,MOVE_B,MOVE_C,MOVE_D'.
+            if let Ok(list) = std::env::var("FR3D_BAR_MOVES") {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let ids: Vec<u16> = list.split(',').filter_map(|n| data.ids.get(n.trim()).copied()).collect();
+                if let (Some(m), 4) = (state.party.get_mut(0), ids.len()) {
+                    m.set_moves(data, [ids[0], ids[1], ids[2], ids[3]]);
+                }
+            }
             let slot = 0;
             if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {

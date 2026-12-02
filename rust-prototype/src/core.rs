@@ -23,6 +23,13 @@ pub struct Species {
     #[serde(default)]
     pub evolutions: Vec<(String, u16, u16)>,
 }
+/// PlayTrainerEncounterMusic's switch (battle_setup.c), as imported: the song of each kind of encounter music.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct EncounterSongs {
+    pub kinds: HashMap<String, u16>,
+    pub default: u16,
+}
+
 /// A FireRed trainer (trainers.h, trainer_parties.h; BL-2951): class and name as the battle text shows
 /// them, single or double battle, the prize's base, and the party: kind, level, IV (0-255), held item,
 /// moves (empty: the kind's default level-up moves).
@@ -37,6 +44,9 @@ pub struct Trainer {
     pub double: bool,
     pub female: bool,
     pub money: u16,
+    /// FireRed's encounterMusic_gender kind (TRAINER_ENCOUNTER_MUSIC_MALE): which song he plays when he spots the player.
+    #[serde(default)]
+    pub encounter: String,
     pub party: Vec<(u16, u8, u8, u16, Vec<u16>)>,
 }
 impl Trainer {
@@ -120,6 +130,9 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// PlayTrainerEncounterMusic's switch (battle_setup.c): the song of each kind of encounter music, and the default.
+    #[serde(default)]
+    pub encounter_songs: EncounterSongs,
     /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
     #[serde(default)]
     pub tm_moves: Vec<u16>,
@@ -195,8 +208,14 @@ impl Data {
         let ups = u16::from((pp_bonuses >> (2 * slot)) & 3);
         (base + base * 20 * ups / 100) as u8
     }
+    /// The song a trainer plays when he spots the player (battle_setup.c PlayTrainerEncounterMusic): the song of his kind of
+    /// encounter music, FireRed's default for a kind the switch does not name. None for a trainer the data does not hold.
+    pub fn encounter_song(&self, trainer: u16) -> Option<u16> {
+        let t = self.trainers.get(&trainer.to_string())?;
+        Some(self.encounter_songs.kinds.get(&t.encounter).copied().unwrap_or(self.encounter_songs.default))
+    }
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
+        let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/core.json"))).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
         crate::added_moves::add_to(&mut data).expect("Modern's added moves");
         data
