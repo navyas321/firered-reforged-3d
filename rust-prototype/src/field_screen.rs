@@ -5618,7 +5618,9 @@ mod songs_reach_the_music_tests {
         game.position = at;
         game.facing = facing;
         let mut session = Session::new_game_as(Default::default(), &mut game, world, firered_native_prototype::core::Play::Story);
-        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        // A fight the script's battle must be won (a loss whites the player out to Pallet Town, FireRed's own rule for this rival), whatever
+        // the random numbers are: a strong lead for the tests that fight.
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, if battles { 50 } else { 5 }, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
         for (var, value) in vars {
             session.state.events.var_set(*var, *value).unwrap();
@@ -5719,7 +5721,15 @@ mod songs_reach_the_music_tests {
 
     fn jigglypuff(world: &firered_native_prototype::World, dir: &std::path::Path) -> App {
         // Where A reaches it: the cell below it, facing up (the singer stands at (2, 2)).
-        app(world, "pewter_center", Cell(2, 3), Cell(0, -1), dir, &[], false)
+        let mut a = app(world, "pewter_center", Cell(2, 3), Cell(0, -1), dir, &[], false);
+        // A on it, through the game's own interaction (the update does not make one): its script is the one waiting to start.
+        {
+            let mut simulation = a.world_mut().resource_mut::<Simulation>();
+            simulation.game.field_scripts = true;
+            simulation.game.interact(world);
+            assert!(simulation.game.pending_script.is_some(), "A below (2, 3) facing up reaches a script: {:?}", simulation.game.pending_script);
+        }
+        a
     }
 
     /// Pewter's singing JIGGLYPUFF, from A on it: the Center's song falls to nothing in the 64 frames the script waits (`fadeoutbgm 0`),
