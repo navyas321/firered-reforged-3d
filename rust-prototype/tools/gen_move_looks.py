@@ -149,6 +149,7 @@ def body_of(m):
 # engine says which turn: the event's `charging`) the look is a charge on the user, the user staying on its spot; the move's
 # own row plays on the second turn. The game overlays this on the move's row.
 CHARGE_TURN = {'recipe': 'aura', 'body': 'spot', 'start': 'user.center', 'end': 'user.center', 'hit': 30, 'length': 66, 'fast': False}
+# (its parts, small, are CHARGE_PARTS, written with the file)
 
 # ML-16: the user's own attack motion by a rule key; the game asks the model for the key's names in this order and takes the
 # first it has, the last being today's clip of the move's class ("Attack" for physical, "Special" otherwise). With today's
@@ -178,12 +179,22 @@ def row_of(m):
         length += LARGE_EXTRA
     boosts = m['boosts']
     down = bool(boosts) and all(v < 0 for v in boosts.values())
+    parts = specialise(PARTS[recipe], size, m['type'])
+    # A thrown thing (a physical move that does not touch) flies in an arc: what travels from the start to the end bends.
+    if body_of(m) == 'step':
+        for p in parts:
+            if p['kind'] in ('mesh', 'emitter') and p['from'] != p['to']:
+                p['path'], p['bend'] = 'arc', 0.15
     return {
         'recipe': recipe, 'type': m['type'], 'size': size, 'start': start, 'end': end,
         'motion': motion_of(m), 'body': body_of(m), 'fast': m['priority'] > 0,
         'hit': hit, 'length': length, 'dir': -1 if down else 1,
         'multi': m['multihit'], 'two_turn': 'charge' in m['flags'],
-        'sound': [], 'why': why,
+        'sound': [], 'why': why, 'parts': parts,
+        # The camera (ML-5): a look on the user alone keeps the view the attack had; one that travels to or lands on the target uses
+        # the view that holds both. The target's push at the hit, as a part of its height (none for a move that does no damage).
+        'view': 'user' if end.startswith('user.') and start.startswith('user.') else 'both',
+        'push': 0.0 if m['category'] == 'Status' else 0.25 if m['power'] >= 100 else 0.18,
     }
 
 
@@ -234,70 +245,171 @@ def all_moves(modern, showdown_rows):
     return out
 
 
-# ---- the parts of the recipes (an effect is data): the game draws any recipe from these ----
-# A part: shape (sphere, cone, ring, streak, glow), `from` and `to` (where it is at the start and end of its life: "start",
-# "end", or "start"/"end" with an offset in the part's own words), t0 and t1 (the part of the look's length it lives in, 0 to
-# 1), `r` its radius as a fraction of the model's height (the model it is measured on is `ref`), `grow` its size at the
-# start and end of its life, `alpha` its opacity then, `pulse` (opacity rises and falls), `lift` how far it rises over its life
-# (a fraction of the height, times the row's `dir`), `plane` (ground, screen, path: where a ring or glow faces), `count`
-# copies `lag` of the life apart, `spread` the circle they stand on (a fraction of the height), `white` (0 to 1) how much of the
-# type's colour is washed to white, `tail` (a streak's length behind its head, as a part of the path; 1 is all of it).
-def part(shape, frm, to, t0, t1, r, ref='user', grow=(1, 1), alpha=(1, 1), **kw):
-    p = {'shape': shape, 'from': frm, 'to': to, 't0': t0, 't1': t1, 'r': r, 'ref': ref, 'grow': list(grow), 'alpha': list(alpha)}
+# ---- the parts of the recipes (an effect is data): the game draws any recipe from these (step L3, the kit) ----
+# A piece is one of two kinds. `mesh`: a plain shape (sphere, cone, ring, streak, cylinder, slash arc, a soft `glow` that faces
+# the camera) that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the row's "start" and "end"
+# places) by its `path` (straight, an arc, or homing: a swing that closes on the joint), and changes in size and opacity.
+# `emitter`: billboards born one after the other from `t0` to `t1` at a point that travels from `from` to `to`, each living `life`
+# (a part of the look), thrown at `speed` (heights a second) within `spread` degrees of its `aim`, pulled by `gravity`, growing
+# `size`[0] to `size`[1] and fading `alpha`[0] to [1], coloured along the type's ramp, wearing a kit picture (`type` takes the
+# type's own) of `frames` sheet frames; `trail` leaves them where the point was (a ribbon); `dense` marks the ones a particle
+# library may take over (L7's seam). (A model's shake, tint and the like are FireRed's screen tasks, step L4's, not the kit's.)
+# Sizes are fractions of the height of the model `ref` names (what a Pokemon shoots by its own height, what lands on the target by
+# the target's, never under 0.3 m and never under a width on screen: the game's); `lift` is how far a mesh rises over its life (times the row's `dir`), `plane` where a ring or glow faces, `count` copies
+# of a mesh `lag` of the look apart, `white` how much the type's colour is washed to white, `tail` a streak's length behind its head.
+def mesh(shape, frm, to, t0, t1, r, ref='user', grow=(1, 1), alpha=(1, 1), **kw):
+    p = {'kind': 'mesh', 'shape': shape, 'from': frm, 'to': to, 't0': t0, 't1': t1, 'r': r, 'ref': ref, 'grow': list(grow), 'alpha': list(alpha)}
     p.update(kw)
     return p
 
 
+def emitter(frm, to, t0, t1, count, life, speed, spread, size, alpha=(1, 0), ref='target', aim='out', gravity=0.0, picture='type',
+            frames=1, trail=False, white=0.0, rises=False, dense=False):
+    return {'kind': 'emitter', 'from': frm, 'to': to, 't0': t0, 't1': t1, 'count': count, 'life': life, 'speed': speed,
+            'spread': spread, 'size': list(size), 'alpha': list(alpha), 'ref': ref, 'aim': aim, 'gravity': gravity,
+            'picture': picture, 'frames': frames, 'trail': trail, 'white': white, 'rises': rises, 'dense': dense}
+
+
 PARTS = {
-    # A streak crosses from the user's joint to the target; where it lands a flash and a ring open.
+    # A streak crosses from the user's joint to the target; where it lands a slash, a flash, a ring and sparks open on it, and
+    # and sparks fly.
     'strike': [
-        part('streak', 'start', 'end', 0.08, 0.50, 0.08, tail=0.45, white=0.35),
-        part('glow', 'end', 'end', 0.50, 0.95, 0.40, ref='target', grow=(0.35, 1.3), alpha=(1, 0), plane='screen', white=0.5),
-        part('ring', 'end', 'end', 0.50, 1.0, 0.45, ref='target', grow=(0.3, 1.7), alpha=(0.9, 0), plane='screen'),
+        mesh('streak', 'start', 'end', 0.08, 0.50, 0.07, tail=0.45, white=0.35),
+        mesh('slash', 'end', 'end', 0.48, 0.80, 0.55, ref='target', grow=(0.6, 1.2), alpha=(1, 0), plane='screen', white=0.55),
+        mesh('glow', 'end', 'end', 0.50, 0.80, 0.55, ref='target', grow=(0.35, 1.2), alpha=(0.9, 0), white=0.6),
+        mesh('ring', 'end', 'end', 0.50, 1.0, 0.45, ref='target', grow=(0.3, 1.7), alpha=(0.9, 0), plane='screen'),
+        emitter('end', 'end', 0.50, 0.56, 14, 0.30, 2.6, 180, (0.12, 0.02), gravity=2.5, picture='spark'),
     ],
-    # A ball leaves the user's mouth and flies to the target, with a short tail; it bursts there.
+    # A ball leaves the user's mouth and flies to the target in a ribbon of sparks; it bursts there.
     'projectile': [
-        part('sphere', 'start', 'end', 0.10, 0.60, 0.15, grow=(1, 1), white=0.3),
-        part('glow', 'start', 'end', 0.10, 0.60, 0.28, alpha=(0.55, 0.55), plane='screen'),
-        part('sphere', 'start', 'end', 0.10, 0.66, 0.07, count=3, lag=0.06, alpha=(0.7, 0.0)),
-        part('glow', 'end', 'end', 0.60, 1.0, 0.45, ref='target', grow=(0.3, 1.3), alpha=(1, 0), plane='screen', white=0.4),
-        part('ring', 'end', 'end', 0.60, 1.0, 0.4, ref='target', grow=(0.3, 1.5), alpha=(0.8, 0), plane='screen'),
+        mesh('sphere', 'start', 'end', 0.10, 0.60, 0.15, white=0.3),
+        mesh('glow', 'start', 'end', 0.10, 0.60, 0.30, alpha=(0.6, 0.6)),
+        emitter('start', 'end', 0.10, 0.60, 20, 0.22, 0.25, 40, (0.14, 0.02), ref='user', aim='path', trail=True),
+        mesh('glow', 'end', 'end', 0.60, 1.0, 0.50, ref='target', grow=(0.3, 1.3), alpha=(1, 0), white=0.45),
+        mesh('ring', 'end', 'end', 0.60, 1.0, 0.40, ref='target', grow=(0.3, 1.5), alpha=(0.8, 0), plane='screen'),
+        emitter('end', 'end', 0.60, 0.64, 12, 0.32, 2.2, 180, (0.12, 0.02), gravity=2.0, picture='spark'),
     ],
-    # A ray grows from the user's shooting joint to the target, holds, and fades.
+    # A ray grows from the user's shooting joint to the target, holds and fades; sparks fly off where it lands.
     'beam': [
-        part('streak', 'start', 'end', 0.10, 0.90, 0.12, tail=1.0, alpha=(1, 0.0), pulse=True, white=0.45),
-        part('glow', 'start', 'start', 0.05, 0.60, 0.30, grow=(0.5, 1.2), alpha=(0.9, 0), plane='screen', white=0.5),
-        part('glow', 'end', 'end', 0.40, 1.0, 0.50, ref='target', grow=(0.4, 1.4), alpha=(1, 0), plane='screen', white=0.5),
+        mesh('streak', 'start', 'end', 0.10, 0.90, 0.22, tail=1.0, alpha=(1, 0.0), pulse=True, white=0.45),
+        mesh('glow', 'start', 'start', 0.05, 0.60, 0.30, grow=(0.5, 1.2), alpha=(0.9, 0), white=0.5),
+        mesh('glow', 'end', 'end', 0.40, 1.0, 0.50, ref='target', grow=(0.4, 1.4), alpha=(1, 0), white=0.5),
+        emitter('end', 'end', 0.42, 0.85, 22, 0.22, 1.6, 160, (0.1, 0.02), gravity=1.5, picture='spark'),
+        emitter('start', 'end', 0.12, 0.50, 14, 0.25, 0.2, 25, (0.12, 0.02), ref='user', aim='path', trail=True, white=0.3),
     ],
-    # A mind or dark blast: a thin thread to the target, then a blast and rings that open on it.
+    # A mind or dark blast: a thin thread to the target, then a blast, rings and a swirl of motes open on it.
     'burst': [
-        part('streak', 'start', 'end', 0.0, 0.40, 0.05, tail=0.3, alpha=(0.8, 0.8)),
-        part('sphere', 'end', 'end', 0.30, 0.85, 0.50, ref='target', grow=(0.2, 1.4), alpha=(0.9, 0), white=0.2),
-        part('ring', 'end', 'end', 0.35, 0.95, 0.50, ref='target', grow=(0.2, 2.0), alpha=(1, 0), plane='screen', count=2, lag=0.18),
+        mesh('streak', 'start', 'end', 0.0, 0.40, 0.05, tail=0.3, alpha=(0.8, 0.8)),
+        mesh('sphere', 'end', 'end', 0.30, 0.85, 0.50, ref='target', grow=(0.2, 1.4), alpha=(0.9, 0), white=0.2),
+        mesh('ring', 'end', 'end', 0.35, 0.95, 0.50, ref='target', grow=(0.2, 2.0), alpha=(1, 0), plane='screen', count=2, lag=0.18),
+        emitter('end', 'end', 0.32, 0.50, 16, 0.40, 1.0, 180, (0.16, 0.03), aim='out', picture='type', white=0.2),
     ],
-    # A ring leaves the user's feet and spreads across the ground to the target, three after one another.
+    # Rings leave the user's feet and spread across the ground to the target, three after one another, over a rolling dust.
     'wave': [
-        part('ring', 'start', 'end', 0.05, 0.90, 0.35, grow=(0.6, 1.6), alpha=(0.9, 0.0), plane='ground', count=3, lag=0.14),
-        part('glow', 'start', 'start', 0.0, 0.35, 0.35, alpha=(0.8, 0), grow=(0.6, 1.2), plane='screen'),
-        part('glow', 'end', 'end', 0.45, 1.0, 0.45, ref='target', grow=(0.4, 1.3), alpha=(0.9, 0), plane='screen'),
+        mesh('ring', 'start', 'end', 0.05, 0.90, 0.35, grow=(0.6, 1.6), alpha=(0.9, 0.0), plane='ground', count=3, lag=0.14),
+        mesh('glow', 'start', 'start', 0.0, 0.35, 0.35, alpha=(0.8, 0), grow=(0.6, 1.2)),
+        mesh('glow', 'end', 'end', 0.45, 1.0, 0.45, ref='target', grow=(0.4, 1.3), alpha=(0.9, 0)),
+        emitter('start', 'end', 0.05, 0.60, 16, 0.35, 0.35, 70, (0.2, 0.06), ref='user', aim='up', gravity=-0.2, picture='puff', frames=4, white=0.1, trail=True),
     ],
-    # A glow about the user, rings rising round it, a few sparks lifting.
+    # A glow about the user, rings rising round it, sparks lifting.
     'aura': [
-        part('sphere', 'start', 'start', 0.0, 1.0, 0.62, grow=(0.8, 1.15), alpha=(0.0, 0.5), pulse=True, white=0.25),
-        part('ring', 'start', 'start', 0.05, 0.85, 0.5, grow=(1.1, 0.8), alpha=(0.9, 0.0), plane='ground', lift=0.9, count=2, lag=0.2),
-        part('sphere', 'start', 'start', 0.10, 0.95, 0.05, lift=1.0, count=5, lag=0.07, spread=0.35, alpha=(0.9, 0.0), white=0.5),
+        mesh('sphere', 'start', 'start', 0.0, 1.0, 0.62, grow=(0.8, 1.15), alpha=(0.0, 0.5), pulse=True, white=0.25),
+        mesh('ring', 'start', 'start', 0.05, 0.85, 0.5, grow=(1.1, 0.8), alpha=(0.9, 0.0), plane='ground', lift=0.9, count=2, lag=0.2),
+        emitter('start', 'start', 0.05, 0.85, 16, 0.40, 0.7, 30, (0.1, 0.02), ref='user', aim='up', gravity=-0.3, picture='spark', white=0.3),
     ],
     # A puff leaves the user's mouth; a cloud of puffs gathers on the target and drifts up.
     'cloud': [
-        part('sphere', 'start', 'end', 0.05, 0.40, 0.08, alpha=(0.8, 0.8)),
-        part('sphere', 'end', 'end', 0.20, 0.97, 0.30, ref='target', grow=(0.6, 1.3), alpha=(0.0, 0.5), pulse=True, lift=0.3, count=6, lag=0.05, spread=0.40, white=0.15),
+        mesh('sphere', 'start', 'end', 0.05, 0.40, 0.08, alpha=(0.8, 0.8)),
+        emitter('end', 'end', 0.20, 0.80, 20, 0.45, 0.25, 180, (0.12, 0.34), alpha=(0.55, 0), aim='out', gravity=-0.12, picture='puff', frames=4, white=0.15),
     ],
-    # Arrows rise (or fall: the row's dir) about the Pokemon the stats change on, over a ring on the ground.
+    # Arrows rise (or fall: the row's dir) about the Pokemon the stats change on, over a ring on the ground, with sparks.
     'stat': [
-        part('cone', 'start', 'start', 0.05, 0.90, 0.16, grow=(1, 1), alpha=(0.0, 0.9), pulse=True, lift=0.8, count=3, lag=0.12, spread=0.30, white=0.3),
-        part('ring', 'start', 'start', 0.0, 0.70, 0.45, grow=(0.7, 1.2), alpha=(0.8, 0), plane='ground', white=0.2),
+        mesh('cone', 'start', 'start', 0.05, 0.90, 0.16, alpha=(0.0, 0.9), pulse=True, lift=0.8, count=3, lag=0.12, spread=0.30, white=0.3),
+        mesh('ring', 'start', 'start', 0.0, 0.70, 0.45, grow=(0.7, 1.2), alpha=(0.8, 0), plane='ground', white=0.2),
+        emitter('start', 'start', 0.10, 0.80, 12, 0.35, 0.6, 25, (0.08, 0.02), ref='user', aim='up', picture='spark', white=0.4, rises=True),
     ],
 }
+# The first turn of a two-turn move: a charge on the user (the aura's parts).
+CHARGE_PARTS = PARTS['aura']
+
+# ML-10: the eighteen type materials: a colour ramp (hot, the type's own, dark) and the kit's own plain picture the type's
+# emitters wear. Let's Go's pictures come with step L6. THE ONE table.
+TYPE_COLOURS = {
+    'NORMAL': (200, 196, 176), 'FIGHTING': (214, 72, 52), 'FLYING': (150, 170, 240), 'POISON': (176, 78, 200),
+    'GROUND': (226, 190, 96), 'ROCK': (190, 168, 100), 'BUG': (170, 206, 48), 'GHOST': (130, 100, 190),
+    'STEEL': (184, 190, 214), 'FIRE': (255, 126, 40), 'WATER': (64, 140, 255), 'GRASS': (96, 214, 84),
+    'ELECTRIC': (255, 220, 40), 'PSYCHIC': (255, 100, 170), 'ICE': (140, 230, 245), 'DRAGON': (110, 80, 240),
+    'DARK': (112, 92, 84), 'FAIRY': (250, 160, 220),
+}
+TYPE_PICTURES = {
+    'NORMAL': 'soft', 'FIGHTING': 'spark', 'FLYING': 'streak', 'POISON': 'drop', 'GROUND': 'puff', 'ROCK': 'shard',
+    'BUG': 'soft', 'GHOST': 'puff', 'STEEL': 'shard', 'FIRE': 'puff', 'WATER': 'drop', 'GRASS': 'leaf',
+    'ELECTRIC': 'spark', 'PSYCHIC': 'ring', 'ICE': 'shard', 'DRAGON': 'puff', 'DARK': 'puff', 'FAIRY': 'spark',
+}
+
+
+def type_material(rgb):
+    hot = [round(c + (255 - c) * 0.55) for c in rgb]
+    dark = [round(c * 0.35) for c in rgb]
+    return {'ramp': [hot, list(rgb), dark]}
+
+
+# ML-10 sizes: what each size does to a recipe's parts (radius, how many particles, how fast they are thrown).
+SIZE_COUNT = {'small': 1.0, 'medium': 1.5, 'large': 2.2}
+MAX_PARTICLES = 40
+
+
+def dense_of(picture, type_name):
+    """The kind of dense particle an emitter asks a library for (L7's seam), by its picture and the type: puffs are fire for Fire and
+    Dragon, spray for Water, smoke for the rest; drops are spray; every other picture is sparks. Fire, smoke and spray are the
+    dense emitters (a library may draw them); sparks stay the kit's own. Smoke is drawn with alpha, the others add light."""
+    if picture == 'puff':
+        kind = 'fire' if type_name in ('FIRE', 'DRAGON') else 'spray' if type_name == 'WATER' else 'smoke'
+    elif picture == 'drop':
+        kind = 'spray'
+    else:
+        kind = 'sparks'
+    return kind, kind != 'sparks', 'alpha' if kind == 'smoke' else 'add'
+
+
+def specialise(parts, size, type_name=None):
+    """A recipe's parts for a row of `size`, by rule: radii by the size, the emitters' counts and speeds with it."""
+    k = SIZES[size]
+    out = []
+    for p in parts:
+        q = json.loads(json.dumps(p))
+        if q['kind'] == 'mesh':
+            q['r'] = round(q['r'] * k, 4)
+        elif q['kind'] == 'emitter':
+            q['count'] = min(MAX_PARTICLES, max(1, round(q['count'] * SIZE_COUNT[size])))
+            q['size'] = [round(v * k, 4) for v in q['size']]
+            q['speed'] = round(q['speed'] * k ** 0.5, 4)
+            if type_name:
+                # The type's own picture, ramp, and the dense asks, written into the row (nothing is looked up at draw time).
+                if q['picture'] == 'type':
+                    q['picture'] = TYPE_PICTURES[type_name]
+                q['ramp'] = type_material(TYPE_COLOURS[type_name])['ramp']
+                q['dense_kind'], q['dense'], q['blend'] = dense_of(q['picture'], type_name)
+        out.append(q)
+    # A glow that starts or ends a streak is never wider than the streak (its radius times its growth at most the streak's own radius)
+    # and never brighter (its opacity under the streak's): the streak reads as a streak, not as a ball at its mouth.
+    streaks = [q for q in out if q['kind'] == 'mesh' and q['shape'] == 'streak']
+    if streaks:
+        width = max(q['r'] for q in streaks)
+        for q in out:
+            if q['kind'] == 'mesh' and q['shape'] == 'glow':
+                grow = max(q['grow'])
+                if q['r'] * grow > width:
+                    q['r'] = round(width / grow, 4)
+                q['alpha'] = [round(v * 0.6, 3) for v in q['alpha']]
+    # What lands on a target is at most the target's own height across (a radius of half its height, grown): a 0.4 m Pokemon is not
+    # hit by a 1 m flash.
+    for q in out:
+        if q['kind'] == 'mesh' and q['ref'] == 'target' and q['from'] == 'end' and q['to'] == 'end':
+            grow = max(q['grow'])
+            if q['r'] * grow > 0.5:
+                q['r'] = round(0.5 / grow, 4)
+    return out
 
 
 def build(modern, showdown_rows):
@@ -311,13 +423,35 @@ def build(modern, showdown_rows):
         if not 0 < r['hit'] <= r['length'] <= MAX_FRAMES:
             sys.exit(f'{mid}: hit {r["hit"]} length {r["length"]}')
     return {
-        'format': 1,
-        'about': 'Made by tools/gen_move_looks.py; never edited by hand. One row per shipped move (ML-3): recipe, type, size, '
-                 'start and end joints (ML-8), hit frame and length in frames at 60 a second, the stat arrows\' direction, the '
-                 'multi-hit and two-turn marks, `sound` (empty: step L2 fills it). `recipes` holds each recipe\'s parts: an '
-                 'effect is data.',
-        'sizes': SIZES, 'joints': JOINTS, 'motions': MOTIONS, 'charge_turn': CHARGE_TURN, 'recipes': {k: {'parts': PARTS[k]} for k in RECIPES}, 'moves': rows,
+        'format': 2,
+        'about': "Made by tools/gen_move_looks.py; never edited by hand. One row per shipped move (ML-3): recipe, type, size, "
+                 "start and end joints (ML-8), hit frame and length in frames at 60 a second, the stat arrows' direction, the "
+                 "multi-hit and two-turn marks, `sound` (empty: step L2 fills it), and `parts`: the recipe's parts made for "
+                 "the row's size (the kit, L3). `recipes` holds each recipe's base parts, `types` the eighteen type materials: "
+                 "an effect is data.",
+        'sizes': SIZES, 'joints': JOINTS, 'motions': MOTIONS,
+        'charge_turn': dict(CHARGE_TURN, view='user', push=0.0, parts=specialise(CHARGE_PARTS, 'small', 'NORMAL')),
+        'types': {t: dict(type_material(rgb), picture=TYPE_PICTURES[t]) for t, rgb in TYPE_COLOURS.items()},
+        'recipes': {k: {'parts': PARTS[k]} for k in RECIPES}, 'moves': rows,
     }
+
+
+def dump(doc):
+    """The file's text: the tables indented, each move's row on a line with its parts one to a line."""
+    moves = doc['moves']
+    head = {k: v for k, v in doc.items() if k != 'moves'}
+    text = json.dumps(head, indent=1)[:-2]
+    lines = [text + ',', ' "moves": {']
+    keys = list(moves)
+    for i, mid in enumerate(keys):
+        row = dict(moves[mid])
+        parts = row.pop('parts')
+        body = json.dumps(row, separators=(',', ':'))[:-1]
+        piece = ',\n    '.join(json.dumps(p, separators=(',', ':')) for p in parts)
+        lines.append(f'  {json.dumps(mid)}: {body},"parts":[\n    {piece}\n   ]}}' + (',' if i + 1 < len(keys) else ''))
+    lines.append(' }')
+    lines.append('}')
+    return '\n'.join(lines) + '\n'
 
 
 def main(argv):
