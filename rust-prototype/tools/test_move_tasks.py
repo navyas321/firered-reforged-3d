@@ -51,8 +51,8 @@ class Reader(unittest.TestCase):
                 '\tcreatevisualtask AnimTask_HorizontalShake, 5, MAX_BATTLERS_COUNT, 10, 50\n\tend\n')
         self.assertEqual([(t['kind'], t.get('what') or t.get('who')) for t in w.tasks],
                          [('ground_shake', 'terrain'), ('mon_shake', 'all_battlers')])
-        # offset 10 + 3 = 13; 50 ticks of 2 frames, then 12 steps down of 4 ticks of 2 frames: 100 + 96
-        self.assertEqual((w.tasks[0]['x'], w.tasks[0]['frames']), (13, 196))
+        # offset 10 + 3 = 13; 50 acts of 2 frames, then 12 steps down of 4 acts of 2 frames: 100 + 96, and the destroying call: +1
+        self.assertEqual((w.tasks[0]['x'], w.tasks[0]['frames']), (13, 197))
 
     def test_colours_split_on_the_commas_inside_rgb_and_are_fireReds_15_bit(self):
         w = run('Move_X:\n\tcreatevisualtask AnimTask_BlendBattleAnimPal, 10, F_PAL_TARGET, 2, 0, 11, RGB(25, 25, 25)\n'
@@ -67,7 +67,7 @@ class Reader(unittest.TestCase):
                 'Down:\n\tcreatevisualtask AnimTask_InvertScreenColor, 2, 0x100, 0x100, 0\n\tend\n')
         script = mt.TaskScript(text)
         mt.TaskWalk.SONGS = SONGS
-        turns, _unread, _cmds = mt.walk_move(script, mt.TaskEnv(dict(DEFINES)), 'Move_X')
+        turns, _unread, _cmds, _by = mt.walk_move(script, mt.TaskEnv(dict(DEFINES)), 'Move_X')
         self.assertEqual([[t['kind'] for t in turn['tasks']] for turn in turns], [['mon_shake'], ['invert']])
         self.assertEqual(turns[1]['tasks'][0]['background'], True)
         self.assertEqual((turns[1]['tasks'][0]['attacker'], turns[1]['tasks'][0]['target']), (True, False))
@@ -95,12 +95,12 @@ class Body(unittest.TestCase):
                 '\tcreatevisualtask AnimTask_SwayMon, 5, 0, 8, 2048, 6, ANIM_TARGET\n'
                 '\tcreatevisualtask AnimTask_RotateMonSpriteToSide, 2, 4, 6, ANIM_ATTACKER, 0\n\tend\n')
         e, s, y, r = w.tasks
-        # 4 loops of 256 / 2^4 = 16 steps, the last step at 63
+        # 4 loops of 256 / 2^4 = 16 steps: 63 frames
         self.assertEqual((e['kind'], e['how'], e['who'], e['args'], e['frames']),
                          ('body_move', 'ellipse', 'attacker', {'width': 24, 'height': 6, 'loops': 4, 'speed': 4}, 63))
         self.assertEqual((s['how'], s['who'], s['args'], s['frames']),
                          ('scale_and_restore', 'target',
-                          {'x_scale_delta': -6, 'y_scale_delta': -6, 'duration': 15, 'sprite_mode': 1}, 29))
+                          {'x_scale_delta': -6, 'y_scale_delta': -6, 'duration': 15, 'sprite_mode': 1}, 30))
         self.assertEqual((y['how'], y['who'], y['args']),
                          ('sway', 'target', {'axis': 0, 'amplitude': 8, 'period': 2048, 'count': 6}))
         self.assertEqual((r['how'], r['who'], r['args']),
@@ -111,7 +111,7 @@ class Body(unittest.TestCase):
         w = run('Move_X:\n\tcreatevisualtask AnimTask_GrowAndShrink, 2\n'
                 '\tcreatesprite gHorizontalLungeSpriteTemplate, ANIM_ATTACKER, 2, 6, 4\n\tend\n')
         self.assertEqual([(t['how'], t['who']) for t in w.tasks], [('grow_and_shrink', 'attacker'), ('lunge', 'attacker')])
-        self.assertEqual((w.tasks[1]['args'], w.tasks[1]['frames']), ({'frames_each_way': 6, 'pixels_per_frame': 4}, 12))
+        self.assertEqual((w.tasks[1]['args'], w.tasks[1]['frames']), ({'frames_each_way': 6, 'pixels_per_frame': 4}, 17))
 
 
 class TheFile(unittest.TestCase):
@@ -129,7 +129,7 @@ class TheFile(unittest.TestCase):
         # Move_EARTHQUAKE: HorizontalShake terrain 10, 50 and all battlers 10, 50 at once; delay 10 (12 frames), a black-white
         # blend of the background; delay 16 (18 frames), the same again
         g = self.tasks('MOVE_EARTHQUAKE', kind='ground_shake')[0]
-        self.assertEqual((g['frame'], g['what'], g['x'], g['count'], g['frames']), (0, 'terrain', 13, 50, 196))
+        self.assertEqual((g['frame'], g['what'], g['x'], g['count'], g['frames']), (0, 'terrain', 13, 50, 197))
         m = self.tasks('MOVE_EARTHQUAKE', kind='mon_shake')[0]
         self.assertEqual((m['frame'], m['who'], m['mode']), (0, 'all_battlers', 'horizontal'))
         washes = self.tasks('MOVE_EARTHQUAKE', kind='colour_wash')
@@ -181,8 +181,8 @@ class TheFile(unittest.TestCase):
         # the script holds one strike (a hit sprite, a target ShakeMon 4, 0, 6, 1, one sound); the engine plays it once per hit
         self.assertEqual(len(self.tasks('MOVE_DOUBLE_KICK', kind='mon_shake')), 1)
         s = self.tasks('MOVE_DOUBLE_KICK', kind='mon_shake')[0]
-        self.assertEqual((s['frame'], s['who'], s['x'], s['count']), (0, 'target', 4, 6))
-        self.assertEqual(self.moves['MOVE_DOUBLE_KICK']['turns'][0]['hit'], {'frame': 0, 'exact': True, 'by': 'AnimTask_ShakeMon'})
+        self.assertEqual((s['frame'], s['who'], s['x'], s['count']), (6, 'target', 4, 6))
+        self.assertEqual(self.moves['MOVE_DOUBLE_KICK']['turns'][0]['hit'], {'frame': 6, 'exact': True, 'by': 'AnimTask_ShakeMon'})
 
     def test_every_move_is_here_and_the_added_ones_take_the_sounds_pairing(self):
         self.assertEqual(len(self.moves), 536)
@@ -209,13 +209,44 @@ class TheFile(unittest.TestCase):
         self.assertEqual((e['how'], e['who'], e['args']['width'], e['args']['loops'], e['frames']),
                          ('ellipse', 'attacker', 24, 4, 63))
         s = self.tasks('MOVE_PSYCHIC', kind='body_move')[0]
-        self.assertEqual((s['how'], s['who'], s['args']['x_scale_delta'], s['frames']), ('scale_and_restore', 'target', -6, 29))
+        self.assertEqual((s['how'], s['who'], s['args']['x_scale_delta'], s['frames']), ('scale_and_restore', 'target', -6, 30))
 
     def test_every_unread_task_has_its_reason_and_none_is_a_body_kind(self):
         for name, e in self.doc['unread_tasks'].items():
             self.assertIn(e['why'], ('sprite', 'palette', 'other'), name)
             self.assertNotIn(name, mt.BODY_TASKS)
             self.assertGreaterEqual(e['scripts'], 1)
+
+    def test_both_files_say_the_same_hit_for_all_536_moves(self):
+        # ML-12, one rule: the sounds and the screen tasks share the hit; a status move (GLARE, SCARY FACE) has none; FLY and DIG have one
+        sounds = json.loads((ROOT / 'data/move-sounds.json').read_text(encoding='utf-8'))['moves']
+        self.assertEqual(len(sounds), 536)
+        for m, e in self.moves.items():
+            for a, b in zip(e['turns'], sounds[m]['turns']):
+                self.assertEqual(a['hit'], b['hit'], m)
+        for status in ('MOVE_GLARE', 'MOVE_SCARY_FACE'):
+            self.assertTrue(all(t['hit'] is None for t in self.moves[status]['turns']), status)
+        self.assertIsNotNone(self.moves['MOVE_FLY']['turns'][1]['hit'])
+        self.assertIsNotNone(self.moves['MOVE_DIG']['turns'][1]['hit'])
+
+    def test_the_battler_is_read_from_the_tasks_own_argument(self):
+        # ROAR and WHIRLWIND blow the TARGET off the screen: AnimTask_SlideOffScreen reads it from argument 0
+        for m in ('MOVE_ROAR', 'MOVE_WHIRLWIND'):
+            slide = [t for t in self.tasks(m) if t['task'] == 'AnimTask_SlideOffScreen']
+            self.assertEqual([t['who'] for t in slide], ['target'], m)
+
+    def test_whole_screen_layers_are_overlays_and_battler_changes_are_not_unread(self):
+        self.assertEqual([t['task'] for t in self.tasks('MOVE_FAKE_OUT', kind='screen_overlay')], ['AnimTask_FakeOut'])
+        for name in ('AnimTask_AttackerPunchWithTrace', 'AnimTask_RapinSpinMonElevation', 'AnimTask_MoonlightEndFade', 'AnimTask_FakeOut',
+                     'AnimTask_ScaryFace', 'AnimTask_CreateSurfWave', 'AnimTask_CreateSpotlight'):
+            self.assertNotIn(name, self.doc['unread_tasks'], name)
+
+    def test_an_estimate_is_never_marked_exact(self):
+        for e in self.moves.values():
+            for turn in e['turns']:
+                for t in turn['tasks']:
+                    if t['task'] in ('fadetobg', 'fadetobgfromset', 'restorebg') or t['kind'] == 'battler_show' and 'Ball' in t['task']:
+                        self.assertFalse(t.get('frames_exact', False), t['task'])
 
     def test_it_is_what_the_tool_makes_now(self):
         base = pathlib.Path(os.environ.get('FR3D_MS_BASE', ROOT))      # a folder holding reference/ and data/ (CI: the tree)
@@ -224,7 +255,7 @@ class TheFile(unittest.TestCase):
             if os.environ.get('CI'):
                 self.fail('CI: the decomposition or the sounds data is missing, so the file cannot be checked (layout drift?)')
             self.skipTest('the decomposition or the sounds data is not on this machine')
-        moves, status, unread, cmds = mt.build(decomp, sounds)
+        moves, status, unread, cmds = mt.build(decomp, sounds, base / 'data')
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d) / 'm.json'
             mt.write(moves, status, unread, cmds, out)

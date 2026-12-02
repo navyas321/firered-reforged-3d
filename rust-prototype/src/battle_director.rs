@@ -1799,7 +1799,7 @@ mod tests {
         play_look_at(p, side, move_id, 0, 1, frames)
     }
 
-    /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: its loop at 0 and 5, the flame at 30), panned by who
+    /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: loadspritegfx's 3 frames, its loop at 3 and 8, the flame at 33), panned by who
     /// uses it (the player's side the left, the foe's the right).
     #[test]
     fn a_looks_sounds_are_asked_at_their_frames_panned_by_side() {
@@ -1808,10 +1808,10 @@ mod tests {
         };
         let mut p = player_with_boxes();
         let asked = play_look(&mut p, 0, "MOVE_EMBER", 60);
-        assert_eq!(ember(&asked), [(0, 144, -64), (5, 144, -64), (30, 137, 63)]);
+        assert_eq!(ember(&asked), [(3, 144, -64), (8, 144, -64), (33, 137, 63)]);
         assert_eq!(p.look_cues, 3);
         let mut p = player_with_boxes();
-        assert_eq!(ember(&play_look(&mut p, 1, "MOVE_EMBER", 60)), [(0, 144, 63), (5, 144, 63), (30, 137, -63)]);
+        assert_eq!(ember(&play_look(&mut p, 1, "MOVE_EMBER", 60)), [(3, 144, 63), (8, 144, 63), (33, 137, -63)]);
     }
 
     /// The game's speed (2x, 4x) runs the look's clock faster and the cues with it: the same cues, each once, none skipped, each on

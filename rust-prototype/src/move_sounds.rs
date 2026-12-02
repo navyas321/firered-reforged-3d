@@ -202,14 +202,14 @@ mod tests {
         t.iter().filter_map(|x| if let Sound::Effect { number, pan } = x.sound { Some((x.frame, number, pan)) } else { None }).collect()
     }
 
-    /// EMBER's script: loopsewithpan SE_M_EMBER (144) at the attacker every 5 frames twice, then 30 frames on
+    /// EMBER's script: loadspritegfx (3 frames: Cmd_loadspritegfx waits as delay 1 does), then loopsewithpan SE_M_EMBER (144) at the attacker every 5 frames twice, then 30 frames on
     /// playsewithpan SE_M_FLAME_WHEEL (137) at the target (read by hand from battle_anim_scripts.s 936-949; the delays are 4 + 4 + 16
-    /// frames of 2 more each).
+    /// frames of 2 more each; 3 + 6 + 6 + 18 = 33).
     #[test]
     fn ember_plays_its_loop_then_the_flame_at_the_target_on_the_users_side_and_mirrored() {
-        assert_eq!(effects(&timeline("MOVE_EMBER", 0, 0, 1)), [(0, 144, -64), (5, 144, -64), (30, 137, 63)]);
+        assert_eq!(effects(&timeline("MOVE_EMBER", 0, 0, 1)), [(3, 144, -64), (8, 144, -64), (33, 137, 63)]);
         // The foe uses it: its side is the right and the player's the left (BattleAnimAdjustPanning).
-        assert_eq!(effects(&timeline("MOVE_EMBER", 0, 1, 0)), [(0, 144, 63), (5, 144, 63), (30, 137, -63)]);
+        assert_eq!(effects(&timeline("MOVE_EMBER", 0, 1, 0)), [(3, 144, 63), (8, 144, 63), (33, 137, -63)]);
     }
 
     /// SURF: panse SE_M_SURF (156) from the attacker to the target, +2 a frame from frame 26: a first sound and 64 pan steps, the

@@ -25,6 +25,7 @@ The kinds (`kind`), and the FireRed tasks, commands and sprite templates each ta
                  gSimplePaletteBlendSpriteTemplate, gComplexPaletteBlendSpriteTemplate.
   screen_flash   AnimTask_Flash (FLASH: the battlers go black and the background white, then fade back), AnimTask_FadeScreenToWhite,
                  AnimTask_HardwarePaletteFade (the screen fades to or from a colour).
+  screen_overlay a whole-screen layer or window (FAKE OUT's darkened strip, the spotlight, SCARY FACE, the fogs, SURF's wave).
   invert         AnimTask_InvertScreenColor (which of the background, the attacker, the target).
   background     fadetobg, fadetobgfromset, changebg, restorebg (the backdrop by its FireRed name) and the tasks that load or
                  move a backdrop of one move (SetPsychicBackground, ...).
@@ -72,6 +73,12 @@ FLASH_TASKS = {'AnimTask_Flash', 'AnimTask_FadeScreenToWhite', 'AnimTask_Hardwar
 BG_TASKS = {'AnimTask_SetPsychicBackground', 'AnimTask_LoadSandstormBackground', 'AnimTask_MoveSeismicTossBg',
             'AnimTask_SeismicTossBgAccelerateDownAtEnd', 'AnimTask_MoveSkyUppercutBg', 'AnimTask_PositionFissureBgOnBattler',
             'AnimTask_MementoHandleBg', 'AnimTask_HeartsBackground', 'AnimTask_CurseStretchingBlackBg'}
+# The battler the C reads from the task's own argument 0 (anim bank: 0 attacker, 1 target, 2 and 3 the partners). Every other task
+# of HIDE_TASKS has the attacker hard-coded in its C (gBattleAnimAttacker / GetAnimBattlerSpriteId(ANIM_ATTACKER)):
+# AttackerFadeToInvisible, AttackerFadeFromInvisible, SetAttackerInvisibleWaitForSignal, SubstituteFadeToInvisible,
+# MonToSubstitute, SwapMonSpriteToFromSubstitute, Teleport, Minimize, SkullBashPosition, SwitchOutShrinkMon, Withdraw, the
+# Dig tasks, and the ball sprites of FLY, BOUNCE and DIVE. SetAllNonAttackersInvisiblity is every battler but the attacker.
+HIDE_WHO_ARG = {'AnimTask_SlideOffScreen': 0}
 HIDE_TASKS = {'AnimTask_AttackerFadeToInvisible': ('battler_hide', 'attacker_fades_out'),
               'AnimTask_SetAttackerInvisibleWaitForSignal': ('battler_hide', 'attacker_hidden_until_signal'),
               'AnimTask_SetAllNonAttackersInvisiblity': ('battler_hide', 'all_but_attacker'),
@@ -81,7 +88,7 @@ HIDE_TASKS = {'AnimTask_AttackerFadeToInvisible': ('battler_hide', 'attacker_fad
               'AnimTask_SwapMonSpriteToFromSubstitute': ('battler_move', 'swap_with_substitute'),
               'AnimTask_Teleport': ('battler_move', 'teleport'),
               'AnimTask_Minimize': ('battler_move', 'minimize'),
-              'AnimTask_SlideOffScreen': ('battler_move', 'slide_off_screen'),
+              'AnimTask_SlideOffScreen': ('battler_move', 'slide_off_screen'),   # WHO from argument 0 (ROAR, WHIRLWIND: the target)
               'AnimTask_SkullBashPosition': ('battler_move', 'skull_bash_position'),
               'AnimTask_SwitchOutShrinkMon': ('battler_move', 'switch_out_shrink'),
               'AnimTask_Withdraw': ('battler_move', 'withdraw')}
@@ -98,6 +105,9 @@ BALL_TEMPLATES = {'gFlyBallUpSpriteTemplate': ('battler_hide', 'fly_up'),
 # 1 target as FireRed's anim bank) or the fixed battler the C code reads (GetAnimBattlerSpriteId(ANIM_ATTACKER)); the names come
 # from the comment above the task in src/battle_anim_*.c, a name 'who' marks the battler's own argument.
 BODY_TASKS = {
+    'AnimTask_AttackerPunchWithTrace': ('punch_with_trace', 'attacker', ['trace_colour', 'trace_blend']),
+    'AnimTask_MoveAttackerMementoShadow': ('memento_shadow_scanlines', 'attacker', []),
+    'AnimTask_MoveTargetMementoShadow': ('memento_shadow_scanlines', 'target', []),
     'AnimTask_TranslateMonElliptical': ('ellipse', 0, ['who', 'width', 'height', 'loops', 'speed']),
     'AnimTask_TranslateMonEllipticalRespectSide': ('ellipse', 0, ['who', 'width', 'height', 'loops', 'speed']),
     'AnimTask_ScaleMonAndRestore': ('scale_and_restore', 3, ['x_scale_delta', 'y_scale_delta', 'duration', 'who', 'sprite_mode']),
@@ -142,6 +152,17 @@ BODY_TASKS = {
     'AnimTask_MoveHeatWaveTargets': ('heat_wave_pushes_targets', 'target', []),
     'AnimTask_ExtrasensoryDistortion': ('scanline_slices', 'target', ['stage']),
 }
+# Whole-screen layers and windows (not a battler's sprite or palette, not one effect sprite): `screen_overlay`, with what it is.
+SCREEN_OVERLAYS = {
+    'AnimTask_FakeOut': 'a window that darkens the screen around a bright strip (letterbox)',
+    'AnimTask_CreateSpotlight': 'a window that darkens the screen except a spot',
+    'AnimTask_RemoveSpotlight': 'the spotlight window is taken away',
+    'AnimTask_ScaryFace': 'a full-screen face layer, blended over the stage',
+    'AnimTask_HazeScrollingFog': 'a full-screen fog layer that scrolls, the battlers faded to black',
+    'AnimTask_MistBallFog': 'a full-screen fog layer',
+    'AnimTask_CreateSurfWave': 'a full-screen wave layer that sweeps over the stage',
+    'AnimTask_DrawFallingWhiteLinesOnAttacker': 'white lines falling over the attacker through a window mask',
+}
 # The same for sprite templates that are only dummies carrying a callback that moves a battler (battle_anim_mon_movement.c).
 BODY_TEMPLATES = {
     'gHorizontalLungeSpriteTemplate': ('lunge', 'attacker', ['frames_each_way', 'pixels_per_frame']),
@@ -158,22 +179,21 @@ def _why(word, names):
 
 
 UNREAD_WHY = {
-    # sprite: an effect sprite (bolts, orbs, drops, clouds, flames), a COPY of a battler drawn as an effect (clones, shadows,
-    # silhouettes, traces) or pure drawing: no change to the battler's own sprite
-    **_why('sprite', """StartSinAnimTimer TraceMonBlended CreateSurfWave ElectricBolt AttackerPunchWithTrace ElectricChargingParticles
-        FrozenIceCube AirCutterProjectile BarrageBall CreateRaindrops CreateSmallSolarBeamOrbs DestinyBondWhiteShadow DoubleTeam
-        DrawFallingWhiteLinesOnAttacker DrillPeckHitSplats GlareEyeDots GrudgeFlames Hail ImprisonOrbs InitMementoShadow LeafBlade
-        MorningSunLightBeam MoveAttackerMementoShadow MoveTargetMementoShadow NightShadeClone NightmareClone OdorSleuthMovement
+    # sprite: an effect sprite (bolts, orbs, drops, clouds, flames) or a COPY of a battler drawn as an effect (clones, shadows,
+    # silhouettes, traces): the battler's own sprite and palette are not changed
+    **_why('sprite', """StartSinAnimTimer TraceMonBlended ElectricBolt ElectricChargingParticles FrozenIceCube AirCutterProjectile
+        BarrageBall CreateRaindrops CreateSmallSolarBeamOrbs DestinyBondWhiteShadow DoubleTeam DrillPeckHitSplats GlareEyeDots
+        GrudgeFlames Hail ImprisonOrbs LeafBlade MorningSunLightBeam NightShadeClone NightmareClone OdorSleuthMovement
         RolePlaySilhouette Rollout ShockWaveLightning ShockWaveProgressingBolt ShrinkTargetCopy SketchDrawMon SkillSwap
-        SmokescreenImpact SpeedDust SpiteTargetShadow TransparentCloneGrowAndShrink VoltTackleBolt WaterSport WaterSpoutRain"""),
-    # palette: only the colours of a particle's palette or a palette buffer the script copies; no battler is tinted
+        SmokescreenImpact SpeedDust SpiteTargetShadow StatusClearedEffect TransparentCloneGrowAndShrink VoltTackleBolt WaterSport
+        WaterSpoutRain"""),
+    # palette: only the colours of a particle's palette, or a palette buffer the script copies for a later restore
     **_why('palette', """AnimateGustTornadoPalette BlendParticle FlashAnimTagWithColor MusicNotesClearRainbowBlend MusicNotesRainbowBlend
         CycleMagicalLeafPal AllocBackupPalBuffer AlphaFadeIn BlendColorCycleByTag BlendPalInAndOutByTag Conversion2AlphaBlend
         ConversionAlphaBlend CopyPalFadedToUnfaded CopyPalUnfadedFromBackup CopyPalUnfadedToBackup FreeBackupPalBuffer
         FreeMusicNotesPals LoadMusicNotesPals RotateAuroraRingColors"""),
-    # other: a window, an overlay layer, a layer priority or a query: nothing of the battler, no sprite, no palette
-    **_why('other', """ScaryFace FakeOut HazeScrollingFog MistBallFog StatusClearedEffect CreateSpotlight RemoveSpotlight
-        RapinSpinMonElevation SporeDoubleBattle MoonlightEndFade InitAttackerFadeFromInvisible GetIsDoomDesireHitTurn"""),
+    # other: moves a battler's sprite between layers (no visible change by itself), or a query
+    **_why('other', """InitMementoShadow SporeDoubleBattle GetIsDoomDesireHitTurn"""),
 }
 
 
@@ -288,10 +308,6 @@ class TaskWalk(ms.Walk):
         v = self.num(tok)
         return BATTLER[v] if v is not None and 0 <= v < len(BATTLER) else f'unread({tok})'
 
-    def mark_target_hit(self, task, who):
-        if who == 'target':
-            self.mark_hit('shake', task)
-
     # -- the run, counting the commands that make no kind
     def run(self):
         ops = self.s.ops
@@ -314,14 +330,14 @@ class TaskWalk(ms.Walk):
     def c_fadetobg(self, a):
         bg = self.num(a[0])
         self.add('background', 'fadetobg', action='fade_to', bg=self.bg_names.get(bg, f'BG_{bg}'), bg_id=bg,
-                 frames=ms.FADE_FRAMES, frames_exact=True)
+                 frames=ms.FADE_FRAMES, frames_exact=False)
         ms.Walk._fade(self, a)
 
     def c_fadetobgfromset(self, a):
         # Cmd_fadetobgfromset: the player's set when the TARGET is on the player's side; the walk's foe target takes the first.
         bg = self.num(a[0])
         self.add('background', 'fadetobgfromset', action='fade_to', bg=self.bg_names.get(bg, f'BG_{bg}'), bg_id=bg,
-                 from_set=[self.bg_names.get(self.num(x), x) for x in a[:3]], frames=ms.FADE_FRAMES, frames_exact=True)
+                 from_set=[self.bg_names.get(self.num(x), x) for x in a[:3]], frames=ms.FADE_FRAMES, frames_exact=False)
         ms.Walk._fade(self, a)
 
     def c_changebg(self, a):
@@ -329,7 +345,7 @@ class TaskWalk(ms.Walk):
         self.add('background', 'changebg', action='change_to', bg=self.bg_names.get(bg, f'BG_{bg}'), bg_id=bg)
 
     def c_restorebg(self, a):
-        self.add('background', 'restorebg', action='restore', frames=ms.FADE_FRAMES, frames_exact=True)
+        self.add('background', 'restorebg', action='restore', frames=ms.FADE_FRAMES, frames_exact=False)
         ms.Walk._fade(self, a)
 
     def c_setalpha(self, a):
@@ -367,7 +383,9 @@ class TaskWalk(ms.Walk):
                      what=MOVE_SHAKE_MODES.get(mode, f'mode {mode}'))
         elif tpl in BALL_TEMPLATES:
             kind, how = BALL_TEMPLATES[tpl]
-            self.add(kind, tpl, how=how, who='attacker',
+            # The ball sprite's own length depends on the battler's place on the screen (it ends off screen or when it has landed):
+            # an estimate, SPRITE_FRAMES, never read.
+            self.add(kind, tpl, how=how, who='attacker', frames=ms.SPRITE_FRAMES,
                      **({'when': 'when the ball sprite ends'} if kind == 'battler_show' else {}))
         self.cur = None
         super().c_createsprite(a)
@@ -394,6 +412,19 @@ class TaskWalk(ms.Walk):
         if name in BODY_TASKS:
             how, who, names = BODY_TASKS[name]
             self.add_body(name, how, who, names, real)
+        elif name == 'AnimTask_RapinSpinMonElevation':
+            # battle_anim_effects_3.c: argument 0 false = the attacker's elevation, else the target's (the battler bends as DRAGON
+            # DANCE's waver does)
+            self.add('body_move', name, how='elevation_bend', who='attacker' if not n(args[0]) else 'target', args={})
+        elif name == 'AnimTask_MoonlightEndFade':
+            self.add('colour_wash', name, palettes=['background', 'attacker', 'target', 'attacker_partner', 'target_partner'],
+                     mode='moonlight_end_fade')
+        elif name == 'AnimTask_InitAttackerFadeFromInvisible':
+            self.add('battler_show', name, how='attacker_fade_in_prepared', who='attacker')
+        elif name in SCREEN_OVERLAYS:
+            self.add('screen_overlay', name, what=SCREEN_OVERLAYS[name], args=[n(x) for x in real])
+        elif name == 'AnimTask_SetAllNonAttackersInvisiblity':
+            self.add('battler_hide' if n(args[0]) else 'battler_show', name, how='all_but_attacker', who='all_but_attacker')
         elif name == 'AnimTask_MetallicShine':
             # AnimTask_MetallicShine (battle_anim_dark.c): the attacker's own palette turns metallic and shines (HARDEN, IRON DEFENSE).
             self.add('colour_wash', name, palettes=['attacker'], mode='metallic_shine', keep_palette=bool(n(args[0])),
@@ -404,7 +435,6 @@ class TaskWalk(ms.Walk):
             mode = {'AnimTask_ShakeMon': 'to_offset_and_back', 'AnimTask_ShakeMon2': 'mirrored',
                     'AnimTask_ShakeMonInPlace': 'in_place'}[name]
             self.add('mon_shake', name, who=who, mode=mode, x=x, y=y, count=count, delay=d)
-            self.mark_target_hit(name, who)
         elif name == 'AnimTask_ShakeAndSinkMon':
             who = self.who(args[0])
             self.add('mon_shake', name, who=who, mode='sink', x=n(args[1]), delay=n(args[2]),
@@ -413,11 +443,9 @@ class TaskWalk(ms.Walk):
             self.add('mon_shake', name, frames=n(args[2]) * (n(args[1]) + 1), who='target',
                      mode='by_move_power' if n(args[0]) == 0 else 'by_damage', delay=n(args[1]), count=n(args[2]),
                      horizontal=bool(n(args[3])), vertical=bool(n(args[4])))
-            self.mark_hit('shake', name)
         elif name == 'AnimTask_ShakeTargetInPattern':
             self.add('mon_shake', name, frames=n(args[0]), who='target', mode='pattern', count=n(args[0]),
                      amplitude=n(args[1]), vertical=bool(n(args[2])), pattern=n(args[3]))
-            self.mark_hit('shake', name)
         elif name == 'AnimTask_HorizontalShake':
             what, intensity, length = n(args[0]), n(args[1]), n(args[2])
             max_battlers = self.env.value('MAX_BATTLERS_COUNT')
@@ -429,7 +457,6 @@ class TaskWalk(ms.Walk):
                 who = 'all_battlers' if what == max_battlers else self.who(args[0])
                 self.add('mon_shake', name, who=who, mode='horizontal',
                          **fields)
-                self.mark_target_hit(name, who)
         elif name == 'AnimTask_ShakeBattleTerrain':
             x, y, count, d = n(args[0]), n(args[1]), n(args[2]), n(args[3])
             self.add('ground_shake', name, what='terrain', axis='x and y', x=x, y=y, count=count, delay=d)
@@ -494,16 +521,12 @@ class TaskWalk(ms.Walk):
             self.add(kind, name, how=how, who='attacker')
         elif name in HIDE_TASKS:
             kind, how = HIDE_TASKS[name]
-            self.add(kind, name, how=how, who='attacker', args=[n(x) for x in real])
+            who = self.who(args[HIDE_WHO_ARG[name]]) if name in HIDE_WHO_ARG else 'attacker'
+            self.add(kind, name, how=how, who=who, args=[n(x) for x in real])
         else:
             self.unread[name] += 1
         self.cur = None
         return super().c_createvisualtask(a)
-
-    def mark_hit(self, kind, what):
-        if self.hit is None:
-            self.hit = {'frame': self.frame, 'exact': self.exact, 'by': kind, 'what': what}
-
 
 def describe(w):
     d = {'tasks': w.tasks, 'hit': ({'frame': w.hit['frame'], 'exact': w.hit['exact'], 'by': w.hit['what']} if w.hit else None),
@@ -515,15 +538,7 @@ def walk_move(script, env, label):
     """All turns of one script and its variants on the runtime queries, as tools/move_sounds.py walks them.
     Returns (turns, unread task Counter of every turn (once per script), command Counter)."""
     probe = TaskWalk(script, env, TaskWalk.SONGS, label).run()
-    if probe.two_turn:
-        turns = [0, 1]
-    elif probe.turn_values:
-        default = 0
-        while default in probe.turn_values:
-            default += 1
-        turns = sorted(set(probe.turn_values) | {default})
-    else:
-        turns = [None]
+    turns, turn_by = ms.turn_plan(probe, lambda t: TaskWalk(script, env, TaskWalk.SONGS, label, turn=t))
     out, unread, cmds = [], collections.Counter(), collections.Counter()
     for t in turns:
         w = TaskWalk(script, env, TaskWalk.SONGS, label, turn=t or 0).run()
@@ -549,7 +564,7 @@ def walk_move(script, env, label):
         if variants:
             entry['variants'] = variants
         out.append(entry)
-    return out, unread, cmds
+    return out, unread, cmds, turn_by
 
 
 def status_labels(text):
@@ -568,8 +583,9 @@ def status_labels(text):
     return rows
 
 
-def build(decomp, sounds_path):
+def build(decomp, sounds_path, data_dir=None):
     decomp = pathlib.Path(decomp)
+    battle_all = json.loads((pathlib.Path(data_dir or ROOT / 'data') / 'battle_all.json').read_text(encoding='utf-8'))
     text = (decomp / 'data/battle_anim_scripts.s').read_text(encoding='utf-8', errors='replace')
     script = TaskScript(text)
     env = TaskEnv(load_defines(decomp))
@@ -581,11 +597,18 @@ def build(decomp, sounds_path):
             continue
         mid = 'MOVE_' + label[5:]
         try:
-            turns, unread, cmds = walk_move(script, env, label)
+            turns, unread, cmds, turn_by = walk_move(script, env, label)
         except ms.ScriptError as e:
             failures[mid] = str(e)
             continue
+        # ML-12: a status move carries no hit (ms.hit_for: the one rule the sounds data uses too).
+        for turn in turns:
+            turn['hit'] = ms.hit_for(battle_all['moves'][mid]['power'], turn['hit'])
+            for variant in turn.get('variants', {}).values():
+                variant['hit'] = ms.hit_for(battle_all['moves'][mid]['power'], variant['hit'])
         moves[mid] = {'source': 'script', 'script': label, 'turns': turns}
+        if turn_by:
+            moves[mid]['turn_by'] = turn_by
         for n in unread:
             unread_moves[n].add(mid)
         for n in cmds:
@@ -605,7 +628,11 @@ def build(decomp, sounds_path):
             raise ms.ScriptError(f'{mid} is not in the sounds data (move-sounds.json is not the one this tool pairs by)')
     status = {}
     for label, anim in status_labels(text):
-        turns, unread, cmds = walk_move(script, env, label)
+        turns, unread, cmds, _by = walk_move(script, env, label)
+        for turn in turns:      # a status condition is not a move that damages: no hit
+            turn['hit'] = ms.hit_for(0, turn['hit'])
+            for variant in turn.get('variants', {}).values():
+                variant['hit'] = ms.hit_for(0, variant['hit'])
         status[anim] = {'script': label, 'turns': turns}
         for n in unread:
             unread_moves[n].add(anim)
@@ -663,9 +690,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--decomp', default=str(ROOT / 'reference/pokefirered'))
     ap.add_argument('--sounds', default=str(ROOT / 'data/move-sounds.json'))
+    ap.add_argument('--data', default=str(ROOT / 'data'), help='the folder with battle_all.json (the data steps)')
     ap.add_argument('--out', default=str(ROOT / 'data/move-screen-tasks.json'))
     args = ap.parse_args()
-    moves, status, unread, cmds = build(args.decomp, args.sounds)
+    moves, status, unread, cmds = build(args.decomp, args.sounds, args.data)
     print(f'{len(moves)} moves ({sum(1 for e in moves.values() if e["source"] == "script")} FireRed scripts, '
           f'{sum(1 for e in moves.values() if e["source"] == "pairing")} paired), {len(status)} status rows')
     print('moves with a task of each kind:', kind_counts(moves))
