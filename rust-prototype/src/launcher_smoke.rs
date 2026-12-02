@@ -219,7 +219,7 @@ pub(super) fn drive(
             sm.fresh_wait += 1;
         }
     }
-    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
+    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
         keys.release(k);
     }
     let shot = |sm: &mut LauncherSmoke, c: &mut Commands, name: &str| {
@@ -360,7 +360,7 @@ pub(super) fn drive(
             if sm.t == 20 {
                 title.ask_return(true);
             } else if sm.t == 40 {
-                keys.press(KeyCode::ArrowDown);
+                keys.press(KeyCode::ArrowRight);
             } else if sm.t == 60 {
                 keys.press(KeyCode::Space);
             } else if sm.t > 60 && title.open {
@@ -390,7 +390,7 @@ pub(super) fn drive(
                 70 => {
                     let asking = title.asking();
                     sm.check("NEW GAME asks first when saves exist", asking, format!("{asking}"));
-                    keys.press(KeyCode::ArrowUp);
+                    keys.press(KeyCode::ArrowLeft);
                 }
                 90 => keys.press(KeyCode::Space),
                 t if t > 90 && !title.open => {
@@ -459,7 +459,7 @@ pub(super) fn drive(
                 }
                 24 => {
                     sm.check("TO THE TITLE SCREEN asks FireRed's save question", title.asking(), format!("{}", title.asking()));
-                    keys.press(KeyCode::ArrowDown);
+                    keys.press(KeyCode::ArrowRight);
                 }
                 25 => keys.press(KeyCode::Space),
                 _ if title.open => {
@@ -508,7 +508,7 @@ pub(super) fn drive(
                     sm.check("NO keeps the save", !title.asking() && file(2).exists(), format!("file {}", file(2).exists()));
                     keys.press(KeyCode::Delete);
                 }
-                11 => keys.press(KeyCode::ArrowUp),
+                11 => keys.press(KeyCode::ArrowLeft),
                 12 => keys.press(KeyCode::Space),
                 13 => {
                     // V3-2: YES deletes for good: no file of SAVE 2 is left beside the saves.

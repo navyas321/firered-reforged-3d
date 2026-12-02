@@ -1,0 +1,119 @@
+"""The rules that lay a map's Let's Go models on FireRed's grid (area_rules.py, world_fit.entries), on made-up maps:
+no game file needed. usage: python test_area_rules.py   (or pytest)
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import area_rules  # noqa: E402
+import world_fit  # noqa: E402
+
+
+def made_map(rows, **kw):
+    w = len(rows[0])
+    return dict(dict(id='m', tiles=rows, cells=[0] * (w * len(rows)), behaviors=[0] * (w * len(rows)), warps=[],
+                     connections=[], props=[]), **kw)
+
+
+def test_seam_is_the_middle_of_the_overlap():
+    # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
+    south, north = [0, 24, 40, 80], [0, 24, 0, 50]
+    s, n = area_rules.band_seams([south, north], 24, 80)
+    assert s == {'up': 44.5} and n == {'down': 44.5}
+    assert area_rules.beyond(s, 10, 40) and not area_rules.beyond(s, 10, 50)
+    assert area_rules.beyond(n, 10, 50) and not area_rules.beyond(n, 10, 40)
+    # Bands that only touch: the seam is their shared edge; a band reaching the map's edge has no seam there.
+    a, b = area_rules.band_seams([[0, 30, 0, 20], [30, 108, 0, 20]], 108, 20)
+    assert a == {'right': 29.5} and b == {'left': 29.5}
+    assert area_rules.band_seams([[0, 24, 0, 20]], 24, 20) == [{}]
+
+
+def test_entries_group_cells_and_take_kinds():
+    maps = dict(gate=dict(id='gate', indoor=True, tiles=['.'], connections=[]),
+                cave=dict(id='cave', indoor=False, tiles=['.'], connections=[]),
+                route_center=dict(id='route_center', indoor=True, tiles=['.'], connections=[]))
+    fm = made_map(['....'] * 4, connections=[dict(map='x', direction='up', offset=0)],
+                  warps=[dict(at=[1, 2], map='gate'), dict(at=[2, 2], map='gate'), dict(at=[0, 0], map='cave'),
+                         dict(at=[3, 3], map='route_center')])
+    es = world_fit.entries(fm, maps)
+    got = sorted((e['at'], e['kind']) for e in es)
+    assert got == [((0.0, 0.0), 'cave'), ((1.5, 2.0), 'gate'), ((3.0, 3.0), 'pc')], got
+    # A map no connection joins (a cave floor) has no cave mouths of its own: its warps are ladders.
+    fm2 = made_map(['..'], warps=[dict(at=[0, 0], map='cave')])
+    assert world_fit.entries(fm2, maps) == []
+
+
+def part(kind, centre, mats=('x',), size=0.4, low=0.0):
+    x, z = centre
+    tri = ((x - size, low, z - size), (x + size, low + 1.0, z), (x, low + 1.0, z + size))
+    return dict(kind=kind, key=(0, int(x * 100 + z)), centre=centre, bbox=(x - size, x + size, z - size, z + size),
+                tris=[(m, tri) for m in mats], low=low, path='')
+
+
+def test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays():
+    fm = made_map(['X..', '...'])
+    parts = [part('tree', (0, 0), ('area02_tree1_tree_miki',)), part('tree', (0.3, 0.2)),
+             part('tree', (2, 1), ('area02_tree1_tree_miki',)), part('tree', (2.2, 1.1))]
+    gone, kept, n = area_rules.cull(parts, fm, lambda x, z: 0.0)
+    assert n == 1 and len(kept) == 1
+    assert {p['key'] for p in kept[0]['parts']} == {parts[0]['key'], parts[1]['key']}
+    assert gone == {parts[2]['key'], parts[3]['key']}
+
+
+def test_fill_kind_reads_firered_tiles():
+    fm = made_map(['XX'], tree_metatiles=[5], props=[dict(kind='house', at=[1, 0], size=[1, 1])])
+    fm['cells'] = [5, 9]
+    assert area_rules.fill_kind(fm, 0, 0) == 'tree' and area_rules.fill_kind(fm, 1, 0) == 'tree'
+    out = area_rules.fill(fm, [[0.0, 1.0]], [('own', [dict(kind='tree', parts=[part('tree', (3, 0))], centre=(3, 0))])], [])
+    assert out == [dict(cell=[0, 0], kind='tree', scale=1.0, shrunk=False, intrudes=0, source=dict(model='own', group=0, first=300, at=[3, 0],
+                                                                            parts=[[0, 300]], low=0.0))]
+
+
+def test_a_fill_stays_off_the_cells_one_walks_on():
+    # A wide tree on the blocking cell beside a path: drawn smaller, so it covers less than half of the path cell.
+    fm = made_map(['X.'], tree_metatiles=[5])
+    fm['cells'] = [5, 0]
+    wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
+    narrow = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
+    # SF-6a: the nearest (wide) reaches into the path below head height: the next nearest (narrow), at full size.
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
+    assert out[0]['scale'] == 1.0 and out[0]['source']['at'] == [9, 9] and not out[0]['shrunk'], out
+    # S-3: with none that clears it, even at 0.75: nothing is drawn there, never a fill on a cell one walks on.
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
+    assert out[0]['source'] is None and out[0]['dropped'], out
+
+
+def test_nothing_covers_a_way_in():
+    # S-3: a crown above head height is fine over an ordinary path cell, not over the two cells before a door.
+    fm = made_map(['X..'], tree_metatiles=[5])
+    fm['cells'] = [5, 0, 0]
+    fm['warps'] = [dict(at=[2, 0], map='house')]
+    assert area_rules.ways_in(fm) == {(1, 0), (2, 0)}
+    crown = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
+    ground = lambda x, z: 0.0
+    out = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [crown])], [], ground)
+    assert out[0].get('source') is None or not area_rules.reaches(fm, crown, 0, 0, out[0]['scale'], ground, None, area_rules.ways_in(fm)), out
+
+
+def test_a_crown_above_head_height_stands_on_nothing():
+    # SF-5a: a flat crown 2 cells up over a path cell stands on nothing; the same at 1 cell up stands there.
+    high = ((-0.5, 2.0, -0.5), (0.5, 2.0, -0.5), (0.0, 2.0, 0.5))
+    low = tuple((x, 1.0, z) for x, _, z in high)
+    assert not world_fit.low_samples(high, 0.0) and len(world_fit.low_samples(low, 0.0)) >= 4
+
+
+if __name__ == '__main__':
+    test_a_fill_stays_off_the_cells_one_walks_on()
+    test_nothing_covers_a_way_in()
+    test_a_crown_above_head_height_stands_on_nothing()
+    test_seam_is_the_middle_of_the_overlap()
+    test_entries_group_cells_and_take_kinds()
+    test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays()
+    test_fill_kind_reads_firered_tiles()
+    print('ok')
+
+
+def test_a_patch_of_grass_is_cells_side_by_side():
+    # S-7: a diagonal touch is not a patch.
+    got = sorted(sorted(p) for p in area_rules.patches({(0, 0), (1, 0), (1, 1), (5, 5), (6, 6)}))
+    assert got == [[(0, 0), (1, 0), (1, 1)], [(5, 5)], [(6, 6)]]

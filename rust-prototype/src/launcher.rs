@@ -726,7 +726,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                         Node { width: px(t::DIALOG_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
                         |d| {
                             d.spawn(kit.text(t::BODY, OLD_SAVES_LINE, t::INK));
-                            d.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                            d.spawn(parts::choice_node(firered_native_prototype::list_move::YES_NO)).with_children(|r| {
                                 parts::panel_button_with(r, &kit, OLD_SAVES_CHOICES[0], *yes, Accent::Flame, (Button, DialogAnswer(true)));
                                 parts::panel_button_with(r, &kit, OLD_SAVES_CHOICES[1], !*yes, Accent::Flame, (Button, DialogAnswer(false)));
                             });

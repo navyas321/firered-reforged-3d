@@ -239,7 +239,7 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
     }
 }
 
-fn arrow(d: Cell, p: &super::Preferences) -> KeyCode {
+pub(super) fn arrow(d: Cell, p: &super::Preferences) -> KeyCode {
     let angle = if p.third_person { p.angle } else { 0. };
     [(KeyCode::ArrowUp, 0, -1), (KeyCode::ArrowDown, 0, 1), (KeyCode::ArrowLeft, -1, 0), (KeyCode::ArrowRight, 1, 0)]
         .into_iter()

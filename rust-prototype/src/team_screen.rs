@@ -12,6 +12,7 @@ use super::name_entry::{self, Entry};
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
+use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 use firered_native_prototype::core::Pokemon;
 
 /// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
@@ -127,6 +128,55 @@ pub(super) enum Press {
     Next,
 }
 
+firered_native_prototype::directional_press!(Press);
+
+/// The shape of USE-style buttons of the POKéMON screen: SUMMARY, SWITCH, NICKNAME and CANCEL side by side.
+pub(super) const ACTIONS_SHAPE: Shape = Shape::Row;
+
+impl Mode {
+    /// How the choices of this mode are laid out: drawn (pokemon_screen.rs) and moved from this one value.
+    pub(super) fn shape(&self) -> Option<Shape> {
+        match self {
+            Mode::Actions(_) => Some(ACTIONS_SHAPE),
+            Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) => Some(YES_NO),
+            Mode::List | Mode::Choose => Some(Shape::Column),
+            _ => None,
+        }
+    }
+}
+
+/// The keys of the open screen, in the order they are looked at: the one table of the game's input and of its test.
+const KEY_PRESSES: [(KeyCode, Press); 16] = [
+    (KeyCode::ArrowUp, Press::Up),
+    (KeyCode::KeyW, Press::Up),
+    (KeyCode::ArrowDown, Press::Down),
+    (KeyCode::KeyS, Press::Down),
+    (KeyCode::ArrowLeft, Press::Left),
+    (KeyCode::KeyA, Press::Left),
+    (KeyCode::ArrowRight, Press::Right),
+    (KeyCode::KeyD, Press::Right),
+    (KeyCode::Space, Press::Confirm),
+    (KeyCode::Enter, Press::Confirm),
+    (KeyCode::ShiftLeft, Press::Back),
+    (KeyCode::Backspace, Press::Back),
+    (KeyCode::KeyQ, Press::Prev),
+    (KeyCode::KeyE, Press::Next),
+    (KeyCode::Escape, Press::Close),
+    (KeyCode::KeyT, Press::Close),
+];
+
+/// The press a key event this frame gives: what `controls` reads.
+pub(super) fn press_of(keys: &ButtonInput<KeyCode>) -> Option<Press> {
+    KEY_PRESSES.iter().find(|(key, _)| keys.just_pressed(*key)).map(|(_, press)| *press)
+}
+
+impl Team {
+    /// The shape of what is on screen to choose from, when the screen is open.
+    pub(super) fn shape(&self) -> Option<Shape> {
+        self.open.then(|| self.mode.shape()).flatten()
+    }
+}
+
 /// What a press changed in the team.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Effect {
@@ -218,6 +268,7 @@ impl Team {
             self.close();
             return Effect::None;
         }
+        let shape = self.mode.shape();
         match (&mut self.mode, press) {
             (Mode::Name(_), _) => {}
             (Mode::List, Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
@@ -234,8 +285,12 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            (Mode::Actions(i), Press::Up) => *i = (*i + ACTIONS.len() - 1) % ACTIONS.len(),
-            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % ACTIONS.len(),
+            // SUMMARY, SWITCH, NICKNAME and CANCEL are drawn side by side: left and right move them (BL-3244).
+            (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let (Some(d), Some(shape)) = (press.dir(), shape) {
+                    *i = shape.step(*i, ACTIONS.len(), d, Wrap::Stops);
+                }
+            }
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
             (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
@@ -251,7 +306,6 @@ impl Team {
                 Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
-            (Mode::Actions(_), Press::Left | Press::Right) => {}
             // SU-1: LB and RB (Q and E) and left and right turn the tabs; up and down go to the team's previous and next
             // Pokemon (on the MOVES page they move the highlighted move instead: `step_move`).
             (Mode::Summary(p), Press::Left | Press::Prev) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
@@ -482,25 +536,7 @@ pub(super) fn controls(
         boxes.open_from_menu();
         return;
     }
-    let presses = [
-        (KeyCode::ArrowUp, Press::Up),
-        (KeyCode::KeyW, Press::Up),
-        (KeyCode::ArrowDown, Press::Down),
-        (KeyCode::KeyS, Press::Down),
-        (KeyCode::ArrowLeft, Press::Left),
-        (KeyCode::KeyA, Press::Left),
-        (KeyCode::ArrowRight, Press::Right),
-        (KeyCode::KeyD, Press::Right),
-        (KeyCode::Space, Press::Confirm),
-        (KeyCode::Enter, Press::Confirm),
-        (KeyCode::ShiftLeft, Press::Back),
-        (KeyCode::Backspace, Press::Back),
-        (KeyCode::KeyQ, Press::Prev),
-        (KeyCode::KeyE, Press::Next),
-        (KeyCode::Escape, Press::Close),
-        (KeyCode::KeyT, Press::Close),
-    ];
-    for (key, press) in presses {
+    for (key, press) in KEY_PRESSES {
         if !keys.just_pressed(key) {
             continue;
         }
@@ -616,7 +652,7 @@ pub(super) fn menu_press(team: &mut Team, press: Press, m: &mut Pokemon, name: &
         (Mode::Forget(c), Press::Down) => team.mode = Mode::Forget(step(c, slots.len(), false)),
         (Mode::Forget(c), Press::Confirm) if c < slots.len() => team.mode = Mode::ForgetAsk(c, true),
         (Mode::Forget(_), Press::Back) => team.mode = Mode::MovesMenu(1),
-        (Mode::ForgetAsk(c, yes), Press::Up | Press::Down | Press::Left | Press::Right) => team.mode = Mode::ForgetAsk(c, !yes),
+        (Mode::ForgetAsk(c, yes), Press::Up | Press::Down | Press::Left | Press::Right) => team.mode = Mode::ForgetAsk(c, press.dir().map_or(yes, |d| answer(yes, d))),
         (Mode::ForgetAsk(c, true), Press::Confirm) => {
             let slot = slots.get(c).copied().unwrap_or(4);
             match learn::forget(m, slot) {
@@ -717,6 +753,34 @@ mod tests {
         assert!(!t.open && t.picked.is_none());
     }
 
+    /// BL-3244, through the game's own key table (`press_of`, what `controls` reads): a key event moves the highlight along
+    /// the row of choices on the team card, down does nothing there, and the end of the row does not wrap.
+    #[test]
+    fn a_key_event_moves_the_row_of_choices_and_it_stops_at_its_ends() {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mut t = Team::default();
+        t.open_at(false);
+        t.press(Press::Confirm, 3, "SKY");
+        assert_eq!((t.mode.clone(), t.shape()), (Mode::Actions(0), Some(Shape::Row)));
+        let mut hit = |t: &mut Team, key: KeyCode| {
+            keys.reset_all();
+            keys.press(key);
+            let press = press_of(&keys).expect("the key is one of the screen's");
+            t.press(press, 3, "SKY");
+            t.mode.clone()
+        };
+        assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(1));
+        assert_eq!(hit(&mut t, KeyCode::ArrowDown), Mode::Actions(1), "down does nothing on a row");
+        assert_eq!(hit(&mut t, KeyCode::KeyS), Mode::Actions(1));
+        assert_eq!(hit(&mut t, KeyCode::ArrowLeft), Mode::Actions(0));
+        assert_eq!(hit(&mut t, KeyCode::ArrowLeft), Mode::Actions(0), "the start of the row does not wrap");
+        for _ in 0..6 {
+            hit(&mut t, KeyCode::KeyD);
+        }
+        assert_eq!(t.mode, Mode::Actions(ACTIONS.len() - 1), "the end of the row does not wrap");
+        assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(ACTIONS.len() - 1));
+    }
+
     #[test]
     fn the_actions_summary_switch_nickname_and_back() {
         let mut t = Team::default();
@@ -754,14 +818,16 @@ mod tests {
         assert_eq!(t.mode, Mode::Actions(0));
         // SWITCH picks the card up; A on another swaps.
         t.press(Press::Down, 3, "SKY");
+        assert_eq!(t.mode, Mode::Actions(0), "a row is not moved by up and down");
+        t.press(Press::Right, 3, "SKY");
         t.press(Press::Confirm, 3, "SKY");
         assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(1)));
         t.press(Press::Up, 3, "SKY");
         assert_eq!(t.press(Press::Confirm, 3, "SKY"), Effect::Swap(1, 0));
         // NICKNAME: the entry opens with the shown name; Esc there leaves it, not the screen.
         t.press(Press::Confirm, 3, "SKY");
-        t.press(Press::Down, 3, "SKY");
-        t.press(Press::Down, 3, "SKY");
+        t.press(Press::Right, 3, "SKY");
+        t.press(Press::Right, 3, "SKY");
         t.press(Press::Confirm, 3, "SKY");
         assert!(t.naming());
         t.press(Press::Close, 3, "SKY");
@@ -771,7 +837,7 @@ mod tests {
         assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
         assert_eq!(t.mode, Mode::Actions(2));
         // CANCEL goes back to the cards.
-        t.press(Press::Down, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
     }
@@ -807,8 +873,8 @@ mod tests {
         menu_press(&mut t, Press::Down, &mut m, "BULBA", &data);
         menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
         assert_eq!(t.mode, Mode::ForgetAsk(1, true), "the question about GROWL, YES highlighted");
-        // NO (flip, A): the move stays and the choice of move comes back.
-        menu_press(&mut t, Press::Left, &mut m, "BULBA", &data);
+        // NO (right, A): the move stays and the choice of move comes back.
+        menu_press(&mut t, Press::Right, &mut m, "BULBA", &data);
         menu_press(&mut t, Press::Confirm, &mut m, "BULBA", &data);
         assert_eq!((t.mode.clone(), m.moves), (Mode::Forget(1), [tackle, growl, cut, 0]));
         // YES: gone, the rest shifted up, FireRed's line said, GROWL on the forgotten list.
