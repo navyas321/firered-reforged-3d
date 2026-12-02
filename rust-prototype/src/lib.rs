@@ -95,11 +95,38 @@ impl Npc {
         self.flag.is_empty() || self.flag == "0"
     }
 }
-/// Money as the player reads it, everywhere (decision D-43): "$40". FireRed writes its own currency
-/// sign, which the bundled font lacks; this is the one place to change for amounts the game formats.
-/// The sign inside original texts ("It cost ¥500!") is swapped by the game's font_safe in main.rs.
+/// The Poke Dollar sign, the one money character every text of the game carries: a glyph of the project's own signs fonts
+/// (fonts/fr3d-signs-*.ttf, made by tools/make_signs_font.py) at a private-use code point, so it is text like any other
+/// (money_sign.rs, BL-3245). FireRed's own texts have its money character (U+00A5); `made` writes the sign for it as the
+/// data is read, and `money` writes it.
+pub const POKE_DOLLAR: char = '\u{E000}';
+
+/// FireRed's own money character, as the importers write it in the data's texts.
+const FIRERED_MONEY: char = '\u{a5}';
+
+/// The text of a data file as the game reads it: FireRed's money character is the sign, wherever a text holds it (a JSON
+/// escape or the character itself). Every loader of a data file that holds texts goes through this.
+pub fn made(raw: &str) -> String {
+    raw.replace(FIRERED_MONEY, &POKE_DOLLAR.to_string()).replace("\\u00a5", "\\ue000")
+}
+
+/// 1240 -> "1,240": a number of money grouped by thousands, the one way (shop prices and totals, the pills, the cards).
+pub fn thousands(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Money as the player reads it, everywhere: the Poke Dollar and the grouped number ("¥1,240"). The one function: the
+/// pills, the trainer card, the shop, the battle's prize and pay-out lines all call it.
 pub fn money(amount: u32) -> String {
-    format!("${amount}")
+    format!("{POKE_DOLLAR}{}", thousands(amount))
 }
 
 /// A counter tile (metatile_behaviors.h MB_COUNTER): the person behind it is talked to across it.
@@ -1046,6 +1073,15 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn money_is_the_sign_and_the_grouped_number() {
+        assert_eq!(thousands(1240), "1,240");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_000_000), "1,000,000");
+        assert_eq!((money(0), money(3608), money(999_999)), ("\u{e000}0".to_string(), "\u{e000}3,608".to_string(), "\u{e000}999,999".to_string()));
+        // FireRed's character in a data text, a JSON escape or the character, is the sign; nothing else changes.
+        assert_eq!(made("It cost \\u00a5500! \u{a5}1,000 \\u00e9"), "It cost \\ue000500! \u{e000}1,000 \\u00e9");
+    }
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
     }
