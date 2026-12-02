@@ -54,6 +54,9 @@ struct EscStats {
     refusal: String,
     refused: bool,
     ropes_end: Option<u16>,
+    /// When he landed (seconds), and whether the field has let him go four seconds later.
+    landed_at: f32,
+    free_after: Option<bool>,
 }
 
 #[derive(Default)]
@@ -407,6 +410,14 @@ pub(super) fn drive(
                 }
                 return;
             }
+            if sm.esc.phase == 4 {
+                // Four seconds on: the field has let him go (the map's entry scripts are over), unless a battle has begun.
+                if now - sm.esc.landed_at > 4. {
+                    sm.esc.free_after = Some(!s.game.script_locked);
+                    sm.esc.phase = 3;
+                }
+                return;
+            }
             if sm.esc.phase >= 3 {
                 return;
             }
@@ -424,7 +435,8 @@ pub(super) fn drive(
                     // Where the warp put him (a trainer may see him afterwards: that is FireRed's own rule).
                     sm.esc.landed = Some((s.game.map.clone(), s.game.position));
                     sm.esc.ropes_after = Some(ropes(&session));
-                    sm.esc.phase = 3;
+                    sm.esc.landed_at = now;
+                    sm.esc.phase = 4;
                 }
                 return;
             }
@@ -659,17 +671,18 @@ pub(super) fn check(
             }
         }
         Mode::Escape => {
-            if sm.esc.phase >= 3 || sm.frame > 40_000 || error.is_some() {
+            if sm.esc.phase == 3 || sm.frame > 40_000 || error.is_some() {
                 let e = &sm.esc;
                 let ok = e.line.contains("used the ESCAPE ROPE")
                     && e.ropes_after == Some(e.ropes_before - 1)
                     && e.landed == Some(("route4".to_string(), Cell(19, 6)))
                     && e.facings.len() >= 3
                     && e.refused
+                    && e.free_after == Some(true)
                     && e.ropes_end == Some(e.ropes_before);
                 let note = format!(
-                    "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; end state map {} at {:?}, locked {}, battle {}",
-                    e.refusal, e.refused, e.ropes_end, e.line, e.ropes_before, e.ropes_after, e.facings.len(), e.landed, s.game.map, s.game.position, s.game.script_locked, battle.active
+                    "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; free four seconds after landing {:?}; end state map {} at {:?}, locked {}, battle {}",
+                    e.refusal, e.refused, e.ropes_end, e.line, e.ropes_before, e.ropes_after, e.facings.len(), e.landed, e.free_after, s.game.map, s.game.position, s.game.script_locked, battle.active
                 );
                 sm.notes.push(note);
                 finish = Some(error.is_none() && ok);
