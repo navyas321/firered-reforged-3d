@@ -227,7 +227,6 @@ pub(super) fn drive(
                     sm.line_shot = true;
                 }
             }
-            view.frame = sound.sounds.heal_frame().map(|_| (Vec3::new(heal.seen.centre[0] - 0.3, heal.seen.top, heal.seen.centre[1] - 0.2), 3.4));
             if let Some(f) = sound.sounds.heal_frame() {
                 sm.scene_frames = sm.scene_frames.max(f);
                 sm.healed_in_scene |= healed(&session);
@@ -245,13 +244,13 @@ pub(super) fn drive(
             }
             sm.bows_played = sm.bows_played.max(people.iter().map(|c| c.bows_played()).max().unwrap_or(0));
             // The bow is pictured close: the room's camera looks at her, a few cells high (the same hook as the healing strip's).
-            if sm.bow_from.is_some() && sm.bow_taken < 6 {
+            if sm.bow_from.is_some() && sm.bow_taken < 5 {
                 if let Some(([x, z], _)) = field.actors.displayed(field.selected_person()) {
                     view.frame = Some((Vec3::new(x, 0.9, z), 2.2));
                 }
             }
             if let Some(from) = sm.bow_from {
-                if sm.bow_taken < 6 && sm.t >= from + 6 * sm.bow_taken {
+                if sm.bow_taken < 5 && sm.t >= from + 12 * sm.bow_taken.min(4) - u32::from(sm.bow_taken == 4) {
                     let name = format!("bow-{}-{}.png", sm.bows_shot, sm.bow_taken);
                     c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(name.clone())));
                     sm.shots.push(name);
@@ -259,7 +258,7 @@ pub(super) fn drive(
                 }
             }
             // The text after the heal stays up until its picture is taken.
-            let hold = sm.healed_at.is_some_and(|h| sm.t < h + 90) && !sm.shot_taken;
+            let hold = (sm.healed_at.is_some_and(|h| sm.t < h + 90) && !sm.shot_taken) || (sm.bow_from.is_some() && sm.bow_taken < 5);
             if sm.healed_at.is_some_and(|h| sm.t > h + 20) && s.game.dialogue.is_some() {
                 shot(sm, &mut c, "service-nurse");
             }
@@ -539,6 +538,12 @@ pub(super) fn drive(
                 "a loss wakes the player at the last Center used",
                 s.game.map == "viridian_center" && s.game.position == Cell(7, 4) && lines.contains("whited out"),
                 format!("at {} {:?}; {lines}", s.game.map, s.game.position),
+            );
+            // The white-out's own script (white_out.inc) bows by the same movement path: a second bow, counted and played.
+            sm.check(
+                "the white-out's nurse bows too (Movement_Bow in white_out.inc, the same path)",
+                heal.seen.bows >= 2 && people.iter().map(|c| c.bows_played()).max().unwrap_or(0) >= 2,
+                format!("bows counted {}, played on her model {}", heal.seen.bows, people.iter().map(|c| c.bows_played()).max().unwrap_or(0)),
             );
             sm.check(
                 "then the nurse plays FireRed's after-whiteout scene",

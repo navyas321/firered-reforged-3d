@@ -841,9 +841,25 @@ const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "
 /// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
 /// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
 const BOW: usize = 12;
-/// The bow's clip is 25 frames (ev9999_bow01); the bow FireRed's movement waits for is 48 (`actors::BOW_FRAMES`), so the clip
-/// plays at the rate that spans them: down, held and up over the movement's own length.
-const BOW_CLIP_FRAMES: f32 = 25.;
+/// The bow's clip (Let's Go's ev9999_bow01) is 70 frames: down to its deepest pose (the waist bends 18.5 degrees, the thighs 21) by
+/// frame 30, about there until frame 39, up again by frame 70. FireRed's bow is 8 frames down, 32 held, 8 up (sAnim_NurseBow:
+/// frames 0, 9, 0 of 8, 32, 8): the clip is played down in 8 frames, its deepest pose held 32, and up in 8, not stretched evenly.
+const BOW_CLIP_FRAMES: f32 = 70.;
+const BOW_DEEPEST: f32 = 30.;
+const BOW_UP_FROM: f32 = 39.;
+const BOW_DOWN_FRAMES: f32 = 8.;
+const BOW_HOLD_FRAMES: f32 = 32.;
+/// Which frame of the bow's clip is shown `f` frames into FireRed's 48-frame bow.
+pub(super) fn bow_clip_frame(f: f32) -> f32 {
+    let f = f.max(0.);
+    if f < BOW_DOWN_FRAMES {
+        f / BOW_DOWN_FRAMES * BOW_DEEPEST
+    } else if f < BOW_DOWN_FRAMES + BOW_HOLD_FRAMES {
+        BOW_DEEPEST
+    } else {
+        BOW_UP_FROM + ((f - BOW_DOWN_FRAMES - BOW_HOLD_FRAMES) / BOW_DOWN_FRAMES).min(1.) * (BOW_CLIP_FRAMES - BOW_UP_FROM)
+    }
+}
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
@@ -1463,10 +1479,17 @@ pub(super) fn update(
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
         }
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
-        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
-            else if playback.current == BOW { BOW_CLIP_FRAMES / f32::from(firered_native_prototype::actors::BOW_FRAMES) * game_speed }
-            else { 1. };
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        // The bow is posed at the frame of FireRed's own bow (8 down, 32 held, 8 up), by the time the movement has left.
+        if let (BOW, Some((BOW, until))) = (playback.current, root.action) {
+            let left = ((until - time.elapsed_secs()) * 60. * game_speed).max(0.);
+            let f = f32::from(firered_native_prototype::actors::BOW_FRAMES) - left;
+            if let Some(active) = player.animation_mut(playback.clips[BOW]) {
+                active.seek_to(bow_clip_frame(f) / 60.);
+                active.pause();
+            }
+        }
         if let (THROW, Role::Trainer(side)) = (playback.current, root.role) {
             if let (Some(t), Some(active)) = (director.player.throw_t[side], player.animation_mut(playback.clips[THROW])) {
                 active.seek_to(t);
@@ -1624,6 +1647,21 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::bow_clip_frame;
+
+    /// FireRed's bow is 8 frames down, 32 held, 8 up: the clip is at its start at 0, at its deepest pose from 8 to 40, and at its
+    /// end at 48, never going back on its way.
+    #[test]
+    fn the_bow_clip_goes_down_in_8_holds_its_deepest_pose_for_32_and_comes_up_in_8() {
+        assert_eq!(bow_clip_frame(0.), 0.);
+        assert_eq!(bow_clip_frame(8.), 30.);
+        assert_eq!(bow_clip_frame(24.), 30.);
+        assert_eq!(bow_clip_frame(39.9), 30.);
+        assert!(bow_clip_frame(44.) > 39. && bow_clip_frame(44.) < 70.);
+        assert_eq!(bow_clip_frame(48.), 70.);
+        let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
+        assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
+    }
     use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds, foe_trainer_key_in, npc_key};
 
     /// The foe's trainer: the field person's model, else the picture's, else nobody; a model that is not made is absent at

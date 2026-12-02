@@ -13,6 +13,8 @@ use firered_native_prototype::{Cell, Service};
 /// across); the machine's cups take it as it is. No second number: the places are fractions of the machine's own rectangle
 /// (`heal_scene::places`), so nothing of the machine asks the ball to be larger; the glow and the pulse scale with the radius.
 use super::battle_stage::{BALL_RADIUS, BALL_SCALE};
+/// How many cells high the room's view is while the machine is framed (the museum exhibit's view uses the same hook).
+const CLOSE_VIEW_CELLS: f32 = 3.4;
 /// A ball is put down over this many frames (it grows from nothing to its size).
 const POP: f32 = 6.;
 /// How far above the machine's top a Let's Go ball stands (a hair, so it never sinks into it).
@@ -95,6 +97,8 @@ pub(super) struct Heal {
     warm: (String, Vec<u16>, Vec<Handle<Scene>>),
     /// The scene of the effect under way has been made (or found not to be: no machine): once for each effect.
     begun: bool,
+    /// The camera is on the machine (the effect is playing): given back when it ends or is cut.
+    framed: bool,
 }
 
 fn glow_material(materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
@@ -114,7 +118,7 @@ pub(super) fn update(
     sound: Res<SoundPlayer>,
     session: Res<Session>,
     (s, p, rooms, catalog, _time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
-    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    (mut meshes, mut materials, mut view): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<super::world_shots::ViewOverride>),
     mut placed: Query<(&mut Transform, &mut Visibility), (With<HealPart>, Without<models::Character>)>,
     mut lights: Query<&mut PointLight, With<HealPart>>,
     mut people: Query<(&models::Character, &mut Transform), Without<HealPart>>,
@@ -187,6 +191,20 @@ pub(super) fn update(
                 heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, top, spots, balls, pad, pad_material, light });
             }
         }
+    }
+    // The camera is on the machine while the effect plays, from the first ball put down to the jingle's end: the room's fixed camera
+    // frames the machine's top (at the counter's view six true-size balls are dots), and goes back to the counter's view when the
+    // effect ends or is cut (the sound player's own clock says which: no frame, no close view).
+    match (frame, heal.scene.as_ref()) {
+        (Some(_), Some(sc)) => {
+            view.frame = Some((Vec3::new(sc.machine.rect.centre()[0] - 0.3, sc.top, sc.machine.rect.centre()[1] - 0.2), CLOSE_VIEW_CELLS));
+            heal.framed = true;
+        }
+        _ if heal.framed => {
+            view.frame = None;
+            heal.framed = false;
+        }
+        _ => {}
     }
     // The balls, the glow and the machine's pulse at this frame of the effect.
     if let (Some(sc), Some(f)) = (&heal.scene, frame) {
