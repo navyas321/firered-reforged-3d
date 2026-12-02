@@ -128,10 +128,8 @@ NOT_YET_GROUPS = {
         'addcoins': 'EventScript_HiddenItemScript: the coins given',
     },
     'the PCs (the engine script EventScript_PC)': {
-        'CreatePCMenu': 'EventScript_PC (data/scripts/pc.inc): the game opens its own PC screens; this script is not the one a player meets',
         'HallOfFamePCBeginFade': 'EventScript_PC: the Hall of Fame entry of the PC menu',
         'PlayerPC': 'EventScript_PC: the player\'s PC (items)',
-        'ShowPokemonStorageSystemPC': 'EventScript_PC: the Pokemon storage system',
     },
     'the town map (wall maps)': {
         'ShowTownMap': 'EventScript_WallTownMap (the engine starts it at a wall map): the TOWN MAP screen',
@@ -166,8 +164,6 @@ STUB_GROUPS = {
     },
     'the PCs in the field': {
         'BedroomPC': "the player's bedroom PC: the arm is empty, so no PC menu opens after \"booted up the PC\"",
-        'AnimatePcTurnOn': "the PC's screen coming on is not drawn",
-        'AnimatePcTurnOff': "the PC's screen going off is not drawn",
         'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
     "the scripts' music and fades": {
