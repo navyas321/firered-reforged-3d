@@ -224,12 +224,43 @@ pub(super) fn catch_view(ball: Vec3, camera_at: Vec3) -> (Vec3, Vec3) {
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
 const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
+/// A line of a hidden close-up run's ball log (`--battle-flow-ball-close`): the file `ball-clip.log` in the run's folder.
+fn ball_log(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("ball-clip.log") {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 /// A ball model standing in the stage's ball, for one ball key.
 #[derive(Component)]
 pub(super) struct BallModel {
     key: &'static str,
     /// Its animation player has the clips (they load after the scene).
     ready: bool,
+    /// The model file's own handle, held for as long as the model stands: a `Gltf` asset nobody holds is unloaded as soon
+    /// as it is loaded (a scene's handle keeps only the scene), so asking for it afresh each frame never found it, the
+    /// clips never came in and the drawn stand-in ball (a sphere with no lid) was shown for every opening (BL-3242).
+    gltf: Handle<bevy::gltf::Gltf>,
+    /// The lid's turn when the model came in (its bind pose, closed), and whether it was ever off it while the ball fell or
+    /// rocked: those clips turn the ball's waist and nothing else, so a lid left open by an earlier clip stayed open (BL-3242).
+    lid_closed: Option<Quat>,
+    lid_open_at_rest: bool,
+    /// Some part of the drawn stand-in was seen while the model was shown (the hidden run fails on it).
+    stand_in_drawn: bool,
+}
+impl BallModel {
+    /// The lid stood open while the ball fell or rocked (the hidden run fails on it).
+    pub(super) fn lid_open_at_rest(&self) -> bool {
+        self.lid_open_at_rest
+    }
+    pub(super) fn stand_in_drawn(&self) -> bool {
+        self.stand_in_drawn
+    }
+    /// The model is drawn: its clips are in and it is not hidden (the hidden run checks that an opening shows it, BL-3242).
+    pub(super) fn is_shown(&self, visibility: &Visibility) -> bool {
+        self.ready && *visibility != Visibility::Hidden
+    }
 }
 /// On the model's animation player: the graph's node of each clip, and the clip posed now.
 #[derive(Component)]
@@ -237,6 +268,9 @@ pub(super) struct BallClips {
     key: &'static str,
     nodes: [AnimationNodeIndex; 9],
     current: Option<usize>,
+    /// Every part of the model as it came in (the bind pose): a clip that does not turn a part leaves it as the clip before
+    /// it left it, so each clip starts from this.
+    bind: Vec<(Entity, Transform)>,
 }
 
 /// Brings the ball's model and its clips in for the ball item the director is showing, and poses the clip the director
@@ -252,21 +286,43 @@ pub(super) fn ball_model(
     mut parent: Query<(Entity, &mut Transform), With<BallPart>>,
     mut models: Query<(Entity, &mut BallModel, &mut Visibility), Without<DrawnBall>>,
     mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
+    drawn_seen: Query<&InheritedVisibility, With<DrawnBall>>,
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
+    mut bones: Query<(&Name, &mut Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
 ) {
+    if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+        for (name, t, target, parent) in &bones {
+            if matches!(name.as_str(), "UpperParts" | "LowerParts") {
+                let players_now: Vec<String> = players.iter().map(|(e, p, _)| format!("{e:?} playing {}", p.playing_animations().count())).collect();
+                ball_log(&format!("bone {name} rot {:?} target {:?} parent {:?} players {players_now:?}", t.rotation.to_array().map(|v| (v * 100.).round() / 100.), target.map(|t| t.player), parent.map(|p| p.parent())));
+            }
+        }
+    }
     let on = director.player.ball.is_some() && state.spawned;
     let key = ball_key(director.player.ball_item);
     let has = catalog.has(key);
+    if on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static LOGGED: AtomicU32 = AtomicU32::new(0);
+        if LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
+            ball_log(&format!("ball_model: key {key} has {has} models {} spawned {}", models.iter().count(), models.iter().map(|(_, m, _)| format!("{}:{}", m.key, m.ready)).collect::<Vec<_>>().join(",")));
+        }
+    }
     let Ok((parent, mut parent_at)) = parent.single_mut() else { return };
-    // The model is brought in the first time its ball is shown.
-    if on && has && !models.iter().any(|(_, m, _)| m.key == key) {
+    // The model is brought in as the battle's stage is up, hidden, so its scene is loaded and its clips are in by the time the
+    // first ball is shown (a ball first asked for at its opening showed the drawn stand-in, which has no lid to open).
+    if state.spawned && has && !models.iter().any(|(_, m, _)| m.key == key) {
         let scene = catalog.scene(key);
         c.entity(parent).with_children(|p| {
             p.spawn((
-                BallModel { key, ready: false },
+                BallModel { key, ready: false, gltf: catalog.gltf(key), lid_closed: None, lid_open_at_rest: false, stand_in_drawn: false },
                 SceneRoot(scene),
-                Transform::from_translation(Vec3::NEG_Y * BALL_RADIUS).with_scale(Vec3::splat(BALL_SCALE)),
+                // The model's own clips (the closed pose, the fall, the rocks, the opening) all stand the ball one radius above its
+                // bind pose (the file's lowest point is 0.0423 m above the model's origin in every clip, 0 in the bind pose), so the
+                // model hangs two radii below the ball's centre: one for the ball's own half height, one for the clips' lift
+                // (at one radius only, the ball floated a radius above its shadow, BL-3242).
+                Transform::from_translation(Vec3::NEG_Y * (BALL_RADIUS * 2.)).with_scale(Vec3::splat(BALL_SCALE)),
                 Visibility::Hidden,
             ));
         });
@@ -276,17 +332,26 @@ pub(super) fn ball_model(
     for (entity, mut model, mut visibility) in &mut models {
         if !model.ready {
             // Its clips: the glTF's named animations, once the file and its scene are both there.
-            let Some(gltf) = gltfs.get(&catalog.gltf(model.key)) else { continue };
+            let Some(gltf) = gltfs.get(&model.gltf) else {
+                if std::env::args().any(|a| a == "--battle-flow-ball-close") {
+                    ball_log("gltf not loaded");
+                }
+                continue;
+            };
             let names: Vec<Handle<AnimationClip>> = BALL_CLIP_NAMES.iter().filter_map(|n| gltf.named_animations.get(*n).cloned()).collect();
             if names.len() != BALL_CLIP_NAMES.len() {
+                ball_log(&format!("clips found {} of {}: {:?}", names.len(), BALL_CLIP_NAMES.len(), gltf.named_animations.keys().collect::<Vec<_>>()));
                 continue;
             }
             let (graph, indices) = AnimationGraph::from_clips(names);
             let graph = graphs.add(graph);
+            let bind: Vec<(Entity, Transform)> = children.iter_descendants(entity).filter_map(|e| bones.get(e).ok().map(|(_, t, _, _)| (e, *t))).collect();
+            model.lid_closed = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None }));
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None, bind: bind.clone() }));
                     model.ready = true;
+                    ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
             }
             continue;
@@ -294,6 +359,17 @@ pub(super) fn ball_model(
         let this = on && model.key == key;
         *visibility = if this { Visibility::Inherited } else { Visibility::Hidden };
         shown |= this;
+        // While the ball falls or rocks its lid is shut: the proof of the reset below.
+        if this && matches!(director.player.ball_clip, Some((super::battle_director::BallClip::Fall | super::battle_director::BallClip::Rock(_), t)) if t > 0.05) {
+            let lid = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
+            if let (Some(lid), Some(closed)) = (lid, model.lid_closed) {
+                model.lid_open_at_rest |= lid.angle_between(closed) > 0.1;
+            }
+            model.stand_in_drawn |= drawn_seen.iter().any(|v| v.get());
+        }
+    }
+    if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+        ball_log(&format!("opening: on {on} has {has} shown {shown}"));
     }
     // A model's own clips rock and open it: the drawn ball's tilt and burst are not added to them.
     if on && shown {
@@ -328,9 +404,17 @@ pub(super) fn ball_model(
         // With no clip asked (in the hand, in flight) the ball is CLOSED: the Open clip at its first frame. Bevy leaves
         // a stopped clip's last pose on the bones, so a ball used before came back open (BL-3236 point 6).
         let want = want.or(Some((1, 0.)));
+        if std::env::args().any(|a| a == "--battle-flow-ball-close") {
+            ball_log(&format!("clip want {want:?} current {:?} key {} seek {:?}", clips.current, clips.key, clips.current.and_then(|i| player.animation(clips.nodes[i]).map(|a| (a.seek_time(), a.is_paused())))));
+        }
         match want {
             Some((i, t)) => {
                 if clips.current != Some(i) {
+                    for (e, bind) in &clips.bind {
+                        if let Ok((_, mut t, _, _)) = bones.get_mut(*e) {
+                            *t = *bind;
+                        }
+                    }
                     player.stop_all();
                     player.play(clips.nodes[i]);
                     clips.current = Some(i);
@@ -409,10 +493,11 @@ pub(super) fn ball(
             t.rotation = Quat::from_rotation_z(tilt);
             t.scale = Vec3::ONE;
         }
-        Ball::Opening(k) => {
+        Ball::Opening(_) => {
             t.translation = rest;
             t.rotation = Quat::IDENTITY;
-            t.scale = Vec3::splat(1. + k * 0.6);
+            // Nothing scales a ball up "to be seen": the lid's own clip opens it.
+            t.scale = Vec3::ONE;
         }
     }
 }
@@ -467,9 +552,11 @@ pub(super) fn update(
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
             b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
-            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+            // Every part of the stand-in is marked: a model of the ball hides them all (the white half, the band and the button stayed
+            // drawn under the model's own ball, which looked like a second ball stacked below it, BL-3242).
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
         });
     }
     let want = screen.active && enabled(&p, &stages);
@@ -718,6 +805,16 @@ pub(super) fn camera(
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
     ball: Query<&Transform, (With<BallPart>, Without<SceneCamera>)>,
 ) {
+    // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
+    if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
+        if let Ok(b) = ball.single() {
+            // From above and a little in front: the Pokemon beside the ball does not stand between it and the camera.
+            let eye = b.translation + Vec3::new(0.15, 0.85, 0.45) * (BALL_RADIUS / 0.127);
+            *camera.0 = Transform::from_translation(eye).looking_at(b.translation, Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 30_f32.to_radians(), near: 0.02, far: 600., ..default() });
+            return;
+        }
+    }
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on stage.
