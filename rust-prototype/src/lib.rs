@@ -166,7 +166,9 @@ pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
     map.warps
         .iter()
         .map(|w| {
-            let mark = own(behavior(w.at)).unwrap_or_else(|| {
+            // BL-3256: a cell added beside a stairs' warp is the same way through, marked as its neighbour is.
+            let lane = if w.source_index == LANE { map.warps.iter().filter(|v| v.source_index != LANE && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1).find_map(|v| own(behavior(v.at))) } else { None };
+            let mark = lane.or_else(|| own(behavior(w.at))).unwrap_or_else(|| {
                 [Cell(-1, 0), Cell(1, 0), Cell(0, -1), Cell(0, 1)]
                     .into_iter()
                     .filter_map(|d| own(behavior(Cell(w.at.0 + d.0, w.at.1 + d.1))))

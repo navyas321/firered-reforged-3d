@@ -717,8 +717,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
 /// BL-3256: the rule for every stairs and escalator a built room draws: each cell of the way on and off it warps. FireRed
 /// gives one cell of the landing a warp (Red's room: (10, 2) of a landing two cells wide), but the piece is drawn across its
 /// whole width, so a cell beside the warp looked like the stairs and could be stood on without going down. Every open
-/// cell on the entry side of the piece, across its width, becomes a warp to the same place (marked `LANE`), with the
-/// stairs' own behavior so it is drawn and counted as the same way through.
+/// cell on the entry side of the piece, across its width, becomes a warp to the same place (marked `LANE`), (its marker is its neighbour's, so it is drawn and counted as the same way through).
 pub fn complete_stair_warps(map: &mut Map) {
     if !map.indoor || room(map).is_none() {
         return;
@@ -727,7 +726,7 @@ pub fn complete_stair_warps(map: &mut Map) {
     if !plan.complete() {
         return;
     }
-    let mut add: Vec<(Cell, Cell, String, u16)> = Vec::new();
+    let mut add: Vec<(Cell, Cell, String)> = Vec::new();
     for piece in plan.pieces.iter().filter(|p| p.stairs.is_some()) {
         let Some((_, entry)) = piece.stairs else { continue };
         let mut lane: Vec<Cell> = Vec::new();
@@ -737,7 +736,7 @@ pub fn complete_stair_warps(map: &mut Map) {
             }
         }
         let Some(base) = lane.iter().find_map(|c| map.warps.iter().find(|w| w.at == *c)) else { continue };
-        let (to, dest, behavior) = (base.to, base.map.clone(), map.behavior(base.at));
+        let (to, dest) = (base.to, base.map.clone());
         for c in lane {
             let taken = map.warps.iter().any(|w| w.at == c)
                 || add.iter().any(|a| a.0 == c)
@@ -745,13 +744,11 @@ pub fn complete_stair_warps(map: &mut Map) {
                 || map.npcs.iter().any(|n| n.at == c)
                 || plan.pieces.iter().any(|q| !q.stand && q.cells.contains(&c));
             if !taken && map.in_bounds(c) && map.terrain_walkable(c) {
-                add.push((c, to, dest.clone(), behavior));
+                add.push((c, to, dest.clone()));
             }
         }
     }
-    let width = map.width();
-    for (at, to, dest, behavior) in add {
-        map.behaviors[at.1 as usize * width + at.0 as usize] = behavior;
+    for (at, to, dest) in add {
         map.warps.push(Warp { at, map: dest, to, source_index: LANE });
     }
 }
