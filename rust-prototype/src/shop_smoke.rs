@@ -182,6 +182,10 @@ pub(super) fn drive(
                         shot(sm, &mut c, "shop-confirm");
                     }
                     104 => press(&mut keys, KeyCode::Space),
+                    // BL-3245: the money pill while it counts down (the pill is rebuilt as its number changes): three pictures with
+                    // the one at 124 below.
+                    107 => shot(sm, &mut c, "shop-counting-1"),
+                    112 => shot(sm, &mut c, "shop-counting-2"),
                     116 => {
                         sm.check("YES: FireRed's line, the POTIONs in the bag, the money paid", dialog == "Here you are!\nThank you!" && in_bag(&session.data, &session.state, potion) == 2 && money == 2400, format!("{dialog:?}, {} POTION, money {money}", in_bag(&session.data, &session.state, potion)));
                     }
