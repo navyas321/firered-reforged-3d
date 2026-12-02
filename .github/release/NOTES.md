@@ -35,6 +35,8 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 **Known problems, fixed next:**
 - The camera can still sink behind a wall or a tree in a few tight spots.
+- In the close shot of a catch, the resting ball's lower edge sits behind the text box.
+- Route 4 runs slower than it should: the new fade costs too much there.
 - Viridian City, Route 2, Viridian Forest, Pewter City and Route 3 still wear FireRed's own squares outdoors.
 - Twelve rooms from Pallet Town to Route 4 are still FireRed's plain blocks, among them OAK's lab and the Pewter Museum.
 - Moves in a battle still look plain. Let's Go's own look for every move is the next big version.
