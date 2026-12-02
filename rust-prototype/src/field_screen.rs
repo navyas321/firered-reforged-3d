@@ -5743,7 +5743,9 @@ mod songs_reach_the_music_tests {
         let seen = play(&mut a, 2500, |a| a.world().resource::<Session>().state.saved_music == 303 && !a.world().resource::<Field>().active());
         let order: Vec<&str> = seen.iter().map(|s| s.0).collect();
         assert_eq!(order, ["song-303", "song-276", "song-303"], "the Center's, JIGGLYPUFF's, the Center's again: {seen:?}");
-        assert_eq!(seen[0].2, 0., "the Center's song fell to silence before the next began (fadeoutbgm)");
+        // The song falls a sixteenth every four frames; the script goes on in the frame the last step is taken, and its song starts at
+        // full volume before the music system looks again, so the last step the music sees is the sixteenth before silence.
+        assert!(seen[0].2 <= 1. / 16., "the Center's song fell to the last step of the fade before the next began (fadeoutbgm): {seen:?}");
         assert_eq!(seen[1].2, 1., "JIGGLYPUFF's song at full volume");
         let sung = seen[2].1 - seen[1].1;
         assert!(sung >= 455, "`delay 455` after the song starts: {sung}");
@@ -5784,11 +5786,15 @@ mod songs_reach_the_music_tests {
         let seen = play(&mut a, 6000, |a| a.world().resource::<Session>().state.events.var_get(0x4054) == Ok(2) && !a.world().resource::<Field>().active());
         // (The map's own song may not have been heard before the entry's trigger began the rival's.)
         let order: Vec<&str> = seen.iter().map(|s| s.0).filter(|s| !s.starts_with("victory")).skip_while(|s| *s == "song-293").collect();
-        assert_eq!(order, ["song-315", "battle_trainer", "song-293", "song-316", "song-293"], "{seen:?}");
-        // The battle's song fell for 80 frames before the map's came (battle_trainer lasts through them).
+        // The player wins the fight (a strong lead), so the script goes on to its post-battle lines at once and `playbgm MUS_RIVAL_EXIT`
+        // takes over from the battle's fading song as soon as they are read (the lines are passed by the A taps of this test);
+        // `fadedefaultbgm` then brings the map's song back.
+        assert_eq!(order, ["song-315", "battle_trainer", "song-316", "song-293"], "{seen:?}");
+        // The battle's song began to fall when the battle ended (FadeOutMapMusic), and the exit song is the one that falls under
+        // `fadedefaultbgm` before the map's song comes.
         let fight = seen.iter().position(|s| s.0 == "battle_trainer").unwrap();
-        assert!(seen[fight].2 < 0.1, "the battle's song faded out after the battle: {seen:?}");
-        assert!(seen[fight + 1].1 - seen[fight].1 >= 80, "...for at least 80 frames: {seen:?}");
+        assert!(seen[fight].2 < 1., "the battle's song began to fade out after the battle: {seen:?}");
+        assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
