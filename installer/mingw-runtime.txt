@@ -4,4 +4,4 @@
 # update this list in the same pull request.
 mingw-w64-x86_64-libgcc 16.2.0-7
 mingw-w64-x86_64-libstdc++ 16.2.0-7
-mingw-w64-x86_64-libwinpthread 14.0.0.r757.g7dceb7d77-1
+mingw-w64-x86_64-libwinpthread 14.0.0.r770.g7e515116e-1
