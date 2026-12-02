@@ -1268,22 +1268,22 @@ pub(super) fn pad_smoke(
         174 | 176 | 178 | 180 | 182 => {
             use super::team_screen::Mode as M;
             let (want, button) = match step {
-                174 => (M::Actions(0), B::DPadRight),
-                176 => (M::Actions(1), B::DPadRight),
-                178 => (M::Actions(2), B::DPadLeft),
-                180 => (M::Actions(1), B::DPadDown),
+                174 => (M::Actions(0), B::DPadDown),
+                176 => (M::Actions(1), B::DPadDown),
+                178 => (M::Actions(2), B::DPadUp),
+                180 => (M::Actions(1), B::DPadRight),
                 _ => (M::Actions(1), B::East),
             };
             let what = match step {
                 174 => "A twice on the start menu's POKeMON opens the choices on SUMMARY",
-                176 => "d-pad right on the team's row of choices moves to SWITCH",
-                178 => "d-pad right again moves to NICKNAME",
-                180 => "d-pad left moves back to SWITCH",
-                _ => "d-pad down does nothing on a row of choices",
+                176 => "d-pad down on the team's list of actions moves to SWITCH",
+                178 => "d-pad down again moves to NICKNAME",
+                180 => "d-pad up moves back to SWITCH",
+                _ => "d-pad right does nothing on a column of actions",
             };
             t.check(what, team.open && team.mode == want, format!("open {}, mode {:?}", team.open, team.mode));
             if step == 176 {
-                // The row with SWITCH highlighted after one RIGHT.
+                // The list with SWITCH highlighted after one DOWN.
                 commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-team-row.png")));
             }
             out.push(b(button, 1.0));
@@ -1304,9 +1304,9 @@ pub(super) fn pad_smoke(
         }
         175 | 177 | 179 | 181 | 183 => {
             let button = match step {
-                175 | 177 => B::DPadRight,
-                179 => B::DPadLeft,
-                181 => B::DPadDown,
+                175 | 177 => B::DPadDown,
+                179 => B::DPadUp,
+                181 => B::DPadRight,
                 _ => B::East,
             };
             out.push(b(button, 0.0));

@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 use firered_native_prototype::core::Pokemon;
 
-/// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
+/// What an entry of the card's list starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Summary,
@@ -23,16 +23,54 @@ pub(super) enum Action {
     Nickname,
     Cancel,
 }
-pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
-impl Action {
-    pub fn label(self) -> &'static str {
-        match self {
-            Action::Summary => "SUMMARY",
-            Action::Switch => "SWITCH",
-            Action::Nickname => "NICKNAME",
-            Action::Cancel => "CANCEL",
-        }
-    }
+
+/// What an entry's condition looks at: the Pokemon the card is on (None while no card is) and how many are in the team.
+pub(super) struct ActionContext<'a> {
+    pub mon: Option<&'a Pokemon>,
+    pub party: usize,
+}
+
+/// One entry of the card's list as the table holds it: a name (what other code says it by), the label shown, a condition
+/// that says when it shows for this Pokemon, and the action it starts.
+pub(super) struct ActionRow {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub shows: fn(&ActionContext) -> bool,
+    pub action: Action,
+}
+
+/// One entry as it is shown: the label and what it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Entry {
+    pub label: &'static str,
+    pub action: Action,
+}
+
+fn always(_: &ActionContext) -> bool {
+    true
+}
+
+/// THE CARD'S ACTIONS (the POKéMON screen's list), BUILT FROM DATA: one row here is one entry, in the order they show.
+/// FireRed's own order (party_menu.c SetPartyMonFieldSelectionActions) is SUMMARY, the Pokemon's field moves, SWITCH, ITEM
+/// (or MAIL), CANCEL; ours are placed just before CANCEL: NICKNAME, then RIDE. Another piece adds an entry as ONE ROW of
+/// this table, at its named place, and edits neither the layout nor the key code (the list is a column drawn by the
+/// choice-list part and moved by the shape rule, FireRed's no-wrap). The places that wait for a piece:
+///   FIELD MOVES: after SUMMARY, one row for each of the Pokemon's field moves (CUT's builder; `shows` says it knows it).
+///   ITEM: after SWITCH (held items' builder).
+///   RIDE: after NICKNAME (the riding builder).
+pub(super) const ACTION_TABLE: [ActionRow; 4] = [
+    ActionRow { name: "summary", label: "SUMMARY", shows: always, action: Action::Summary },
+    // <- FIELD MOVES go here.
+    ActionRow { name: "switch", label: "SWITCH", shows: always, action: Action::Switch },
+    // <- ITEM goes here.
+    ActionRow { name: "nickname", label: "NICKNAME", shows: always, action: Action::Nickname },
+    // <- RIDE goes here.
+    ActionRow { name: "cancel", label: "CANCEL", shows: always, action: Action::Cancel },
+];
+
+/// The list shown for a Pokemon: the table's rows whose condition holds, in the table's order.
+pub(super) fn actions_for(ctx: &ActionContext) -> Vec<Entry> {
+    ACTION_TABLE.iter().filter(|row| (row.shows)(ctx)).map(|row| Entry { label: row.label, action: row.action }).collect()
 }
 
 /// The Summary's pages (FireRed's POKéMON INFO, POKéMON SKILLS, KNOWN MOVES).
@@ -80,6 +118,10 @@ pub(super) enum Mode {
 
 #[derive(Resource, Default)]
 pub(super) struct Team {
+    /// The list shown on the card for the Pokemon it is on (`actions_for`), made again every frame by `controls`.
+    pub actions: Vec<Entry>,
+    /// A list to show instead (a picture of a longer list; set by a smoke only).
+    pub mock_actions: Option<Vec<Entry>>,
     pub open: bool,
     pub cursor: usize,
     /// SWITCH (or party order): the card picked up.
@@ -130,8 +172,9 @@ pub(super) enum Press {
 
 firered_native_prototype::directional_press!(Press);
 
-/// The shape of USE-style buttons of the POKéMON screen: SUMMARY, SWITCH, NICKNAME and CANCEL side by side.
-pub(super) const ACTIONS_SHAPE: Shape = Shape::Row;
+/// The card's list of actions is a column, as FireRed's party menu is (it grows with a Pokemon's field moves), and, as there, it
+/// does not wrap.
+pub(super) const ACTIONS_SHAPE: Shape = Shape::Column;
 
 impl Mode {
     /// How the choices of this mode are laid out: drawn (pokemon_screen.rs) and moved from this one value.
@@ -171,6 +214,20 @@ pub(super) fn press_of(keys: &ButtonInput<KeyCode>) -> Option<Press> {
 }
 
 impl Team {
+    /// The list the card shows: the one made for the Pokemon it is on, or the table's own while none was made.
+    pub(super) fn list(&self, party: usize) -> Vec<Entry> {
+        if let Some(mock) = &self.mock_actions {
+            mock.clone()
+        } else if self.actions.is_empty() {
+            actions_for(&ActionContext { mon: None, party })
+        } else {
+            self.actions.clone()
+        }
+    }
+    /// Where an action stands in the list now.
+    pub(super) fn index_of(&self, party: usize, action: Action) -> usize {
+        self.list(party).iter().position(|e| e.action == action).unwrap_or(0)
+    }
     /// The shape of what is on screen to choose from, when the screen is open.
     pub(super) fn shape(&self) -> Option<Shape> {
         self.open.then(|| self.mode.shape()).flatten()
@@ -269,6 +326,7 @@ impl Team {
             return Effect::None;
         }
         let shape = self.mode.shape();
+        let list = self.list(len);
         match (&mut self.mode, press) {
             (Mode::Name(_), _) => {}
             (Mode::List, Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
@@ -288,12 +346,12 @@ impl Team {
             // SUMMARY, SWITCH, NICKNAME and CANCEL are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let (Some(d), Some(shape)) = (press.dir(), shape) {
-                    *i = shape.step(*i, ACTIONS.len(), d, Wrap::Stops);
+                    *i = shape.step(*i, list.len(), d, Wrap::Stops);
                 }
             }
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
-            (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
+            (Mode::Actions(i), Press::Confirm) => match list.get(*i).map_or(Action::Cancel, |e| e.action) {
                 Action::Summary => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
@@ -341,12 +399,12 @@ impl Team {
         match entry.press(press) {
             name_entry::Outcome::Open => Effect::None,
             name_entry::Outcome::Cancelled => {
-                self.mode = Mode::Actions(2);
+                self.mode = Mode::Actions(self.index_of(0, Action::Nickname));
                 self.end_script_name();
                 Effect::None
             }
             name_entry::Outcome::Done(name) => {
-                self.mode = Mode::Actions(2);
+                self.mode = Mode::Actions(self.index_of(0, Action::Nickname));
                 self.end_script_name();
                 Effect::Rename(self.cursor, name)
             }
@@ -489,6 +547,11 @@ pub(super) fn controls(
         return;
     }
     let len = session.state.party.len();
+    // The card's list for the Pokemon it is on (the table's rows whose condition holds).
+    let want = actions_for(&ActionContext { mon: session.state.party.get(team.cursor), party: len });
+    if team.actions != want {
+        team.actions = want;
+    }
     // An item from the BAG is being used (item_flow.rs): its keys, and the BAG comes back when it is done.
     if team.item.is_some() {
         let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
@@ -762,7 +825,7 @@ mod tests {
         let mut t = Team::default();
         t.open_at(false);
         t.press(Press::Confirm, 3, "SKY");
-        assert_eq!((t.mode.clone(), t.shape()), (Mode::Actions(0), Some(Shape::Row)));
+        assert_eq!((t.mode.clone(), t.shape()), (Mode::Actions(0), Some(Shape::Column)));
         let mut hit = |t: &mut Team, key: KeyCode| {
             keys.reset_all();
             keys.press(key);
@@ -770,16 +833,32 @@ mod tests {
             t.press(press, 3, "SKY");
             t.mode.clone()
         };
-        assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(1));
-        assert_eq!(hit(&mut t, KeyCode::ArrowDown), Mode::Actions(1), "down does nothing on a row");
-        assert_eq!(hit(&mut t, KeyCode::KeyS), Mode::Actions(1));
-        assert_eq!(hit(&mut t, KeyCode::ArrowLeft), Mode::Actions(0));
-        assert_eq!(hit(&mut t, KeyCode::ArrowLeft), Mode::Actions(0), "the start of the row does not wrap");
+        assert_eq!(hit(&mut t, KeyCode::ArrowDown), Mode::Actions(1));
+        assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(1), "right does nothing on a column");
+        assert_eq!(hit(&mut t, KeyCode::KeyD), Mode::Actions(1));
+        assert_eq!(hit(&mut t, KeyCode::ArrowUp), Mode::Actions(0));
+        assert_eq!(hit(&mut t, KeyCode::ArrowUp), Mode::Actions(0), "the start of the column does not wrap");
+        let last = actions_for(&ActionContext { mon: None, party: 3 }).len() - 1;
         for _ in 0..6 {
-            hit(&mut t, KeyCode::KeyD);
+            hit(&mut t, KeyCode::KeyS);
         }
-        assert_eq!(t.mode, Mode::Actions(ACTIONS.len() - 1), "the end of the row does not wrap");
-        assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(ACTIONS.len() - 1));
+        assert_eq!(t.mode, Mode::Actions(last), "the end of the column does not wrap");
+        assert_eq!(hit(&mut t, KeyCode::ArrowDown), Mode::Actions(last));
+    }
+
+    /// The list is built from the table: another piece's row is one row of data. A mocked list of ten walks the same way.
+    #[test]
+    fn the_list_is_the_tables_rows_whose_condition_holds() {
+        let all = actions_for(&ActionContext { mon: None, party: 1 });
+        assert_eq!(all.iter().map(|e| e.label).collect::<Vec<_>>(), ["SUMMARY", "SWITCH", "NICKNAME", "CANCEL"]);
+        let mut t = Team::default();
+        t.mock_actions = Some((0..10).map(|_| Entry { label: "X", action: Action::Cancel }).collect());
+        t.open_at(false);
+        t.press(Press::Confirm, 3, "SKY");
+        for _ in 0..12 {
+            t.press(Press::Down, 3, "SKY");
+        }
+        assert_eq!(t.mode, Mode::Actions(9), "ten entries, and the end stops");
     }
 
     #[test]
@@ -803,7 +882,7 @@ mod tests {
         t.press(Press::Next, 3, "SKY");
         t.press(Press::Next, 3, "SKY");
         assert_eq!((t.mode.clone(), t.cursor), (Mode::Summary(0), 0), "RB twice wraps round to INFO");
-        t.press(Press::Right, 3, "SKY");
+        t.press(Press::Down, 3, "SKY");
         assert_eq!(t.mode, Mode::Summary(1));
         t.press(Press::Down, 3, "SKY");
         assert_eq!((t.mode.clone(), t.cursor), (Mode::Summary(1), 1), "down: the next Pokemon, the same page");
@@ -819,16 +898,16 @@ mod tests {
         assert_eq!(t.mode, Mode::Actions(0));
         // SWITCH picks the card up; A on another swaps.
         t.press(Press::Down, 3, "SKY");
-        assert_eq!(t.mode, Mode::Actions(0), "a row is not moved by up and down");
-        t.press(Press::Right, 3, "SKY");
+        assert_eq!(t.mode, Mode::Actions(0), "a column is not moved by left and right");
+        t.press(Press::Down, 3, "SKY");
         t.press(Press::Confirm, 3, "SKY");
         assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(1)));
         t.press(Press::Up, 3, "SKY");
         assert_eq!(t.press(Press::Confirm, 3, "SKY"), Effect::Swap(1, 0));
         // NICKNAME: the entry opens with the shown name; Esc there leaves it, not the screen.
         t.press(Press::Confirm, 3, "SKY");
-        t.press(Press::Right, 3, "SKY");
-        t.press(Press::Right, 3, "SKY");
+        t.press(Press::Down, 3, "SKY");
+        t.press(Press::Down, 3, "SKY");
         t.press(Press::Confirm, 3, "SKY");
         assert!(t.naming());
         t.press(Press::Close, 3, "SKY");
@@ -838,7 +917,7 @@ mod tests {
         assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
         assert_eq!(t.mode, Mode::Actions(2));
         // CANCEL goes back to the cards.
-        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Down, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::List);
     }

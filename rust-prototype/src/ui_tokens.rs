@@ -401,6 +401,9 @@ pub const FIELD_CHIP_TOP: f32 = 24.;
 pub const CHOICE_Z: i32 = 110;
 /// A list row's height, the panel's padding, the gap between rows and between a grid's columns.
 pub const CHOICE_ROW_H: f32 = 44.;
+/// The card's list of actions (the POKéMON screen): where its panel stands in the card, from the left in percent and from the top.
+pub const ACTIONS_LIST_LEFT: f32 = 62.;
+pub const ACTIONS_LIST_TOP: f32 = 8.;
 pub const CHOICE_PAD: f32 = 12.;
 pub const CHOICE_ROW_GAP: f32 = 4.;
 pub const CHOICE_COLUMN_GAP: f32 = 8.;

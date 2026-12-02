@@ -579,6 +579,16 @@ pub(super) fn drive(
         40 => {
             sm.check("A on a card opens its actions", team.mode == team_screen::Mode::Actions(0) && shown.help.starts_with("Do what with"), format!("{:?}, help {:?}", team.mode, shown.help));
             shot(sm, &mut c, "team-actions");
+            // BL-3246: the longest list the card is built for, ten entries (a mocked table), in the same card.
+            let entry = |label| team_screen::Entry { label, action: team_screen::Action::Cancel };
+            team.mock_actions = Some(["SUMMARY", "CUT", "SURF", "STRENGTH", "FLASH", "SWITCH", "ITEM", "NICKNAME", "RIDE", "CANCEL"].map(entry).to_vec());
+            sm.step = 450;
+            sm.wait = 8;
+        }
+        450 => {
+            sm.check("a list of ten fits the card: no text wider than its box", overflow(screen.root).is_empty(), format!("{:?}", overflow(screen.root)));
+            shot(sm, &mut c, "team-actions-ten");
+            team.mock_actions = None;
             keys.press(KeyCode::Space);
             sm.step = 41;
             sm.wait = 30;
@@ -782,7 +792,7 @@ pub(super) fn drive(
             if sm.step == 44 {
                 sm.check("B leaves the summary for the actions", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
             }
-            keys.press(KeyCode::ArrowRight);
+            keys.press(KeyCode::ArrowDown);
             sm.step += 1;
             sm.wait = 8;
         }

@@ -4,7 +4,7 @@
 //! experience and what the next level needs, its four moves with PP, and SUMMARY, SWITCH, NICKNAME, CANCEL.
 //! Summary replaces the lower half of the panel with its three pages as tabs. NICKNAME shows the name entry.
 //! What was drawn is kept in `Shown`, so the Team smoke can check it without reading pixels.
-use super::team_screen::{self, ACTIONS, Mode, PAGES, Team};
+use super::team_screen::{self, Mode, PAGES, Team};
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
@@ -584,11 +584,13 @@ pub(super) fn draw(
                                 parts::panel_button(r, &kit, "NO", !yes, accent);
                             });
                         } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
-                            p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
-                                for (i, a) in ACTIONS.iter().enumerate() {
-                                    parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
-                                }
-                            });
+                            // FireRed's party-menu list (a column built from team_screen::ACTION_TABLE) in the shared list part's look, at the
+                            // right of the card; nothing before A opens it.
+                            if let Mode::Actions(cursor) = team.mode {
+                                let rows: Vec<(String, String)> = team.list(0).iter().map(|e| (e.label.to_string(), String::new())).collect();
+                                let view = parts::ListView { rows: &rows, columns: 1, first: 0, shown: rows.len(), cursor, arrows: (false, false) };
+                                parts::choice_panel(p, &kit, &view, accent, (percent(t::ACTIONS_LIST_LEFT), px(t::ACTIONS_LIST_TOP)), (), |_| ());
+                            }
                         }
                     },
                 );
