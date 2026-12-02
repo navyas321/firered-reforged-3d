@@ -2218,7 +2218,11 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
         });
         // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
         let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
-        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else { 3.6 };
+        // As high as what stands there is drawn: FireRed's trees and everything of a map with Let's Go scenery 3.6; a stand-in
+        // block or fence of the kit only its own height (a camera over a low block has nothing in front of it).
+        let low = letsgo && !m.indoor && m.in_bounds(cell) && !scenery.scenes.contains_key(m.id.as_str()) && !super::world_fill::is_tree(m, m.cell(cell) & 0x3ff);
+        let high = if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else if low { super::world_fill::KIT_BLOCK_HIGH + 0.3 } else { 3.6 };
+        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high;
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
         // and the camera keeps its distance.
         // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
@@ -2774,6 +2778,9 @@ mod tests {
         let direction = boom_direction(0., pitch);
         assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
         assert!(clear_boom(&world, "pewter", &scenery, true, target, direction) >= MIN_BOOM, "the lifted way is clear");
+        // Route 3's pocket (1, 12), a low stand-in block beside him: the camera is not lifted over it as over a tree.
+        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42);
+        assert!(pitch < 1.1, "{pitch}");
         // Every cell one can stand on, the four ways round: the camera keeps the floor.
         for map in ["pewter", "viridian", "route3", "viridian_center"] {
             let m = world.map(map);
