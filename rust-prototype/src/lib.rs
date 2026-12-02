@@ -35,6 +35,7 @@ pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;
 pub mod heal_scene;
+pub mod item_pc;
 pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod rooms;

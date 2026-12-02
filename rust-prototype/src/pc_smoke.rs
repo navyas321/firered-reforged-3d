@@ -2,7 +2,7 @@
 //! presses as a player plays it, and every row of the PC's list is picked. The player stands before the PC in Viridian City's
 //! Center (the POKeDEX had and the game cleared, so the list has all five rows: the two flags are the only thing set) and presses A:
 //! the screen flickers on, "booted up the PC", the menu is asked. Row 1 opens the storage (the boxes screen; B closes it), row 2
-//! says the player's PC is not in the game yet, row 3 is PROF. OAK's PC (NO to the rating: its line, and back), row 4 is the
+//! opens the item storage (its own steps: a POTION out, two of five stored), row 3 is PROF. OAK's PC (NO to the rating: its line, and back), row 4 is the
 //! HALL OF FAME (its stand-in line, and the PC turns itself off as the Hall's own exit does). Each returns to the menu.
 //!
 //! Pictures pc-1-menu.png (the screen lit, the five rows), pc-2-boxes.png (the storage) and pc-3-off.png (the screen dark again);
@@ -36,7 +36,10 @@ pub(super) struct PcSmoke {
     boxes_t: Option<u32>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
-    taken: [bool; 3],
+    taken: [bool; 7],
+    /// The item storage's steps taken so far, and whether the screen has been seen dark after the visit.
+    item_i: usize,
+    dark_done: bool,
     lit_seen: bool,
     boxes_seen: bool,
     lines: Vec<String>,
@@ -44,7 +47,26 @@ pub(super) struct PcSmoke {
     finish_at: Option<u32>,
 }
 
-const SHOTS: [&str; 3] = ["pc-1-menu", "pc-2-boxes", "pc-3-off"];
+const SHOTS: [&str; 7] = ["pc-1-menu", "pc-2-boxes", "pc-3-off", "pc-4-items-top", "pc-5-items-withdraw", "pc-6-items-count", "pc-7-items-deposited"];
+/// The player's PC, played by presses: (the key, the picture taken just before it). ITEM STORAGE, WITHDRAW ITEM (the POTION: one, so
+/// it comes out at once), back, DEPOSIT ITEM, the POTION (five now: the count is asked), up once, A (two stored), and out.
+const ITEM_STEPS: [(KeyCode, Option<usize>); 15] = [
+    (KeyCode::Space, Some(3)),
+    (KeyCode::Space, None),
+    (KeyCode::Space, Some(4)),
+    (KeyCode::Space, None),
+    (KeyCode::Space, None),
+    (KeyCode::Escape, None),
+    (KeyCode::ArrowDown, None),
+    (KeyCode::Space, None),
+    (KeyCode::Space, None),
+    (KeyCode::ArrowUp, Some(5)),
+    (KeyCode::Space, None),
+    (KeyCode::Space, Some(6)),
+    (KeyCode::Escape, None),
+    (KeyCode::Escape, None),
+    (KeyCode::Escape, None),
+];
 const GAP: u32 = 16;
 const LIMIT: u32 = 60_000;
 
@@ -111,6 +133,11 @@ pub(super) fn drive(
             for f in FLAGS {
                 session.state.events.flag_set(f);
             }
+            // Four POTIONs in the BAG (the PC's one comes out to make five): a count to ask about when they are stored.
+            let potion = session.data.ids["ITEM_POTION"];
+            let persistence::Session { data, state, .. } = &mut *session;
+            let firered_native_prototype::core::State { bag, events, .. } = state;
+            bag.add(data, events, potion, 4);
         }
         if sm.t == 20 {
             s.place(MAP, AT_PC, Some(NORTH));
@@ -122,17 +149,21 @@ pub(super) fn drive(
     }
     if let Some(at) = sm.finish_at {
         // The visit is over: the screen is dark, one picture of it, the result.
-        if sm.t >= at {
+        if sm.t >= at && !sm.dark_done {
+            sm.dark_done = true;
             sm.check("the screen is dark after the HALL OF FAME's exit", !field.pc.lit(), String::new());
             shot(&mut *sm, &mut c, 2);
         }
         if sm.t >= at + 120 {
             let said = |part: &str| sm.lines.iter().filter(|l| l.contains(part)).count();
-            let (player, hall, oak) = (said("not in the game yet"), said("hall of fame is not"), said("closed link to prof. oak"));
-            sm.check("the player's PC and the HALL OF FAME each said they are not built, and returned", player >= 2 && hall == 1, format!("{:?}", sm.lines));
+            let (hall, oak) = (said("hall of fame is not"), said("closed link to prof. oak"));
+            sm.check("the HALL OF FAME said it is not built, and the PC turned off", hall == 1, format!("{:?}", sm.lines));
             sm.check("PROF. OAK's PC was accessed and its NO closed the link", oak == 1, format!("{:?}", sm.lines));
             sm.check("the screen had been lit and the boxes were open", sm.lit_seen && sm.boxes_seen, format!("{} {}", sm.lit_seen, sm.boxes_seen));
             sm.check("every row of the list was picked", sm.step == PLAN.len(), format!("{}", sm.step));
+            let potion = session.data.ids["ITEM_POTION"];
+            let held = |slots: &[firered_native_prototype::core::Slot]| slots.iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>();
+            sm.check("the item storage: one POTION taken out, two of five stored", sm.item_i == ITEM_STEPS.len() && held(&session.state.bag.pockets[0]) == 3 && held(&session.state.pc_items) == 2, format!("steps {} bag {} pc {}", sm.item_i, held(&session.state.bag.pockets[0]), held(&session.state.pc_items)));
             sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
             finish(sm, &path, &session, &mut exit);
         }
@@ -142,6 +173,23 @@ pub(super) fn drive(
         keys.press(k);
         sm.last_press = sm.frames;
     };
+    if boxes.items.is_some() {
+        // The player's PC: the steps, each after the screen has had time to draw; a picture first where the step has one.
+        if ready && sm.item_i < ITEM_STEPS.len() {
+            let (key, picture) = ITEM_STEPS[sm.item_i];
+            match picture.filter(|n| !sm.taken[*n]) {
+                Some(n) => {
+                    shot(sm, &mut c, n);
+                    sm.last_press = sm.frames + 20;
+                }
+                None => {
+                    press(sm, &mut keys, key);
+                    sm.item_i += 1;
+                }
+            }
+        }
+        return;
+    }
     if boxes.blocks_field() {
         // The storage: a moment for its picture, then B.
         let at = *sm.boxes_t.get_or_insert(sm.t);

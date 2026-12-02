@@ -404,6 +404,17 @@ pub enum OtId {
 fn default_poke_ball() -> u16 {
     4
 }
+/// PC_ITEMS_COUNT (include/constants/global.h): the PC's item slots.
+pub const PC_ITEMS_COUNT: usize = 30;
+/// ITEM_POTION's number (include/constants/items.h).
+pub const ITEM_POTION_ID: u16 = 13;
+/// NewGameInitPCItems (player_pc.c 112-120): a new game's PC holds one POTION. A save made before the PC's item storage worked has
+/// no such list and loads with this one: the player never could have taken it, so FireRed's start state is right for him.
+pub fn starting_pc_items() -> Vec<Slot> {
+    let mut slots = vec![Slot::default(); PC_ITEMS_COUNT];
+    slots[0] = Slot { item: ITEM_POTION_ID, quantity: 1 };
+    slots
+}
 fn default_respawn() -> u16 {
     1
 }
@@ -1172,6 +1183,9 @@ pub struct State {
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
     pub selected_ball: u16,
+    /// The PC's item storage (FireRed's pcItems, 30 slots): the bedroom PC's POTION to start with (`starting_pc_items`).
+    #[serde(default = "starting_pc_items")]
+    pub pc_items: Vec<Slot>,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1406,13 +1420,51 @@ impl State {
                 self.party = now.party.clone();
                 self.storage = now.storage.clone();
             }
-            PlayersScreen::ItemStorage => self.bag = now.bag.clone(),
+            PlayersScreen::ItemStorage => {
+                self.bag = now.bag.clone();
+                self.pc_items = now.pc_items.clone();
+            }
             PlayersScreen::Shop => {
                 self.bag = now.bag.clone();
                 self.money = now.money;
             }
             PlayersScreen::Naming => self.party = now.party.clone(),
         }
+    }
+    /// CountItemsInPC (item.c 353).
+    pub fn pc_count(&self) -> usize {
+        self.pc_items.iter().filter(|s| s.item != 0).count()
+    }
+    /// AddPCItem (item.c 385): onto the stack of the same item (up to 999), else the first empty slot.
+    pub fn pc_add(&mut self, item: u16, count: u16) -> bool {
+        if let Some(s) = self.pc_items.iter_mut().find(|s| s.item == item) {
+            if u32::from(s.quantity) + u32::from(count) > 999 {
+                return false;
+            }
+            s.quantity += count;
+            return true;
+        }
+        let Some(s) = self.pc_items.iter_mut().find(|s| s.item == 0) else { return false };
+        *s = Slot { item, quantity: count };
+        true
+    }
+    /// RemovePCItem (item.c 416).
+    pub fn pc_remove(&mut self, item: u16, count: u16) {
+        if item == 0 {
+            return;
+        }
+        if let Some(s) = self.pc_items.iter_mut().find(|s| s.item == item) {
+            s.quantity = s.quantity.saturating_sub(count);
+            if s.quantity == 0 {
+                s.item = 0;
+            }
+        }
+    }
+    /// ItemPcCompaction (item.c 439): the filled slots first, in their order.
+    pub fn pc_compact(&mut self) {
+        let (mut full, empty): (Vec<Slot>, Vec<Slot>) = self.pc_items.drain(..).partition(|s| s.item != 0);
+        full.extend(empty);
+        self.pc_items = full;
     }
     /// A map has been loaded (a warp, a door, a crossing from one area to the next) or a save has: FireRed's
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
@@ -1603,6 +1655,7 @@ impl State {
             rival_name: None,
             pp_modern: data.modern_numbers,
             selected_ball: default_poke_ball(),
+            pc_items: starting_pc_items(),
             pc_box_to_send_mon: 0,
         }
     }

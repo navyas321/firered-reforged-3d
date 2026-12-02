@@ -98,17 +98,26 @@ pub(super) struct BoxesScreen {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
+    /// The player's PC's item storage in place of the boxes (item_pc.rs): its flow while it is up. The screen is `open` all the same, so
+    /// the field is held as for the boxes.
+    pub items: Option<firered_native_prototype::item_pc::Flow>,
+    /// The item storage was just left by TURN OFF: the field takes it once (the bedroom's PC shuts itself down).
+    pub items_left: Option<bool>,
 }
 
 impl Default for BoxesScreen {
     fn default() -> Self {
-        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, keep: true, root: None, drawn: None, shown: Shown::default() }
+        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, keep: true, root: None, drawn: None, shown: Shown::default(), items: None, items_left: None }
     }
 }
 
 impl BoxesScreen {
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_closed
+    }
+    /// `special BedroomPC` / `PlayerPC`: the item storage opens (`bedroom` says which PC's TURN OFF it ends with).
+    pub fn open_items(&mut self, bedroom: bool) {
+        *self = Self { open: true, items: Some(firered_native_prototype::item_pc::Flow::new(bedroom)), box_id: self.box_id, ..Self::default() };
     }
     pub fn open_from_menu(&mut self) {
         self.open_keeping(true);
@@ -172,6 +181,35 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
     let pressed = |k: &[KeyCode]| k.iter().any(|k| keys.just_pressed(*k));
     let choose = pressed(&[KeyCode::Space, KeyCode::Enter]);
     let back = pressed(&[KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape]);
+    if screen.items.is_some() {
+        use firered_native_prototype::item_pc::Press;
+        let press = if choose {
+            Some(Press::A)
+        } else if back {
+            Some(Press::B)
+        } else if pressed(&[KeyCode::ArrowUp, KeyCode::KeyW]) {
+            Some(Press::Up)
+        } else if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
+            Some(Press::Down)
+        } else if pressed(&[KeyCode::ArrowLeft, KeyCode::KeyA]) {
+            Some(Press::Left)
+        } else if pressed(&[KeyCode::ArrowRight, KeyCode::KeyD]) {
+            Some(Press::Right)
+        } else {
+            None
+        };
+        if let (Some(press), Some(flow)) = (press, screen.items.as_mut()) {
+            let Session { data, state, .. } = &mut *session;
+            flow.press(press, data, state);
+            if flow.done() {
+                screen.items_left = Some(flow.bedroom);
+                screen.items = None;
+                screen.open = false;
+                screen.just_closed = true;
+            }
+        }
+        return;
+    }
     if screen.line.is_some() {
         if choose || back {
             screen.line = None;
@@ -272,6 +310,10 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    if screen.items.is_some() {
+        draw_items(&mut c, screen, &session, &pad, &fonts, &icons);
+        return;
+    }
     let data = &session.data;
     let st = &session.state;
     let name_of = |m: &firered_native_prototype::core::Pokemon| super::battle_screen::party_name_of(data, m);
@@ -397,6 +439,72 @@ pub(super) fn draw(
         .id();
     screen.root = Some(root);
     screen.shown = shown;
+}
+
+/// The item storage (item_pc.rs) drawn: the top menu, the storage menu, the PC's items or the BAG's in a list with their counts, the
+/// submenu beside a picked item, the quantity box, and FireRed's line under it all.
+fn draw_items(c: &mut Commands, screen: &mut BoxesScreen, session: &Session, pad: &super::gamepad::Pad, fonts: &Fonts, icons: &Icons) {
+    let Some(flow) = screen.items.as_ref() else { return };
+    let view = flow.view(&session.data, &session.state);
+    let pad_ui = pad.shows_pad();
+    let (ok, bk) = if pad_ui { (pad.name(Gb::South).to_string(), pad.name(Gb::East).to_string()) } else { (super::prompt_keys::OK.to_string(), super::prompt_keys::BACK.to_string()) };
+    let state = format!("{view:?} {pad_ui}");
+    if screen.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    screen.drawn = Some(state);
+    let kit = Kit { fonts, icons, mock: false };
+    let accent = Accent::Violet;
+    let label = |row: &str| row.replace('\u{1}', "   ");
+    let amount = view.ask.as_ref().map(|(_, n)| format!("\u{d7}{n:02}"));
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
+            GlobalZIndex(t::MENU_Z + 1),
+        ))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            parts::header(root, &kit, accent, Icon::Bag, &view.heading, |_| {});
+            root.spawn(Node {
+                flex_grow: 1.,
+                padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
+                column_gap: px(t::SCREEN_COLUMN_GAP),
+                ..default()
+            })
+            .with_children(|body| {
+                parts::panel(body, Node { flex_grow: 1., flex_direction: FlexDirection::Column, row_gap: px(t::GAP_PANEL_BUTTONS), padding: UiRect::all(px(t::PANEL_PAD)), ..default() }, |panel| {
+                    let end = (view.top + firered_native_prototype::item_pc::SHOWN).min(view.rows.len());
+                    for (i, row) in view.rows.iter().enumerate().take(end).skip(view.top) {
+                        parts::panel_button(panel, &kit, &label(row), i == view.cursor && view.submenu.is_empty(), accent);
+                    }
+                    if view.rows.len() > end {
+                        panel.spawn(kit.text(t::BODY, "\u{25bc}", t::INK_SOFT));
+                    }
+                    if !view.submenu.is_empty() {
+                        for (i, row) in view.submenu.iter().enumerate() {
+                            parts::panel_button(panel, &kit, row, i == view.sub_cursor, accent);
+                        }
+                    }
+                    if let Some(a) = &amount {
+                        panel.spawn(kit.text(t::ROW_NAME, a.clone(), t::INK));
+                    }
+                });
+            });
+            parts::help_line(root, &kit, &view.line.replace('\n', " "));
+            let hint = if view.ask.is_some() { if pad_ui { "D-pad" } else { "Arrows" } } else { "" };
+            let mut prompts: Vec<(&str, &str)> = Vec::new();
+            if !hint.is_empty() {
+                prompts.push((hint, "AMOUNT"));
+            }
+            prompts.push((ok.as_str(), "OK"));
+            prompts.push((bk.as_str(), "BACK"));
+            parts::prompt_bar(root, &kit, &prompts);
+        })
+        .id();
+    screen.root = Some(root);
 }
 
 #[cfg(test)]

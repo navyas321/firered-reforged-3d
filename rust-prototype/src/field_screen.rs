@@ -2198,13 +2198,20 @@ pub(super) fn update(
                 }
                 // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
                 // The PC's storage (the boxes) is open: the script waits for it to close (`waitstate`).
-                Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" => {
+                Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" || name == "BedroomPC" || name == "PlayerPC" => {
                     if boxes.blocks_field() {
                         return Ok(());
                     }
-                    // The boxes closed: what the player moved in them is his work, kept if the script is abandoned (core.rs).
+                    // The screen closed: what the player did in it (the boxes he moved, the items he stored or took) is his work, kept
+                    // if the script is abandoned (core.rs).
+                    let kind = if name == "ShowPokemonStorageSystemPC" { firered_native_prototype::core::PlayersScreen::Boxes } else { firered_native_prototype::core::PlayersScreen::ItemStorage };
                     if let Some(before) = field.before.as_mut() {
-                        before.keep_players_work(&session.state, firered_native_prototype::core::PlayersScreen::Boxes);
+                        before.keep_players_work(&session.state, kind);
+                    }
+                    // The bedroom's TURN OFF takes the script over (player_pc.c Task_PlayerPcTurnOff: ScriptContext_SetupScript); {PLAYER}'s
+                    // PC in a Center goes on with the script, which asks its menu again.
+                    if boxes.items_left.take() == Some(true) {
+                        field.vm = Some(Vm::start(&field.data, "EventScript_PalletTown_PlayersHouse_2F_ShutDownPC")?);
                     }
                 }
                 Host::Pokemart(_) => {
@@ -2546,13 +2553,14 @@ pub(super) fn update(
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
-                        // Rows of the PC's list that are not built: one honest line, then FireRed's own way on (the script goes back to
-                        // the menu from the player's PC; the HALL OF FAME's own exit answers 4, LOG OFF). tools/test_script_coverage.py
-                        // lists them in STUBS while they stand in.
-                        "PlayerPC" => {
-                            stand_in(&mut field, &mut simulation, &format!("{}'s PC is not in the game yet.", session.state.player_name()));
+                        // The player's PC: the bedroom's and the Center's open the item storage and the script waits for it.
+                        "BedroomPC" | "PlayerPC" => {
+                            boxes.open_items(name == "BedroomPC");
+                            field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
+                        // The HALL OF FAME (only after the game is cleared, which the game has no end for yet): one honest line, then its
+                        // own exit's answer, 4 (LOG OFF). tools/test_script_coverage.py lists it in STUBS while it stands in.
                         "HallOfFamePCBeginFade" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
                             stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
@@ -2763,7 +2771,6 @@ pub(super) fn update(
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
                         | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "BedroomPC"
                         | "ChangeBoxPokemonNickname" => {}
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
                         // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
