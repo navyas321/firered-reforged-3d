@@ -3032,7 +3032,7 @@
       ]
      ],
      "group": null,
-     "kind": "counter",
+     "kind": "desk",
      "side": "east",
      "size": [
       1.9199999570846558,
@@ -3209,6 +3209,14 @@
       5.001
      ]
     },
+    "desk": {
+     "source": "t007r08/t007r0804_00:counter01_04",
+     "size": [
+      4.228,
+      0.65,
+      1.212
+     ]
+    },
     "display case": {
      "source": "t003r01/t003r0101_00:t003r0101_showcase_01",
      "size": [
@@ -3234,11 +3242,11 @@
      ]
     },
     "stairs up": {
-     "source": "t003r01/t003r0101_00:r0101_landing",
+     "source": "t003r01/t003r0101_00:r0101_landing_pole",
      "size": [
-      3.838,
-      2.677,
-      2.914
+      3.388,
+      2.055,
+      2.664
      ]
     },
     "window": {

@@ -38,7 +38,9 @@
   {"map": "Route4_PokemonCenter_1F", "at": [5, 2], "kind": "counter", "why": "RC-4: the nurse's counter stands on the healing machine's cells too (no Let's Go piece of the machine)"},
   {"map": "Route4_PokemonCenter_1F", "at": [6, 2], "kind": "counter", "why": "RC-4: the nurse's counter stands on the healing machine's cells too (no Let's Go piece of the machine)"},
   {"map": "PewterCity_Museum_1F", "at": [15, 2], "piece": "t007r05/t007r0502_00:r0502_counter", "why": "BL-3286: one whole straight-armed counter with a foot (Let's Go's t007r03 counter) over the reception counter's group; the Museum's own counter_obj is a set of loose panels (the boards of 0.10.11's first look)"},
-  {"map": "PewterCity_Museum_1F", "at": [3, 4], "piece": "t003r01/t003r0101_00:t003r0101_showcase_01", "why": "BL-3286: the Museum's own long glass case of its ground floor, standing square to the wall"},
+  {"map": "PewterCity_Museum_1F", "at": [11, 6], "kind": "desk", "why": "BL-3286: the entrance counter by the stairs is a desk of its own, a straight counter, not the reception counter squeezed into two cells"},
+ {"map": "PewterCity_Museum_1F", "at": [11, 7], "kind": "desk", "why": "BL-3286: the entrance counter by the stairs is a desk of its own, a straight counter, not the reception counter squeezed into two cells"},
+ {"map": "PewterCity_Museum_1F", "at": [3, 4], "piece": "t003r01/t003r0101_00:t003r0101_showcase_01", "why": "BL-3286: the Museum's own long glass case of its ground floor, standing square to the wall"},
   {"map": "PewterCity_Museum_1F", "at": [17, 1], "piece": "t003r01/t003r0101_00:woodshelf_00", "why": "BL-3286: the Museum's own wall bookcase, as long as FireRed's four-cell row"}
  ]
 }
