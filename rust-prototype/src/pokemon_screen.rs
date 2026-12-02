@@ -94,6 +94,8 @@ fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
         ("OT".into(), player.into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
+        // What the Pokemon holds (the summary's ITEM line, gText_PokeSum_Item_None when nothing).
+        ("ITEM".into(), firered_native_prototype::held_items::held_name(data, m.held_item)),
     ]
 }
 
@@ -203,7 +205,9 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::MovesMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::ForgetAsk(..) => vec![p(a, "OK"), p(b, "NO")],
-        Mode::TeachAsk(_) | Mode::TeachStop(_) => vec![p(a, "OK"), p(b, "NO")],
+        Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::GiveAsk(_) => vec![p(a, "OK"), p(b, "NO")],
+        Mode::ItemMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::HeldNote => vec![p(a, "OK")],
         Mode::Choose => vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseMove(_) => vec![p(a, "OK"), p(b, "BACK")],
@@ -224,7 +228,12 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
         Mode::UseItem if team.item.is_some_and(|i| data.tm_hm_move(i).is_some()) => words("gText_TeachWhichPokemon"),
+        Mode::UseItem if team.giving.is_some() => words("gText_GiveToWhichPokemon"),
         Mode::UseItem => words("gText_UseOnWhichPokemon"),
+        // FireRed's question (gText_PkmnAlreadyHoldingItemSwitch, its last page): the Pokemon's name and what it holds.
+        Mode::GiveAsk(_) => firered_native_prototype::held_items::switch_question(data, &name, party.get(team.cursor).map_or(0, |m| m.held_item)).pop().unwrap_or_default(),
+        Mode::ItemMenu(_) => format!("Do what with {name}?"),
+        Mode::HeldNote => String::new(),
         Mode::TeachAsk(_) | Mode::TeachStop(_) => {
             let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
             let label = if matches!(team.mode, Mode::TeachStop(_)) { "gText_StopLearningMove2" } else { "gText_PkmnNeedsToReplaceMove" };
@@ -340,7 +349,7 @@ pub(super) fn draw(
     battle: Res<super::battle_screen::Screen>,
 ) {
     let screen = &mut *screen;
-    if !team.open {
+    if !team.open || team.away {
         if let Some(root) = screen.root.take() {
             c.entity(root).despawn();
         }
@@ -365,7 +374,7 @@ pub(super) fn draw(
         prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
     };
-    let state = format!("{shown:?} {:?} {} {}", team.mode, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","));
+    let state = format!("{shown:?} {:?} {} {} {}", team.mode, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","), party.iter().map(|p| p.held_item.to_string()).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -390,6 +399,7 @@ pub(super) fn draw(
                 status: if p.hp == 0 { Some("FNT") } else { start_menu::status_word(p.status) },
                 portrait: Some(portraits.picture(i)),
                 tag: (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+                held: p.held_item != 0,
             };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp
@@ -479,7 +489,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
-                                Mode::List | Mode::Actions(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                Mode::List | Mode::Actions(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::GiveAsk(_) | Mode::ItemMenu(_) | Mode::HeldNote => {
                                     for slot in team_screen::known_slots(m) {
                                         let id = m.moves[slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
@@ -578,12 +588,19 @@ pub(super) fn draw(
                                 }
                             }
                         });
-                        if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) = team.mode {
+                        if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) | Mode::GiveAsk(yes) = team.mode {
                             p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
                                 parts::panel_button(r, &kit, "YES", yes, accent);
                                 parts::panel_button(r, &kit, "NO", !yes, accent);
                             });
-                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
+                        } else if let Mode::ItemMenu(at) = team.mode {
+                            // The card's ITEM menu: GIVE, TAKE, CANCEL in the row the actions stood in.
+                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                                for (i, label) in team_screen::ITEM_MENU.iter().enumerate() {
+                                    parts::panel_button(r, &kit, label, at == i, accent);
+                                }
+                            });
+                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::HeldNote) {
                             p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
                                 for (i, a) in ACTIONS.iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
@@ -693,5 +710,18 @@ mod tests {
         assert_eq!(p[3], ("SP. ATK".to_string(), "14".to_string()));
         assert_eq!(p[6], ("EXP. POINTS".to_string(), "135".to_string()));
         assert_eq!(p[7], ("NEXT LV.".to_string(), "44".to_string()));
+    }
+
+    /// The summary's INFO page ends with the ITEM line (held items, 0.10.5): NONE when nothing is held, else the item's name; six
+    /// rows, even for the two columns.
+    #[test]
+    fn the_info_page_shows_what_the_pokemon_holds() {
+        let data = Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut m = Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHARMANDER"], 13, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        let rows = info_pairs(&data, &m, "RED");
+        assert_eq!((rows.len(), rows.last().cloned()), (6, Some(("ITEM".to_string(), "NONE".to_string()))));
+        m.held_item = data.ids["ITEM_ORAN_BERRY"];
+        assert_eq!(info_pairs(&data, &m, "RED").last().cloned(), Some(("ITEM".to_string(), "ORAN BERRY".to_string())));
     }
 }

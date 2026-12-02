@@ -19,6 +19,7 @@
     { "paths": ["rust-prototype/src/service_smoke.rs"], "smokes": ["service-smoke"] },
     { "paths": ["rust-prototype/src/own_smoke.rs", "rust-prototype/src/own_scenes.rs", "rust-prototype/own-scenes.json"], "smokes": ["own-smoke", "field-smoke"] },
     { "paths": ["rust-prototype/src/exhibit.rs", "rust-prototype/src/exhibit_smoke.rs"], "smokes": ["exhibit-smoke", "field-smoke"] },
+    { "paths": ["rust-prototype/src/held_smoke.rs", "rust-prototype/src/held_items.rs", "rust-prototype/src/item_flow.rs", "rust-prototype/src/team_screen.rs", "rust-prototype/src/bag_screen.rs", "rust-prototype/src/pokemon_screen.rs"], "smokes": ["held-smoke"] },
     { "paths": ["rust-prototype/src/shop_smoke.rs", "rust-prototype/src/shop_screen.rs", "rust-prototype/src/shop_draw.rs", "rust-prototype/src/shops.rs", "rust-prototype/tools/import_shops.py"], "smokes": ["shop-smoke", "service-smoke", "pad-smoke"] },
     { "paths": ["rust-prototype/src/launcher.rs", "rust-prototype/src/launcher_smoke.rs"], "smokes": ["launcher-smoke", "pad-smoke", "team-smoke"] },
     { "paths": ["rust-prototype/src/boxes_screen.rs"], "smokes": ["team-smoke", "service-smoke", "pad-smoke"] },

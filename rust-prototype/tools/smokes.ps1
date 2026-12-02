@@ -67,6 +67,8 @@ $smokes = @(
     @{ Label = 'own-smoke'; Mode = 'own-smoke'; Arguments = @('--own-smoke', '--field-scripts', '--actor-scenes') },
     # The Pewter Museum's fossil exhibits (0.10.5): the close view opens and closes with FireRed's script.
     @{ Label = 'exhibit-smoke'; Mode = 'exhibit-smoke'; Arguments = @('--exhibit-smoke', '--field-scripts', '--actor-scenes') },
+    # Held items (0.10.5): the BAG's GIVE through the chooser, the switch question, the card's ITEM and TAKE, the save read back.
+    @{ Label = 'held-smoke'; Mode = 'held-smoke' },
     # The launcher (BL-3014): a fresh folder, NEW GAME, SAVE, CONTINUE, LOAD GAME, deleting a save.
     @{ Label = 'launcher-smoke'; Mode = 'launcher-smoke' }
 )

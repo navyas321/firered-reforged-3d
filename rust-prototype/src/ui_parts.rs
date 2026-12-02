@@ -135,6 +135,8 @@ pub struct CardInfo {
     pub portrait: Option<Portrait>,
     /// A word in the accent after the chips: FIRST on the one that goes in first (D-40).
     pub tag: Option<&'static str>,
+    /// The Pokemon holds an item: FireRed's small item mark on its row (party_menu.c, the held-item icon).
+    pub held: bool,
 }
 
 /// A status's badge colours: the fill and the edge of FireRed's icon for it (FNT for anything else).
@@ -308,6 +310,9 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     }
                     if let Some(tag) = info.tag {
                         small_chip(n, kit, tag, accent.main());
+                    }
+                    if info.held {
+                        n.spawn((ImageNode::new(kit.icons.get(Icon::Item)), Node { width: px(t::CARD_BADGE_H), height: px(t::CARD_BADGE_H), ..default() }));
                     }
                 });
                 r.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(t::LEVEL_GAP), ..default() }).with_children(|l| {

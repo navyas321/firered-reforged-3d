@@ -18,6 +18,7 @@ pub mod free;
 pub mod gait;
 pub mod game_flags;
 pub mod intro;
+pub mod held_items;
 pub mod item_use;
 pub mod learn;
 pub mod own_scenes;

@@ -683,6 +683,7 @@ pub(super) fn draw(
             status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
             portrait: Some(portraits.picture(i)),
             tag: None,
+            held: m.held_item != 0,
         })
         .collect();
     let time = play_clock(session.state.play_seconds);

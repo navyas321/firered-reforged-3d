@@ -281,7 +281,12 @@ item_word_names = ['gText_WontHaveEffect', 'gText_UseOnWhichPokemon', 'gText_Res
     'gText_PkmnCantLearnMove', 'gText_PkmnAlreadyKnows', 'gText_PkmnNeedsToReplaceMove', 'gText_PkmnLearnedMove3',
     'gText_WhichMoveToForget', 'gText_StopLearningMove2', 'gText_MoveNotLearned', 'gText_12PoofForgotMove',
     'gText_TeachWhichPokemon', 'gText_Var1IsSelected', 'gOtherText_Use', 'gOtherText_Exit', 'gText_TmCase',
-    'gText_PokeSum_HmMovesCantBeForgotten', 'gText_BoxFull']
+    'gText_PokeSum_HmMovesCantBeForgotten', 'gText_BoxFull',
+    # Held items (0.10.5, party_menu.c / item_menu.c): GIVE and TAKE, their lines and the ITEM labels.
+    'gText_PkmnWasGivenItem', 'gText_PkmnAlreadyHoldingItemSwitch', 'gText_SwitchedPkmnItem', 'gText_ReceivedItemFromPkmn',
+    'gText_PkmnNotHolding', 'gText_BagFullCouldNotRemoveItem', 'gText_GiveToWhichPokemon', 'gText_ItemCantBeHeld',
+    'gText_CantWriteMailHere', 'gText_ThereIsNoPokemon', 'gText_MenuBag', 'gOtherText_Give', 'gText_Take', 'gText_Item',
+    'gText_PokeSum_Item_None']
 item_words = {}
 for name in item_word_names:
     found = re.search(r'const u8 ' + name + r'\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', strings_c)

@@ -14,21 +14,27 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use firered_native_prototype::core::Pokemon;
 
-/// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
+/// The actions of the panel, in FireRed's order (ITEM: GIVE and TAKE, held_items.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Summary,
     Switch,
     Nickname,
+    Item,
     Cancel,
 }
-pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
+pub(super) const ACTIONS: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel];
+/// Where ITEM stands in `ACTIONS`.
+const ITEM_AT: usize = 3;
+/// ITEM's own small menu (party_menu.c sItemMenu: GIVE, TAKE, CANCEL).
+pub(super) const ITEM_MENU: [&str; 3] = ["GIVE", "TAKE", "CANCEL"];
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Summary => "SUMMARY",
             Action::Switch => "SWITCH",
             Action::Nickname => "NICKNAME",
+            Action::Item => "ITEM",
             Action::Cancel => "CANCEL",
         }
     }
@@ -71,6 +77,12 @@ pub(super) enum Mode {
     UseMove(usize),
     /// "Forget which move?" for this move, a level-up (a RARE CANDY) or a TM waiting to be learned.
     Teach(u16, usize),
+    /// "X is already holding one Y. Would you like to switch the two items?" (YES highlighted when true).
+    GiveAsk(bool),
+    /// The card's ITEM menu (GIVE, TAKE, CANCEL), with the highlighted row.
+    ItemMenu(usize),
+    /// A line of GIVE and TAKE (held_items.rs) waits for A or B; the lines after it follow (`Team::pages`).
+    HeldNote,
     /// A TM or HM with four moves to forget: "Should a move be deleted and replaced with X?" (YES highlighted when true).
     TeachAsk(bool),
     /// "Stop trying to teach X?" (YES highlighted when true).
@@ -107,6 +119,19 @@ pub(super) struct Team {
     /// A script's `special ChangePokemonNickname` opened the screen on the name entry of one Pokemon (FireRed's
     /// naming screen over the field): finishing or leaving closes the screen and the script goes on.
     pub script_name: bool,
+    /// The BAG is open over the screen to pick an item for the card's GIVE: the screen waits and is not drawn.
+    pub away: bool,
+    /// The item in `item` is being given, not used (held_items.rs): from the BAG's GIVE or from a card's ITEM.
+    pub giving: Option<Giving>,
+}
+
+/// Where a GIVE began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Giving {
+    /// The BAG's GIVE: the screen is the chooser, and the BAG comes back.
+    Bag,
+    /// A card's ITEM, GIVE: the BAG picked the item, and the card list comes back.
+    Card,
 }
 
 /// One press on the open screen.
@@ -138,6 +163,10 @@ pub(super) enum Effect {
     Chosen(usize),
     /// The script's chooser: B or Esc (the screen has closed).
     Cancelled,
+    /// The card's ITEM, GIVE: the BAG opens to pick the item for this slot.
+    GiveItem(usize),
+    /// The card's ITEM, TAKE: this slot's item goes into the BAG.
+    TakeItem(usize),
 }
 
 /// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
@@ -234,6 +263,20 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
+            (Mode::ItemMenu(i), Press::Up) => *i = (*i + ITEM_MENU.len() - 1) % ITEM_MENU.len(),
+            (Mode::ItemMenu(i), Press::Down) => *i = (*i + 1) % ITEM_MENU.len(),
+            (Mode::ItemMenu(0), Press::Confirm) => return Effect::GiveItem(self.cursor),
+            (Mode::ItemMenu(1), Press::Confirm) => return Effect::TakeItem(self.cursor),
+            (Mode::ItemMenu(_), Press::Confirm | Press::Back) => self.mode = Mode::Actions(ITEM_AT),
+            (Mode::ItemMenu(_), Press::Left | Press::Right | Press::Prev | Press::Next) => {}
+            (Mode::HeldNote, Press::Confirm | Press::Back) => match self.pages.pop_front() {
+                Some(next) => self.note = Some(next),
+                None => {
+                    self.note = None;
+                    self.mode = Mode::List;
+                }
+            },
+            (Mode::HeldNote, _) => {}
             (Mode::Actions(i), Press::Up) => *i = (*i + ACTIONS.len() - 1) % ACTIONS.len(),
             (Mode::Actions(i), Press::Down) => *i = (*i + 1) % ACTIONS.len(),
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
@@ -248,6 +291,7 @@ impl Team {
                     self.mode = Mode::List;
                 }
                 Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
+                Action::Item => self.mode = Mode::ItemMenu(0),
                 Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
@@ -271,7 +315,7 @@ impl Team {
             // The keys of the small menu, REMEMBER A MOVE and FORGET A MOVE need the Pokemon's moves: `menu_press`, `remember_press`.
             (Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..), _) => {}
             // An item's chooser has its own keys (item_flow::press).
-            (Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_), _) => {}
+            (Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::GiveAsk(_), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
@@ -415,6 +459,14 @@ pub(super) fn controls(
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
+    // The BAG is open over the screen to pick an item for GIVE (held_items.rs): it has the keys, and hands back to the ITEM menu.
+    if team.away {
+        if !bag.open {
+            team.away = false;
+            team.mode = Mode::ItemMenu(0);
+        }
+        return;
+    }
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() {
         return;
@@ -535,6 +587,19 @@ pub(super) fn controls(
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
+            Effect::GiveItem(_) => {
+                team.away = true;
+                bag.open_for_give(team.cursor);
+                hand.by_key();
+            }
+            Effect::TakeItem(slot) => {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let who = state.party.get(slot).map(|m| battle_screen::party_name_of(data, m)).unwrap_or_default();
+                let mut lines: std::collections::VecDeque<String> = firered_native_prototype::held_items::take(state, data, slot, &who).into();
+                team.note = lines.pop_front();
+                team.pages = lines;
+                team.mode = Mode::HeldNote;
+            }
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
             _ => {}
         }
@@ -771,7 +836,28 @@ mod tests {
         assert_eq!(t.name_press(name_entry::Press::Type('E')), Effect::None);
         assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
         assert_eq!(t.mode, Mode::Actions(2));
+        // ITEM (held items) opens GIVE, TAKE, CANCEL: GIVE and TAKE ask for the cursor's Pokemon, CANCEL goes back to ITEM.
+        t.press(Press::Down, 3, "SKE");
+        assert_eq!(t.mode, Mode::Actions(3));
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::ItemMenu(0));
+        assert_eq!(t.press(Press::Confirm, 3, "SKE"), Effect::GiveItem(0));
+        t.press(Press::Down, 3, "SKE");
+        assert_eq!(t.press(Press::Confirm, 3, "SKE"), Effect::TakeItem(0));
+        t.press(Press::Down, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::Actions(3));
+        // A line of GIVE and TAKE waits for A, then the lines after it, then the cards.
+        (t.note, t.pages, t.mode) = (Some("one".into()), ["two".to_string()].into(), Mode::HeldNote);
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!((t.note.clone(), t.mode.clone()), (Some("two".into()), Mode::HeldNote));
+        t.press(Press::Back, 3, "SKE");
+        assert_eq!((t.note.clone(), t.mode.clone()), (None, Mode::List));
         // CANCEL goes back to the cards.
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Down, 3, "SKE");
+        t.press(Press::Down, 3, "SKE");
+        t.press(Press::Down, 3, "SKE");
         t.press(Press::Down, 3, "SKE");
         t.press(Press::Confirm, 3, "SKE");
         assert_eq!(t.mode, Mode::List);

@@ -7,8 +7,9 @@
 //! TryUsePPItemOutsideBattle (4591-4690), ItemUseCB_PPUp (4709), ItemUseCB_RareCandy (5018-5080), ItemUseCB_SacredAsh
 //! (5208-5290), ItemUseCB_EvolutionStone (5293). Not here: the level-up window (the two pages of stat gains a RARE
 //! CANDY shows), which this game says in one line.
-use super::team_screen::{Mode, Press, Team};
+use super::team_screen::{Giving, Mode, Press, Team};
 use firered_native_prototype::core::{Data, Pokemon, State};
+use firered_native_prototype::held_items;
 use firered_native_prototype::item_use as iu;
 use firered_native_prototype::learn;
 use firered_native_prototype::tm_case;
@@ -42,10 +43,79 @@ pub(super) fn begin(team: &mut Team, state: &mut State, data: &Data, item: u16) 
     }
 }
 
+/// The BAG's GIVE (party_menu.c CB2_ChooseMonToGiveItem): the screen opens as the chooser, "Give to which POKéMON?".
+pub(super) fn begin_give(team: &mut Team, state: &State, data: &Data, item: u16) {
+    let _ = data;
+    team.open_for_item(item);
+    team.giving = Some(Giving::Bag);
+    if let Some(first) = state.party.iter().position(|m| m.species != 0) {
+        team.cursor = first;
+    }
+}
+
+/// A card's ITEM, GIVE: the BAG picked `item` for the Pokemon in `slot` (CB2_GiveHoldItem): the same steps as the chooser's A,
+/// and the card list comes back when they end.
+pub(super) fn give_from_card(team: &mut Team, state: &mut State, data: &Data, item: u16, slot: usize) {
+    team.item = Some(item);
+    team.giving = Some(Giving::Card);
+    team.away = false;
+    team.cursor = slot;
+    team.mode = Mode::UseItem;
+    give_to_mon(team, state, data, slot);
+}
+
+/// A on a card while an item is given (Task_GiveHoldItem, TryGiveItemOrMailToSelectedMon): a Pokemon holding nothing is given
+/// it at once; one holding something asks whether to switch the two.
+fn give_to_mon(team: &mut Team, state: &mut State, data: &Data, slot: usize) {
+    let Some(item) = team.item else { return };
+    let Some(mon) = state.party.get(slot).filter(|m| m.species != 0) else { return };
+    let name = name_of(data, mon);
+    if held_items::held(state, slot) == 0 {
+        say(team, held_items::give(state, data, slot, item, &name));
+        return;
+    }
+    let mut pages = held_items::switch_question(data, &name, held_items::held(state, slot));
+    pages.pop();
+    team.after_note = Some(Mode::GiveAsk(true));
+    if pages.is_empty() {
+        team.mode = Mode::GiveAsk(true);
+        team.after_note = None;
+    } else {
+        say(team, pages);
+    }
+}
+
+/// The question is answered (Task_HandleSwitchItems*YesNoInput): YES switches the two and says it; NO goes back to choosing
+/// (from a card, to the card list).
+fn answer_swap(team: &mut Team, state: &mut State, data: &Data, yes: bool) {
+    if !yes {
+        if team.giving == Some(Giving::Card) {
+            end_give(team);
+        } else {
+            team.mode = Mode::UseItem;
+        }
+        return;
+    }
+    let Some(item) = team.item else { return };
+    team.mode = Mode::UseItem;
+    say(team, held_items::swap(state, data, team.cursor, item));
+}
+
+/// A card's GIVE has ended: the card list is back, the BAG's item forgotten.
+fn end_give(team: &mut Team) {
+    team.item = None;
+    team.giving = None;
+    team.mode = Mode::List;
+    team.note = None;
+    team.pages.clear();
+    team.after_note = None;
+}
+
 /// The screen shuts and the BAG comes back (Task_ClosePartyMenu with the bag as its exit callback).
 fn leave(team: &mut Team) {
     team.open = false;
     team.just_closed = true;
+    team.giving = None;
     team.item = None;
     team.mode = Mode::List;
     team.note = None;
@@ -71,6 +141,11 @@ fn finish_note(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
     team.note = None;
     if let Some(mode) = team.after_note.take() {
         team.mode = mode;
+        return Then::Stay;
+    }
+    // A card's GIVE ends on the card list, not on the BAG.
+    if team.giving == Some(Giving::Card) {
+        end_give(team);
         return Then::Stay;
     }
     if let Some((_, mv)) = team.waiting.front().copied() {
@@ -320,9 +395,21 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
     match (team.mode.clone(), press) {
         (Mode::UseItem, Press::Up | Press::Prev) => team.cursor = step(team.cursor, len, true),
         (Mode::UseItem, Press::Down | Press::Next) => team.cursor = step(team.cursor, len, false),
+        (Mode::UseItem, Press::Confirm) if team.giving.is_some() => {
+            let slot = team.cursor;
+            give_to_mon(team, state, data, slot);
+        }
         (Mode::UseItem, Press::Confirm) => {
             let slot = team.cursor;
             return choose_mon(team, state, data, runnable, slot);
+        }
+        // The switch question: YES / NO (up, down, left, right turn it), B is NO.
+        (Mode::GiveAsk(y), Press::Up | Press::Down | Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::GiveAsk(!y),
+        (Mode::GiveAsk(y), Press::Confirm) => answer_swap(team, state, data, y),
+        (Mode::GiveAsk(_), Press::Back) => answer_swap(team, state, data, false),
+        (Mode::GiveAsk(_), Press::Close) => {
+            leave(team);
+            return Then::Left;
         }
         (Mode::UseItem, Press::Back | Press::Close) | (Mode::UseMove(_), Press::Close) => {
             leave(team);
@@ -658,5 +745,77 @@ mod tests {
         press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert_eq!(lines(&team), vec!["GEODUDE did not learn the move ROCK TOMB.".to_string()]);
         assert!(state.bag.has(&data, tm, 1) && state.party[slot].moves[0] == data.ids["MOVE_TACKLE"]);
+    }
+
+    fn count(state: &State, data: &Data, item: u16) -> u16 {
+        data.pocket(item).and_then(|p| state.bag.pockets[p].iter().find(|s| s.item == item)).map_or(0, |s| s.quantity)
+    }
+
+    /// Held items, from the BAG's GIVE through the chooser (0.10.5): A on an item and GIVE opens the POKéMON screen as the chooser;
+    /// A on a card gives it ("was given ... to hold.") and the BAG has one less and comes back; the same item to a holder asks the
+    /// switch question, NO keeps both and chooses again, YES switches and the old one is back in the BAG; TAKE with a full pocket
+    /// refuses and changes nothing, with room it returns the item; what is held is saved and loaded.
+    #[test]
+    fn the_bags_give_goes_through_the_chooser_swaps_on_yes_takes_back_and_is_saved() {
+        use super::super::bag_screen::{BagScreen, Effect as BagEffect, Mode as BagMode, Press as BagPress};
+        let (data, mut state, run) = setup();
+        let potion = give(&mut state, &data, "ITEM_POTION", 1);
+        let antidote = give(&mut state, &data, "ITEM_ANTIDOTE", 1);
+        // The player's keys in the BAG: A on the POTION, down to GIVE, A.
+        let mut bag = BagScreen::default();
+        bag.open_bag();
+        let on = Some(("POTION", 1));
+        assert_eq!(bag.press(BagPress::Confirm, 2, on, ""), BagEffect::None);
+        assert_eq!(bag.press(BagPress::Down, 2, on, ""), BagEffect::None);
+        assert_eq!(bag.mode, BagMode::Actions(1));
+        assert_eq!(bag.press(BagPress::Confirm, 2, on, ""), BagEffect::Give);
+        assert_eq!(firered_native_prototype::held_items::give_refusal(&data, potion, state.party.len()), None);
+        // The chooser: "Give to which POKéMON?"; A on the first card gives it.
+        let mut team = Team::default();
+        begin_give(&mut team, &state, &data, potion);
+        assert!(team.open && team.giving == Some(Giving::Bag) && team.mode == Mode::UseItem);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec!["CHARMANDER was given the POTION to hold.".to_string()]);
+        assert_eq!((state.party[0].held_item, count(&state, &data, potion)), (potion, 0), "held, and one less in the BAG");
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Left, "the BAG comes back");
+        assert!(!team.open && team.giving.is_none() && team.item.is_none());
+        // The ANTIDOTE to the same Pokemon: the switch question; NO keeps both and chooses again.
+        begin_give(&mut team, &state, &data, antidote);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["CHARMANDER is already holding one POTION.".to_string()]);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(team.mode, Mode::GiveAsk(true));
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!((team.mode.clone(), state.party[0].held_item, count(&state, &data, antidote)), (Mode::UseItem, potion, 1), "NO: nothing changed");
+        // Again, YES: the ANTIDOTE out of the BAG, the POTION back into it.
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec!["The POTION was taken and replaced with the ANTIDOTE.".to_string()]);
+        assert_eq!((state.party[0].held_item, count(&state, &data, potion), count(&state, &data, antidote)), (antidote, 1, 0));
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        // TAKE with the ITEMS pocket full of other things: FireRed's refusal and nothing changes; with room, it returns.
+        let fillers: Vec<u16> = data.items.keys().copied().filter(|&i| i != 0 && i != potion && i != antidote && data.pocket(i) == Some(0)).collect();
+        let mut fillers = fillers.into_iter();
+        for slot in state.bag.pockets[0].iter_mut().filter(|s| s.item == 0) {
+            (slot.item, slot.quantity) = (fillers.next().unwrap(), 1);
+        }
+        let full = serde_json::to_string(&state.bag).unwrap();
+        let line = firered_native_prototype::held_items::take(&mut state, &data, 0, "CHARMANDER");
+        assert_eq!(line, vec!["The BAG is full. The POKéMON's item could not be removed.".to_string()]);
+        assert_eq!((state.party[0].held_item, serde_json::to_string(&state.bag).unwrap()), (antidote, full));
+        let first = state.bag.pockets[0].iter().position(|s| s.item != 0 && s.item != potion).unwrap();
+        state.bag.pockets[0][first] = Default::default();
+        assert_eq!(firered_native_prototype::held_items::take(&mut state, &data, 0, "CHARMANDER"), vec!["Received the ANTIDOTE from CHARMANDER.".to_string()]);
+        assert_eq!((state.party[0].held_item, count(&state, &data, antidote)), (0, 1));
+        // A card's own GIVE (the BAG picked the POTION for PIDGEY): the same lines, and the card list comes back, not the BAG.
+        give_from_card(&mut team, &mut state, &data, potion, 1);
+        assert_eq!(lines(&team), vec!["PIDGEY was given the POTION to hold.".to_string()]);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert!(team.open && team.mode == Mode::List && team.giving.is_none() && team.item.is_none());
+        // Saved and loaded.
+        let loaded: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!((loaded.party[1].held_item, count(&loaded, &data, potion)), (potion, 0));
     }
 }
