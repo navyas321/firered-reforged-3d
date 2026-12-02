@@ -147,6 +147,8 @@ pub(super) struct Field {
     /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
     /// until the player has switched or kept theirs.
     shift_pending: bool,
+    /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
+    pub(super) pc: firered_native_prototype::pc_menu::Screen,
 }
 impl Field {
     /// Whether the line in the box waits for a button press: a script's own wait for one (waitmessage, waitbutton, a list)
@@ -222,6 +224,7 @@ impl Field {
             trainer_fainted: Vec::new(),
             trainer_label: String::new(),
             shift_pending: false,
+            pc: Default::default(),
         }
     }
     /// A host step (battle result, movement, ...) is still pending.
@@ -1579,6 +1582,7 @@ pub(super) fn update(
     mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
+    mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // Y-6: the scripts' texts say the save's names.
@@ -1690,6 +1694,7 @@ pub(super) fn update(
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
+            field.pc.tick();
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
             let around = hold.around(&sim.world, frozen, selected);
@@ -1793,6 +1798,7 @@ pub(super) fn update(
         let map_changed = previous.as_ref().is_none_or(|(map, _)| map != &cur_cell.0);
         if map_changed {
             field.encounters.reset_modifiers();
+            field.pc.clear();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
             if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
                 session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
@@ -2102,6 +2108,12 @@ pub(super) fn update(
                     }
                 }
                 // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
+                // The PC's storage (the boxes) is open: the script waits for it to close (`waitstate`).
+                Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" => {
+                    if boxes.blocks_field() {
+                        return Ok(());
+                    }
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -2411,6 +2423,25 @@ pub(super) fn update(
                     }
                     Host::WildBattle => return Ok(()),
                     Host::Special { name, destination } => match name.as_str() {
+                        // The PC (pc.inc, B-17): the list of PCs the flags give, the storage (the boxes, the script waits for them),
+                        // and the screen coming on and going off.
+                        "CreatePCMenu" => {
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
+                            field.choice_answer = None;
+                            field.waiting = Some(Host::Choice(Request::PcMenu));
+                            return Ok(());
+                        }
+                        "ShowPokemonStorageSystemPC" => {
+                            boxes.open_keeping(session.state.rules().boxes_from_menu);
+                            field.waiting = Some(Host::Special { name, destination });
+                            return Ok(());
+                        }
+                        "AnimatePcTurnOn" => field.pc.turn_on(simulation.game.position, simulation.game.facing),
+                        "AnimatePcTurnOff" => field.pc.turn_off(),
                         "HealPlayerParty" => {
                             let Session { data, state, .. } = &mut *session;
                             state.heal_party(data)?;
@@ -2597,8 +2628,6 @@ pub(super) fn update(
                         | "QuestLog_StartRecordingInputsAfterDeferredEvent"
                         | "OpenMuseumFossilPic"
                         | "CloseMuseumFossilPic"
-                        | "AnimatePcTurnOn"
-                        | "AnimatePcTurnOff"
                         | "BedroomPC"
                         | "ChangeBoxPokemonNickname" => {}
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004

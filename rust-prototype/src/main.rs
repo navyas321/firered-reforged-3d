@@ -26,6 +26,7 @@ mod display;
 mod letsgo_material;
 mod evolution_screen;
 mod heal_screen;
+mod pc_screen;
 mod field_hud;
 mod field_screen;
 mod gamepad;
@@ -1209,6 +1210,8 @@ fn main() {
         .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
+        .init_resource::<pc_screen::PcDraw>()
+        .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))

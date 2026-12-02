@@ -95,6 +95,8 @@ pub enum Request {
     ListMenu { id: u16 },
     /// `special ReturnToListMenu`: the suspended list takes its input again.
     ReturnToListMenu,
+    /// `special CreatePCMenu`: the PC's list, whose rows the flags decide (pc_menu.rs); the field makes it.
+    PcMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,6 +253,7 @@ impl ChoiceList {
                 }))
             }
             Request::ReturnToListMenu => Err("ReturnToListMenu has no list of its own".into()),
+            Request::PcMenu => Err("the PC's list is made by the field (pc_menu.rs)".into()),
         }
     }
 
