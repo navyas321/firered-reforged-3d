@@ -5488,6 +5488,27 @@ mod tests {
         assert!(!t.caught && t.winner.is_none());
     }
 
+    /// The old man's lesson (BattleScript_OldManThrowBall, Cmd_handleballthrow's BATTLE_TYPE_OLD_MAN_TUTORIAL branch): his line,
+    /// the throw, three shakes, the click, "Gotcha!" with its pause, and the catch always succeeds, whatever the foe and the seed.
+    #[test]
+    fn the_old_man_always_catches_and_says_his_own_lines() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        for seed in 0..200 {
+            let mut b = Battle::wild(&d, me.clone(), foe.clone(), 3, seed);
+            let calls = b.rng.calls;
+            b.old_man_throw(4, "POKé BALL").unwrap();
+            assert_eq!((b.caught, b.winner, b.rng.calls), (true, Some(0), calls), "caught with no roll, seed {seed}");
+            let events = b.show_events();
+            let lines: Vec<(String, Option<String>)> = events.iter().filter_map(|e| if let ShowEvent::Line { text, id } = e { Some((text.clone(), id.clone())) } else { None }).collect();
+            assert!(lines.contains(&("The old man used POKé BALL!".to_string(), Some("STRINGID_OLDMANUSEDITEM".to_string()))));
+            assert_eq!(lines.last().unwrap(), &(format!("Gotcha! {} was caught!", b.mons[1].name), Some("STRINGID_GOTCHAPKMNCAUGHT2".to_string())));
+            let kinds: Vec<&ShowEvent> = events.iter().filter(|e| !matches!(e, ShowEvent::Line { .. })).collect();
+            assert!(matches!(kinds[..], [ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick, ShowEvent::Pause { frames: 127 }]), "{kinds:?}");
+        }
+    }
+
     /// CH-7, CT-1: each of the twelve balls' own factor (tenths), FireRed's (battle_script_commands.c 9505-9556, 808-814),
     /// with the conditions that move them; the SAFARI BALL waits for the Safari Zone.
     #[test]

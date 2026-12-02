@@ -164,9 +164,6 @@ STUB_GROUPS = {
         'dofieldeffect FLDEFF_USE_WATERFALL': 'no waterfall scene (EventScript_Waterfall)',
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
-    "Viridian's old man (the catching lesson)": {
-        'StartOldManTutorialBattle': "the lesson battle (the old man catching a WEEDLE) does not play: the player is told he will be shown and then just gets the TEACHY TV",
-    },
     "the Pewter Museum's fossil picture": {
         'OpenMuseumFossilPic': 'the picture of the fossil the guide describes is not shown',
         'CloseMuseumFossilPic': 'the picture is not shown, so there is none to close',

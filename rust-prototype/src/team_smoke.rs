@@ -47,7 +47,7 @@ pub(super) struct TeamSmoke {
     strip: bool,
     strip_case: usize,
     strip_shot: usize,
-    /// `--old-man-lesson`: the old man's lesson through its own script: the state before it, the lines the battle showed, and
+    /// The old man's lesson through its own script (every run but one with `--no-old-man-lesson`): the state before it, the lines the battle showed, and
     /// the pictures taken (a bit each).
     lesson: bool,
     lesson_before: Option<firered_native_prototype::core::State>,
@@ -63,7 +63,7 @@ impl TeamSmoke {
         let hidden: Vec<String> = args.iter().position(|a| a == "--hide-model").and_then(|i| args.get(i + 1)).map(|l| l.split(',').map(String::from).collect()).unwrap_or_default();
         let suffix = if no_models { "-no-models" } else if hidden.is_empty() { "" } else { "-one-missing" }.to_string();
         let strip = args.iter().any(|a| a == "--evolution-strip");
-        let lesson = args.iter().any(|a| a == "--old-man-lesson");
+        let lesson = !args.iter().any(|a| a == "--no-old-man-lesson");
         Self { result: enabled.then_some(result), no_models, hidden, suffix, strip, lesson, ..default() }
     }
     /// What a card should show for a kind in this run: its model, else FireRed's battle picture when the
@@ -1695,7 +1695,7 @@ pub(super) fn drive(
             sm.step = if sm.strip { 400 } else if sm.lesson { 410 } else { 99 };
             sm.wait = 5;
         }
-        // The old man's lesson (--old-man-lesson, BL-3248): the script from his offer to the TEACHY TV, with the battle between.
+        // The old man's lesson (BL-3248): the script from his offer to the TEACHY TV, with the battle between.
         // The player's party, bag, POKeDEX, money and counters are the same after it but for what the script itself sets.
         410 => {
             sm.lesson_before = Some(session.state.clone());
@@ -1749,7 +1749,8 @@ pub(super) fn drive(
             sm.check("the battle is over and the lesson is gone from the screen", !fight.active && fight.demo.is_none(), format!("active {}", fight.active));
             // The state the script itself sets: the scene variable (VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN = 2) and the TEACHY TV.
             let persistence::Session { data, state, .. } = &mut *session;
-            let (scene, tv) = (data.id("VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN"), data.id("ITEM_TEACHY_TV"));
+            // VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN is 0x4051 (include/constants/vars.h 133): the script runs on numbers.
+            let (scene, tv) = (Ok::<u16, String>(0x4051), data.id("ITEM_TEACHY_TV"));
             sm.check("the script's variable and item are known", scene.is_ok() && tv.is_ok(), format!("{scene:?} {tv:?}"));
             if let (Some(mut expected), Ok(scene), Ok(tv)) = (sm.lesson_before.take(), scene, tv) {
                 let firered_native_prototype::core::State { events, bag, .. } = &mut expected;

@@ -718,7 +718,7 @@ pub(super) struct BadgeSlot(usize);
 #[derive(Component)]
 pub(super) struct HpBar(usize);
 #[derive(Component)]
-pub(super) struct MonImage(usize);
+pub(super) struct MonImage(pub(super) usize);
 #[derive(Component)]
 pub(super) struct ButtonLabel(Action);
 /// The key or controller button a battle button answers to, drawn as a glyph at its start (0.6.1): round
