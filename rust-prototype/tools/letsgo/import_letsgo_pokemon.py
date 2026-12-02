@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, re, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names, stride_speed
+import gfpak, char2glb, anim_names, stride_speed, ride_rule
 
 LAST_DEX = 151
 def drawn_height(native_m):
@@ -70,8 +70,13 @@ def kinds(root):
 
 
 def clips_for(pack):
-    """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124)."""
-    return clips_from_named(anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack)))
+    """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124), and the
+    Pokemon's riding motions where its config has a ride state (RideIdle, RideWalk, RideJump: ride_rule)."""
+    files = gfpak.read(pack)
+    named = anim_names.resolve(files, gfpak.name_hashes(pack))
+    clips = clips_from_named(named)
+    clips.update(ride_rule.pokemon_ride_clips(files, named, int(os.path.basename(pack)[2:6])))
+    return clips
 
 
 def clips_from_named(named):
@@ -126,6 +131,10 @@ def main(romfs, only=None):
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     by_key = {e['key']: e for e in manifest}
+    try:
+        player_key = json.load(open(os.path.join(root, 'people-models.json'), encoding='utf-8'))['player']['key']
+    except (OSError, KeyError, ValueError):
+        player_key = 'red'
     todo = [k for k in kinds(root) if not only or k['key'] in only]
     started, failed, sizes = time.time(), [], 0
     for n, k in enumerate(todo, 1):
@@ -179,11 +188,22 @@ def main(romfs, only=None):
             entry.pop('stride_speed', None)
             entry.pop('plant_start_s', None)
             entry.update(stride_speed.import_fields(dst, key))
+            # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
+            # in the clip, Let's Go's own) and the size factor a rider is drawn at beside it (the model's own scale over the
+            # people's 0.01, so a rider of a Pokemon drawn smaller than it was made is smaller by as much).
+            for k in ('ride_speed', 'ride_scale', 'ride_s', 'ride_low_m'):
+                entry.pop(k, None)
+            if 'RideWalk' in info['clips']:
+                entry['ride_speed'] = info['native_speed'].get('RideWalk')
+                entry['ride_scale'] = round(info['scale'] / 0.01, 4)
+                entry['ride_low_m'] = info['ride_low_m']
+                entry['ride_s'] = {k: round(max(1, a['frames'] - 1) / float(a['fps'] or 30), 4) for k, a in clips.items() if k.startswith('Ride') and a is not None}
             sizes += os.path.getsize(dst)
             print('pokemon %d/%d %s: imported (%s, %.2f m)' % (n, len(todo), key, moves, height), flush=True)
         except Exception as e:  # one bad pack must not stop the other 150
             failed.append(key)
             print('pokemon %d/%d %s: failed (%s)' % (n, len(todo), key, str(e)[:120] or type(e).__name__), flush=True)
+    ride_rule.mark_rideable(manifest, player_key)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=2)

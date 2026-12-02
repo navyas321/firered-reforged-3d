@@ -1381,7 +1381,39 @@ pub struct FieldPoison {
 pub const DEFAULT_PLAYER_NAME: &str = "RED"; // name-source: FireRed's default player name
 pub const DEFAULT_RIVAL_NAME: &str = "BLUE"; // name-source: FireRed's default rival name
 
+/// A screen the player works in of his own, inside a script (the boxes, the item storage, a shop, the naming screen): what it
+/// changes of his own things is his work, and an abandoned script does not undo it (`State::keep_players_work`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayersScreen {
+    /// The boxes: the party and the boxes.
+    Boxes,
+    /// The item storage: the BAG and the PC's items.
+    ItemStorage,
+    /// A shop: the BAG and the money.
+    Shop,
+    /// The naming screen: the party's names.
+    Naming,
+}
+
 impl State {
+    /// `self` is the snapshot taken when a script began (what an abandoned script goes back to); `now` is the game as a screen
+    /// of the player's own inside that script has just left it. The things that screen works on are taken into the snapshot,
+    /// so going back to it can neither lose the player's work nor undo it twice; everything the script's own commands changed
+    /// (flags, vars, people, items it gave or took) still goes back.
+    pub fn keep_players_work(&mut self, now: &State, screen: PlayersScreen) {
+        match screen {
+            PlayersScreen::Boxes => {
+                self.party = now.party.clone();
+                self.storage = now.storage.clone();
+            }
+            PlayersScreen::ItemStorage => self.bag = now.bag.clone(),
+            PlayersScreen::Shop => {
+                self.bag = now.bag.clone();
+                self.money = now.money;
+            }
+            PlayersScreen::Naming => self.party = now.party.clone(),
+        }
+    }
     /// A map has been loaded (a warp, a door, a crossing from one area to the next) or a save has: FireRed's
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
     pub fn map_loaded(&mut self) {
@@ -2625,5 +2657,40 @@ mod box_name_tests {
         }
         assert!(found.is_empty(), "a box's name built outside PokemonStorage::name: {found:?}");
         assert_eq!(super::PokemonStorage::default().name(0), "BOX1");
+    }
+}
+
+#[cfg(test)]
+mod players_work_tests {
+    use super::*;
+
+    /// An abandoned script goes back to the snapshot from when it began, but what the player did in a screen of his own inside it
+    /// is kept: a Pokemon moved to a box stays there, and an item the script gave (its flag not yet set) is not kept.
+    #[test]
+    fn an_abandoned_script_keeps_the_players_screen_work_and_undoes_the_scripts() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_RATTATA"], 5, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        state.party.push(mon.clone());
+        state.party.push(mon);
+        let snapshot = state.clone();
+        let mut snapshot_kept = snapshot.clone();
+        // The script: gives an item, sets a flag a moment later and, between, opens the boxes: the player moves one to box 1.
+        let potion = data.ids["ITEM_POTION"];
+        let before = state.bag.pockets[0].iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>();
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, potion, 3));
+        let moved = state.party.pop().unwrap();
+        state.storage.boxes[0][0] = Some(moved.into());
+        state.events.flag_set(0x2a0);
+        // The boxes close: his work goes into the snapshot. Then the player is stuck and the script is abandoned.
+        snapshot_kept.keep_players_work(&state, PlayersScreen::Boxes);
+        let abandoned = snapshot_kept;
+        assert_eq!(abandoned.party.len(), 1, "the Pokemon he moved stays moved");
+        assert!(abandoned.storage.boxes[0][0].is_some(), "and is in the box");
+        assert!(!abandoned.events.flag_get(0x2a0), "what the script did is undone");
+        assert_eq!(abandoned.bag.pockets[0].iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>(), before, "the item the script gave is not kept");
+        // Without the keep, the move would have been lost.
+        assert_eq!(snapshot.party.len(), 2);
     }
 }
