@@ -151,7 +151,7 @@ mod tests {
     }
 
     /// What one run of `EventScript_PC` did: its sounds, specials and texts in order.
-    fn play(field: &Field, core: &CoreData, state: &mut State, answers: &[u16]) -> Vec<String> {
+    fn play(field: &Field, core: &CoreData, state: &mut State, answers: &[u16], yes: bool) -> Vec<String> {
         let mut vm = Vm::start(field, "EventScript_PC").unwrap();
         let (mut log, mut answers) = (Vec::new(), answers.iter());
         for _ in 0..512 {
@@ -161,15 +161,21 @@ mod tests {
                 Step::Host(Host::Sound(n, _)) => log.push(format!("se {n}")),
                 Step::Host(Host::Message(a)) => log.push(field.texts[&a].clone()),
                 Step::Host(Host::Special { name, destination }) => {
-                    if ["AnimatePcTurnOn", "AnimatePcTurnOff", "CreatePCMenu", "ShowPokemonStorageSystemPC"].contains(&name.as_str()) {
+                    if ["AnimatePcTurnOn", "AnimatePcTurnOff", "CreatePCMenu", "ShowPokemonStorageSystemPC", "PlayerPC", "HallOfFamePCBeginFade"].contains(&name.as_str()) {
                         log.push(name.clone());
                     }
                     match name.as_str() {
                         "CreatePCMenu" => state.events.var_set(0x800d, *answers.next().expect("an answer")).map(drop).unwrap(),
-                        _ => state.events.var_set(destination.unwrap_or(0x800d), 0).map(drop).unwrap(),
+                        // The field's stand-in: the HALL OF FAME's own exit answers 4 (LOG OFF).
+                        "HallOfFamePCBeginFade" => state.events.var_set(0x800d, 4).map(drop).unwrap(),
+                        _ => {
+                            if let Some(dest) = destination {
+                                state.events.var_set(dest, 0).map(drop).unwrap();
+                            }
+                        }
                     }
                 }
-                Step::Host(Host::Choice(_)) => drop(state.events.var_set(0x800d, 0)),
+                Step::Host(Host::Choice(_)) => drop(state.events.var_set(0x800d, u16::from(yes))),
                 _ => {}
             }
         }
@@ -184,7 +190,7 @@ mod tests {
     fn the_script_asks_the_menu_and_opens_the_storage_and_logs_off() {
         let (field, core) = (Field::source(), CoreData::source());
         let mut state = State::new(&core, 42, 1234);
-        let log = play(&field, &core, &mut state, &[0, 2]);
+        let log = play(&field, &core, &mut state, &[0, 2], false);
         let said = |s: &str| log.iter().any(|l| l.to_lowercase().contains(&s.to_lowercase()));
         assert_eq!((log[0].as_str(), log[1].as_str()), ("AnimatePcTurnOn", "se 4"), "the screen comes on, then SE_PC_ON");
         assert!(log[2].contains("booted up the PC"), "{log:?}");
@@ -197,12 +203,41 @@ mod tests {
         let mut state = State::new(&core, 42, 1234);
         state.events.flag_set(FLAG_SYS_POKEDEX_GET);
         state.events.flag_set(FLAG_SYS_NOT_SOMEONES_PC);
-        let log = play(&field, &core, &mut state, &[0, 3]);
+        let log = play(&field, &core, &mut state, &[0, 3], false);
         assert!(log.iter().any(|l| l.to_lowercase().contains("accessed bill's pc")), "{log:?}");
         assert_eq!(log[log.len() - 2..], ["se 3".to_string(), "AnimatePcTurnOff".to_string()]);
         // B (127) logs off too.
         let mut state = State::new(&core, 42, 1234);
-        let log = play(&field, &core, &mut state, &[127]);
+        let log = play(&field, &core, &mut state, &[127], false);
         assert_eq!(log[log.len() - 2..], ["se 3".to_string(), "AnimatePcTurnOff".to_string()]);
+    }
+
+    /// The rows that are not built, and PROF. OAK's, go back the way FireRed's own branches do: the player's PC says its line and the
+    /// menu is asked again; OAK's PC (the POKeDEX had) says it is accessed, asks to rate the POKeDEX (NO: it closes the link and
+    /// the menu is asked again; YES: FireRed's own rating script runs on the runner, then the same); the HALL OF FAME's stand-in
+    /// answers 4 and the PC turns off, sound and screen. Every end is LOG OFF's.
+    #[test]
+    fn the_other_rows_return_to_the_menu_or_log_off_as_firered_does() {
+        let (field, core) = (Field::source(), CoreData::source());
+        let off = |log: &[String]| log[log.len() - 2..] == ["se 3".to_string(), "AnimatePcTurnOff".to_string()];
+        let menus = |log: &[String]| log.iter().filter(|l| *l == "CreatePCMenu").count();
+        let mut state = State::new(&core, 42, 1234);
+        state.events.flag_set(FLAG_SYS_POKEDEX_GET);
+        state.events.flag_set(FLAG_SYS_GAME_CLEAR);
+        // The player's PC (row 1), OAK's PC with NO (row 2), then the HALL OF FAME (row 3).
+        let log = play(&field, &core, &mut state, &[1, 2, 3], false);
+        assert!(log.contains(&"PlayerPC".to_string()) && log.contains(&"HallOfFamePCBeginFade".to_string()), "{log:?}");
+        assert!(log.iter().any(|l| l.to_lowercase().contains("accessed prof. oak's pc")), "{log:?}");
+        assert!(log.iter().any(|l| l.to_lowercase().contains("closed link to prof. oak's pc")), "{log:?}");
+        assert_eq!(menus(&log), 3, "the menu is asked again after each row");
+        assert!(off(&log), "{log:?}");
+        // OAK's PC with YES: the rating script runs and the menu comes back; LOG OFF is row 4 of five.
+        let mut state = State::new(&core, 42, 1234);
+        state.events.flag_set(FLAG_SYS_POKEDEX_GET);
+        state.events.flag_set(FLAG_SYS_GAME_CLEAR);
+        let log = play(&field, &core, &mut state, &[2, 4], true);
+        assert!(log.iter().any(|l| l.to_lowercase().contains("dex")), "{log:?}");
+        assert_eq!(menus(&log), 2);
+        assert!(off(&log), "{log:?}");
     }
 }

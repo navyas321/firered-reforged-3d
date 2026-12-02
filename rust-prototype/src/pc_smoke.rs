@@ -1,9 +1,11 @@
 //! `--pc-smoke --actor-scenes` (0.12.0, B-17), hidden and silent: A on the Pokemon Center's PC runs FireRed's own script, played by
-//! presses as a player plays it. The player stands before the PC in Viridian City's Center and presses A: the screen flickers
-//! on, "booted up the PC", the PC menu is asked (SOMEONE'S PC, the player's PC, LOG OFF; the POKeDEX is not had); the first
-//! row opens the storage, which is the boxes screen; B closes it and the menu comes back; LOG OFF turns the screen off.
+//! presses as a player plays it, and every row of the PC's list is picked. The player stands before the PC in Viridian City's
+//! Center (the POKeDEX had and the game cleared, so the list has all five rows: the two flags are the only thing set) and presses A:
+//! the screen flickers on, "booted up the PC", the menu is asked. Row 1 opens the storage (the boxes screen; B closes it), row 2
+//! says the player's PC is not in the game yet, row 3 is PROF. OAK's PC (NO to the rating: its line, and back), row 4 is the
+//! HALL OF FAME (its stand-in line, and the PC turns itself off as the Hall's own exit does). Each returns to the menu.
 //!
-//! Pictures pc-1-menu.png (the screen lit, the menu), pc-2-boxes.png (the storage) and pc-3-off.png (the screen dark again);
+//! Pictures pc-1-menu.png (the screen lit, the five rows), pc-2-boxes.png (the storage) and pc-3-off.png (the screen dark again);
 //! the result to pc-smoke-result.json; exit 1 on failure.
 use super::{boxes_screen::BoxesScreen, field_screen, persistence, Simulation};
 use bevy::prelude::*;
@@ -14,38 +16,37 @@ use std::path::PathBuf;
 const MAP: &str = "viridian_center";
 /// Before the Center's PC (the cell below it, facing north: lib.rs's own test of A on a PC).
 const AT_PC: Cell = Cell(11, 2);
-
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-enum Stage {
-    #[default]
-    Enter,
-    Boot,
-    Menu,
-    Storage,
-    MenuAgain,
-    LogOff,
-    Done,
-}
+/// FLAG_SYS_POKEDEX_GET and FLAG_SYS_GAME_CLEAR: the two things the list's rows depend on that a new game lacks.
+const FLAGS: [u16; 2] = [0x829, 0x82c];
+/// The rows picked, in order (the last, the HALL OF FAME, ends the visit).
+const PLAN: [usize; 4] = [0, 1, 2, 3];
 
 #[derive(Resource, Default)]
 pub(super) struct PcSmoke {
     result: Option<PathBuf>,
-    stage: Stage,
     t: u32,
     frames: u32,
+    started: bool,
+    begun: bool,
+    running: bool,
     last_press: u32,
+    /// Which of PLAN is next, and the frames the first menu and the boxes have stood.
+    step: usize,
+    menu_t: Option<u32>,
+    boxes_t: Option<u32>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
     taken: [bool; 3],
-    /// What the run has seen: the screen lit, the boxes open, the rows of the menu.
     lit_seen: bool,
     boxes_seen: bool,
-    rows: Vec<String>,
+    lines: Vec<String>,
+    done: bool,
+    finish_at: Option<u32>,
 }
 
 const SHOTS: [&str; 3] = ["pc-1-menu", "pc-2-boxes", "pc-3-off"];
 const GAP: u32 = 16;
-const STAGE_FRAMES: u32 = 20_000;
+const LIMIT: u32 = 60_000;
 
 impl PcSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
@@ -57,10 +58,6 @@ impl PcSmoke {
         }
         self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
     }
-    fn next(&mut self, stage: Stage) {
-        self.stage = stage;
-        self.t = 0;
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -69,14 +66,14 @@ pub(super) fn drive(
     mut sm: ResMut<PcSmoke>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     boxes: Res<BoxesScreen>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
-    if sm.stage == Stage::Done {
+    if sm.done {
         return;
     }
     sm.frames += 1;
@@ -91,99 +88,116 @@ pub(super) fn drive(
             sm.shots.push(format!("{}.png", SHOTS[n]));
         }
     };
-    if sm.t > STAGE_FRAMES {
-        let stage = sm.stage;
-        sm.check("each part finishes in time", false, format!("stopped in {stage:?}: waiting {}", field.waiting_on()));
+    if let Some((_, pages, i)) = &s.game.dialogue {
+        if let Some(line) = pages.get(*i).map(|l| l.replace('\n', " ").to_lowercase()) {
+            if sm.lines.last() != Some(&line) {
+                sm.lines.push(line);
+            }
+        }
+    }
+    if sm.frames > LIMIT {
+        let (step, waiting) = (sm.step, field.waiting_on());
+        sm.check("the visit finishes in time", false, format!("stopped at row step {step}: waiting {waiting} {:?}", sm.lines.last()));
         finish(sm, &path, &session, &mut exit);
         return;
     }
     sm.lit_seen |= field.pc.lit();
     sm.boxes_seen |= boxes.open;
+    let idle = !field.active() && !field.entering() && s.game.map == MAP && s.game.dialogue.is_none() && !s.game.script_locked && s.game.pending_script.is_none() && !boxes.blocks_field();
     let ready = sm.frames >= sm.last_press + GAP;
-    let mut press = |sm: &mut PcSmoke, keys: &mut ButtonInput<KeyCode>, k: KeyCode| {
+    // The player's visit begins: the two flags, the cell before the PC, A.
+    if !sm.started {
+        if sm.t == 10 {
+            for f in FLAGS {
+                session.state.events.flag_set(f);
+            }
+        }
+        if sm.t == 20 {
+            s.place(MAP, AT_PC, Some(NORTH));
+        }
+        if sm.t > 300 && idle {
+            sm.started = true;
+        }
+        return;
+    }
+    if let Some(at) = sm.finish_at {
+        // The visit is over: the screen is dark, one picture of it, the result.
+        if sm.t >= at {
+            sm.check("the screen is dark after the HALL OF FAME's exit", !field.pc.lit(), String::new());
+            shot(&mut *sm, &mut c, 2);
+        }
+        if sm.t >= at + 120 {
+            let said = |part: &str| sm.lines.iter().filter(|l| l.contains(part)).count();
+            let (player, hall, oak) = (said("not in the game yet"), said("hall of fame is not"), said("closed link to prof. oak"));
+            sm.check("the player's PC and the HALL OF FAME each said they are not built, and returned", player >= 2 && hall == 1, format!("{:?}", sm.lines));
+            sm.check("PROF. OAK's PC was accessed and its NO closed the link", oak == 1, format!("{:?}", sm.lines));
+            sm.check("the screen had been lit and the boxes were open", sm.lit_seen && sm.boxes_seen, format!("{} {}", sm.lit_seen, sm.boxes_seen));
+            sm.check("every row of the list was picked", sm.step == PLAN.len(), format!("{}", sm.step));
+            sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
+            finish(sm, &path, &session, &mut exit);
+        }
+        return;
+    }
+    let press = |sm: &mut PcSmoke, keys: &mut ButtonInput<KeyCode>, k: KeyCode| {
         keys.press(k);
         sm.last_press = sm.frames;
     };
-    let idle = !field.active() && !field.entering() && s.game.map == MAP && s.game.dialogue.is_none() && !s.game.script_locked && s.game.pending_script.is_none() && !boxes.blocks_field();
-    let reading = s.game.dialogue.is_some();
-    match sm.stage {
-        Stage::Enter => {
-            if sm.t == 20 {
-                s.place(MAP, AT_PC, Some(NORTH));
-            }
-            if sm.t > 300 && idle {
-                sm.next(Stage::Boot);
-            }
+    if boxes.blocks_field() {
+        // The storage: a moment for its picture, then B.
+        let at = *sm.boxes_t.get_or_insert(sm.t);
+        if sm.t == at + 80 {
+            shot(sm, &mut c, 1);
         }
-        // A on the PC; its lines are read on until the menu is asked.
-        Stage::Boot => {
-            if ready && (idle && sm.t > 20 || reading) {
-                press(sm, &mut keys, KeyCode::Space);
-            }
-            if field.wants_choice() {
-                sm.rows = field.choice().map(|l| l.rows.iter().map(|r| r.left.clone()).collect()).unwrap_or_default();
-                let me = session.state.player_name().to_string();
-                sm.check("the PC menu is SOMEONE'S PC, the player's PC and LOG OFF", sm.rows == ["SOMEONE'S PC".to_string(), format!("{me}'s PC"), "LOG OFF".to_string()], format!("{:?}", sm.rows));
-                sm.next(Stage::Menu);
-            }
+        if sm.t > at + 160 && ready {
+            press(sm, &mut keys, KeyCode::Escape);
         }
-        // The menu stands a moment for its picture, then the first row.
-        Stage::Menu => {
-            // (The flicker is 42 frames of the game's sixty a second: about 170 of the run's.)
-            if sm.t == 260 {
+        return;
+    }
+    sm.boxes_t = None;
+    if field.wants_choice() {
+        let Some(list) = field.choice() else { return };
+        if list.rows.len() == 5 {
+            let me = session.state.player_name().to_string();
+            let names: Vec<&str> = list.rows.iter().map(|r| r.left.as_str()).collect();
+            if sm.menu_t.is_none() {
+                sm.check("the PC menu has all five rows", names == ["SOMEONE'S PC", &format!("{me}'s PC"), "PROF. OAK's PC", "HALL OF FAME", "LOG OFF"], format!("{names:?}"));
+            }
+            let at = *sm.menu_t.get_or_insert(sm.t);
+            // The flicker is 42 frames of the game's sixty a second: about 170 of the run's.
+            if sm.t == at + 260 {
                 sm.check("the screen is lit once it has flickered on", field.pc.lit(), String::new());
                 shot(sm, &mut c, 0);
             }
-            if sm.t > 300 && ready && (field.wants_choice() || reading) {
-                press(sm, &mut keys, KeyCode::Space);
-            }
-            if sm.t > 300 && boxes.open {
-                sm.next(Stage::Storage);
-            }
-        }
-        // The storage is the boxes screen; B closes it.
-        Stage::Storage => {
-            if sm.t == 80 {
-                shot(sm, &mut c, 1);
-            }
-            // B closes the boxes; the script then says "Which PC" again and waits for A.
-            if sm.t > 160 && ready {
-                press(sm, &mut keys, if boxes.blocks_field() { KeyCode::Escape } else { KeyCode::Space });
-            }
-            if sm.t > 160 && !boxes.blocks_field() && field.wants_choice() {
-                sm.check("the menu comes back after the storage", true, String::new());
-                sm.next(Stage::MenuAgain);
-            }
-        }
-        // Down to LOG OFF (the third row), A.
-        Stage::MenuAgain => {
-            if sm.t > 30 && ready && field.wants_choice() {
-                let at = field.choice().map_or(0, |l| l.cursor());
-                if at < 2 {
+            if sm.t > at + 300 && ready && sm.step < PLAN.len() {
+                if list.cursor() < PLAN[sm.step] {
                     press(sm, &mut keys, KeyCode::ArrowDown);
                 } else {
                     press(sm, &mut keys, KeyCode::Space);
-                    sm.next(Stage::LogOff);
+                    sm.step += 1;
+                    if sm.step == PLAN.len() {
+                        sm.running = true;
+                    }
                 }
             }
+        } else if ready {
+            // OAK's "have the POKeDEX rated?": NO (B).
+            press(sm, &mut keys, KeyCode::Escape);
         }
-        Stage::LogOff => {
-            if idle && sm.t > 100 && !sm.taken[2] {
-                sm.check("the screen is dark after LOG OFF", !field.pc.lit(), String::new());
-                shot(sm, &mut c, 2);
-            }
-            if idle && sm.t > 220 {
-                sm.check("the screen had been lit and the boxes were open", sm.lit_seen && sm.boxes_seen, format!("{} {}", sm.lit_seen, sm.boxes_seen));
-                sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
-                finish(sm, &path, &session, &mut exit);
-            }
-        }
-        Stage::Done => {}
+        return;
+    }
+    let reading = s.game.dialogue.is_some();
+    if ready && (reading || (idle && !sm.begun)) {
+        sm.begun |= idle;
+        press(sm, &mut keys, KeyCode::Space);
+    }
+    // The last row ends the visit: the script is over and the field idle again.
+    if sm.running && idle && sm.begun && sm.t > 100 {
+        sm.finish_at = Some(sm.t);
     }
 }
 
 fn finish(sm: &mut PcSmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
-    let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 5;
+    let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 6;
     let json = serde_json::json!({
         "passed": passed,
         "checks": sm.checks,
@@ -193,6 +207,6 @@ fn finish(sm: &mut PcSmoke, path: &std::path::Path, session: &persistence::Sessi
     });
     let _ = crate::smoke_report::write(path, serde_json::to_string_pretty(&json).unwrap_or_default());
     println!("pc smoke: {}", if passed { "PASS" } else { "FAIL" });
-    sm.stage = Stage::Done;
+    sm.done = true;
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
 }
