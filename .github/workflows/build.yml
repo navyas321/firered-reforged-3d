@@ -263,7 +263,7 @@ jobs:
       # them (5.4 GB) stood beside the working line's on 2026-12-01 and pushed the repository over GitHub's 10 GB,
       # where the entry used least recently is thrown away first, and that is main's, the one a release pull
       # request needs (it is read only at a release). The run on main after 0.10.1 found none and compiled for 22
-      # minutes; it saved the first one. .github/workflows/keep-cache.yml reads main's entry every few days, so
+      # minutes; it saved the first one. .github/workflows/keep-cache.yml reads main's entry every day, so
       # that GitHub does not drop it after seven days without a release (it runs from main's copy of the file, so
       # from the first release that carries it). A run started by hand reads like a pull request and saves nothing.
       - name: Cache compiled Rust builds (a push reads and saves)

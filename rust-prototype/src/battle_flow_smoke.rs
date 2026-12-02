@@ -470,7 +470,7 @@ pub(super) fn drive(
     }
     // A page FireRed's text waits on is passed by a press (one every eight frames), as a player does. OAK's first
     // waiting page is held up first for a picture of it with its prompt (the box shows it).
-    if case == Case::LevelUp && director.player.waiting_for_button() {
+    if matches!(case, Case::LevelUp | Case::Forget) && director.player.waiting_for_button() {
         let grew = director.player.shown.last().and_then(|l| l.replace('\n', " ").strip_prefix("BULBASAUR grew to LV. ").and_then(|n| n.trim_end_matches('!').parse::<u16>().ok()));
         if let (Some(level), Some(b)) = (grew, director.player.box_of(0)) {
             if !sm.box_at_grew.iter().any(|(l, ..)| *l == level) {
@@ -691,6 +691,7 @@ pub(super) fn drive(
                     m.set_moves(data, [id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id(fourth)]);
                     m.owed_moves.clear();
                     sm.level_before = m.level;
+                    sm.max_hp_before = m.stats[0];
                 }
                 let _ = state.heal_party(data);
             }
@@ -1391,13 +1392,15 @@ pub(super) fn drive(
                         up(sm.level_before + 1)
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
-                            // BL-3232: at each "grew to" line the box already shows that level's maximum HP and the current
-                            // HP raised by the same amount (the HP lost stays the same); the last one is the battle's own numbers.
+                            // The lead is switched out for the second Pokemon before the battle's first turn (it still shares the
+                            // experience, FireRed's way), so the battle box beside the "grew to" lines is the second one's: its level
+                            // and numbers do not move with the benched one's growth (BL-3232's box is checked in the forget case,
+                            // where the grower is the battler).
                             && {
                                 let at = |n: u16| sm.box_at_grew.iter().find(|(l, ..)| *l == n).copied();
                                 let (first, last) = (at(u16::from(sm.level_before) + 1), at(u16::from(sm.level_before) + 2));
-                                first.is_some_and(|(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max - hp == now_max - now_hp)
-                                    && last.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp && first.is_some_and(|(_, _, m1, ..)| max > m1))
+                                let own = |t: Option<(u16, u16, u16, u16, u16)>| t.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp);
+                                own(first) && own(last) && first.map(|t| (t.1, t.2)) == last.map(|t| (t.1, t.2))
                             }
                             && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
@@ -1421,6 +1424,9 @@ pub(super) fn drive(
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[3] == d.moves[&id("MOVE_VINE_WHIP")].pp)
                                     && has("EXP. Points!")
+                                    // BL-3232: the battler grows here, so at the "grew to" line its box already shows the new
+                                    // level's maximum HP, with the battle's own current HP.
+                                    && sm.box_at_grew.iter().find(|t| t.0 == u16::from(sm.level_before) + 1).is_some_and(|&(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max == now_max && hp == now_hp)
                             }
                             // Three presses, not one: the first press of a move's button forgets nothing.
                             Case::Jump => {
@@ -1530,7 +1536,7 @@ pub(super) fn drive(
                 let music_ok = !matches!(case, Case::Catch | Case::CatchFull | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
                 let ok = moved && lines_ok && opening && sounds_ok && music_ok && waits_ok;
                 if !ok {
-                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));
+                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}; level {} -> {:?}, max HP before {}, box at each grew line (level, hp, max, battle hp, battle max) {:?}", sm.music_seen, proof.faults, sm.lines, sm.level_before, session.state.party.first().map(|m| (m.level, m.stats[0])), sm.max_hp_before, sm.box_at_grew));
                 }
                 let timeline: Vec<String> = sm
                     .timeline

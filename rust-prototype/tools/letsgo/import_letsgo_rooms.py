@@ -39,7 +39,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 3
+RECIPE = 7
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
@@ -303,6 +303,8 @@ class Model:
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
+        # How a lump group was made, for the pin (RC-24): "closed" (boxes within boxes and what stands on it, RC-26) or "boxes".
+        self.grouped = {}
         # What is worked out once per model (a part's extent, a surface, the lumps, the candidates) and kept: the
         # search looks at the same parts for every kind of every room. A part's triangles never change once made.
         self.extents = {}
@@ -577,12 +579,12 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12, contain=True):
+    def lump_groups(self, bone, want, most=12, contain=True, close=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain)
+        key = (bone, tuple(want), contain, close)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -591,12 +593,12 @@ class Model:
             return []
         wmax, dmax = want[0] * UNIT * 1.25, want[1] * UNIT * 1.25
         need = 0.5 * want[0] * want[1] * UNIT * UNIT
-        found = []
+        found, spare = [], []
         boxes = [lump[0] for lump in lumps]
         for i, (box, tris) in enumerate(lumps):
             if box[1] - box[0] > wmax or box[3] - box[2] > dmax:
                 continue
-            members, b = [i], list(box)
+            members, b, extra = [i], list(box), []
             # Add the nearest lumps while the outline stays within the cells, until it covers half of them.
             reach = (wmax * wmax + dmax * dmax) * (1 + 1e-9) + 1e-6
             near, dist = self.nearest_lumps(bone, i, reach)
@@ -628,22 +630,140 @@ class Model:
                     if j not in joined and ob[0] >= b[0] - 5 and ob[1] <= b[1] + 5 and ob[2] >= b[2] - 5 and ob[3] <= b[3] + 5:
                         members.append(j)
                         joined.add(j)
-                found.append((frozenset(members), b))
+                if contain and close:
+                    # RC-26: a piece goes with what it stands on, and a support with what stands on it: lumps that touch the
+                    # group's lumps from above or below (a monitor on its desk, a desk's legs under its top, books on a shelf)
+                    # are one piece with them, for placing and for the footprint. A group that then no longer fits its cells
+                    # is not taken (and when no group fits at all, the groups without the closure are).
+                    before, before_joined = list(members), set(joined)
+                    stack = list(members)
+                    while stack:
+                        m = stack.pop()
+                        for j in self.lump_stack(bone)[m]:
+                            if j not in joined:
+                                members.append(j)
+                                joined.add(j)
+                                stack.append(j)
+                    b = [min(boxes[m][0] for m in members), max(boxes[m][1] for m in members), min(boxes[m][2] for m in members), max(boxes[m][3] for m in members)]
+                    if b[1] - b[0] > wmax or b[3] - b[2] > dmax:
+                        # What stands on it does not fit the cells with it: this group is not taken (kept apart in case no group fits).
+                        spare.append((frozenset(before), [min(boxes[m][0] for m in before), max(boxes[m][1] for m in before), min(boxes[m][2] for m in before), max(boxes[m][3] for m in before)], []))
+                        continue
+                    # RC-29: and what it is made with: a shelf's frame is another part of the same set than its books, a cloth another
+                    # than its table. Every lump of the set (the parts under the same parent, but no floor or wall) that touches the
+                    # group's lumps, and what touches those, is part of it. All of it or none: when the whole does not fit the
+                    # cells, the group stays as it is (no cut frame, no loose panel).
+                    comps = self.set_components(bone)
+                    take = {comps[0][(bone, m)] for m in members if (bone, m) in comps[0]}
+                    whole = [k for c in take for k in comps[1][c]]
+                    if len(whole) > len(members):
+                        own = {k[1] for k in whole if k[0] == bone}
+                        others = [k for k in whole if k[0] != bone]
+                        ex_boxes = [self.lumps(k[0])[k[1]][0] for k in others]
+                        nb = [min([boxes[m][0] for m in own] + [e[0] for e in ex_boxes]), max([boxes[m][1] for m in own] + [e[1] for e in ex_boxes]),
+                              min([boxes[m][2] for m in own] + [e[2] for e in ex_boxes]), max([boxes[m][3] for m in own] + [e[3] for e in ex_boxes])]
+                        if nb[1] - nb[0] <= wmax and nb[3] - nb[2] <= dmax:
+                            members, b = sorted(own), nb
+                            extra = [tr for k in others for tr in self.lumps(k[0])[k[1]][1]]
+                found.append((frozenset(members), b, extra))
+        if contain and close:
+            # RC-29: a whole unit of the set (a bookcase: its frame, its books, what lies on it) that fits the cells is a group of its
+            # own, whatever lumps the nearest-first groups above started from.
+            comps = self.set_components(bone)
+            for c, keys in comps[1].items():
+                own = sorted(k[1] for k in keys if k[0] == bone)
+                others = [k for k in keys if k[0] != bone]
+                if not own or not others:
+                    continue
+                cb = [boxes[m] for m in own] + [self.lumps(k[0])[k[1]][0] for k in others]
+                b = [min(x[0] for x in cb), max(x[1] for x in cb), min(x[2] for x in cb), max(x[3] for x in cb)]
+                if b[1] - b[0] <= wmax and b[3] - b[2] <= dmax and (b[1] - b[0]) * (b[3] - b[2]) >= need / 2:
+                    found.append((frozenset(own), b, [tr for k in others for tr in self.lumps(k[0])[k[1]][1]]))
+        if not found:
+            found = spare   # no closed group fits (a Mart's whole counter set): the groups as they were before the closure
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
         tops = self.lump_tops(bone)
         top = lambda members: max(tops[j] for j in members)
         ids, seen = [], set()
-        for members, b in sorted(found, key=lambda f: -(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0)):
+        for members, b, extra in sorted(found, key=lambda f: -(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0)):
             if members in seen:
                 continue
             seen.add(members)
             i = len(self.m["bones"]) + len(self.objects)
-            self.objects[i] = (bone, [t for j in sorted(members) for t in lumps[j][1]], "lumps%d" % len(ids))
+            self.objects[i] = (bone, [t for j in sorted(members) for t in lumps[j][1]] + list(extra), "lumps%d" % len(ids))
+            if contain:
+                self.grouped[i] = "closed" if close else "boxes"
             ids.append(i)
             if len(ids) >= most:
                 break
         self.splits[key] = ids
         return ids
+
+    def lump_stack(self, bone):
+        """For each of the part's lumps, the lumps that overlap it on the floor plan and touch it from above or below."""
+        key = ("stack", bone)
+        if key not in self.near_cache:
+            boxes = [lump[0] for lump in self.lumps(bone)]
+            ys = self.lump_ys(bone)
+            order = sorted(range(len(boxes)), key=lambda j: boxes[j][0])
+            out = [[] for _ in boxes]
+            for oi, i in enumerate(order):
+                bi = boxes[i]
+                for j in order[oi + 1:]:
+                    bj = boxes[j]
+                    if bj[0] >= bi[1]:
+                        break
+                    if (bi[2] < bj[3] and bj[2] < bi[3] and ys[i][0] != ys[j][0]
+                            and (abs(ys[i][0] - ys[j][1]) <= 15 or abs(ys[j][0] - ys[i][1]) <= 15)):
+                        out[i].append(j)
+                        out[j].append(i)
+            self.near_cache[key] = out
+        return self.near_cache[key]
+
+    def set_components(self, bone):
+        """The lumps of the set a part belongs to (the parts under its parent, but no floor, wall or other surface) joined where
+        they touch (outlines within 3 units, heights within 3): (lump (part, number) -> its group's number, group -> lumps)."""
+        parent = self.m["bones"][bone]["parent"]
+        key = ("set", parent)
+        if key not in self.near_cache:
+            items = []
+            for c in self.children.get(parent, []):
+                if c != bone and tokens(self.m["bones"][c]["name"]) & SURFACE:
+                    continue
+                ys = self.lump_ys(c)
+                for n, (box, _) in enumerate(self.lumps(c)):
+                    items.append(((c, n), box, ys[n]))
+            order = sorted(range(len(items)), key=lambda i: items[i][1][0])
+            up = list(range(len(items)))
+
+            def find(i):
+                while up[i] != i:
+                    up[i] = up[up[i]]
+                    i = up[i]
+                return i
+            pad = 3
+            for oi, i in enumerate(order):
+                a, ya = items[i][1], items[i][2]
+                for j in order[oi + 1:]:
+                    b, yb = items[j][1], items[j][2]
+                    if b[0] > a[1] + pad:
+                        break
+                    if a[2] <= b[3] + pad and b[2] <= a[3] + pad and ya[0] <= yb[1] + pad and yb[0] <= ya[1] + pad:
+                        up[find(i)] = find(j)
+            of, groups = {}, {}
+            for i in range(len(items)):
+                g = find(i)
+                of[items[i][0]] = g
+                groups.setdefault(g, []).append(items[i][0])
+            self.near_cache[key] = (of, groups)
+        return self.near_cache[key]
+
+    def lump_ys(self, bone):
+        """The lowest and highest point of each of the part's lumps."""
+        key = ("ys", bone)
+        if key not in self.near_cache:
+            self.near_cache[key] = [(min(t[2][0][v][1] for t in tris for v in t[1]), max(t[2][0][v][1] for t in tris for v in t[1])) for _, tris in self.lumps(bone)]
+        return self.near_cache[key]
 
     def lump_tops(self, bone):
         """The highest point of each of the part's lumps."""
@@ -672,15 +792,15 @@ class Model:
         out.sort()
         return [j for _, j in out], [d for d, _ in out]
 
-    def candidates(self, words, stairs, names=(), device=False):
+    def candidates(self, words, stairs, names=(), device=False, scene=False):
         """Parts whose name has one of the words (the topmost bone of each match), or that the kind table names for
         this kind of room, with their extents. Worked out once for a set of words; each caller gets its own list."""
-        key = (tuple(words), bool(stairs), tuple(names), bool(device))
+        key = (tuple(words), bool(stairs), tuple(names), bool(device), bool(scene))
         if key not in self.cand_cache:
-            self.cand_cache[key] = self.find_candidates(words, stairs, names, device)
+            self.cand_cache[key] = self.find_candidates(words, stairs, names, device, scene)
         return list(self.cand_cache[key])
 
-    def find_candidates(self, words, stairs, names=(), device=False):
+    def find_candidates(self, words, stairs, names=(), device=False, scene=False):
         out = []
         bones = self.m["bones"]
         for i, b in enumerate(bones):
@@ -705,6 +825,11 @@ class Model:
             tk = tokens(name)
             hit = [w for w in words if w in tk]
             if not hit:
+                continue
+            # RC-30: a word that is only the building's own code (the `pc` of a Pokemon Center's folder) matching the room's
+            # whole scene set (com_pc_obj: its counter, shelf, map sign and machines together) names no piece of that kind.
+            # (A room released with such a part keeps it: scene=True.)
+            if not scene and tk & SURFACE and set(hit) <= set(re.findall(r"[a-z]+", self.folder.lower())):
                 continue
             if not stairs and tk & SURFACE - {"base"} and not (tk & set(words)):
                 continue
@@ -875,9 +1000,10 @@ def turned(tris, quarter, centre):
     return out
 
 
-def base_texture(model, texdir, bone):
+def base_texture(model, texdir, bone, level=False):
     """The picture most of a surface's triangles use, and how many cells one repeat of it covers."""
     count = {}
+    up = {}
     span = {}
     for mi, f, cols, nr in model.triangles([bone]):
         mat = model.m["materials"][mi]
@@ -886,6 +1012,16 @@ def base_texture(model, texdir, bone):
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
             continue
         count[t] = count.get(t, 0) + 1
+        if level:
+            # RC-31: what a player stands on is what the part's upward faces are (the Viridian Gym's floor part holds its
+            # ramp stripes in most of its triangles, and its tiles under the feet).
+            pa, pb, pc = (cols[0][v] for v in f)
+            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            size = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if size > 1e-6 and ny / size >= 0.95 and (pa[1] + pb[1] + pc[1]) / 3 < 100:
+                up[t] = up.get(t, 0.0) + size / 2
         uv = cols.get(3)
         if not uv:
             continue
@@ -897,7 +1033,7 @@ def base_texture(model, texdir, bone):
                 span.setdefault(t, []).append(du / d)
     if not count:
         return None, None
-    t = max(count, key=count.get)
+    t = max(up, key=up.get) if up else max(count, key=count.get)
     rates = sorted(span.get(t, [0.01]))
     per_unit = rates[len(rates) // 2]
     return t, round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
@@ -1255,7 +1391,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         ftop = own.extent([bone])[1][1] if bone is not None and own.extent([bone]) else 0.0
         t, cells = ground_texture(own, texdir, ftop - 1.0)
         if not t:
-            t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
+            t, cells = base_texture(own, texdir, bone, level=not frozen(name)) if bone is not None else floor_texture(own, texdir)
         if t:
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
@@ -1314,11 +1450,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     mdl = None
                 bone = under = None
                 if mdl is not None:
-                    pool = [o for _, o, _ in mdl.candidates(words, stairs, table["kinds"][kind].get("parts", {}).get(room["building"], []), info.get("device", False))]
+                    pool = [o for _, o, _ in mdl.candidates(words, stairs, table["kinds"][kind].get("parts", {}).get(room["building"], []), info.get("device", False), True)]
                     if key == room["letsgo"] and info["class"] == "piece":
+                        # A pin says how its lump group was made (the rooms 0.10.3 shipped have none: no containment).
+                        how = pin.get("grouping")
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
-                            pool += mdl.lump_groups(part, want[:2], contain=False)
+                            pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"))
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
@@ -1334,9 +1472,19 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             elif hand:
                 key, bone_name = hand[0]["piece"].split(":")
                 mdl = model(key)
-                bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
+                # FA-13 may name a real lump group from a clustered part (the Pewter
+                # Museum counter is a row of separate counter pieces in counter_obj).
+                # Resolve it with the same deterministic grouping used by normal
+                # candidate search, so a hand-picked piece can be pinned on release.
+                lump = re.fullmatch(r"(.+)#lumps(\d+)", bone_name)
+                if lump:
+                    parent = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == lump.group(1))
+                    groups = mdl.lump_groups(parent, hand[0].get("piece_cells", want[:2]), contain=not frozen(name))
+                    bone = next(i for i in groups if mdl.name(i) == bone_name)
+                else:
+                    bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
                 e = mdl.extent([bone])
-                under = support(mdl, bone, e)
+                under = support(mdl, bone, e) if hand[0].get("include_support", True) else None
                 ext = mdl.extent([bone] + ([under] if under is not None else []))
                 _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                 sqh = squeeze(ext_h, qh, want)
@@ -1563,6 +1711,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
                     "size": [round((max(xs) - min(xs)) / UNIT, 3), round((max(ys) - min(ys)) / UNIT, 3), round((max(zs) - min(zs)) / UNIT, 3)],
                     "y": [round(min(ys) / UNIT, 3), round(max(ys) / UNIT, 3)]}
+            if mdl.grouped.get(bones[0]):
+                item["grouping"] = mdl.grouped[bones[0]]
             if info.get("stand"):
                 # FA-8: the height one stands at on it: its highest point over its middle.
                 mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
@@ -1638,10 +1788,17 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             pieces = {}
             for kind, v in manifest["rooms"][n]["pieces"].items():
                 e = {"source": v["source"]}
+                hand = next((c for c in rooms_data["corrections"] if c["map"] == n and c.get("piece") == v["source"]), None)
+                if hand and "piece_cells" in hand:
+                    e["piece_cells"] = hand["piece_cells"]
+                if hand and hand.get("include_support") is False:
+                    e["include_support"] = False
                 if "joined_into" in v:
                     e["joined_into"] = v["joined_into"]
                 else:
                     e["size"] = v["size"]
+                    if "grouping" in v:
+                        e["grouping"] = v["grouping"]
                     if "joins" in v:
                         e["joins"] = v["joins"]
                     if v.get("whole"):

@@ -10,6 +10,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
 import math
+import re
 
 import scenery_kinds
 import world_fit
@@ -42,6 +43,8 @@ def part_kind(p, cave):
     standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
     if standing:
         return max(standing, key=standing.get)
+    if re.search(r'_gate\d+_group', p['path'] or ''):
+        return 'building'      # S-19: a gate's roof is drawn with a light-table material (a 'walk' one): it is still the gate's
     for k in ('water', 'walk'):
         if k in count:
             return k
@@ -272,7 +275,9 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
     dy = ground(dst_face[0], dst_face[1]) - k * low
     samples = {}
     for p in parts:
-        for _, tri in p['tris']:
+        for n, tri in p['tris']:
+            if scenery_kinds.kind(n) == 'walk':
+                continue        # S-22: a light-table sheet lies on the ground it is over: floor, not a wall
             t = [(dst_face[0] + k * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * (v[2] - src_face[1])) for v in tri]
             cx, cz = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
             for sx, sz in world_fit.low_samples(t, ground(cx, cz)):
@@ -497,7 +502,7 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
                 if kind == 'rock':
                     pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
                 else:
-                    pools[kind] = sources(things_by_model, kind)
+                    pools[kind] = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
             pool = pools[kind]
             if not pool:
                 out.append(dict(cell=[x, z], kind=kind, source=None))
@@ -523,6 +528,34 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
                 low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
     return out
 
+def is_cliff_face(p):
+    """S-28: a piece made of a Let's Go cliff material (cliff01_com_..., a terrain wall) is no rock: stood on a blocked cell as a
+    fill it was a thin brown plank on the grass (Route 2 drew 175 of them in rows)."""
+    names = [n for n, _ in p['tris']]
+    return sum(1 for n in names if re.match(r'cliff\d', n or '')) * 2 > len(names)
+
+
+def has_a_body(p):
+    """S-28: a boulder has a body: its shortest side (width, depth or height) is at least a quarter of its longest. A flat card
+    (a rock's soft-edged mask laid on the ground) is no boulder."""
+    ys = [v[1] for _, tri in p['tris'] for v in tri]
+    sides = (p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2], max(ys) - min(ys))
+    return max(sides) > 0 and min(sides) >= 0.25 * max(sides)
+
+
+TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree is
+
+
+def is_tree_sized(t):
+    """S-29: a tree FireRed blocks a cell with is drawn by a thing as wide as a tree. A low shrub or a hedge piece (a fifth of a cell
+    across) stood on every cell of a tree row drew it as one long dark streak of undergrowth (Route 2)."""
+    if 'bbox' not in t:
+        return True
+    x0, x1, z0, z1 = t['bbox']
+    return max(x1 - x0, z1 - z0) >= TREE_MIN
+
+
 def boulders(parts):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell)."""
-    return [p for p in parts if p['kind'] in ('rock', 'wall') and p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER]
+    return [p for p in parts if p['kind'] in ('rock', 'wall') and p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
+            and not is_cliff_face(p) and has_a_body(p)]
