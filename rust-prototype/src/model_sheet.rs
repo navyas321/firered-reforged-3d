@@ -19,6 +19,7 @@
 //!   `<key>_face_albedo.png` (colour texture alone), face on, the camera aimed at the kind's head centre
 //!   and a window `--face-window W` (default 0.7) times the kind's height tall, so an eye can be judged; `--face-size N` sets the
 //!   picture's side (default 640).
+//! - `--motion walk|run` (BL-3241) plays that field clip in the pictures that play (front_a/b/c, side, three), not the Idle.
 //! The floor, grid and background are unlit flat colours, so tools/model_sheet.py can separate the
 //! Pokémon from them by colour. Pictures go to the given folder: never committed, never in CI.
 use super::*;
@@ -86,6 +87,8 @@ pub(super) struct Sheet {
     aim: Option<Vec3>,
     /// `--face-window`: how tall the face picture's window is, in the kind's heights.
     window: f32,
+    /// `--motion walk|run`: the field clip the pictures play (1 Walk, 2 Run) instead of the Idle (BL-3241).
+    motion: Option<usize>,
 }
 
 impl Sheet {
@@ -108,6 +111,7 @@ impl Sheet {
             red: None,
             log: Vec::new(),
             face: std::env::args().any(|a| a == "--face"),
+            motion: flag_value(&std::env::args().collect::<Vec<_>>(), "--motion").and_then(|v| match v.as_str() { "walk" => Some(1), "run" => Some(2), _ => None }),
             window: flag_value(&std::env::args().collect::<Vec<_>>(), "--face-window").and_then(|v| v.parse::<f32>().ok()).filter(|w| (0.1..=8.0).contains(w)).unwrap_or(0.7),
             aim: None,
         }
@@ -307,6 +311,9 @@ pub(super) fn run(
                 }
                 if let Ok((mut t, mut p)) = cameras.single_mut() {
                     (*t, *p) = view(first, catalog.height(&key) * sheet.window, sheet.aim.map_or(0., |a| a.y - ORIGIN.y));
+                }
+                if let (Some(motion), Some(model)) = (sheet.motion, sheet.model) {
+                    if let Ok(mut ch) = roots.get_mut(model) { ch.play_motion(motion); }
                 }
                 sheet.log.push(format!("{key}: loaded in {:.2} s", sheet.since - 0.6));
                 sheet.step = Step::Shots(0);
