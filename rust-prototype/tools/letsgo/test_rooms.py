@@ -280,10 +280,10 @@ class Rules(unittest.TestCase):
         # RC-24: a room released as built keeps its status whatever the bound says; its squeeze is listed as a fault.
         listed = load("rooms.json")["rooms"]
         self.assertEqual(sorted(r["map"] for r in listed if r.get("released")),
-                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "PalletTown_RivalsHouse", "PewterCity_Gym", "PewterCity_House1",
+                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "PalletTown_ProfessorOaksLab", "PalletTown_RivalsHouse", "PewterCity_Gym", "PewterCity_House1",
                           "PewterCity_House2", "PewterCity_Mart", "Route22_NorthEntrance", "Route2_House", "ViridianCity_House", "ViridianCity_Mart",
                           "ViridianCity_PokemonCenter_1F", "ViridianCity_School"],
-                         "RC-24: the released set is the thirteen rooms 0.10.5 shipped as built (the newest release's; it grows with each release)")
+                         "RC-24: the released set is the thirteen rooms 0.10.5 shipped and Oak's lab (0.10.9; it grows with each release)")
         status = {r["map"]: r.get("status") or r.get("released") for r in listed}
         bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
                if not status.get(n) and (i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) or "unbound" in i)]
