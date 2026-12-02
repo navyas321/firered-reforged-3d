@@ -50,6 +50,10 @@ pub(super) struct ServiceSmoke {
     bows_shot: u32,
     bow_from: Option<u32>,
     bow_taken: u32,
+    /// The game's ticks the nurse's bow movement lasted (FireRed's 48 and the script's delay_4), once it is over, and her model's bows played.
+    bow_ticks: u32,
+    bow_ticks_done: Option<u32>,
+    bows_played: u32,
     healed_in_scene: bool,
     /// FireRed's line stayed in the box through the effect, and its picture (taken with the panels shown) was taken.
     line_up: bool,
@@ -107,6 +111,14 @@ fn healed(session: &persistence::Session) -> bool {
     !session.state.party.is_empty() && session.state.party.iter().all(|m| m.hp == m.stats[0])
 }
 
+/// The balls the team of the run was caught in (item numbers): three by default (POKe, GREAT, ULTRA); `--service-smoke-team N` makes
+/// the team N (1 to 6) for the pictures of one and of six balls on the machine.
+fn team_balls() -> Vec<u16> {
+    let args: Vec<String> = std::env::args().collect();
+    let n = args.iter().position(|a| a == "--service-smoke-team").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<usize>().ok()).unwrap_or(3).clamp(1, 6);
+    [4, 3, 2, 1, 12, 4][..n].to_vec()
+}
+
 /// Plays the keys and checks each stage (PreUpdate, after the controller translation).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
@@ -125,7 +137,7 @@ pub(super) fn drive(
     catalog: Res<super::models::Catalog>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
-    (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
+    (texts, window, people): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -180,7 +192,7 @@ pub(super) fn drive(
             // A team of three, each caught in another ball: POKe BALL, GREAT BALL, ULTRA BALL (item numbers 4, 3, 2).
             let first = session.state.party[0].clone();
             session.state.party.truncate(1);
-            for ball in [3, 2] {
+            for ball in team_balls().into_iter().skip(1) {
                 let mut mon = first.clone();
                 mon.poke_ball = ball;
                 session.state.party.push(mon);
@@ -233,6 +245,13 @@ pub(super) fn drive(
                 sm.bow_from = Some(sm.t);
                 sm.bow_taken = 0;
             }
+            if sm.bow_from.is_some() && sm.bow_ticks_done.is_none() {
+                sm.bow_ticks += s.ticks;
+                if !field.actors.moving(field.selected_person()) {
+                    sm.bow_ticks_done = Some(sm.bow_ticks);
+                }
+            }
+            sm.bows_played = sm.bows_played.max(people.iter().map(|c| c.bows_played()).max().unwrap_or(0));
             if let Some(from) = sm.bow_from {
                 if sm.bow_taken < 6 && sm.t >= from + 6 * sm.bow_taken {
                     let name = format!("bow-{}-{}.png", sm.bows_shot, sm.bow_taken);
@@ -293,13 +312,14 @@ pub(super) fn drive(
                 );
                 let seen = heal.seen.clone();
                 // Each ball is its kind's model where the install has it, the POKe BALL's where it has not, a plain ball with neither.
-                let want: Vec<Option<&str>> = ["ball_poke", "ball_great", "ball_ultra"]
+                let want: Vec<Option<&str>> = team_balls()
                     .into_iter()
+                    .map(|item| ["ball_poke", "ball_great", "ball_ultra", "ball_master", "ball_premier"][[4, 3, 2, 1, 12].iter().position(|i| *i == item).unwrap_or(0)])
                     .map(|kind| [kind, "ball_poke"].into_iter().find(|k| catalog.has(k)))
                     .collect();
                 sm.check(
-                    "the balls of the three are put on the machine, each the model of its kind (POKe, GREAT, ULTRA)",
-                    seen.started && seen.balls == 3 && seen.keys == want,
+                    "the balls of the team are put on the machine, each the model of its kind (POKe, GREAT, ULTRA, MASTER, PREMIER)",
+                    seen.started && seen.balls == want.len() && seen.keys == want,
                     format!("{seen:?}, wanted {want:?}"),
                 );
                 sm.check("the machine pulses and the balls glow", seen.glow > 0.9 && seen.pad > 0.4, format!("glow {} pad {}", seen.glow, seen.pad));
@@ -307,6 +327,11 @@ pub(super) fn drive(
                     "the nurse bows once and turns to the machine (her model is in the game)",
                     seen.bows == 1 && seen.person && seen.turned,
                     format!("model {} turned {} bows {}", seen.person, seen.turned, seen.bows),
+                );
+                sm.check(
+                    "the bow is played once on her model, and its movement lasts FireRed's 48 frames and the delay (waitmovement)",
+                    sm.bows_played == 1 && sm.bow_ticks_done.is_some_and(|t| (48..=56).contains(&t)),
+                    format!("bows played {} movement ticks {:?}", sm.bows_played, sm.bow_ticks_done),
                 );
                 sm.check(
                     "the scene lasts FireRed's 82 + 160 sixtieths and the team is healed only after it",

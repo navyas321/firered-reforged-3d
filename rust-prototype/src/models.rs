@@ -841,8 +841,9 @@ const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "
 /// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
 /// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
 const BOW: usize = 12;
-/// The most a bow is given: its clip is 25 frames of 60 a second; it ends by itself (`finished`), or at this limit.
-const BOW_LIMIT_SECS: f32 = 0.8;
+/// The bow's clip is 25 frames (ev9999_bow01); the bow FireRed's movement waits for is 48 (`actors::BOW_FRAMES`), so the clip
+/// plays at the rate that spans them: down, held and up over the movement's own length.
+const BOW_CLIP_FRAMES: f32 = 25.;
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
@@ -1397,11 +1398,11 @@ pub(super) fn update(
         // A person bows (the Bow clip, once) for each bow a script's movement made them take: the action 0x5b of FireRed's movement
         // scripts, for anyone, not the nurse alone. The nurse's own Movement_Bow is also counted when no actors are loaded.
         if let Role::Npc(id) = root.role {
-            let total = field.actors.bows_of(id) + if field.selected_person() == id { field.bows } else { 0 };
+            let total = field.actors.bows_of(id);
             if total > root.bows_seen {
                 root.bows_seen = total;
                 if thing.is_none() && enabled && p.character_animation && !still && !battle.active {
-                    root.action = Some((BOW, time.elapsed_secs() + BOW_LIMIT_SECS));
+                    root.action = Some((BOW, time.elapsed_secs() + f32::from(firered_native_prototype::actors::BOW_FRAMES) / (60. * game_speed.max(0.01))));
                 }
             }
         }
@@ -1462,7 +1463,9 @@ pub(super) fn update(
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
         }
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
-        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
+            else if playback.current == BOW { BOW_CLIP_FRAMES / f32::from(firered_native_prototype::actors::BOW_FRAMES) * game_speed }
+            else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
         if let (THROW, Role::Trainer(side)) = (playback.current, root.role) {
             if let (Some(t), Some(active)) = (director.player.throw_t[side], player.animation_mut(playback.clips[THROW])) {
@@ -1601,6 +1604,10 @@ impl Character {
     /// A person of the field with this local id (the healing scene turns and bows the nurse's).
     pub(super) fn is_person(&self, id: u16) -> bool {
         matches!(self.role, Role::Npc(i) if i == id)
+    }
+    /// How many bows of this person have been played (the Bow clip, once each).
+    pub(super) fn bows_played(&self) -> u32 {
+        self.bows_seen
     }
     /// The player's own model.
     pub(super) fn is_player(&self) -> bool {

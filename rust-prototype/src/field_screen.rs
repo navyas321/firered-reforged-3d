@@ -98,9 +98,6 @@ pub(super) struct Field {
     selected: u16,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
-    /// How many times the nurse's bow (FireRed's Movement_Bow) has been asked for: heal_screen.rs draws it (with MAP SCENES
-    /// off her movement is left out, the bow is still seen).
-    pub(super) bows: u32,
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
@@ -192,7 +189,6 @@ impl Field {
             coord_cell: None,
             selected: 0,
             hold: Default::default(),
-            bows: 0,
             before_game: None,
             before_actors: None,
             actor_time: 0.,
@@ -2207,9 +2203,7 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
-                        if field.data.label("Movement_Bow").is_ok_and(|bow| bow == address) {
-                            field.bows += 1;
-                        }
+                        field.actors.count_bows(&field.data, id, address);
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns

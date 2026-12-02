@@ -22,6 +22,11 @@ const FLAT_TOP: f32 = 0.03;
 /// The warm colour of the glow.
 const WARM: [f32; 3] = [1.0, 0.86, 0.35];
 
+/// Where a ball stands on the machine: its bottom (a Let's Go model stands on its origin) a hair above the machine's top at its place.
+pub(super) fn seat(top: f32, at: [f32; 2]) -> Vec3 {
+    Vec3::new(at[0], top + LIFT, at[1])
+}
+
 /// The model of each ball the team was caught in, by the ball's item number: Let's Go's for the kinds that have one, the
 /// POKe BALL's for any other kind (a model of its own is brought for the kind where there is one), None when not even
 /// that is in the game (a plain ball is drawn).
@@ -160,7 +165,7 @@ pub(super) fn update(
                 let plain_material = materials.add(StandardMaterial { base_color: Color::srgb(0.9, 0.15, 0.12), perceptual_roughness: 0.4, ..default() });
                 let mut balls = Vec::new();
                 for (k, at) in spots.iter().enumerate() {
-                    let base = Vec3::new(at[0], top + LIFT, at[1]);
+                    let base = seat(top, *at);
                     let root = match keys.get(k).copied().flatten() {
                         Some(key) => c.spawn((SceneRoot(catalog.scene(key)), Transform::from_translation(base).with_scale(Vec3::ZERO), hidden())).id(),
                         None => c.spawn((Mesh3d(plain.clone()), MeshMaterial3d(plain_material.clone()), Transform::from_translation(base + Vec3::Y * BALL_RADIUS).with_scale(Vec3::ZERO), hidden())).id(),
@@ -230,8 +235,9 @@ pub(super) fn update(
     }
     // The nurse's bow (Movement_Bow) is her model's own Bow clip, played where her script's movement makes her bow (models.rs: the
     // action 0x5b, for anyone); here it is only counted, for the run that checks the scene.
-    if field.bows != heal.bows_seen {
-        heal.bows_seen = field.bows;
+    let bows = field.actors.bows_of(field.selected_person());
+    if bows != heal.bows_seen {
+        heal.bows_seen = bows;
         heal.seen.bows += 1;
     }
     // The nurse: turned to the machine while it works; her own model, put over what the people's update drew.
@@ -247,6 +253,25 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One to six balls on the machine: each at a place of the rule, its bottom on the machine's top (a plain ball's centre one
+    /// radius above it), all of them the game's one ball size.
+    #[test]
+    fn each_ball_stands_with_its_bottom_on_the_machine_at_its_place() {
+        let m = heal_scene::Machine { rect: firered_native_prototype::rooms::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::rooms::Side::South };
+        let top = 0.945;
+        for n in 1..=6 {
+            let spots = heal_scene::places(&m, n);
+            assert_eq!(spots.len(), n);
+            for at in &spots {
+                let base = seat(top, *at);
+                let centre = base + Vec3::Y * BALL_RADIUS;
+                assert!((centre.y - BALL_RADIUS - (top + LIFT)).abs() < 1e-6, "the bottom is on the top");
+                assert!(centre.y < top + 2. * BALL_RADIUS + 2. * LIFT, "a ball, not floating");
+            }
+        }
+        assert_eq!(BALL_SCALE, super::super::battle_stage::BALL_SCALE, "the one ball size");
+    }
 
     /// The ball of each Pokemon's kind: Let's Go's five (FireRed's item numbers 1 MASTER, 2 ULTRA, 3 GREAT, 12 PREMIER, 4 POKe),
     /// the POKe BALL's for any other kind, a plain ball when not even that is in the game.
