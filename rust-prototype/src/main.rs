@@ -15,6 +15,7 @@ mod bag_screen;
 mod choice_screen;
 mod choice_smoke;
 mod bill_smoke;
+mod pc_smoke;
 mod teleporter_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -24,10 +25,15 @@ mod hand_back;
 mod item_flow;
 mod gpu_watch;
 mod battle_stage;
+mod move_look;
+mod move_kit;
+mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod scripted_battle;
 mod heal_screen;
+mod pc_screen;
 mod exhibit;
 mod field_hud;
 mod field_screen;
@@ -69,6 +75,7 @@ mod talk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
+mod walk_check;
 mod world_shots;
 mod world_fill;
 mod portraits;
@@ -374,6 +381,8 @@ struct SpeakerChip;
 struct SpeakerText;
 /// The text box's text colour, and the grey of a fainted Pokemon's line.
 // The text box's ink (step L7: the parts' colours).
+/// The colour behind the field (the sky where the dome does not reach); black in a cave (SF-10, letsgo_material::sky).
+const FIELD_SKY: Color = Color::srgb(137. / 255., 201. / 255., 225. / 255.);
 const HUD_TEXT: Color = ui_tokens::INK;
 const HUD_GREY: Color = ui_tokens::INK_SOFT;
 /// The corner badge shown while the game runs faster than 1x (D-24), and its text.
@@ -456,11 +465,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 26] = [
+const TEST_FLAGS: [&str; 27] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--exhibit-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -603,6 +612,8 @@ fn main() {
     let roam_smoke = args.iter().any(|a| a == "--roam-smoke");
     // Every battle ending through the director, see battle_flow_smoke (W4).
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
+    // 0.11.0 L1: every move's look, played in a hidden battle, see looks_smoke.
+    let battle_looks = args.iter().any(|a| a == "--battle-looks-smoke");
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
@@ -617,6 +628,8 @@ fn main() {
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // Bill's scene in the Sea Cottage, see bill_smoke.
     let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
+    // The Center's PC, see pc_smoke.
+    let pc_smoke = args.iter().any(|a| a == "--pc-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
@@ -765,7 +778,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !bill_smoke && !exhibit_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -835,9 +848,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || own_smoke || bill_smoke || exhibit_smoke {
+    if shop_smoke || choice_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if bill_smoke { "bill-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -846,9 +859,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
-        prefs.third_person = bill_smoke;
+        prefs.third_person = bill_smoke || pc_smoke;
     }
-    if battle_flow {
+    if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
@@ -1075,7 +1088,7 @@ fn main() {
             diagonal_smoke,
             free_smoke,
         ))
-        .insert_resource(ClearColor(Color::srgb_u8(137, 201, 225)))
+        .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
@@ -1122,6 +1135,7 @@ fn main() {
                                 && style_sheet.is_none()
                                 && !roam_smoke
                                 && !battle_flow
+                                && !battle_looks
                                 && !team_smoke
                                 && !service_smoke
                                 && !shop_smoke
@@ -1129,6 +1143,7 @@ fn main() {
                                 && !exhibit_smoke
                                 && !choice_smoke
                                 && !bill_smoke
+                                && !pc_smoke
                                 && !launcher_smoke),
                         ..default()
                     }),
@@ -1189,6 +1204,7 @@ fn main() {
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
+        .init_resource::<letsgo_material::FadeBuffer>()
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
@@ -1258,6 +1274,12 @@ fn main() {
         .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
+        .add_systems(Startup, move_look::setup)
+        .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
+        .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .init_resource::<pc_screen::PcDraw>()
+        .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
@@ -1265,6 +1287,9 @@ fn main() {
         .insert_resource(world_shots::WorldShots::from_args(&args))
         .init_resource::<world_shots::ViewOverride>()
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
+        // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
+        .insert_resource(walk_check::Walk::from_args(&args))
+        .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
@@ -1278,6 +1303,8 @@ fn main() {
             args.iter().position(|a| a == "--battle-flow-cases").and_then(|i| args.get(i + 1)).map(String::as_str),
         ))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
+        .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
+        .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
@@ -1292,6 +1319,8 @@ fn main() {
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
+        .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
+        .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .add_systems(Update, roam_smoke::check)
@@ -1317,7 +1346,7 @@ fn main() {
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade).chain())
         .add_systems(
             Update,
             (
@@ -1326,7 +1355,7 @@ fn main() {
                 field_screen::replay,
                 (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1374,7 +1403,7 @@ fn input(
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
-        if save {
+        if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
         }
@@ -1385,7 +1414,7 @@ fn input(
     // A save that fails keeps the game open, with the reason shown.
     if let Some(launcher::Act::Leave { save }) = title_screen.pending {
         title_screen.pending = None;
-        match if save { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
+        match if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
@@ -1505,7 +1534,7 @@ fn input(
     if p.speed_hint.left > 0. {
         p.speed_hint.left -= time.delta_secs();
     }
-    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
+    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active && field_screen::field_takes_keys(&field, &s.game) {
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
@@ -1530,7 +1559,7 @@ fn input(
     };
     // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
-    if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
+    if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
@@ -1710,7 +1739,7 @@ fn input(
         }
         if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
             p.menu = false;
-            title_screen.ask_return();
+            title_screen.ask_return(field_screen::may_save(&field, &s.game, battle.active, director.returning()));
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s, &mut session.state);
@@ -2362,9 +2391,9 @@ fn max_fps(cap: Res<MaxFps>, mut last: Local<Option<std::time::Instant>>) {
     *last = Some(std::time::Instant::now());
 }
 
-fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>) {
-    // With --shots the capture folder takes a sheet of pictures (world_shots), not the one picture.
-    if c.path.is_none() || shots.active() {
+fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>, walk: Res<walk_check::Walk>) {
+    // With --shots the capture folder takes a sheet of pictures (world_shots), with --walk the walk's log, not the one picture.
+    if c.path.is_none() || shots.active() || walk.active() {
         return;
     }
     c.frame += 1;

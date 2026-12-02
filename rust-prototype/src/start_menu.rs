@@ -362,8 +362,7 @@ fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, ret
         && !team.just_closed
         && !battle.active
         && !returning
-        && s.game.dialogue.is_none()
-        && !field.active()
+        && field_screen::field_takes_keys(field, &s.game)
         && !s.game.busy()
 }
 
@@ -476,7 +475,7 @@ pub(super) fn controls(
                     menu.leaving = None;
                     menu.open = false;
                     menu.just_changed = true;
-                    if leave == Leave::Title { title.ask_return() } else { title.ask_quit() }
+                    if leave == Leave::Title { title.ask_return(true) } else { title.ask_quit() }
                 }
                 None => {}
             }

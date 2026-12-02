@@ -178,6 +178,9 @@ pub enum Host {
     MoneyBox(bool),
     /// The shop (pokemart): the address of its item list, .2byte item ids ending with ITEM_NONE.
     Pokemart(u32),
+    /// `special StartOldManTutorialBattle` and the `waitstate` after it: the old man's lesson plays as a battle (scripted_battle.rs);
+    /// the script goes on when it is over.
+    OldManLesson,
     /// A map cell's metatile changed (setmetatile), on the current map, at map coordinates.
     SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
 }
