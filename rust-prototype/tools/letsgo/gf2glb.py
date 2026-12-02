@@ -174,12 +174,39 @@ def tree_texture(m, mat, texdir):
         rgb.save(path)
     return name
 
+def _masked_blend_texture(m, mat, texdir):
+    """S-25: a blended card (FieldGrassShader02, BlendMode 5: a rock's soft edge laid on the ground) takes its shape from the one of
+    its two pictures that is a mask (white colour, varying alpha) and its colour from the other. Without that mask picture the card
+    was drawn as the whole opaque rectangle of the ground picture (a pale patch). None when no picture is such a mask."""
+    from PIL import Image
+    pics = [n for n in (tex_name(m, mat, 'TextureMap01'), tex_name(m, mat, 'TextureMap02')) if n]
+    if len(pics) != 2 or not all(os.path.exists(os.path.join(texdir, n + '.png')) for n in pics):
+        return None
+    ims = [Image.open(os.path.join(texdir, n + '.png')).convert('RGBA') for n in pics]
+    def is_mask(im):
+        a = im.getchannel('A').getextrema()
+        return a[0] < 255 and im.convert('RGB').getextrema() == ((255, 255), (255, 255), (255, 255))
+    masks = [i for i in range(2) if is_mask(ims[i])]
+    if len(masks) != 1:
+        return None
+    k = masks[0]
+    name = '%s__%s__mask' % (pics[1 - k], pics[k])
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.exists(path):
+        base = ims[1 - k].convert('RGB').resize(ims[k].size)
+        base.putalpha(ims[k].getchannel('A'))
+        base.save(path)
+    return name
+
+
 def decoration_texture(m, mat, texdir):
     """S-18: a card (a grass tuft lying on the ground) whose shape is a picture of its own: Let's Go's grass-decoration shader
     cuts the card out of the alpha of its 'alpha01' picture (an atlas of tufts, indexed by the model's second coordinates) and
     colours it with the area's grass picture. Without that picture the card is a plain green parallelogram. Bake one picture:
     the grass picture's mean colour, shaded by the tuft's own light-to-dark ramp, with the tuft's alpha; None when the material
     has no such picture (every other material is untouched)."""
+    if (mat['shader'] or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5:
+        return _masked_blend_texture(m, mat, texdir)
     ta, tb = tex_name(m, mat, 'alpha01'), tex_name(m, mat, 'TextureMap01')
     if not ta or not tb or (mat['shader'] or '') != 'FieldGrassShader05':
         return None
@@ -395,8 +422,8 @@ def _ground_lookup(m, mesh, cols, weight):
             continue
         for v in set(poly['faces']):
             x, z = cols[0][v][0], cols[0][v][2]
-            buckets.setdefault((int(x // 200), int(z // 200)), []).append((x, z, poly['material'], weight[v]))
-    def near(x, z):
+            buckets.setdefault((int(x // 200), int(z // 200)), []).append((x, z, poly['material'], weight[v], v))
+    def near(x, z, vertex=False):
         if not buckets:
             return None
         bx, bz = int(x // 200), int(z // 200)
@@ -405,7 +432,7 @@ def _ground_lookup(m, mesh, cols, weight):
                      for e in buckets.get((bx + dx, bz + dz), ())]
             if found:
                 e = min(found, key=lambda e: (e[0] - x) ** 2 + (e[1] - z) ** 2)
-                return e[2], e[3]
+                return (e[2], e[3], e[4]) if vertex else (e[2], e[3])
         return None
     return near
 
@@ -524,6 +551,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         n_old = len(pos)
         ground_near = None
         col_ext = []              # the colour of each vertex added after the mesh's own
+        beside = {}               # a vertex added for a face turned into ground -> the ground vertex it takes its light from
         if flat is not None:
             per_unit = _picture_per_unit(m, mesh, cols)
             for pi, poly in enumerate(mesh['polys']):
@@ -554,6 +582,14 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         if ground_near is None:
                             ground_near = _ground_lookup(m, mesh, cols, colr[:n_old])
                         flagged[(pi, t)] = (tuple(ids), ground_near(info[0], info[1]))
+                        nv = ground_near(info[0], info[1], True)
+                        if nv:
+                            for i in ids:
+                                beside[i] = nv[2]
+                        if nv and 7 in cols:
+                            # the new vertices wear the colour (tint, shade) of the ground beside them, not plain white
+                            for i in ids:
+                                col_ext[i - n_old] = tuple(x / 255.0 for x in cols[7][nv[2]])
         # S-24: where a ground face's grass/soil weight crosses one half inside it, the face is CUT along that line (the corners
         # there are new vertices, their position, normal, pictures and colour taken between the two ends), each piece wearing the
         # picture of its own side: never the whole face one picture or the other, which drew sawtooth wedges along the edge.
@@ -604,7 +640,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if colours is not None and len(pos) > n_old:
             colours = colours + col_ext
         if mask:
-            colours = [(c[0] * mask.get(v, 1.0), c[1] * mask.get(v, 1.0), c[2] * mask.get(v, 1.0), c[3]) for v, c in enumerate(colours)]
+            colours = [(c[0] * mask.get(beside.get(v, v), 1.0), c[1] * mask.get(beside.get(v, v), 1.0), c[2] * mask.get(beside.get(v, v), 1.0), c[3])
+                       for v, c in enumerate(colours)]
         ca = g.acc(colours, 'VEC4') if colours is not None else None
         u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]] + uv_ext[4], 'VEC2') if 4 in cols else None
         uv_acc = {}
