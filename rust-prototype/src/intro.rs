@@ -49,7 +49,7 @@ pub const NAME_LENGTH: usize = 7;
 
 impl Intro {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = crate::made(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
     /// The start's map (by world.json's own id) and cell; None when the world has no such map.
