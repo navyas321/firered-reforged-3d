@@ -2413,7 +2413,7 @@ pub(super) fn rebuild(
     for (e, scene, mut transform) in &mut scenes {
         match maps.iter().find(|(id, _)| *id == scene.0) {
             Some((_, o)) if preferences.letsgo_scenery => {
-                transform.translation = *o;
+                transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
                 kept.push((scene.0.clone(), scene.1));
             }
             _ => c.entity(e).despawn(),
@@ -2426,14 +2426,14 @@ pub(super) fn rebuild(
         if lg {
             for (i, h) in scenery.scenes[id.as_str()].iter().enumerate() {
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
-                    c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o), LetsGoScene(id.clone(), i)));
+                    c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
             }
         }
         let overlay = scenery.overlay.contains(id.as_str());
         if !drawn.contains(&map_tag(id)) {
-            // A map without a Let's Go height map stands at its base height (S2a), level with its neighbour.
-            let base = if scenery.heights.contains_key(id.as_str()) { 0. } else { scenery.ground(preferences.letsgo_scenery, id, 0., 0.) };
+            // A map stands at its level (S2a, BL-3258), level with its neighbours; a height map's heights are above it.
+            let base = if preferences.letsgo_scenery { scenery.level(id) } else { 0. };
             ORIGIN.with(|v| v.set(*o + Vec3::Y * base));
             TAG.with(|t| t.set(map_tag(id)));
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
@@ -2473,7 +2473,7 @@ pub(super) fn rebuild(
                     let beyond = |x: f32, z: f32| {
                         cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
                             .filter(|(n, _, _)| n.id != *id)
-                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z))
+                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                     };
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
