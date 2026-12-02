@@ -1929,7 +1929,7 @@ mod tests {
             let first: Vec<Cell> = (0..moves).map(|i| m(Action::Move(i))).collect();
             let cases = [
                 ("wild", true, true, vec![Cell::Ball, m(Action::Bag), m(Action::Team), m(Action::Run)]),
-                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team)]),
+                ("trainer", false, true, vec![Cell::Ball, m(Action::Bag), m(Action::Team)]),
                 ("practice", true, false, vec![Cell::Ball, m(Action::Run), m(Action::Reset), m(Action::Close)]),
             ];
             for (what, wild, integrated, second) in cases {
