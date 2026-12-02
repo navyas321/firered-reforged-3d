@@ -1674,7 +1674,7 @@ fn input(
             p.save();
         }
         // DENSE PARTICLES (L7): takes effect at once for the effects started after it (dense::follow_option).
-        if pick == Some(KeyCode::F29) {
+        if pick == Some(KeyCode::F30) {
             p.dense_particles = !p.dense_particles;
             p.save();
         }
@@ -1882,7 +1882,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyH => p.letsgo_shading,
         KeyCode::KeyF => p.fullscreen,
         KeyCode::F20 => p.gpu_preprocessing,
-        KeyCode::F29 => p.dense_particles,
+        KeyCode::F30 => p.dense_particles,
         _ => false,
     }
 }

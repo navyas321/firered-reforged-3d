@@ -57,7 +57,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         // BL-3098 (D-255): read once at start; the game never changes it by itself.
         row(KeyCode::F20, "GPU PREPROCESSING", "Turn it OFF if the game closes with an error as it starts."),
         // 0.11.0 L7 (ML-9): the moves' fire, smoke, spray and sparks as thousands of small particles.
-        row(KeyCode::F29, "DENSE PARTICLES", "Fire, smoke, water spray and sparks in moves as thousands of small particles. Off: plainer effects."),
+        row(KeyCode::F30, "DENSE PARTICLES", "Fire, smoke, water spray and sparks in moves as thousands of small particles. Off: plainer effects."),
     ]),
     ("CONTROLS", &[
         row(KeyCode::Digit3, "CAMERA WITH THE MOUSE OR STICK", "Look around with the mouse or the right stick. Off: a fixed camera above."),
