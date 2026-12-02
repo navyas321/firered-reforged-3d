@@ -810,6 +810,7 @@ mod tests {
         assert_eq!(firered_native_prototype::held_items::take(&mut state, &data, 0, "CHARMANDER"), vec!["Received the ANTIDOTE from CHARMANDER.".to_string()]);
         assert_eq!((state.party[0].held_item, count(&state, &data, antidote)), (0, 1));
         // A card's own GIVE (the BAG picked the POTION for PIDGEY): the same lines, and the card list comes back, not the BAG.
+        team.open = true;
         give_from_card(&mut team, &mut state, &data, potion, 1);
         assert_eq!(lines(&team), vec!["PIDGEY was given the POTION to hold.".to_string()]);
         assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
