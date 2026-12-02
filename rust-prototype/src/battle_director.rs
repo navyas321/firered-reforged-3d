@@ -595,6 +595,31 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
     beats
 }
 
+/// FireRed's pages for a caught Pokemon that goes to a PC box (`State::sent_to_pc_pages`), worked out on a copy of the save.
+fn pc_pages(state: &firered_native_prototype::core::State, data: &firered_native_prototype::core::Data, foe: &str) -> Vec<String> {
+    let mut copy = state.clone();
+    let Some(mon) = copy.party.first().cloned() else { return Vec::new() };
+    let strings = firered_native_prototype::engine::active();
+    match copy.give_mon(data, mon) {
+        Ok(firered_native_prototype::core::GiveMonResult::Pc { box_id, .. }) => copy.sent_to_pc_pages(box_id, &foe.to_uppercase(), &|id| strings.and_then(|b| b.strings.get(id).cloned())),
+        _ => Vec::new(),
+    }
+}
+
+/// The line "... was sent to the PC." is replaced by FireRed's pages (all but the last wait for the button, as its \p says); with none
+/// (no string table) this game's own line stays.
+fn with_pc_pages(beats: Vec<Beat>, pages: Vec<String>) -> Vec<Beat> {
+    let Some(at) = beats.iter().position(|b| matches!(b, Beat::Line(l) if l.ends_with("was sent to the PC."))) else { return beats };
+    if pages.is_empty() {
+        return beats;
+    }
+    let last = pages.len() - 1;
+    let mut out = beats;
+    let new: Vec<Beat> = pages.into_iter().enumerate().map(|(i, p)| if i < last { Beat::Page(p) } else { Beat::Line(p) }).collect();
+    out.splice(at..=at, new);
+    out
+}
+
 /// What a choice added (BL-2944). The rules clear their log and events at the start of every move turn (`log_starts`
 /// goes up) and append to them otherwise (a catch, a run, the foe's turn after them, a send-in): after a clear the
 /// whole list is new, else what follows what was already seen.
@@ -1383,7 +1408,13 @@ pub(super) fn run(
             // A caught Pokemon joins the team if there is room (the field adds it after the battle).
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();
-            d.player.chosen(turn_beats(&new, over, &foe, to_team));
+            let mut beats = turn_beats(&new, over, &foe, to_team);
+            // CT-4: where a caught Pokemon went, in FireRed's own words (Someone's PC or BILL'S, the box it was placed in, and the
+            // box that was full), predicted on a copy of the save by the one rule the field then applies for real.
+            if !to_team && screen.battle.caught {
+                beats = with_pc_pages(beats, pc_pages(&session.state, &session.data, &foe));
+            }
+            d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {
             // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
             d.player.snap(&screen.battle);

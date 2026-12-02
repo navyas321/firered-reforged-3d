@@ -77,6 +77,9 @@ enum Case {
     /// CH-12: ten POKe BALLS and ten GREAT BALLS carried, the lead with four long move names; the D-pad's right (ArrowRight) steps the selected ball to the
     /// GREAT BALL (no turn passes, no ball is spent), the ball button throws it ("... used GREAT BALL!"), and it catches.
     Ball,
+    /// CT-4: the same catch with a full team: the ball button (C) is the player's own input, and after "Gotcha!" FireRed's words say where it went
+    /// ("... was transferred to Someone's PC.", "It was placed in BOX ..."), not "added to your team".
+    CatchFull,
     /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
     /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
     Film,
@@ -95,10 +98,11 @@ enum Case {
 const NAMED_ONLY: [Case; 2] = [Case::Film, Case::Oak];
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
-const CASES: [Case; 24] = [
+const CASES: [Case; 25] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
+    Case::CatchFull,
     Case::FailCatch,
     Case::Run,
     Case::FailRun,
@@ -700,6 +704,12 @@ pub(super) fn drive(
                 }
             }
             let slot = 0;
+            if case == Case::CatchFull {
+                let lead = session.state.party[0].clone();
+                while session.state.party.len() < 6 {
+                    session.state.party.push(lead.clone());
+                }
+            }
             if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {
                     let persistence::Session { data, state, .. } = &mut *session;
@@ -754,7 +764,7 @@ pub(super) fn drive(
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
                 }
-                Case::Catch | Case::Ball => {
+                Case::Catch | Case::CatchFull | Case::Ball => {
                     b.catch_rate = 255;
                     b.mons[1].hp = 1;
                 }
@@ -815,7 +825,7 @@ pub(super) fn drive(
             // smear, the white, the wipe, the versus shot, the close shot, the mid shot at the throw and the main view; in
             // the first wild battle the rings and the arrival.
             // (The opening's material is prepared at startup, battle_start::warm: the run's first battle shows its rings.)
-            if matches!(case, Case::Trainer | Case::Win | Case::Catch) {
+            if matches!(case, Case::Trainer | Case::Win | Case::Catch | Case::CatchFull) {
                 use battle_director::{Fx, View};
                 let at = |f: Fx, k: f32| director.player.fx.is_some_and(|(g, p)| g == f && p >= k);
                 let (view, line) = (director.player.view, director.player.showing_line());
@@ -1188,7 +1198,7 @@ pub(super) fn drive(
             keys.press(match (case, sm.then_run) {
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
-                (Case::Catch | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
+                (Case::Catch | Case::CatchFull | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
                 (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak, _) => KeyCode::Digit1,
@@ -1248,6 +1258,7 @@ pub(super) fn drive(
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("was added to your team."),
+                    Case::CatchFull => has("Gotcha!") && has("was transferred to") && has("It was placed in") && !has("was added to your team."),
                     // CH-12: the player's own line, then the catch; the GREAT BALL is counted down, stored on the Pokemon and
                     // the selected ball.
                     Case::Ball => {
@@ -1444,7 +1455,7 @@ pub(super) fn drive(
                 // BL-3203: a catch's music in FireRed's order: the battle's song, silence from the click's fanfare on,
                 // then the catch's own song (the wild victory theme where the import has no caught.wav yet).
                 let after_catch = if music.base.join("music").join("caught.wav").exists() { "caught" } else { "victory_wild" };
-                let music_ok = !matches!(case, Case::Catch | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
+                let music_ok = !matches!(case, Case::Catch | Case::CatchFull | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
                 let ok = moved && lines_ok && opening && sounds_ok && music_ok && waits_ok;
                 if !ok {
                     sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));

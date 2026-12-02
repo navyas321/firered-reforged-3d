@@ -495,6 +495,12 @@ impl Screen {
         self.team = None;
         self.item_move = None;
         self.error.clear();
+        // FireRed's first battle: OAK's lesson on the first POTION, said before the item's own lines (CompleteWhenChoseItem,
+        // battle_controller_oak_old_man.c 385-395: FIRST_BATTLE_MSG_FLAG_HP_RESTORE, 0x4, set once).
+        if self.battle.first_battle && self.battle.flags & 4 == 0 && data.ids.get("ITEM_POTION") == Some(&item) {
+            self.battle.flags |= 4;
+            firered_native_prototype::engine::say_oak(&mut self.battle, "gText_KeepAnEyeOnHP", state.player_name());
+        }
         self.battle.log.extend(lines);
         if let Err(e) = self.battle.use_item(&self.data) {
             self.error = e;
@@ -2432,6 +2438,33 @@ mod tests {
         assert_eq!(held(&s, "ITEM_POTION"), potions - 1);
         assert!(screen.battle.mons[0].hp > 1 && screen.bag.is_none(), "healed, and the BAG closed");
         assert!(screen.battle.log.iter().any(|l| l.contains("HP was restored")), "{:?}", screen.battle.log);
+    }
+
+    /// OAK's "Keep your eyes on your POKeMON's HP." (gText_KeepAnEyeOnHP): FireRed's first battle says it at the first POTION, before the
+    /// potion's own lines, once (FIRST_BATTLE_MSG_FLAG_HP_RESTORE); an ordinary battle never.
+    #[test]
+    fn oak_says_keep_an_eye_on_hp_at_the_first_potion_of_the_first_battle_only() {
+        let oak = |s: &Sess| firered_native_prototype::engine::string_pages("gText_KeepAnEyeOnHP", s.state.player_name())[0].clone();
+        for first in [true, false] {
+            let mut s = session(Some(0));
+            carry(&mut s, &[("ITEM_POTION", 3)]);
+            let mut screen = wild_screen(&s, true);
+            screen.battle.first_battle = first;
+            screen.battle.flags = if first { 0 } else { 3 };
+            screen.battle.mons[0].hp = 1;
+            let potion = id(&s, "ITEM_POTION");
+            let said = oak(&s);
+            screen.use_item_now(potion, 0, 0, &mut s);
+            let at = screen.battle.log.iter().position(|l| *l == said);
+            let healed = screen.battle.log.iter().position(|l| l.contains("HP was restored"));
+            assert_eq!(at.is_some(), first, "{:?}", screen.battle.log);
+            if let (Some(at), Some(healed)) = (at, healed) {
+                assert!(at < healed, "OAK first, then the potion's line");
+            }
+            screen.battle.mons[0].hp = 1;
+            screen.use_item_now(potion, 0, 0, &mut s);
+            assert!(screen.battle.log.iter().filter(|l| **l == said).count() <= usize::from(first), "once: {:?}", screen.battle.log);
+        }
     }
 
     /// CH-2, CH-3, CH-11 (c): with the team and every box full, FireRed's line is shown in the BAG, the BAG stays open,

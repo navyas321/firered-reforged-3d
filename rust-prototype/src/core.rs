@@ -792,6 +792,8 @@ impl Default for PokemonStorage {
 /// sent to, and whether "the box was full" has been said for it.
 pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
 pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
+/// FLAG_SYS_NOT_SOMEONES_PC (flags.h 1386: SYS_FLAGS + 0x34): set once Bill's PC is the one the player uses.
+pub const FLAG_SYS_NOT_SOMEONES_PC: u16 = 0x834;
 
 /// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
 /// and its number, BOX1 to BOX14.
@@ -1700,6 +1702,30 @@ impl State {
         }
         Ok(GiveMonResult::Full)
     }
+    /// FireRed's words for a Pokemon `give_mon` sent to a PC box (Cmd_givecaughtmon, battle_script_commands.c 9617-9638, and the naming
+    /// screen's DisplaySentToPCMessage): "{name} was transferred to Someone's PC." (BILL'S PC once Bill is met: FLAG_SYS_NOT_SOMEONES_PC,
+    /// 0x834) and "It was placed in BOX "{box}."", or, when it went to another box than the one open and this box's message has not been
+    /// shown yet (ShouldShowBoxWasFullMessage: FLAG_SHOWN_BOX_WAS_FULL_MESSAGE, set here, once per destination box), "BOX "{old}" on Someone's
+    /// PC was full." and where it went. `strings` is FireRed's battle string table. One page a `\p`.
+    pub fn sent_to_pc_pages(&mut self, box_id: u8, name: &str, strings: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+        let show_full = !self.events.flag_get(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE) && self.storage.current_box != box_id;
+        if show_full {
+            self.events.flag_set(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
+        }
+        let bill = self.events.flag_get(FLAG_SYS_NOT_SOMEONES_PC);
+        let id = match (show_full, bill) {
+            (false, false) => "STRINGID_PKMNTRANSFERREDSOMEONESPC",
+            (false, true) => "STRINGID_PKMNTRANSFERREDBILLSPC",
+            (true, false) => "STRINGID_PKMNBOXSOMEONESPCFULL",
+            (true, true) => "STRINGID_PKMNBOXBILLSPCFULL",
+        };
+        let Some(text) = strings(id) else { return Vec::new() };
+        let text = text
+            .replace("{STR_VAR_1}", self.storage.name(usize::from(box_id)))
+            .replace("{STR_VAR_2}", name)
+            .replace("{STR_VAR_3}", self.storage.name(usize::from(self.pc_box_to_send_mon)));
+        text.split("\\p").map(|page| page.replace("\\n", "\n")).collect()
+    }
     pub fn player_and_storage_full(&self) -> bool {
         self.party.len() >= 6
             && self
@@ -2111,6 +2137,46 @@ mod repel_tests {
 
         state.money = 100;
         assert_eq!(state.whiteout_money_loss(), 100);
+    }
+}
+
+#[cfg(test)]
+mod pc_line_tests {
+    use super::{Data, FLAG_SHOWN_BOX_WAS_FULL_MESSAGE, FLAG_SYS_NOT_SOMEONES_PC, State};
+
+    /// CT-4 (Cmd_givecaughtmon, naming_screen.c DisplaySentToPCMessage): a Pokemon sent to a PC box is said in FireRed's words: Someone's PC
+    /// before Bill is met and BILL'S after (FLAG_SYS_NOT_SOMEONES_PC), the box it was placed in; when it went to another box than the open
+    /// one the full box is named too, once for that box.
+    #[test]
+    fn a_pokemon_sent_to_a_box_is_said_in_firered_s_words() {
+        let strings = |id: &str| -> Option<String> {
+            Some(
+                match id {
+                    "STRINGID_PKMNTRANSFERREDSOMEONESPC" => "{STR_VAR_2} was transferred to\\nSomeone's PC.\\pIt was placed in\\nBOX {STR_VAR_1}.",
+                    "STRINGID_PKMNTRANSFERREDBILLSPC" => "{STR_VAR_2} was transferred to\\nBILL'S PC.\\pIt was placed in\\nBOX {STR_VAR_1}.",
+                    "STRINGID_PKMNBOXSOMEONESPCFULL" => "BOX {STR_VAR_3} on\\nSomeone's PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.",
+                    "STRINGID_PKMNBOXBILLSPCFULL" => "BOX {STR_VAR_3} on\\nBILL'S PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.",
+                    _ => return None,
+                }
+                .to_string(),
+            )
+        };
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.storage.names[0] = "B1".into();
+        state.storage.names[1] = "B2".into();
+        // The box it went to is the open one: no "full" line; Someone's PC before Bill, BILL'S after.
+        let pages = state.sent_to_pc_pages(0, "PIDGEY", &strings);
+        assert_eq!(pages, ["PIDGEY was transferred to\nSomeone's PC.", "It was placed in\nBOX B1."]);
+        state.events.flag_set(FLAG_SYS_NOT_SOMEONES_PC);
+        assert!(state.sent_to_pc_pages(0, "PIDGEY", &strings)[0].contains("BILL'S PC"));
+        // Another box than the open one, the first time for it: the box that was full is said, and the flag is set; the second time it is not.
+        state.events.flag_clear(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
+        state.pc_box_to_send_mon = 0;
+        let full = state.sent_to_pc_pages(1, "PIDGEY", &strings);
+        assert!(full[0].contains("BOX B1 on") && full[0].contains("BILL'S PC was full."), "{full:?}");
+        assert!(state.events.flag_get(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE));
+        assert!(state.sent_to_pc_pages(1, "PIDGEY", &strings)[0].starts_with("PIDGEY was transferred"), "once for the box");
     }
 }
 
