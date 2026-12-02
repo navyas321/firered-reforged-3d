@@ -66,6 +66,22 @@ def test_every_staged_importer_finds_what_it_imports_and_runs():
                     assert all(m in layout[f] for f in homes), f'{folder}/{name} names {m}, which Setup does not stage'
 
 
+def test_every_table_an_importer_opens_beside_the_tools_is_staged():
+    """0.10.5's Setup failed to build the Let's Go models: the room importer opens room-plans-released.json, which
+    lies in rust-prototype itself, and the package did not hold it. A staged importer may name such a file only if
+    Setup stages it (make_payload.PROTO_DATA)."""
+    layout = staged_layout()
+    for folder, names in layout.items():
+        for name in sorted(n for n in names if n.endswith('.py')):
+            tree = ast.parse((PROTO / 'tools' / folder / name).read_text(encoding='utf-8'))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.endswith('.json'):
+                    if '/' not in node.value and chr(92) not in node.value and (PROTO / node.value).is_file():
+                        assert node.value in make_payload.PROTO_DATA, \
+                            f'{folder or "tools"}/{name} opens rust-prototype/{node.value}, which Setup does not stage'
+
+
 if __name__ == '__main__':
     test_every_staged_importer_finds_what_it_imports_and_runs()
     print('ok')
+    test_every_table_an_importer_opens_beside_the_tools_is_staged()
