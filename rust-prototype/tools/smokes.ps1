@@ -43,6 +43,8 @@ $smokes = @(
     @{ Label = 'field-smoke'; Mode = 'field-smoke' },
     @{ Label = 'scene-smoke'; Mode = 'scene-smoke' },
     @{ Label = 'battle-smoke'; Mode = 'battle-smoke' },
+    # 0.11.0 L1: every one of the 536 moves plays its look (ML-1): a row, under six seconds, nothing left on the stage.
+    @{ Label = 'battle-looks-smoke'; Mode = 'battle-looks-smoke' },
     @{ Label = 'pad-smoke'; Mode = 'pad-smoke' },
     @{ Label = 'grass-smoke'; Mode = 'grass-smoke' },
     @{ Label = 'roam-smoke'; Mode = 'roam-smoke' },

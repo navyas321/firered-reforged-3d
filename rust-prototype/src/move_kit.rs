@@ -1,0 +1,402 @@
+//! 0.11.0 "a look for every move", step L3: THE KIT. The parts a look is drawn from, all data-driven (a row's pieces, never code per
+//! move): the shared shapes and the kit's own plain pictures, the emitters' particle rule (a particle's place, size, opacity and
+//! colour at any moment is computed from its number and the time alone, so a look can be drawn at any moment, frozen for a picture,
+//! and gone the moment it ends), the projectile mover (straight, an arc, or homing: it closes on a joint that is read every frame),
+//! and the colour of a type along its ramp. move_look.rs puts the pieces on the stage.
+//!
+//! THE SEAM for step L7's particle library: [`dense_or_own`]. An emitter marked `dense` in a row is asked of it; today it always
+//! answers the kit's own emitter, and L7 changes that one function's body. Nothing else of the library is here.
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use firered_native_prototype::move_looks::{Aim, Emitter, PathKind};
+use std::collections::HashMap;
+
+/// Who draws an emitter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Emitting {
+    /// The kit's own emitter (billboards, one entity a particle).
+    Own,
+    /// A particle library's (step L7): the kit makes no entities for it.
+    Dense,
+}
+
+/// L7's seam, the ONE function: who draws this emitter. A row's `dense` flag asks for the library's; today the answer is always the
+/// kit's own.
+pub(super) fn dense_or_own(_e: &Emitter) -> Emitting {
+    Emitting::Own
+}
+
+/// The kit's own plain pictures, by name, and the frames of each one's sheet.
+pub(super) const PICTURES: [(&str, u32); 8] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1)];
+const N: usize = 64;
+
+/// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
+#[derive(Resource)]
+pub(super) struct Kit {
+    pub sphere: Handle<Mesh>,
+    pub cone: Handle<Mesh>,
+    pub ring: Handle<Mesh>,
+    pub cylinder: Handle<Mesh>,
+    pub slash: Handle<Mesh>,
+    pub quad: Handle<Mesh>,
+    pub pictures: HashMap<&'static str, Handle<Image>>,
+}
+
+impl Kit {
+    pub fn new(meshes: &mut Assets<Mesh>, images: &mut Assets<Image>) -> Kit {
+        Kit {
+            sphere: meshes.add(Sphere::new(1.).mesh().uv(24, 12)),
+            cone: meshes.add(Cone::new(0.5, 1.)),
+            ring: meshes.add(Annulus::new(0.82, 1.)),
+            cylinder: meshes.add(Cylinder::new(1., 1.)),
+            slash: meshes.add(slash_mesh()),
+            quad: meshes.add(Rectangle::new(1., 1.)),
+            pictures: PICTURES.iter().map(|(name, frames)| (*name, images.add(picture(name, *frames)))).collect(),
+        }
+    }
+    /// A picture by name ("soft" when the kit has none of that name).
+    pub fn picture(&self, name: &str) -> Handle<Image> {
+        self.pictures.get(name).or_else(|| self.pictures.get("soft")).cloned().unwrap_or_default()
+    }
+}
+
+/// The shared materials (the COST rule of move_look.rs): one for each picture, sheet frame, blend, and colour and opacity stepped
+/// (colour to 4 bits a channel, opacity to twelfths), made the first time it is wanted and kept. A look makes none of its own.
+#[derive(Resource)]
+pub(super) struct Materials {
+    cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
+    /// What a piece wears before it is drawn (and is not drawn in).
+    pub clear: Handle<StandardMaterial>,
+    /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it).
+    pub made: u32,
+}
+
+impl Materials {
+    pub fn new(assets: &mut Assets<StandardMaterial>) -> Materials {
+        let clear = assets.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
+        Materials { cache: HashMap::new(), clear, made: 0 }
+    }
+    /// The shared material for a picture (None: plain), its sheet `frame`, additive light or alpha (`add`), a colour and an opacity
+    /// (None when the opacity steps to nothing: it is not drawn).
+    pub fn get(&mut self, assets: &mut Assets<StandardMaterial>, kit: &Kit, picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Handle<StandardMaterial>> {
+        let key = key_of(picture, frame, add, rgb, alpha)?;
+        Some(self.ensure(assets, kit, key))
+    }
+    /// The shared material of a key, made when it is not there (the warm-up makes every key the rows can ask for, so a look never does).
+    pub fn ensure(&mut self, assets: &mut Assets<StandardMaterial>, kit: &Kit, key: Key) -> Handle<StandardMaterial> {
+        if let Some(h) = self.cache.get(&key) {
+            return h.clone();
+        }
+        let (which, frame, add, a, c) = key;
+        let picture = PICTURES.get(usize::from(which)).map(|(n, _)| *n);
+        let frames = picture.and_then(|n| PICTURES.iter().find(|(p, _)| *p == n)).map_or(1, |(_, f)| *f).max(1);
+        let frame = u32::from(frame);
+        let handle = assets.add(StandardMaterial {
+            base_color: Color::srgba(f32::from(c[0]) / COLOUR_STEPS, f32::from(c[1]) / COLOUR_STEPS, f32::from(c[2]) / COLOUR_STEPS, f32::from(a) / ALPHA_STEPS),
+            base_color_texture: picture.map(|p| kit.picture(p)),
+            uv_transform: bevy::math::Affine2::from_scale_angle_translation(Vec2::new(1. / frames as f32, 1.), 0., Vec2::new((frame.min(frames - 1)) as f32 / frames as f32, 0.)),
+            unlit: true,
+            // Effects are things in the world: depth-tested, never written to depth, never lit (see move_look.rs).
+            alpha_mode: if add { AlphaMode::Add } else { AlphaMode::Blend },
+            cull_mode: None,
+            double_sided: true,
+            fog_enabled: false,
+            ..default()
+        });
+        self.made += 1;
+        self.cache.insert(key, handle.clone());
+        handle
+    }
+}
+
+/// A shared material's identity: picture (255 none), sheet frame, additive, opacity step, colour steps.
+pub(super) type Key = (u8, u8, bool, u8, [u8; 3]);
+/// Colour to 2 bits a channel (0 to 3 thirds) and opacity to sixths: a small closed set (all of it made at a battle's start).
+const COLOUR_STEPS: f32 = 3.;
+const ALPHA_STEPS: f32 = 6.;
+
+/// The key of a picture, frame, blend, colour and opacity (None when the opacity steps to nothing: it is not drawn).
+pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Key> {
+    let a = (alpha.clamp(0., 1.) * ALPHA_STEPS).round() as u8;
+    if a == 0 {
+        return None;
+    }
+    let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
+    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n)).map_or(255, |i| i as u8);
+    Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
+}
+
+/// A crescent in the XY plane, a claw's mark: an arc of 130 degrees, thick in the middle and sharp at both ends.
+fn slash_mesh() -> Mesh {
+    const STEPS: usize = 24;
+    let (mut positions, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..=STEPS {
+        let k = i as f32 / STEPS as f32;
+        let a = (k - 0.5) * 130f32.to_radians();
+        let thick = 0.42 * (std::f32::consts::PI * k).sin();
+        positions.push([a.sin(), a.cos() * 0.9 - 0.45, 0.]);
+        positions.push([a.sin() * (1. - thick), (a.cos() * (1. - thick)) * 0.9 - 0.45, 0.]);
+        uvs.push([k, 0.]);
+        uvs.push([k, 1.]);
+        if i < STEPS {
+            let b = (i * 2) as u32;
+            indices.extend_from_slice(&[b, b + 1, b + 2, b + 1, b + 3, b + 2]);
+        }
+    }
+    let normals = vec![[0., 0., 1.]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// A cheap hash of three numbers into 0 to 1 (the particles' own dice: the same numbers always give the same particle).
+pub(super) fn dice(a: u32, b: u32, c: u32) -> f32 {
+    let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77) ^ c.wrapping_mul(0xC2B2_AE3D);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    (h & 0xFFFF) as f32 / 65536.
+}
+
+/// One kit picture: white with an alpha, `frames` frames side by side.
+fn picture(name: &str, frames: u32) -> Image {
+    let (w, h) = (N * frames as usize, N);
+    let mut px = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let frame = x / N;
+            let (u, v) = (((x % N) as f32 + 0.5) / N as f32 * 2. - 1., (y as f32 + 0.5) / N as f32 * 2. - 1.);
+            let a = picture_alpha(name, u, v, frame as u32);
+            px.extend_from_slice(&[255, 255, 255, (a.clamp(0., 1.) * 255.) as u8]);
+        }
+    }
+    Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+}
+
+/// A picture's opacity at (u, v), both -1 to 1 across it; `frame` varies a sheet's frames.
+fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
+    let d = (u * u + v * v).sqrt();
+    match name {
+        // A star of four points over a soft heart.
+        "spark" => ((1. - (u.abs().powf(0.5) + v.abs().powf(0.5)).powi(2) * 0.55).max(0.)).powi(2) + (1. - d * 1.6).max(0.),
+        // A thin ring.
+        "ring" => (1. - ((d - 0.78) / 0.14).abs()).max(0.),
+        // A cloud: a few soft blobs, each frame arranged differently.
+        "puff" => {
+            let mut a = 0.;
+            for i in 0..5 {
+                let (cx, cy) = (dice(frame, i, 1) * 1.0 - 0.5, dice(frame, i, 2) * 1.0 - 0.5);
+                let r = 0.35 + dice(frame, i, 3) * 0.25;
+                let e = ((u - cx).powi(2) + (v - cy).powi(2)).sqrt() / r;
+                a += (1. - e).max(0.).powi(2);
+            }
+            a.min(1.) * (1. - d * d).max(0.)
+        }
+        // Long and thin, bright at its middle.
+        "streak" => (1. - u.abs()).max(0.).powi(2) * (1. - (v.abs() * 5.).min(1.)),
+        // A drop: round below, a point above.
+        "drop" => {
+            let tip = (1. - ((v + 0.9).max(0.) / 1.2 + u.abs() * 1.4)).max(0.);
+            let body = (1. - ((u * u + (v - 0.25).powi(2)).sqrt() / 0.6)).max(0.);
+            (tip.max(body)).powf(0.7)
+        }
+        // A diamond.
+        "shard" => (1. - (u.abs() * 1.5 + v.abs() * 0.8)).max(0.).powf(0.6),
+        // A leaf: a pointed ellipse.
+        "leaf" => (1. - (u * u * 4. + v * v * 0.9)).max(0.).powf(0.6),
+        _ => (1. - d).max(0.).powi(2),
+    }
+}
+
+/// The colour of a type's ramp at `a` (0 hot to 1 dark), washed to white by `white`.
+pub(super) fn ramp_colour(ramp: &[[f32; 3]; 3], a: f32, white: f32) -> [f32; 3] {
+    let a = a.clamp(0., 1.);
+    let (from, to, k) = if a < 0.5 { (ramp[0], ramp[1], a * 2.) } else { (ramp[1], ramp[2], (a - 0.5) * 2.) };
+    let mix = |i: usize| from[i] + (to[i] - from[i]) * k;
+    let w = white.clamp(0., 1.);
+    [mix(0) + (1. - mix(0)) * w, mix(1) + (1. - mix(1)) * w, mix(2) + (1. - mix(2)) * w]
+}
+
+/// The projectile mover: where a thing is `p` (0 to 1) of the way from `from` to `to` (the joint, read this frame): straight, in an
+/// arc over it (`bend` of the distance high), or homing (swinging out sideways and closing in).
+pub(super) fn path_point(kind: PathKind, bend: f32, from: Vec3, to: Vec3, p: f32) -> Vec3 {
+    let p = p.clamp(0., 1.);
+    let line = from.lerp(to, p);
+    let reach = to - from;
+    let dist = reach.length();
+    match kind {
+        PathKind::Straight => line,
+        PathKind::Arc => line + Vec3::Y * bend * dist * (std::f32::consts::PI * p).sin(),
+        PathKind::Homing => {
+            let side = if dist > 0.001 { Vec3::Y.cross(reach / dist) } else { Vec3::ZERO };
+            line + side * bend * dist * (std::f32::consts::PI * p).sin() * (1. - p)
+        }
+    }
+}
+
+/// One particle at a moment: where it is, how big (radius, metres), how opaque, how old (0 to 1) and which frame of its sheet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Particle {
+    pub pos: Vec3,
+    pub radius: f32,
+    pub alpha: f32,
+    pub age: f32,
+    pub frame: u32,
+}
+
+/// What a particle needs of the scene: where the emitter's point is when it was born (`origin(progress)`, progress 0 to 1 along
+/// the emitter's way), the direction of that way, the height its sizes and speeds are measured by, the look's length in seconds
+/// (for gravity), the row's direction (1 up, -1 down) and the look's serial (so no two looks throw the same way).
+pub(super) struct Scene<'a> {
+    pub origin: &'a dyn Fn(f32) -> Vec3,
+    pub way: Vec3,
+    pub height: f32,
+    pub secs: f32,
+    pub dir: f32,
+    pub serial: u32,
+    pub piece: u32,
+}
+
+/// Particle `k` of emitter `e` at `u` (0 to 1 of the look), or None when it is not alive then. Stateless: the same `k`, `u` and scene
+/// always give the same particle.
+pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particle> {
+    let frac = if e.count > 1 { k as f32 / (e.count - 1) as f32 } else { 0. };
+    let born = e.t0 + (e.t1 - e.t0) * frac;
+    let age = (u - born) / e.life.max(0.01);
+    if !(0. ..=1.).contains(&age) {
+        return None;
+    }
+    let (a1, a2, a3) = (dice(s.serial, s.piece * 64 + k, 1), dice(s.serial, s.piece * 64 + k, 2), dice(s.serial, s.piece * 64 + k, 3));
+    // The way it is thrown: inside a cone of `spread` degrees round the aim (every way at 180).
+    let axis = match e.aim {
+        Aim::Path if s.way.length() > 0.01 => s.way.normalize(),
+        Aim::Path => Vec3::Y,
+        Aim::Up => Vec3::Y * if e.rises { s.dir.signum() } else { 1. },
+        Aim::Out => Vec3::Y,
+    };
+    let spread = if e.aim == Aim::Out { 180f32 } else { e.spread }.to_radians();
+    let cos = 1. - a1 * (1. - spread.cos());
+    let sin = (1. - cos * cos).max(0.).sqrt();
+    let phi = a2 * std::f32::consts::TAU;
+    let helper = if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    let (b1, b2) = (axis.cross(helper).normalize(), axis.cross(axis.cross(helper).normalize()));
+    let dir = axis * cos + (b1 * phi.cos() + b2 * phi.sin()) * sin;
+    let secs = (u - born) * s.secs;
+    let prog = if e.t1 > e.t0 { ((born - e.t0) / (e.t1 - e.t0)).clamp(0., 1.) } else { 0. };
+    let start = (s.origin)(prog);
+    let throw = dir * e.speed * s.height * (0.6 + 0.8 * a3);
+    let pos = start + throw * secs - Vec3::Y * 0.5 * e.gravity * s.height * secs * secs;
+    let fade_in = (age / 0.08).min(1.);
+    Some(Particle {
+        pos,
+        radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.height).max(0.012),
+        alpha: (e.alpha[0] + (e.alpha[1] - e.alpha[0]) * age).clamp(0., 1.) * fade_in,
+        age,
+        frame: ((age * e.frames as f32) as u32).min(e.frames.saturating_sub(1)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firered_native_prototype::move_looks::Side;
+
+    fn emitter(count: u32) -> Emitter {
+        Emitter {
+            from: firered_native_prototype::move_looks::Place::Start,
+            to: firered_native_prototype::move_looks::Place::End,
+            t0: 0.2,
+            t1: 0.6,
+            count,
+            life: 0.3,
+            speed: 1.,
+            spread: 40.,
+            size: [0.1, 0.02],
+            alpha: [1., 0.],
+            on: Side::Target,
+            aim: Aim::Up,
+            gravity: 1.,
+            picture: "soft".into(),
+            frames: 4,
+            trail: false,
+            white: 0.,
+            rises: false,
+            path: PathKind::Straight,
+            bend: 0.,
+            dense: false,
+            dense_kind: String::new(),
+            blend: "add".into(),
+            ramp: None,
+        }
+    }
+    fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {
+        Scene { origin, way: Vec3::X, height: 1., secs: 1., dir: 1., serial: 7, piece: 0 }
+    }
+
+    /// A particle is alive only from its birth for its life, is the same every time it is asked, and is born where the emitter's
+    /// point was at that moment (a ribbon: the point moves, the particles stay).
+    #[test]
+    fn a_particle_is_stateless_alive_for_its_life_and_born_on_the_way() {
+        let origin = |p: f32| Vec3::new(p * 10., 0., 0.);
+        let (e, s) = (emitter(5), scene(&origin));
+        assert!(particle(&e, 0, 0.1, &s).is_none(), "before its birth");
+        assert!(particle(&e, 0, 0.55, &s).is_none(), "after its life");
+        let a = particle(&e, 0, 0.2, &s).unwrap();
+        assert_eq!(Some(a), particle(&e, 0, 0.2, &s));
+        assert!(a.pos.abs_diff_eq(Vec3::ZERO, 1e-4), "the first is born at the way's start: {:?}", a.pos);
+        let last = particle(&e, 4, 0.6, &s).unwrap();
+        assert!((last.pos.x - 10.).abs() < 1e-3, "the last at its end: {:?}", last.pos);
+        // Growing, fading, its sheet frame running.
+        let (young, old) = (particle(&e, 0, 0.21, &s).unwrap(), particle(&e, 0, 0.49, &s).unwrap());
+        assert!(old.radius < young.radius && old.alpha < young.alpha && old.frame > young.frame);
+    }
+
+    /// Gravity pulls down and a negative one lifts; a path's three movers all reach the joint and leave from the other.
+    #[test]
+    fn gravity_and_the_mover() {
+        let origin = |_: f32| Vec3::ZERO;
+        let mut e = emitter(1);
+        e.aim = Aim::Path;
+        e.spread = 0.;
+        e.speed = 0.;
+        let s = scene(&origin);
+        let low = particle(&e, 0, 0.45, &s).unwrap().pos.y;
+        e.gravity = -1.;
+        assert!(low < 0. && particle(&e, 0, 0.45, &s).unwrap().pos.y > 0.);
+        let (from, to) = (Vec3::new(0., 0.5, 0.), Vec3::new(4., 1., 0.));
+        for kind in [PathKind::Straight, PathKind::Arc, PathKind::Homing] {
+            assert!(path_point(kind, 0.2, from, to, 0.).abs_diff_eq(from, 1e-5), "{kind:?}");
+            assert!(path_point(kind, 0.2, from, to, 1.).abs_diff_eq(to, 1e-5), "{kind:?}");
+        }
+        assert!(path_point(PathKind::Arc, 0.2, from, to, 0.5).y > path_point(PathKind::Straight, 0.2, from, to, 0.5).y);
+        assert!((path_point(PathKind::Homing, 0.2, from, to, 0.5).z).abs() > 0.1, "homing swings out sideways");
+    }
+
+    /// The ramp runs hot, the type's own, dark; white washes it out.
+    #[test]
+    fn the_ramp_runs_hot_to_dark() {
+        let ramp = [[1., 1., 0.5], [1., 0.5, 0.], [0.3, 0.1, 0.]];
+        assert_eq!(ramp_colour(&ramp, 0., 0.), ramp[0]);
+        assert_eq!(ramp_colour(&ramp, 0.5, 0.), ramp[1]);
+        let end = ramp_colour(&ramp, 1., 0.);
+        assert!(end.iter().zip(ramp[2]).all(|(a, b)| (a - b).abs() < 1e-5));
+        assert_eq!(ramp_colour(&ramp, 0.5, 1.), [1., 1., 1.]);
+    }
+
+    /// The kit's pictures are not blank and not solid: each has opacity somewhere and clear somewhere.
+    #[test]
+    fn every_kit_picture_has_a_shape() {
+        for (name, frames) in PICTURES {
+            let img = picture(name, frames);
+            let data = img.data.as_ref().unwrap();
+            let alphas: Vec<u8> = data.chunks(4).map(|p| p[3]).collect();
+            assert!(alphas.iter().any(|a| *a > 100) && alphas.iter().any(|a| *a < 20), "{name}");
+        }
+    }
+}

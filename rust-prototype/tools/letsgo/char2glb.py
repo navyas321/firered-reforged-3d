@@ -1049,6 +1049,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     unraised = 0.0
     walk_low = None
     walk_touch = None
+    ride_low = None
     field_low = None
     idle_s = None
     float_m = 0.0
@@ -1148,6 +1149,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             walk_touch = usual_low(clips['Walk'][0], touch=True, pct=walk_floor_pct)
         if clips.get('FieldIdle') is not None:
             field_low = usual_low(clips['FieldIdle'][0])
+        # Where the ride pose usually stands against the floor (metres at the size drawn: a flier hovers, a swimmer sinks).
+        if clips.get('RideIdle') is not None:
+            ride_low = usual_low(clips['RideIdle'][0])
         # The look report's check (D-34): everything the game draws (flames too), at nine moments an
         # eighth of the Idle clip apart; the sheet holds the pose at the same moments.
         for i in range(9):
@@ -1245,7 +1249,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     return dict(throw_release=release, bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low, portrait=portrait, envelope=envelope, eye_pairs=pair_report)
+                walk_touch_m=walk_touch, field_low_m=field_low, ride_low_m=ride_low, portrait=portrait, envelope=envelope, eye_pairs=pair_report)
 
 if __name__ == '__main__':
     a = sys.argv[1:]
