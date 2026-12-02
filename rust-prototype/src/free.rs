@@ -328,6 +328,30 @@ mod tests {
         advance(&mut c, &mut g, &w, [1., 0.], 30);
         assert_eq!(c.position, before);
     }
+    /// The tiles one presses A at by their metatile (a PC, a wall map) answer A in free movement too: in a Pokemon Center
+    /// the wall map's script runs, and the PC boots (they had candidates only among people and signs).
+    #[test]
+    fn a_wall_map_and_a_pc_answer_a_in_free_movement() {
+        let w = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut g = Game::new(&w, "viridian_center");
+        g.map = "viridian_center".into();
+        g.field_scripts = true;
+        g.position = Cell(12, 2);
+        g.facing = Cell(0, -1);
+        let mut c = Controller::new(&g);
+        c.tick(&mut g, &w, [0., 0.], false, true);
+        assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("EventScript_WallTownMap"));
+        let m = w.map("viridian_center");
+        let pc = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).find(|c| m.behavior(*c) == MB_PC);
+        let pc = pc.expect("a Pokemon Center has a PC");
+        let mut g = Game::new(&w, "viridian_center");
+        g.map = "viridian_center".into();
+        g.position = Cell(pc.0, pc.1 + 1);
+        g.facing = Cell(0, -1);
+        let mut c = Controller::new(&g);
+        c.tick(&mut g, &w, [0., 0.], false, true);
+        assert!(g.pending_pc, "A at the PC boots it in free movement");
+    }
     #[test]
     fn elevation_and_directional_barriers_remain_enforced() {
         for behavior in [0, 0x31] {
@@ -471,6 +495,16 @@ impl Controller {
             .map(|n| n.at)
             .chain(m.signs.iter().map(|s| s.at))
             .collect();
+        // The tiles one presses A at by their metatile (field_control_avatar.c GetInteractedMetatileScript): a PC and a wall map.
+        let here = cell(self.position);
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let q = Cell(here.0 + dx, here.1 + dy);
+                if [crate::MB_PC, crate::MB_REGION_MAP].contains(&m.behavior(q)) {
+                    candidates.push(q);
+                }
+            }
+        }
         candidates.sort_by(|a, b| {
             distance(self.position, [a.0 as f32, a.1 as f32])
                 .total_cmp(&distance(self.position, [b.0 as f32, b.1 as f32]))
