@@ -359,7 +359,10 @@ fn best_move(battle: &battle_screen::Screen) -> KeyCode {
 #[allow(clippy::too_many_arguments)]
 fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
     if s.game.map != map {
-        if let Some(d) = route(&s.world, at, map, None).and_then(|way| way.first().copied()) {
+        // On the way to the map: to the cell the person is talked to from when it was found on the map (the way may cross
+        // other maps by ladders, and a way to "anywhere on the map" can end in a room cut off from them), else to the map.
+        let to = sm.talk_spot.map(|(spot, _)| spot);
+        if let Some(d) = route(&s.world, at, map, to).or_else(|| route(&s.world, at, map, None)).and_then(|way| way.first().copied()) {
             keys.press(arrow(d, p));
         }
         return false;
