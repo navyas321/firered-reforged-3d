@@ -6,6 +6,7 @@
     "data/battle_scripts_1.s": "27e9c39f3147b05e5ba2ed36ca0c89fcdc9b26718778083bd362c582de800034",
     "data/battle_scripts_2.s": "83e1211907cc9a21cd1d94e65a065af5abf683d4e88e7ee690e78faf40651133",
     "src/data/pokemon/species_info.h": "9c2da1284f7859700b315abda0499334c422f2c6776d576c788fcd1e4050f71e",
+    "src/pokemon.c": "116a470cd9ebfa226aa8d85c2eb63591e176d726837c67baaa1ac6260d50f2ec",
     "src/data/pokemon/pokedex_entries.h": "c4103cfd5ceed94603e60462028970201fedea0faeae68037da9987ac992220b",
     "src/data/pokemon/level_up_learnsets.h": "d6563a88fa893d1433a02027cb13ba9574a6828a96b1a730b1d767fd7c5a0cc6",
     "include/constants/abilities.h": "1c1b93de5d5ff65d8b3066e9b40229b5d30e02842e587e3851a1d708ece1292b",
