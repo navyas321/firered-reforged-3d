@@ -57,6 +57,24 @@ struct EscStats {
     /// When he landed (seconds), and whether the field has let him go four seconds later.
     landed_at: f32,
     free_after: Option<bool>,
+    /// The strip's pictures taken, the phase last seen and how long it has stood (seconds).
+    taken: usize,
+    seen: super::escape_scene::Phase,
+    since: f32,
+    /// What the lift and the arrival showed: the highest the model was, and that it came down to the ground.
+    peak_lift: f32,
+    came_down: bool,
+}
+
+const ESC_STILLS: [&str; 6] = ["line", "spin", "lift", "arrive-high", "arrive-spin", "landed"];
+/// `--roam-smoke escape <dir>`: where the strip's pictures go.
+fn esc_args() -> &'static Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        // The pictures go where the run was told, else beside the game (the smoke set's run folder).
+        a.iter().position(|x| x == "--roam-smoke").and_then(|i| a.get(i + 2)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("escape-stills"))))
+    })
 }
 
 #[derive(Default)]
@@ -540,6 +558,7 @@ pub(super) fn check(
     warmer: Res<super::models::Warmer>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
+    escape: Res<super::escape_scene::EscapeScene>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
@@ -671,6 +690,35 @@ pub(super) fn check(
             }
         }
         Mode::Escape => {
+            // The pictures of the effect, in order, each at its moment.
+            use super::escape_scene::Phase;
+            let dt = time.delta_secs();
+            if escape.phase == sm.esc.seen {
+                sm.esc.since += dt;
+            } else {
+                sm.esc.seen = escape.phase;
+                sm.esc.since = 0.;
+            }
+            let (phase, since, lift) = (escape.phase, sm.esc.since, escape.lift);
+            sm.esc.peak_lift = sm.esc.peak_lift.max(lift);
+            sm.esc.came_down |= phase == Phase::Land && lift == 0.;
+            let due = match sm.esc.taken {
+                0 => phase == Phase::Line && since > 0.3,
+                1 => phase == Phase::Spin && since > 0.45,
+                2 => phase == Phase::Lift && lift > 3.5,
+                3 => phase == Phase::Land && lift > 3.0,
+                4 => phase == Phase::Land && lift == 0. && since > 0.1,
+                5 => phase == Phase::Idle && sm.esc.came_down && since > 0.8,
+                _ => false,
+            };
+            if due {
+                if let Some(dir) = esc_args().clone() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let file = format!("escape-{:02}-{}.png", sm.esc.taken + 1, ESC_STILLS[sm.esc.taken]);
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
+                }
+                sm.esc.taken += 1;
+            }
             if sm.esc.phase == 3 || sm.frame > 40_000 || error.is_some() {
                 let e = &sm.esc;
                 let ok = e.line.contains("used the ESCAPE ROPE")
@@ -679,6 +727,8 @@ pub(super) fn check(
                     && e.facings.len() >= 3
                     && e.refused
                     && e.free_after == Some(true)
+                    && e.peak_lift > 5.
+                    && e.came_down
                     && e.ropes_end == Some(e.ropes_before);
                 let note = format!(
                     "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; free four seconds after landing {:?}; end state map {} at {:?}, locked {}, battle {}",

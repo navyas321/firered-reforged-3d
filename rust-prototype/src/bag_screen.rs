@@ -167,6 +167,29 @@ pub(super) fn cant_use_line(player: &str) -> String {
     format!("OAK: {player}! This isn't the time to use that!")
 }
 
+/// One field use of an item, beyond the chooser: what USE does with it where FireRed has a use function of its own. A row is the
+/// use function's name in the item data and the function that does it; `true` ends the BAG (the effect has begun), `false` is
+/// FireRed's refusal ("not the time"). A new field use is a new row here (the fishing rods' is one: FieldUseFunc_Rod).
+type FieldUse = fn(&mut persistence::Session, &super::Simulation, &mut super::escape_scene::EscapeScene, u16) -> bool;
+const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope)];
+
+/// ItemUseOutOfBattle_EscapeRope (item_use.c 622-632): used where the map allows it and there is an escape warp to go to, the rope
+/// is used up and the effect begins (escape_scene.rs); anywhere else FireRed's refusal and the rope is kept.
+fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, escape: &mut super::escape_scene::EscapeScene, id: u16) -> bool {
+    if escape.busy() {
+        return false;
+    }
+    let persistence::Session { data, state, .. } = session;
+    match firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) {
+        Ok(dest) => {
+            let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
+            escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
 pub(super) const NOT_YET: &str = "This can't be used yet.";
 
@@ -329,26 +352,22 @@ pub(super) fn controls(
         let current = list.get(cursor).copied();
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
-        // The ESCAPE ROPE (ItemUseOutOfBattle_EscapeRope, item_use.c 622-632): used where the map allows it, it is used up and
-        // the effect starts (escape_scene.rs); anywhere else FireRed's refusal.
+        // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions(bag.pocket)[*i] == Action::Use) {
-            if let Some((id, _)) = current.filter(|(id, _)| session.data.items.get(id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("ItemUseOutOfBattle_EscapeRope")) {
-                let persistence::Session { data, state, .. } = &mut *session;
-                let result = if escape.busy() { Err(firered_native_prototype::escape::Refusal::NotHere) } else { firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) };
-                match result {
-                    Ok(dest) => {
-                        let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
-                        escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
-                        menu.leave_for_field();
-                        bag.open = false;
-                        bag.just_closed = true;
-                        bag.mode = Mode::List;
-                        hand.by_key();
-                    }
-                    Err(_) => {
-                        super::sound_device::ask("menu.refuse");
-                        bag.mode = Mode::Message(cant_use_line(state.player_name()));
-                    }
+            let row = current.and_then(|(id, _)| {
+                let name = session.data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str())?;
+                FIELD_USES.iter().find(|(n, _)| *n == name).map(|(_, f)| (id, *f))
+            });
+            if let Some((id, field_use)) = row {
+                if field_use(&mut session, &sim, &mut escape, id) {
+                    menu.leave_for_field();
+                    bag.open = false;
+                    bag.just_closed = true;
+                    bag.mode = Mode::List;
+                    hand.by_key();
+                } else {
+                    super::sound_device::ask("menu.refuse");
+                    bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
                 }
                 break;
             }

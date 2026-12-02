@@ -798,7 +798,8 @@ fn main() {
             prefs.pokemon_models = false;
         }
         prefs.quick_start = true;
-        prefs.third_person = false;
+        // The strip of the ESCAPE ROPE is taken from the game's own field camera, behind RED.
+        prefs.third_person = roam_mode == roam_smoke::Mode::Escape;
         prefs.free_move = false;
         prefs.menu = false;
     }
@@ -1206,6 +1207,7 @@ fn main() {
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<escape_scene::EscapeScene>()
+        .init_resource::<escape_scene::PlayerLift>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
         .init_resource::<pokedex_screen::PokedexScreen>()

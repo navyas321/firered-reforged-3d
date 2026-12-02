@@ -1163,7 +1163,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>),
+    (roamers, mut director, team, close, replay, lift): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -1203,7 +1203,8 @@ pub(super) fn update(
             Role::Player => {
                 let yaw = if s.free_active && !s.game.script_locked { s.free.yaw }
                     else { (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32) };
-                transform.translation = s.displayed + Vec3::Y * 0.025;
+                // Lifted off the ground while the ESCAPE ROPE's effect has him up (escape_scene.rs); the camera stays where he was.
+                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0);
                 // Turn towards the heading over a few frames instead of snapping.
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }

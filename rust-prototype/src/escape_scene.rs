@@ -1,13 +1,22 @@
-//! The ESCAPE ROPE's and DIG's effect in the field (BL-3258): the game's side of `firered_native_prototype::escape`, which holds
-//! FireRed's rules (where it is allowed, the escape warp, the rope used up). USE on an ESCAPE ROPE in the BAG (bag_screen.rs) or
-//! DIG from the party card (the field-moves piece calls [`EscapeScene::begin`]) starts it here: the line "RED used the ESCAPE
-//! ROPE." waits for a press (gText_PlayerUsedVar2), the player spins for 60 frames (Task_EscapeRopeWarpOut: he turns S, W, N, E
-//! with the wait between turns halving, `12 >> turns`), and the warp takes him to the escape warp.
+//! The ESCAPE ROPE's effect in the field (BL-3258): the game's side of `firered_native_prototype::escape`, which holds FireRed's rules
+//! (where it is allowed, the escape warp, the rope used up). USE on an ESCAPE ROPE in the BAG (bag_screen.rs) starts it here; DIG will
+//! start it from the party card's table (the field-moves piece calls [`EscapeScene::begin`]). Both ends are FireRed's
+//! (field_effect.c 2086-2330):
 //!
-//! Not drawn here: FireRed lifts the player off the screen upward before the warp and fades the screen and the music
-//! (WarpOutObjectEventUpwards, WarpFadeOutScreen); this game's warp is the map load the field makes at every warp.
+//! - the line "RED used the ESCAPE ROPE." waits for a press (gText_PlayerUsedVar2);
+//! - the spin, 60 frames: he turns S, W, N, E, the wait between turns `12 >> turns`; SE_WARP_IN at the 20th frame;
+//! - the lift (WarpOutObjectEventUpwards): up 8 pixels a frame to 88 above, 5.5 tiles, 11 frames;
+//! - the warp: the map load of any warp (`Game::warps`); the screen's fade is the plain map load's;
+//! - the arrival (FieldCallback_EscapeRopeExit, Task_EscapeRopeWarpIn): SE_WARP_OUT, he is 88 pixels above and comes down 4 a frame, 22
+//!   frames, spinning after 8 frames until 50 have passed and he faces south again; SE_CLICK as he lands; he is held until it ends.
+//!
+//! The lift is drawn by the player's model (models.rs reads [`PlayerLift`]); the camera stays where he was.
 use super::*;
 use firered_native_prototype::{Cell, escape::Destination};
+
+/// How high the player's model is lifted above his cell, in tiles (the lift and the arrival of the escape effect); 0 otherwise.
+#[derive(Resource, Default)]
+pub(super) struct PlayerLift(pub f32);
 
 /// What starts the effect.
 pub(super) struct Begin {
@@ -16,29 +25,44 @@ pub(super) struct Begin {
     pub line: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stage {
+/// Where the effect stands, for the hidden run's pictures.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Phase {
+    #[default]
+    Idle,
     Line,
     Spin,
+    Lift,
+    /// The warp has been taken; the player comes down and spins.
+    Land,
+    /// He has landed (the field's entry scripts may still hold him).
+    Done,
 }
 
 struct Active {
     dest: Destination,
-    stage: Stage,
-    frames: u32,
     acc: f32,
+    frames: u32,
     turns: u32,
     delay: u32,
+    /// Pixels the model is above its cell (FireRed's y offset, 16 to a tile).
+    lift_px: f32,
+    /// The arrival's own timer and whether its spin has ended.
+    timer: u32,
+    spin_ended: bool,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct EscapeScene {
     start: Option<Begin>,
     active: Option<Active>,
+    pub phase: Phase,
+    /// The model's lift in tiles now (for the pictures).
+    pub lift: f32,
 }
 
 impl EscapeScene {
-    /// Starts the effect (the ESCAPE ROPE from the BAG; DIG from the party card).
+    /// Starts the effect (the ESCAPE ROPE from the BAG; DIG from the party card's table).
     pub fn begin(&mut self, begin: Begin) {
         self.start = Some(begin);
     }
@@ -60,8 +84,22 @@ fn spun(d: Cell) -> Cell {
     }
 }
 
+/// SpinObjectEvent: turn, then wait `12 >> turns` frames (turns up to 12).
+fn spin_step(a: &mut Active, facing: &mut Cell) {
+    if a.delay > 0 {
+        a.delay -= 1;
+    }
+    if a.delay == 0 {
+        *facing = spun(*facing);
+        a.turns = (a.turns + 1).min(12);
+        a.delay = 12 >> a.turns;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
     mut scene: ResMut<EscapeScene>,
+    mut lift: ResMut<PlayerLift>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
     mut session: ResMut<persistence::Session>,
@@ -73,57 +111,116 @@ pub(super) fn drive(
     if let Some(b) = scene.start.take() {
         if scene.active.is_none() && !battle.active {
             s.game.script_locked = true;
-            let stage = if let Some(line) = b.line {
+            scene.phase = if let Some(line) = b.line {
                 s.game.dialogue = Some((String::new(), vec![line], 0));
-                Stage::Line
+                Phase::Line
             } else {
-                Stage::Spin
+                Phase::Spin
             };
-            scene.active = Some(Active { dest: b.dest, stage, frames: 0, acc: 0., turns: 0, delay: 0 });
+            scene.active = Some(Active { dest: b.dest, acc: 0., frames: 0, turns: 0, delay: 0, lift_px: 0., timer: 0, spin_ended: false });
             // The press that used the rope is not the press that dismisses its line.
             keys.clear();
             return;
         }
     }
-    let Some(a) = scene.active.as_mut() else { return };
+    let Some(a) = scene.active.as_mut() else {
+        lift.0 = 0.;
+        if scene.phase == Phase::Done {
+            scene.phase = Phase::Idle;
+        }
+        return;
+    };
     if battle.active {
         scene.active = None;
+        scene.phase = Phase::Idle;
+        lift.0 = 0.;
         return;
     }
     let press = PRESS.iter().any(|k| keys.just_pressed(*k));
     keys.clear();
-    if a.stage == Stage::Line {
+    if scene.phase == Phase::Line {
         if press {
             s.game.dialogue = None;
-            a.stage = Stage::Spin;
+            scene.phase = Phase::Spin;
         }
         return;
     }
     a.acc += time.delta_secs() * 60.;
+    // Each pass is one game frame (60 a second).
     while a.acc >= 1. {
         a.acc -= 1.;
-        a.frames += 1;
-        // SpinObjectEvent: turn, then wait 12 >> turns frames (turns up to 12).
-        if a.delay > 0 {
-            a.delay -= 1;
+        match scene.phase {
+            Phase::Spin => {
+                a.frames += 1;
+                if a.frames == 20 {
+                    super::sound_device::ask("escape.spin");
+                }
+                spin_step(a, &mut s.game.facing);
+                if a.frames >= 60 {
+                    scene.phase = Phase::Lift;
+                }
+            }
+            Phase::Lift => {
+                a.lift_px += 8.;
+                if a.lift_px >= 88. {
+                    // The warp: the map load of any warp; he arrives on foot (ResetInitialPlayerAvatarState).
+                    firered_native_prototype::escape::reset_avatar(&mut s.game);
+                    let dest = a.dest.clone();
+                    if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
+                        session.error = format!("The escape warp failed: {e}");
+                        eprintln!("{}", session.error);
+                        s.game.script_locked = false;
+                        scene.active = None;
+                        scene.phase = Phase::Idle;
+                        lift.0 = 0.;
+                        return;
+                    }
+                    scene.phase = Phase::Land;
+                    a.lift_px = 88.;
+                    a.timer = 0;
+                    a.turns = 0;
+                    a.delay = 0;
+                    super::sound_device::ask("escape.arrive");
+                }
+            }
+            Phase::Land => {
+                // Held until he has landed and the map's own entry scripts are over.
+                s.game.script_locked = true;
+                if a.lift_px > 0. {
+                    a.lift_px -= 4.;
+                    if a.lift_px <= 0. {
+                        a.lift_px = 0.;
+                        super::sound_device::ask("escape.land");
+                    }
+                }
+                if a.timer < 8 {
+                    a.timer += 1;
+                } else if !a.spin_ended {
+                    a.timer += 1;
+                    spin_step(a, &mut s.game.facing);
+                    if a.timer >= 50 && s.game.facing == Cell(0, 1) {
+                        a.spin_ended = true;
+                    }
+                }
+                if a.lift_px <= 0. && a.spin_ended {
+                    scene.phase = Phase::Done;
+                }
+            }
+            _ => {}
         }
-        if a.delay == 0 {
-            s.game.facing = spun(s.game.facing);
-            a.turns = (a.turns + 1).min(12);
-            a.delay = 12 >> a.turns;
-        }
-        if a.frames >= 60 {
+        if scene.phase == Phase::Done {
             break;
         }
     }
-    if a.frames < 60 {
-        return;
-    }
-    let dest = a.dest.clone();
-    scene.active = None;
-    if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
-        session.error = format!("The escape warp failed: {e}");
-        eprintln!("{}", session.error);
-        s.game.script_locked = false;
+    lift.0 = a.lift_px / 16.;
+    scene.lift = lift.0;
+    if scene.phase == Phase::Done {
+        scene.active = None;
+        lift.0 = 0.;
+        scene.lift = 0.;
+        // He is let go once the map's entry scripts have run (the field holds him until then).
+        if !field.entering() {
+            s.game.script_locked = false;
+        }
     }
 }

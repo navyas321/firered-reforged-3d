@@ -46,6 +46,10 @@ $smokes = @(
     @{ Label = 'pad-smoke'; Mode = 'pad-smoke' },
     @{ Label = 'grass-smoke'; Mode = 'grass-smoke' },
     @{ Label = 'roam-smoke'; Mode = 'roam-smoke' },
+    # The ESCAPE ROPE through the player's own keys (BL-3258): the refusal in a CENTER, then in Mt. Moon the line, the spin, the lift, the warp and the
+    # arrival; pictures in the run's folder. The rope is put in the bag by the run (it is sold in the Viridian and Pewter marts, whose
+    # clerks the shop smoke walks; this run is about the effect, not the till).
+    @{ Label = 'escape-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'escape') },
     @{ Label = 'battle-flow-smoke 1'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[0]) },
     @{ Label = 'battle-flow-smoke 2'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[1]) },
     @{ Label = 'battle-flow-smoke 3'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[2]) },

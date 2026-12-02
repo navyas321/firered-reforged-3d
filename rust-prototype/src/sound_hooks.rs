@@ -89,6 +89,12 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("ledge", Sound::Effect("SE_LEDGE")),
     // fldeff_poison.c FldEffPoison_Start: PlaySE(SE_FIELD_POISON) each time a step's poison acts.
     ("field.poison", Sound::Effect("SE_FIELD_POISON")),
+    // The ESCAPE ROPE's and DIG's effect (field_effect.c Task_EscapeRopeWarpOut 2113: PlaySE(SE_WARP_IN) at the 20th frame of the
+    // spin; Task_EscapeRopeWarpIn 2276: PlaySE(SE_WARP_OUT) as he arrives; WarpInObjectEventDownwards 2230: PlaySE(SE_CLICK)
+    // as he lands). The three are song table entries the sound importer renders like every effect.
+    ("escape.spin", Sound::Effect("SE_WARP_IN")),
+    ("escape.arrive", Sound::Effect("SE_WARP_OUT")),
+    ("escape.land", Sound::Effect("SE_CLICK")),
 ];
 
 /// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.
