@@ -601,7 +601,7 @@ def place_building(models, cands, entry, fm, ground, log=print):
         keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
         kept = [p for p in parts if p['key'] in keep_k]
         cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
-        log(f"{fm['id']}: landmark {rec['name']} at scale {k}: walls on walkable cells {cells[:6]}")
+        log(f"landmark {rec['name']} at {entry['at']}, scale {k}: walls on walkable cells {cells[:6]}")
         if not cells:
             break
     return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=True)
