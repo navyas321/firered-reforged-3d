@@ -1,0 +1,233 @@
+"""Terrain helpers for fitting Let's Go field models onto FireRed tile maps.
+
+- heightmap(): rasterise the ground surface (no trees / grass cards / props) into a
+  FireRed-tile grid so the slice can stand characters and kit pieces on Let's Go terrain.
+- tree_filter(): per-tree culling so Let's Go trees only stand where FireRed has a
+  blocking tile (the walkable layout stays FireRed's).
+"""
+import math, json
+import numpy as np
+from gf2glb import decode_vertices
+
+NOT_GROUND = ('tree', 'miki', 'shadow', 'grass_s', 'flower', 'signboard', 'sky', 'fence', 'house', 'window', 'door', 'rooftile', 'wave')
+
+def is_ground(name):
+    return not any(k in name for k in NOT_GROUND)
+
+def heightmap(m, root, width, height, res=4, holes=False):
+    """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
+    no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
+    there for a map drawn by its own model)."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    grid = np.full((H, W), -1e9, dtype=np.float32)
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                # tile-centre samples: grid cell (i, j) <-> tile coords ((j + 0.5)/res - 0.5, ...)
+                xs = (np.array([a[0], b[0], c[0]]) + 0.5) * res - 0.5
+                zs = (np.array([a[2], b[2], c[2]]) + 0.5) * res - 0.5
+                x0, x1 = max(0, int(math.floor(xs.min()))), min(W - 1, int(math.ceil(xs.max())))
+                z0, z1 = max(0, int(math.floor(zs.min()))), min(H - 1, int(math.ceil(zs.max())))
+                if x0 > x1 or z0 > z1:
+                    continue
+                d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
+                if abs(d) < 1e-9:
+                    continue
+                for j in range(z0, z1 + 1):
+                    for i in range(x0, x1 + 1):
+                        l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
+                        l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+                        l3 = 1 - l1 - l2
+                        if l1 < -1e-4 or l2 < -1e-4 or l3 < -1e-4:
+                            continue
+                        y = l1 * a[1] + l2 * b[1] + l3 * c[1]
+                        if y > grid[j, i]:
+                            grid[j, i] = y
+    # Holes (no Let's Go ground, e.g. beyond the model edge): copy the nearest sample in the column,
+    # then the row, so the map edge continues level instead of dropping to zero.
+    hole = grid < -1e8
+    missing = hole.copy()
+    for i in range(W):
+        col = grid[:, i]
+        valid = np.where(~hole[:, i])[0]
+        if len(valid):
+            for j in np.where(hole[:, i])[0]:
+                col[j] = col[valid[np.argmin(np.abs(valid - j))]]
+    hole = grid < -1e8
+    for j in range(H):
+        valid = np.where(~hole[j])[0]
+        for i in np.where(hole[j])[0]:
+            grid[j, i] = grid[j, valid[np.argmin(np.abs(valid - i))]] if len(valid) else 0.0
+    out = [[round(float(v), 3) for v in row] for row in grid]
+    if holes:
+        return res, out, [[bool(v) for v in row] for row in missing]
+    return res, out
+
+WATER = ('sea', 'wave', 'water')
+
+def water_mask(models, root, width, height, res=4):
+    """Samples under a water surface of the area's models (materials named sea, wave or water): a hole in the ground
+    there is the water's bed, not a missing ground."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    mask = [[False] * W for _ in range(H)]
+    for m in models:
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode_vertices(mesh)
+            pts = [(p[0] * s + tx, p[2] * s + tz) for p in cols[0]]
+            for poly in mesh['polys']:
+                name = (m['materials'][poly['material']]['name'] or '').lower()
+                if not any(k in name for k in WATER):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                    xs = [(v[0] + 0.5) * res - 0.5 for v in (a, b, c)]
+                    zs = [(v[1] + 0.5) * res - 0.5 for v in (a, b, c)]
+                    d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
+                    if abs(d) < 1e-9:
+                        continue
+                    for j in range(max(0, math.floor(min(zs))), min(H - 1, math.ceil(max(zs))) + 1):
+                        for i in range(max(0, math.floor(min(xs))), min(W - 1, math.ceil(max(xs))) + 1):
+                            l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
+                            l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+                            if l1 >= -1e-4 and l2 >= -1e-4 and 1 - l1 - l2 >= -1e-4:
+                                mask[j][i] = True
+    return mask
+
+def tree_filter(m, root, tiles, cull_walkable=True, ground=None):
+    """Return drop(material_name, (x, z) model centroid) culling Let's Go trees on FireRed walkable tiles (with
+    cull_walkable), and (WR-4, any map) the trees whose canopy covers more than half of a cell one can walk on, the
+    worst first, until none does; `ground(x, z)` in tiles is the ground under them."""
+    tx, tz, s = root
+    trunks = []
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        for poly in mesh['polys']:
+            if 'miki' not in (m['materials'][poly['material']]['name'] or ''):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                cx = sum(cols[0][v][0] for v in f[t:t + 3]) / 3
+                cz = sum(cols[0][v][2] for v in f[t:t + 3]) / 3
+                for k in trunks:
+                    if math.hypot(k[0] - cx, k[1] - cz) < 60:
+                        break
+                else:
+                    trunks.append((cx, cz))
+    def blocking(x, z):
+        i, j = int(round(x * s + tx)), int(round(z * s + tz))
+        if j < 0 or j >= len(tiles) or i < 0 or i >= len(tiles[0]):
+            return True   # outside the FireRed map: keep the Let's Go backdrop
+        return tiles[j][i] == 'X'
+    keep = [blocking(x, z) if cull_walkable else True for x, z in trunks]
+    if ground is not None and trunks:
+        import world_fit
+        tx, tz, s = root
+        nearest = lambda cx, cz: min(range(len(trunks)), key=lambda i: math.hypot(trunks[i][0] - cx, trunks[i][1] - cz))
+        samples = [set() for _ in trunks]
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode_vertices(mesh)
+            for poly in mesh['polys']:
+                if not any(k in (m['materials'][poly['material']]['name'] or '') for k in ('tree', 'miki')):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    vs = [cols[0][v] for v in f[t:t + 3]]
+                    cx, cz = sum(v[0] for v in vs) / 3, sum(v[2] for v in vs) / 3
+                    k = nearest(cx, cz)
+                    if math.hypot(trunks[k][0] - cx, trunks[k][1] - cz) > 200:
+                        continue
+                    tri = [(v[0] * s + tx, v[1] * s, v[2] * s + tz) for v in vs]
+                    g = ground(cx * s + tx, cz * s + tz)
+                    lo, hi = min(v[1] for v in tri) - g, max(v[1] for v in tri) - g
+                    if hi > world_fit.HIGH and lo < world_fit.OVERHEAD:
+                        samples[k] |= world_fit.tri_samples(tri)
+        W, H = len(tiles[0]), len(tiles)
+        walkable = lambda x, z: 0 <= x < W and 0 <= z < H and tiles[z][x] not in 'XW'
+        dropped = []
+        while True:
+            share = {}
+            for k, ss in enumerate(samples):
+                if keep[k]:
+                    for sx, sz in ss:
+                        share.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz, k))
+            worst = None
+            for (x, z), hits in share.items():
+                # Half or more (WR-4 allows up to half; the trees alone are kept under it, so with the ground's
+                # own low parts a cell does not tip over).
+                if walkable(x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
+                    by = {}
+                    for _, _, k in hits:
+                        by[k] = by.get(k, 0) + 1
+                    k = max(by, key=by.get)
+                    if worst is None or by[k] > worst[1]:
+                        worst = (k, by[k])
+            if worst is None:
+                break
+            keep[worst[0]] = False
+            dropped.append(worst[0])
+        if dropped:
+            print('trees whose canopy covers a cell one can walk on, not drawn (WR-4):',
+                  [(round(trunks[k][0] * s + tx, 1), round(trunks[k][1] * s + tz, 1)) for k in dropped])
+    def drop(name, c):
+        if not any(k in name for k in ('tree', 'miki', 'shadow')):
+            return False
+        best = min(range(len(trunks)), key=lambda i: math.hypot(trunks[i][0] - c[0], trunks[i][1] - c[1]), default=None)
+        if best is None or math.hypot(trunks[best][0] - c[0], trunks[best][1] - c[1]) > 200:
+            return False
+        return not keep[best]
+    return drop, trunks, keep
+
+
+def firered_ground(tiles, base, res=4):
+    """FireRed's own ground for a route (BL-3047 option B, D-184, LS-3b): every ledge row is one step of half a
+    tile, higher to the north (the side you jump from). Within a ledge row a ledge cell keeps the upper height
+    up to its south edge (its terrace face), and every other cell slopes the half tile from its north edge to
+    its south edge, so where the ledge does not span the route you walk round it on a ramp.
+    Returns (res, grid[h*res][w*res]) in tiles, from `base` at the south edge."""
+    h, w = len(tiles), len(tiles[0])
+    rows = sorted({z for z, row in enumerate(tiles) if 'L' in row})
+    grid = np.zeros((h * res, w * res), dtype=np.float32)
+    for j in range(h * res):
+        z = (j + 0.5) / res - 0.5
+        cz = min(max(int(round(z)), 0), h - 1)
+        south = sum(1 for r in rows if r - 0.5 > z)
+        for i in range(w * res):
+            x = (i + 0.5) / res - 0.5
+            cx = min(max(int(round(x)), 0), w - 1)
+            level = south
+            if cz in rows and r_band(cz, z):
+                level += 1.0 if tiles[cz][cx] == 'L' else (cz + 0.5 - z)
+            grid[j, i] = base + 0.5 * level
+    return res, [[round(float(v), 3) for v in row] for row in grid]
+
+
+def r_band(r, z):
+    return r - 0.5 <= z < r + 0.5
+
+
+def sample(res, grid, x, z):
+    """Bilinear height of a grid at tile coordinates, clamped at the edges (as models.rs Heights::at)."""
+    H, W = len(grid), len(grid[0])
+    gx = min(max((x + 0.5) * res - 0.5, 0), W - 1)
+    gz = min(max((z + 0.5) * res - 0.5, 0), H - 1)
+    x0, z0 = int(gx), int(gz)
+    x1, z1 = min(x0 + 1, W - 1), min(z0 + 1, H - 1)
+    fx, fz = gx - x0, gz - z0
+    top = grid[z0][x0] * (1 - fx) + grid[z0][x1] * fx
+    bottom = grid[z1][x0] * (1 - fx) + grid[z1][x1] * fx
+    return top * (1 - fz) + bottom * fz
+

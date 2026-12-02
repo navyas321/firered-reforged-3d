@@ -517,6 +517,11 @@ pub(super) struct Scenery {
     /// north edge is). Filled once the world is loaded (`spread`).
     pub bases: HashMap<String, f32>,
     bases_done: bool,
+    /// SF-10: maps the import marks as caves (a map nothing joins whose model has no tree): no sky over them.
+    pub caves: std::collections::HashSet<String>,
+    /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
+    /// kit draws no door of its own there.
+    pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
@@ -539,12 +544,23 @@ pub(super) struct Heights {
     pub edge_tints: HashMap<String, [f32; 3]>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
     pub buildings: Vec<[f32; 4]>,
+    /// SF-6: the blocking cells the area's models leave bare that the import fills with the area's own Let's Go
+    /// things (drawn in the map's last scene, `<map>_fills.glb`). None for an older import (the kit fills them).
+    pub fills: Option<Vec<(i32, i32)>>,
+    /// SF-8: the tall-grass cells the area's models draw no grass on (the game's grass goes there). None for an
+    /// older import (the kit's grass on every tall-grass cell of a dressed map).
+    pub grass_missing: Option<Vec<(i32, i32)>>,
+    /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
+    pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
+    /// S-16: the importer that made this file lays the ground picture on every walkable quad (field `walked_ground`); a file
+    /// made before it (the released maps) is drawn by the old rules.
+    pub walked_ground: bool,
 }
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false }
     }
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
@@ -809,7 +825,12 @@ pub(super) struct Kit {
 fn load_scenery(server: &AssetServer) -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
-    let Ok(text) = std::fs::read_to_string(&path) else { return Scenery::default() };
+    scenery_from(&path, &|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())))
+}
+/// The scenery manifest at `path` and the height files beside it, as the game reads them (`scene`: how a scene's file
+/// becomes a handle; a test passes a stand-in).
+fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -> Scenery {
+    let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
     let manifest: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => { eprintln!("Let's Go scenery manifest error: {e}"); return Scenery::default() }
@@ -819,7 +840,7 @@ fn load_scenery(server: &AssetServer) -> Scenery {
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str())
-            .map(|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())))
+            .map(scene)
             .collect();
         out.scenes.insert(map.clone(), scenes);
         if entry["overlay"].as_bool() == Some(true) {
@@ -827,6 +848,15 @@ fn load_scenery(server: &AssetServer) -> Scenery {
         }
         if entry["ground"].as_str() == Some("firered") {
             out.own_ground.insert(map.clone());
+        }
+        if entry["cave"].as_bool() == Some(true) {
+            out.caves.insert(map.clone());
+        }
+        let doors: Vec<firered_native_prototype::Cell> = entry["fit"]["buildings"].as_array().into_iter().flatten()
+            .filter_map(|b| Some(firered_native_prototype::Cell(b["tile"][0].as_f64()?.floor() as i32, b["tile"][1].as_f64()? as i32)))
+            .collect();
+        if !doors.is_empty() {
+            out.doors.insert(map.clone(), doors);
         }
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -846,6 +876,16 @@ fn load_scenery(server: &AssetServer) -> Scenery {
             let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
+            let fills = h["fill"].as_array().map(|list| list.iter()
+                .filter(|f| f["drawn"].as_bool() == Some(true))
+                .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
+                .collect());
+            let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
+                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
+            let ponds = h["ponds"].as_array().into_iter().flatten()
+                .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
+                    .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
+                .collect();
             let buildings = h["buildings"].as_array().into_iter().flatten()
                 .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
                 .collect();
@@ -858,6 +898,10 @@ fn load_scenery(server: &AssetServer) -> Scenery {
                     cover: if cover.len() == cells { cover } else { vec![] },
                     edge_tints,
                     buildings,
+                    fills,
+                    grass_missing,
+                    ponds,
+                    walked_ground: h["walked_ground"].as_bool() == Some(true),
                 });
             }
         }
@@ -1679,6 +1723,43 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
+    /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
+    /// the same height, and at the grid's own edge (no step, no extrapolation).
+    #[test]
+    fn the_ground_of_a_made_up_height_file_steps_half_a_tile_at_a_ledge_and_is_level_at_a_seam_and_an_edge() {
+        use super::scenery_from;
+        use bevy::prelude::Handle;
+        let dir = std::env::temp_dir().join(format!("fr3d-ground-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        // One tile wide, two tall, 8 samples a tile: the high terrace (0.5) to z 0.5, the low (0.0) beyond it.
+        let rows: Vec<Vec<f64>> = (0..16).map(|j| vec![if j < 8 { 0.5 } else { 0.0 }; 8]).collect();
+        let hole_rows: Vec<String> = (0..16).map(|_| "0".repeat(8)).collect();
+        let file = serde_json::json!({"res": 8, "width": 1, "height": 2, "grid": rows, "trees": [], "holes": hole_rows,
+            "cover": [[1.0], [1.0]], "buildings": [], "edge_tints": {}});
+        // A second map whose edge row is level with the first's low terrace (the seam).
+        let other = serde_json::json!({"res": 8, "width": 1, "height": 2, "grid": (0..16).map(|_| vec![0.0; 8]).collect::<Vec<_>>(),
+            "trees": [], "holes": [], "cover": [[1.0], [1.0]], "buildings": [], "edge_tints": {}});
+        std::fs::write(dir.join("letsgo/a_height.json"), file.to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/b_height.json"), other.to_string()).unwrap();
+        let manifest = serde_json::json!({"a": {"scenes": [], "heights": "letsgo/a_height.json"}, "b": {"scenes": [], "heights": "letsgo/b_height.json"}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"), &|_| Handle::default());
+        let g = |m: &str, x: f32, z: f32| sc.ground(true, m, x, z);
+        // The ledge: the high terrace at 0.3 into the jump edge's cell, the low one at 0.7: a drop of 0.5.
+        assert!((g("a", 0., 0.3) - g("a", 0., 0.7) - 0.5).abs() < 1e-4, "{} {}", g("a", 0., 0.3), g("a", 0., 0.7));
+        // The seam (a's low terrace to b's high edge, 0 and 0): no step.
+        assert!((g("a", 0., 1.5) - g("b", 0., -0.5)).abs() < 1e-4);
+        // The grid's edge: at and beyond the edge the ground is the edge sample's, never extrapolated.
+        assert_eq!(g("a", 0., -0.5), 0.5);
+        assert_eq!(g("a", 0., -3.), 0.5);
+        assert_eq!(g("a", 5., 1.5), 0.0);
+        // A released-style height file (none of the fields the new importer writes) is drawn by the old rules.
+        let old = sc.heights.get("a").unwrap();
+        assert!(!old.walked_ground && old.ponds.is_empty(), "a file without the new fields keeps the old drawing");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds, foe_trainer_key_in, npc_key};
 
     /// The foe's trainer: the field person's model, else the picture's, else nobody; a model that is not made is absent at
