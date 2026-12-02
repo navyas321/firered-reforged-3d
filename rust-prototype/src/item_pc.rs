@@ -285,7 +285,7 @@ mod tests {
         assert!(bag.add(&data, events, data.ids["ITEM_BICYCLE"], 1));
         assert_eq!(Flow::bag_list(&state).len(), 1, "only the ITEMS pocket");
         let mut flow = Flow::new(true);
-        for row in [0, 1, 0] {
+        for row in [0, 1] {
             answer(&mut flow, row, &data, &mut state);
         }
         assert_eq!(flow.phase, Phase::Deposit(0));
