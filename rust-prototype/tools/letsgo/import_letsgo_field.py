@@ -40,7 +40,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge, door_rule  # noqa: E402
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -945,7 +945,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         return sources
 
     fills_path = os.path.join(out, '%s_fills.glb' % mid)
-    sources = place_fills(set())
+    # BL-3283: an entry with no Let's Go building has FireRed's building drawn behind its door by the game (kit pieces): no
+    # fill (a Let's Go tree) stands through it.
+    kit_body = door_rule.kit_body_cells(fm, maps, report.get('no_building', []))
+    sources = place_fills(kit_body)
     if sources:
         # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
@@ -957,7 +960,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:
                     f['dropped'] = True
-            sources = place_fills(dropped)
+            sources = place_fills(dropped | kit_body)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
             glb_merge.merge(sources, fills_path)
