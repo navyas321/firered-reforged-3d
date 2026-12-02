@@ -186,7 +186,7 @@ mod tests {
         let mut state = State::new(&core, 42, 1234);
         let log = play(&field, &core, &mut state, &[0, 2]);
         let said = |s: &str| log.iter().any(|l| l.to_lowercase().contains(&s.to_lowercase()));
-        assert_eq!((log[0].as_str(), log[1].as_str()), ("se 4", "AnimatePcTurnOn"));
+        assert_eq!((log[0].as_str(), log[1].as_str()), ("AnimatePcTurnOn", "se 4"), "the screen comes on, then SE_PC_ON");
         assert!(log[2].contains("booted up the PC"), "{log:?}");
         assert!(said("Accessed Someone's PC.") && said("POKéMON Storage System opened."), "{log:?}");
         let at = |s: &str| log.iter().position(|l| l == s).unwrap_or_else(|| panic!("{s} in {log:?}"));

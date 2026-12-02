@@ -133,7 +133,7 @@ pub(super) fn drive(
             if sm.t == 60 {
                 shot(sm, &mut c, 0);
             }
-            if sm.t > 120 && ready && field.wants_choice() {
+            if sm.t > 120 && ready && (field.wants_choice() || reading) {
                 press(sm, &mut keys, KeyCode::Space);
             }
             if sm.t > 120 && boxes.open {
