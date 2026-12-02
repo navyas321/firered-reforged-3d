@@ -13,40 +13,69 @@
 //! downstairs; Pallet Town; Oak's walk to his lab; a first Pokémon in the team; the rival's battle; Viridian City; OAK's
 //! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); a battle on Route 22 (the early rival);
 //! Route 2 (the old man stood aside); Pewter City; the BOULDERBADGE
-//! (FLAG_BADGE01_GET). Result story-smoke-result.json beside the exe, with a picture at each beat reached.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, welcome_screen};
+//! (FLAG_BADGE01_GET); then (0.12.0 G-1) Route 3's trainers, the Center under Mt. Moon, the cave's three floors by their ladders, a
+//! fossil, Route 4 and Cerulean City, and (story_smoke_cascade.rs) the gym's two trainers and MISTY's CASCADEBADGE with TM03. Result
+//! story-smoke-result.json beside the exe, with a picture at each beat reached.
+//!
+//! The smoke trains by ONE rule (G-2, `Goal`), read from the game's own trainer data: before a gym leader, until the lead's level
+//! equals the leader's highest Pokémon; before a route or a cave, until it is one above the highest trainer that sees the player on
+//! the smoke's own way there. A weak lead goes to the Center it last used, as a player does. The game is played in LEGS when it is
+//! long: the state after every beat is left beside the result, FR3D_STORY_FROM starts a run from one (FR3D_STORY_AFTER names the
+//! beat it was left after) and FR3D_STORY_LEG_SECONDS ends a run after that many seconds of wall time with its state saved.
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
-use firered_native_prototype::route::{At, route};
+use firered_native_prototype::route::{At, route, step};
 use std::path::PathBuf;
 
 /// One thing a beat does, in order.
 #[derive(Clone, Copy, Debug)]
-enum Act {
-    /// Walk to the map (to the cell, or anywhere on it).
+pub(super) enum Act {
+    /// Walk to the map (to the cell, or anywhere on it). Every trainer that sees the player on the way is fought (the
+    /// sighting is the game's own, and a player cannot avoid it); a ladder is a warp, taken as a step.
     Go(&'static str, Option<(i32, i32)>),
     /// Walk up to the person on the map whose script ends so, face them and press A.
     Talk(&'static str, &'static str),
+    /// Walk up to the person on the map the player is on whose script ends so (an item ball, a fossil), face them and
+    /// press A: the item is taken.
+    Take(&'static str),
+    /// The answer to every YES / NO question from now on (YES until an act says NO).
+    Answer(bool),
+    /// Walk up to every trainer on the map the player is on that has not been fought, nearest first, and fight them.
+    Spar,
     /// Heal the team at this Pokémon Center: talk to the nurse (across her counter) until every Pokémon is whole.
     Heal(&'static str),
-    /// Walk to and fro in the map's tall grass, fighting what comes, until the lead is this level; heal at the center
-    /// whenever the lead is below half its HP or a Pokémon has fainted.
-    Train(&'static str, u8, &'static str),
+    /// Walk to and fro in the map's tall grass, fighting what comes, until the lead is the level the goal's rule gives
+    /// (G-2); heal at the center whenever the lead is below half its HP or a Pokémon has fainted.
+    Train(&'static str, Goal, &'static str),
+}
+
+/// What a training stop trains for: ONE rule, read from the game's own trainer data (0.12.0 G-2).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Goal {
+    /// A gym leader or the rival, by the trainer's key (TRAINER_LEADER_BROCK): until the lead's level equals that
+    /// trainer's highest Pokémon.
+    Leader(&'static str),
+    /// A route or a cave, to the map the smoke walks to from where it stands: until the lead is one above the highest
+    /// Pokémon among the trainers that see the player on the smoke's own way there (a trainer the way does not pass
+    /// does not count).
+    Way(&'static str),
 }
 
 /// What the smoke looks at to know a beat is reached.
-struct Seen<'a> {
-    s: &'a Simulation,
-    session: &'a persistence::Session,
-    battles_in_lab: u32,
-    battles_on_route22: u32,
+pub(super) struct Seen<'a> {
+    pub s: &'a Simulation,
+    pub session: &'a persistence::Session,
+    pub field: &'a field_screen::Field,
+    pub battles_in_lab: u32,
+    pub battles_on_route22: u32,
 }
 
-struct Beat {
-    name: &'static str,
-    reached: fn(&Seen) -> bool,
-    acts: &'static [Act],
+pub(super) struct Beat {
+    pub name: &'static str,
+    pub reached: fn(&Seen) -> bool,
+    pub acts: &'static [Act],
 }
 
 /// FireRed's order (BL-2872-opening-to-the-pokedex.md; S-3, S-4, S-8).
@@ -65,18 +94,50 @@ const BEATS: &[Beat] = &[
         acts: &[Act::Go("route22", Some((33, 5)))] },
     // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
     Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
-    // A player trains before the forest and before Brock, and heals first: so does the smoke.
+    // A player trains before the forest and before Brock, and heals first: so does the smoke, by ONE rule (G-2, Goal).
     Beat {
         name: "Viridian Forest to Pewter City",
         reached: |w| w.s.game.map == "pewter",
-        acts: &[Act::Heal("viridian_center"), Act::Train("route2", 11, "viridian_center"), Act::Heal("viridian_center"), Act::Go("pewter", None)],
+        acts: &[Act::Heal("viridian_center"), Act::Train("route2", Goal::Way("pewter"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("pewter", None)],
     },
     Beat {
         name: "Brock's BOULDERBADGE",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG),
-        acts: &[Act::Heal("pewter_center"), Act::Train("viridian_forest", 14, "pewter_center"), Act::Heal("pewter_center"), Act::Talk("pewter_gym", "Brock")],
+        acts: &[Act::Heal("pewter_center"), Act::Train("viridian_forest", Goal::Leader("TRAINER_LEADER_BROCK"), "pewter_center"), Act::Heal("pewter_center"), Act::Talk("pewter_gym", "Brock")],
     },
+    // 0.12.0 G-1: on from Pewter City to Cerulean City, as a player goes: Route 3 (every trainer that sees the player
+    // is fought), the Center at Mt. Moon's door, the cave by its ladders, the fossil, Route 4 down to Cerulean City.
+    Beat {
+        name: "Route 3's trainers, on to Route 4",
+        reached: |w| w.s.game.map == "route4",
+        acts: &[Act::Heal("pewter_center"), Act::Train("route3", Goal::Way("route4"), "pewter_center"), Act::Heal("pewter_center"), Act::Go("route4", None)],
+    },
+    Beat {
+        name: "Healed at the Pokémon Center under Mt. Moon",
+        reached: |w| w.s.game.map == "route4_center" && healthy(w.session),
+        acts: &[Act::Go("route4_center", None), Act::Heal("route4_center")],
+    },
+    Beat {
+        name: "Mt. Moon's first floor",
+        reached: |w| w.s.game.map == "mt_moon_1f",
+        acts: &[Act::Train("route4", Goal::Way("cerulean"), "route4_center"), Act::Heal("route4_center"), Act::Go("mt_moon_1f", None)],
+    },
+    Beat { name: "Down the ladder to Mt. Moon's basement", reached: |w| w.s.game.map == "mt_moon_b1f", acts: &[Act::Go("mt_moon_b1f", None)] },
+    Beat { name: "Down again, where the Rockets are", reached: |w| w.s.game.map == "mt_moon_b2f", acts: &[Act::Go("mt_moon_b2f", None)] },
+    // MIGUEL fights where the fossils lie and lets the player take one first: the YES / NO is answered YES.
+    Beat {
+        name: "A fossil from Mt. Moon",
+        reached: |w| has_item(w.session, "ITEM_DOME_FOSSIL") || has_item(w.session, "ITEM_HELIX_FOSSIL"),
+        acts: &[Act::Answer(true), Act::Take("DomeFossil")],
+    },
+    Beat { name: "Out of Mt. Moon onto Route 4", reached: |w| w.s.game.map == "route4", acts: &[Act::Go("cerulean", None)] },
+    Beat { name: "Cerulean City", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Go("cerulean", None)] },
 ];
+
+/// The beats a run plays, in order: the whole story to the CASCADEBADGE, the first half only (FR3D_STORY_HALF=first, which
+/// ends at Cerulean City and leaves its saved state), or the second half alone (FR3D_STORY_FROM names that saved state).
+const FIRST_HALF_ENDS: &str = "Cerulean City";
+
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
@@ -90,15 +151,110 @@ fn pokedex(session: &persistence::Session) -> bool {
     session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)
 }
 
-fn has_item(session: &persistence::Session, name: &str) -> bool {
+pub(super) fn has_item(session: &persistence::Session, name: &str) -> bool {
     let Some(&id) = session.data.ids.get(name) else { return false };
     session.data.pocket(id).is_some_and(|p| session.state.bag.pockets[p].iter().any(|s| s.item == id && s.quantity > 0))
+}
+
+/// The lead's level (0 with no team).
+pub(super) fn lead_level(session: &persistence::Session) -> u8 {
+    session.state.party.first().map_or(0, |m| m.level)
+}
+
+/// A trainer's highest Pokémon level, by the game's own trainer data (0 for a trainer it does not have).
+fn highest_of(trainer: &firered_native_prototype::core::Trainer) -> u8 {
+    trainer.party.iter().map(|p| p.1).max().unwrap_or(0)
+}
+
+/// The highest Pokémon level of the trainer with this key (TRAINER_LEADER_MISTY), from the game's trainer data.
+pub(super) fn leader_level(session: &persistence::Session, key: &str) -> Option<u8> {
+    session.data.trainers.values().find(|t| t.key == key).map(highest_of)
+}
+
+/// Whether the trainer's mark (FireRed's 0x500 + its number, set when it is beaten) is set.
+fn beaten(session: &persistence::Session, trainer: u16) -> bool {
+    session.state.events.flag_get(0x500 + trainer)
+}
+
+/// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
+/// way it looks) crosses one of the cells on its map, and has not been beaten. (script, map, highest level).
+fn seen_on(field: &field_screen::Field, session: &persistence::Session, way: &[(String, Cell)]) -> Vec<(String, String, u8)> {
+    let mut maps: Vec<&str> = Vec::new();
+    for (m, _) in way {
+        if !maps.contains(&m.as_str()) {
+            maps.push(m);
+        }
+    }
+    let mut out = Vec::new();
+    for map in maps {
+        for st in field.stands_on(map, &session.state) {
+            if beaten(session, st.trainer) {
+                continue;
+            }
+            let sees = st.looks.iter().any(|l| {
+                (1..=i32::from(st.sight)).any(|d| way.iter().any(|(m, c)| m == map && *c == Cell(st.at.0 + l.0 * d, st.at.1 + l.1 * d)))
+            });
+            if sees {
+                let level = session.data.trainer(st.trainer).map_or(0, highest_of);
+                out.push((st.script.clone(), map.to_string(), level));
+            }
+        }
+    }
+    out
+}
+
+/// The cells the smoke's own way from `at` to the map goes through, each step as the game takes it.
+fn way_cells(world: &firered_native_prototype::World, at: &At, map: &str) -> Option<Vec<(String, Cell)>> {
+    let path = route(world, at, map, None)?;
+    let mut here = at.clone();
+    let mut out = vec![(here.map.clone(), here.cell)];
+    for d in path {
+        here = step(world, &here, d)?;
+        out.push((here.map.clone(), here.cell));
+    }
+    Some(out)
+}
+
+/// The level a training stop trains to (G-2) and the line that says how it was read, from the game's own trainer data.
+fn goal_level(goal: Goal, world: &firered_native_prototype::World, field: &field_screen::Field, session: &persistence::Session, at: &At) -> Result<(u8, String), String> {
+    match goal {
+        Goal::Leader(key) => {
+            let level = leader_level(session, key).ok_or_else(|| format!("no trainer {key} in the game's trainer data"))?;
+            Ok((level, format!("training rule: {key}'s highest Pokemon is level {level}: the lead trains to {level}")))
+        }
+        Goal::Way(map) => {
+            let way = way_cells(world, at, map).ok_or_else(|| format!("no way from {} {:?} to {map}", at.map, at.cell))?;
+            let seen = seen_on(field, session, &way);
+            let top = seen.iter().map(|t| t.2).max().unwrap_or(0);
+            let names: Vec<String> = seen.iter().map(|t| format!("{} Lv{}", t.0, t.2)).collect();
+            Ok((top + 1, format!("training rule: on the way from {} to {map} ({} steps) {} trainers see the player, the highest Lv{top} [{}]: the lead trains to {}", at.map, way.len() - 1, seen.len(), names.join(", "), top + 1)))
+        }
+    }
 }
 
 #[derive(Resource, Default)]
 pub(super) struct StorySmoke {
     result: Option<PathBuf>,
     saves: PathBuf,
+    /// The beats this run plays (the whole story, its first half, or the second half from a saved state), and the saved
+    /// state a second-half run starts from.
+    beats: Vec<&'static Beat>,
+    from: Option<PathBuf>,
+    /// The answer to a YES / NO (Act::Answer), and the level the training stop in hand trains to, once its rule is read.
+    no: bool,
+    goal_level: Option<u8>,
+    /// Where the player stood on the frame before (a map left is said with the cell it was left from and the act in hand).
+    prev: Option<(String, Cell)>,
+    /// The Pokémon Center the smoke last went to (a Heal or Train act names it): where a player who is weak goes, from wherever
+    /// the way has taken him.
+    center: Option<&'static str>,
+    weak: bool,
+    /// Take: the map the person is on, kept from where the act began (the way to them may go by ladders over other maps).
+    take_map: Option<String>,
+    /// A leg: the run ends itself after FR3D_STORY_LEG_SECONDS of wall time, leaving the state it stood at, so a long way is
+    /// played in legs that each start from the one before (the machine's heavy place is held for a short time only).
+    started: Option<std::time::Instant>,
+    leg: bool,
     frames: u32,
     /// The beat being played, the act in it, and frames spent on each.
     beat: usize,
@@ -135,7 +291,21 @@ pub(super) struct StorySmoke {
 
 impl StorySmoke {
     pub fn new(enabled: bool, result: PathBuf, saves: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), saves, ..default() }
+        // FR3D_STORY_FROM names the state a second-half run starts from; FR3D_STORY_HALF=first ends the run at Cerulean City.
+        let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
+        let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
+        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).collect();
+        if first_only {
+            beats.truncate(BEATS.len());
+        }
+        if from.is_some() {
+            // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
+            // default is the first half's end, Cerulean City).
+            let after = std::env::var("FR3D_STORY_AFTER").unwrap_or_else(|_| FIRST_HALF_ENDS.to_string());
+            let at = beats.iter().position(|b| b.name == after).map_or(0, |i| i + 1);
+            beats.drain(..at);
+        }
+        Self { result: enabled.then_some(result), saves, beats, from, ..default() }
     }
     fn note(&mut self, line: String) {
         eprintln!("[story-smoke] {line}");
@@ -146,7 +316,7 @@ impl StorySmoke {
 /// The arrow that walks the player one step `d` on the map: the keys turn with the camera in the third-person view
 /// (input's `camera_direction` at the camera's angle), so the arrow is the one whose step at this angle is `d`.
 /// The team is whole: every Pokémon at its most HP (none fainted).
-fn healthy(session: &persistence::Session) -> bool {
+pub(super) fn healthy(session: &persistence::Session) -> bool {
     session.state.party.iter().all(|m| m.hp == m.stats[0])
 }
 
@@ -161,7 +331,7 @@ fn needs_heal(session: &persistence::Session) -> bool {
             .map(|(_, pp)| u32::from(pp))
             .sum()
     };
-    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 5) || session.state.party.iter().any(|m| m.hp == 0)
+    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0)
 }
 
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
@@ -197,7 +367,10 @@ fn best_move(battle: &battle_screen::Screen) -> KeyCode {
 #[allow(clippy::too_many_arguments)]
 fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
     if s.game.map != map {
-        if let Some(d) = route(&s.world, at, map, None).and_then(|way| way.first().copied()) {
+        // On the way to the map: to the cell the person is talked to from when it was found on the map (the way may cross
+        // other maps by ladders, and a way to "anywhere on the map" can end in a room cut off from them), else to the map.
+        let to = sm.talk_spot.map(|(spot, _)| spot);
+        if let Some(d) = route(&s.world, at, map, to).or_else(|| route(&s.world, at, map, None)).and_then(|way| way.first().copied()) {
             keys.press(arrow(d, p));
         }
         return false;
@@ -222,6 +395,10 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
             .map(|(_, spot, face)| (spot, face));
     }
     let Some((spot, face)) = sm.talk_spot else { return false };
+    if sm.act_t % 600 == 1 {
+        let way = route(&s.world, at, map, Some(spot));
+        sm.note(format!("walking to talk to {script} on {map}: from {:?} (elevation {}) to {spot:?}, first steps {:?}", at.cell, at.elevation, way.as_ref().map(|w| w.iter().take(6).collect::<Vec<_>>())));
+    }
     match route(&s.world, at, map, Some(spot)) {
         Some(way) if !way.is_empty() => {
             keys.press(arrow(way[0], p));
@@ -261,7 +438,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome, roamers, fade, team): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>),
+    (field, battle, welcome, roamers, fade, team, evo): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
 ) {
@@ -359,6 +536,20 @@ pub(super) fn drive(
         let _ = std::fs::remove_dir_all(&sm.saves);
         let _ = std::fs::create_dir_all(&sm.saves);
         title.base = sm.saves.clone();
+        if let Some(from) = sm.from.clone() {
+            // The second half: LOAD GAME on the state the first half left at Cerulean City.
+            match std::fs::copy(&from, super::files::path(&sm.saves, super::files::Slot::Manual(1))) {
+                Ok(_) => {
+                    title.pending = Some(launcher::Act::Load(super::files::Slot::Manual(1)));
+                    sm.note(format!("LOAD GAME from {}", from.display()));
+                }
+                Err(e) => {
+                    sm.stopped_at = Some(format!("the saved state {} could not be read: {e}", from.display()));
+                    sm.finish_at = Some(sm.frames + 30);
+                }
+            }
+            return;
+        }
         title.pending = Some(launcher::Act::New(firered_native_prototype::core::Play::Story));
         sm.note("NEW GAME (Story)".into());
         return;
@@ -382,6 +573,9 @@ pub(super) fn drive(
             sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
         } else {
             sm.note(format!("battle over: winner {:?}", battle.battle.winner));
+            // A battle won or lost is progress: the beat's clock starts again (a hang is a beat that neither fights, changes
+            // map nor gains a level in four minutes).
+            sm.beat_t = 0;
         }
     }
     if !session.error.is_empty() && !sm.log.iter().any(|l| l.ends_with(&session.error)) {
@@ -389,8 +583,31 @@ pub(super) fn drive(
         sm.note(format!("script error: {e}"));
     }
     sm.beat_t += 1;
-    let beat = &BEATS[sm.beat];
-    let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
+    let began = *sm.started.get_or_insert_with(std::time::Instant::now);
+    if let Some(limit) = std::env::var("FR3D_STORY_LEG_SECONDS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        let calm = !battle.active && s.game.dialogue.is_none() && !field.active() && !s.game.busy() && fade.alpha() == 0.;
+        if calm && began.elapsed().as_secs() >= limit {
+            let beat = sm.beats[sm.beat].name;
+            let at = format!("map {} {:?}, act {}", s.game.map, s.game.position, sm.act);
+            if let Ok(bytes) = session.snapshot(&s.game) {
+                let _ = std::fs::write(path.with_file_name("story-state-leg.json"), bytes);
+            }
+            sm.note(format!("LEG ended after {limit} s: beat \"{beat}\", {at}; the state is story-state-leg.json (start the next leg from it, FR3D_STORY_AFTER the last beat reached)"));
+            sm.leg = true;
+            sm.finish_at = Some(sm.frames + 30);
+            return;
+        }
+    }
+    if let Some((m, c)) = sm.prev.clone() {
+        if m != s.game.map {
+            let act = sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)).map(|a| format!("{a:?}")).unwrap_or_default();
+            sm.note(format!("left {m} {c:?} for {} {:?} (act {act}, elevation {})", s.game.map, s.game.position, s.game.elevation));
+            sm.beat_t = 0;
+        }
+    }
+    sm.prev = Some((s.game.map.clone(), s.game.position));
+    let beat = sm.beats[sm.beat];
+    let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through).
@@ -401,9 +618,23 @@ pub(super) fn drive(
         let shot = format!("story-{:02}.png", sm.beat + 1);
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
         sm.shots.push(shot);
+        // Cerulean City: the first half's end leaves its saved state, where the second half starts (story_smoke_cascade).
+        // The state after every beat is left beside the result (a run that dies, as a hidden window's graphics can, starts again
+        // from the last one: FR3D_STORY_FROM with FR3D_STORY_AFTER naming that beat).
+        {
+            let file = format!("story-state-{:02}.json", sm.beat + 1);
+            let file = &file;
+            match session.snapshot(&s.game) {
+                Ok(bytes) => {
+                    let _ = std::fs::write(path.with_file_name(file), bytes);
+                    sm.note(format!("the state after \"{name}\" is saved ({file})"));
+                }
+                Err(e) => sm.note(format!("the state after \"{name}\" could not be saved: {e}")),
+            }
+        }
         sm.beat += 1;
-        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot) = (0, 0, 0, None);
-        if sm.beat == BEATS.len() {
+        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map) = (0, 0, 0, None, None, None);
+        if sm.beat == sm.beats.len() {
             finish(sm, &path, &session, &mut exit);
         }
         return;
@@ -453,12 +684,19 @@ pub(super) fn drive(
         }
         return;
     }
+    // A level that evolves the lead opens the evolution scene, which holds the field: a player lets it happen (A).
+    if evo.blocks_field() || !evo.queue.is_empty() {
+        if sm.frames % 14 == 0 {
+            keys.press(KeyCode::Space);
+        }
+        return;
+    }
     if field.active() && field.wants_choice() {
         if sm.frames % 20 == 0 {
             // YES to every question, the starter's nickname too (its name entry opens, and is left with Esc); a list of more
             // rows is chosen where its cursor is.
             let two_rows = field.choice().is_some_and(|l| l.direct_keys());
-            keys.press(if !two_rows { KeyCode::Space } else { KeyCode::Digit1 });
+            keys.press(if !two_rows { KeyCode::Space } else if sm.no { KeyCode::Digit2 } else { KeyCode::Digit1 });
         }
         return;
     }
@@ -476,7 +714,27 @@ pub(super) fn drive(
         sm.act += 1;
         sm.act_t = 0;
         sm.talk_spot = None;
+        sm.goal_level = None;
+        sm.take_map = None;
     };
+    match act {
+        Act::Heal(c) | Act::Train(_, _, c) => sm.center = Some(c),
+        _ => {}
+    }
+    // A player who is weak (below half, a Pokémon down, the damaging moves nearly out of PP) goes to the Center before the next
+    // fight, whatever he was doing: a battle is only won with moves that have PP left.
+    let weak = needs_heal(&session) && sm.center.is_some() && !matches!(act, Act::Heal(_) | Act::Train(..) | Act::Answer(_));
+    if weak != sm.weak {
+        sm.weak = weak;
+        sm.talk_spot = None;
+    }
+    if let (true, Some(center)) = (weak, sm.center) {
+        if sm.act_t % 600 == 1 {
+            sm.note(format!("weak: going to the Center at {center} ({}: {:?})", s.game.map, s.game.position));
+        }
+        talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
+        return;
+    }
     match act {
         Act::Go(map, cell) => match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
             Some(path) if path.is_empty() => next(sm),
@@ -498,6 +756,35 @@ pub(super) fn drive(
                 next(sm);
             }
         }
+        Act::Take(script) => {
+            let map = sm.take_map.get_or_insert_with(|| s.game.map.clone()).clone();
+            if talk(sm, &s, &at, &map, script, &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Answer(yes) => {
+            sm.no = !yes;
+            sm.note(format!("every YES / NO is answered {} from here", if yes { "YES" } else { "NO" }));
+            next(sm);
+        }
+        Act::Spar => {
+            // The nearest trainer on this map not yet beaten: walk up to it and talk (the leader's own script does not
+            // begin with its battle, so it is never one of them).
+            let map = s.game.map.clone();
+            let mine = field.stands_on(&map, &session.state);
+            let mut open: Vec<_> = mine.iter().filter(|st| !beaten(&session, st.trainer)).collect();
+            open.sort_by_key(|st| (st.at.0 - at.cell.0).abs() + (st.at.1 - at.cell.1).abs());
+            match open.first() {
+                None => next(sm),
+                Some(st) => {
+                    let script = st.script.clone();
+                    if sm.act_t % 600 == 1 {
+                        sm.note(format!("sparring with {script}"));
+                    }
+                    talk(sm, &s, &at, &map, &script, &mut keys, &p);
+                }
+            }
+        }
         Act::Heal(center) => {
             if healthy(&session) {
                 next(sm);
@@ -505,7 +792,23 @@ pub(super) fn drive(
                 talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
             }
         }
-        Act::Train(map, level, center) => {
+        Act::Train(map, goal, center) => {
+            // The rule's level, read once from the game's trainer data where the stop begins.
+            let level = match sm.goal_level {
+                Some(l) => l,
+                None => match goal_level(goal, &s.world, &field, &session, &at) {
+                    Ok((l, line)) => {
+                        sm.note(line);
+                        sm.goal_level = Some(l);
+                        l
+                    }
+                    Err(e) => {
+                        sm.note(format!("training rule could not be read: {e}"));
+                        next(sm);
+                        return;
+                    }
+                },
+            };
             let lead = session.state.party.first().map_or(0, |m| m.level);
             if lead > sm.lead_level {
                 // A level gained is progress: the beat's clock starts again.
@@ -526,7 +829,11 @@ pub(super) fn drive(
             sm.talk_spot = None;
             if s.game.map != map {
                 sm.grass = None;
-                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                let first = route(&s.world, &at, map, None).and_then(|way| way.first().copied());
+                if sm.act_t % 600 == 1 {
+                    sm.note(format!("training on {map}: walking there from {} {:?}, first step {first:?} (busy {busy}, entering {}, facing {:?})", at.map, at.cell, field.entering(), s.game.facing));
+                }
+                if let Some(d) = first {
                     keys.press(arrow(d, &p));
                 }
                 return;
@@ -550,7 +857,14 @@ pub(super) fn drive(
             // Two side-by-side tall-grass cells (FireRed's land encounter cells) that can be walked to, the nearest.
             if sm.grass.is_none() {
                 let m = s.world.map(map);
-                let grass = |c: Cell| m.in_bounds(c) && m.encounter_types[c.1 as usize * m.width() + c.0 as usize] == 1 && m.walkable(c);
+                // Not where a trainer too strong for the lead would see it (its sight lines): a player trains out of their way.
+                let danger: Vec<Cell> = field
+                    .stands_on(map, &session.state)
+                    .iter()
+                    .filter(|st| !beaten(&session, st.trainer) && session.data.trainer(st.trainer).map_or(0, highest_of) > lead)
+                    .flat_map(|st| st.looks.iter().flat_map(move |l| (1..=i32::from(st.sight)).map(move |d| Cell(st.at.0 + l.0 * d, st.at.1 + l.1 * d))))
+                    .collect();
+                let grass = |c: Cell| m.in_bounds(c) && m.encounter_types[c.1 as usize * m.width() + c.0 as usize] == 1 && m.walkable(c) && !danger.contains(&c);
                 let mut best: Option<(usize, Cell, Cell)> = None;
                 for y in 0..m.height() as i32 {
                     for x in 0..m.width() as i32 {
@@ -592,11 +906,12 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
     sm.done = true;
     // A picture run passes when it took the pictures it was asked for; it proves nothing about the story's beats, and
     // its result says which it was ("picture_run"), so it is never read as a story run.
-    let passed = sm.reached.len() == BEATS.len() || sm.pictured;
+    let passed = sm.reached.len() == sm.beats.len() || sm.pictured || sm.leg;
     let json = serde_json::json!({
         "passed": passed,
         "picture_run": sm.pictured,
-        "beats": BEATS.iter().map(|b| b.name).collect::<Vec<_>>(),
+        "leg": sm.leg,
+        "beats": sm.beats.iter().map(|b| b.name).collect::<Vec<_>>(),
         "reached": sm.reached,
         "stopped_at": sm.stopped_at,
         "pictures": sm.shots,
@@ -608,4 +923,30 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
     let _ = crate::smoke_report::write(&path.to_path_buf(), serde_json::to_string_pretty(&json).unwrap_or_default());
     let _ = std::fs::remove_dir_all(&sm.saves);
     exit.write(if passed { AppExit::Success } else { AppExit::from_code(1) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// G-2 through the real path: the rule reads the game's own trainer data and its own map data, with no number per beat. FireRed's
+    /// trainer_parties.h gives BROCK's best Pokémon ONIX at 14 and MISTY's STARMIE at 21; the way from the Center under Mt. Moon to
+    /// Cerulean City passes the Rockets (13) and not CRISSY's level-31 team at Route 4's far end (decided for the owner: a trainer the
+    /// way does not pass does not count).
+    #[test]
+    fn the_training_rule_reads_the_game_s_own_trainers_and_ways() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let field = field_screen::Field::new(0);
+        assert_eq!(leader_level(&session, "TRAINER_LEADER_BROCK"), Some(14));
+        assert_eq!(leader_level(&session, "TRAINER_LEADER_MISTY"), Some(21));
+        let cell = Cell(7, 7);
+        let at = At { map: "route4_center".into(), cell, elevation: world.map("route4_center").elevation(cell) };
+        let (level, note) = goal_level(Goal::Way("cerulean"), &world, &field, &session, &at).unwrap();
+        assert_eq!(level, 14, "one above the Rockets' 13: {note}");
+        assert!(!note.contains("Crissy"), "{note}");
+        let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
+        assert_eq!(level, 21);
+    }
 }
