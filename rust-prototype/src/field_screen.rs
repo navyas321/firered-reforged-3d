@@ -4416,6 +4416,16 @@ mod scripted_walk_tests {
                 if field.player_walked {
                     walked += 1;
                     assert!((simulation.displayed.y - 3.0).abs() < 1e-4, "frame {frame}: drawn at {} on a street at 3", simulation.displayed.y);
+                    // The camera the presentation builds from that drawn position (one frame of reference): its boom stays in
+                    // the rig's range and its eye above his head's height, on every frame of the walk.
+                    let target = simulation.displayed + Vec3::Y * 1.15;
+                    let direction = Vec3::new(0., 0.42f32.sin(), 0.42f32.cos());
+                    let scenery = world.resource::<super::super::models::Scenery>();
+                    let boom = super::super::presentation::clear_boom(&simulation.world, &simulation.game.map, scenery, true, target, direction);
+                    assert!((0.25..=4.6).contains(&boom), "frame {frame}: boom {boom}");
+                    let eye = super::super::presentation::eye_of(target, direction, boom, |x, z| scenery.ground(true, &simulation.game.map, x, z));
+                    assert!(eye.y - simulation.displayed.y >= 1.2, "frame {frame}: the eye is {} above his feet", eye.y - simulation.displayed.y);
+                    assert!(eye.distance(target) < 5., "frame {frame}: the eye is {} from what it follows", eye.distance(target));
                 }
             } else if ran {
                 ended = true;
