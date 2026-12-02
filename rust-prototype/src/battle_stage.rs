@@ -662,7 +662,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, fo
             }
             Shot { eye, look, fov: default_fov }
         }
-        View::Main | View::Side(_) => {
+        View::Main | View::Side(_) | View::Ball => {
             let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), 0.7), (spot(1), 0.7)]);
             Shot { eye, look, fov: default_fov }
         }
