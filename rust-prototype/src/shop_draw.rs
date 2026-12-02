@@ -68,7 +68,8 @@ fn prompts(shop: &Shop, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String,
     match shop.mode {
         Mode::Message(..) => vec![p(a, "OK")],
         Mode::BuyCount { .. } | Mode::SellCount { .. } => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
-        Mode::BuyConfirm { .. } | Mode::SellConfirm { .. } => vec![p(a, "OK"), p(b, "NO")],
+        Mode::BuyConfirm { .. } | Mode::SellConfirm { .. } => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::Menu => vec![p(shops::MENU_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
         Mode::Sell => vec![p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
         _ => vec![p(a, "OK"), p(b, "BACK")],
     }
@@ -236,7 +237,7 @@ pub(super) fn draw(
                     |p| {
                         if shown.mode == "menu" || (shown.mode == "message" && cursor.is_none() && shown.highlighted.is_none()) {
                             p.spawn(Node { flex_grow: 1., ..default() }).with_child(kit.text(t::DETAIL_NAME, shown.line.clone(), t::INK));
-                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                            p.spawn(parts::choice_node(shops::MENU_SHAPE)).with_children(|r| {
                                 for (i, label) in shown.buttons.iter().enumerate() {
                                     parts::panel_button_with(r, &kit, label, shop.menu_cursor == i && shown.mode == "menu", accent, (Button, Hit::Button(i)));
                                 }

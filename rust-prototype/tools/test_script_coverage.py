@@ -128,10 +128,6 @@ NOT_YET_GROUPS = {
         'addcoins': 'EventScript_HiddenItemScript: the coins given',
     },
     'the PCs (the engine script EventScript_PC)': {
-        'CreatePCMenu': 'EventScript_PC (data/scripts/pc.inc): the game opens its own PC screens; this script is not the one a player meets',
-        'HallOfFamePCBeginFade': 'EventScript_PC: the Hall of Fame entry of the PC menu',
-        'PlayerPC': 'EventScript_PC: the player\'s PC (items)',
-        'ShowPokemonStorageSystemPC': 'EventScript_PC: the Pokemon storage system',
     },
     'the town map (wall maps)': {
         'ShowTownMap': 'EventScript_WallTownMap (the engine starts it at a wall map): the TOWN MAP screen',
@@ -157,17 +153,10 @@ STUB_GROUPS = {
         'dofieldeffect FLDEFF_USE_WATERFALL': 'no waterfall scene (EventScript_Waterfall)',
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
-    "Viridian's old man (the catching lesson)": {
-        'StartOldManTutorialBattle': "the lesson battle (the old man catching a WEEDLE) does not play: the player is told he will be shown and then just gets the TEACHY TV",
-    },
-    "the Pewter Museum's fossil picture": {
-        'OpenMuseumFossilPic': 'the picture of the fossil the guide describes is not shown',
-        'CloseMuseumFossilPic': 'the picture is not shown, so there is none to close',
-    },
     'the PCs in the field': {
+        'PlayerPC': "the PC menu's {PLAYER}'s PC row (the item storage): one line says it is not in the game yet, and the script returns to the menu",
+        'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row (only after the game is cleared, which the game has no end for yet): one line, then LOG OFF',
         'BedroomPC': "the player's bedroom PC: the arm is empty, so no PC menu opens after \"booted up the PC\"",
-        'AnimatePcTurnOn': "the PC's screen coming on is not drawn",
-        'AnimatePcTurnOff': "the PC's screen going off is not drawn",
         'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
     "the scripts' music and fades": {
@@ -266,6 +255,13 @@ def stub_names():
     handled = set(re.findall(r'Host::DoFieldEffect\((FLDEFF_\w+)\)', screen))
     effects = re.findall(r'#define\s+(FLDEFF_\w+)\s+\d+', (REF / 'include/constants/field_effects.h').read_text(encoding='utf-8'))
     out |= {'dofieldeffect ' + e for e in effects if e not in handled}
+    # A special whose arm says one plain line through `stand_in(` is a stand-in too: the player sees the lack.
+    part = screen[screen.index('Host::Special { name, destination } => match name.as_str() {'):screen.index('Unported original special')]
+    arms = list(re.finditer(r'\n\s+((?:"\w+"\s*\|?\s*)+)=>\s*', part))
+    for i, m in enumerate(arms):
+        end = arms[i + 1].start() if i + 1 < len(arms) else len(part)
+        if 'stand_in(' in part[m.end():end]:
+            out |= set(re.findall(r'"(\w+)"', m.group(1)))
     return out
 
 

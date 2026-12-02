@@ -11,6 +11,7 @@ use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::{Preferences, Simulation, battle_screen, field_screen, models, persistence, portraits, team_screen};
 use bevy::prelude::*;
+use firered_native_prototype::list_move::{Dir, answer};
 
 /// A start-menu entry, in FireRed's order (POKéDEX, BAG and the Trainer Card are shown from L3 to L6).
 #[allow(dead_code)]
@@ -243,7 +244,7 @@ pub(super) fn first_pick(own: Option<usize>, proposed: Option<usize>) -> usize {
     own.or(proposed).unwrap_or(1).clamp(1, super::files::MANUAL)
 }
 
-/// One press on SAVE's menu (V3-7): Up / Down (and Left / Right) move with wrap-around; Space chooses; B, Esc and
+/// One press on SAVE's menu (V3-7): Up / Down move with wrap-around (a column); Space chooses; B, Esc and
 /// the Menu button (Enter) go back to the start menu.
 pub(super) fn pick_press(n: usize, p: Press) -> (usize, Option<bool>) {
     let count = super::files::MANUAL;
@@ -260,20 +261,23 @@ pub(super) fn pick_press(n: usize, p: Press) -> (usize, Option<bool>) {
 /// given: Some(true) saves, Some(false) goes back to the menu, None keeps asking.
 pub(super) fn ask(yes: bool, p: Press) -> (bool, Option<bool>) {
     match p {
-        Press::Up | Press::Down => (!yes, None),
+        // YES is the left answer and NO the right one, and the ends stop (FireRed's NoWrap yes / no).
+        Press::Up => (answer(yes, Dir::Left), None),
+        Press::Down => (answer(yes, Dir::Right), None),
         Press::Choose => (yes, Some(yes)),
         Press::Back => (yes, Some(false)),
         Press::PartyOrder => (yes, None),
     }
 }
 
-/// The keyboard on SAVE's question: left, right, up or down move between YES and NO; Space or Enter answers
+/// The keyboard on SAVE's question: left or right move between YES and NO; Space or Enter answers
 /// what is highlighted; Esc, Backspace or Shift is NO. (The controller's Menu button arrives as Backspace
 /// there, so it never answers YES: gamepad.rs.)
 pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
     match key {
-        KeyCode::ArrowLeft | KeyCode::KeyA | KeyCode::ArrowUp | KeyCode::KeyW => Some(Press::Up),
-        KeyCode::ArrowRight | KeyCode::KeyD | KeyCode::ArrowDown | KeyCode::KeyS => Some(Press::Down),
+        // YES and NO are side by side (BL-3244): left and right answer between them, up and down do nothing.
+        KeyCode::ArrowLeft | KeyCode::KeyA => Some(Press::Up),
+        KeyCode::ArrowRight | KeyCode::KeyD => Some(Press::Down),
         KeyCode::Space | KeyCode::Enter => Some(Press::Choose),
         KeyCode::Escape | KeyCode::Backspace | KeyCode::ShiftLeft => Some(Press::Back),
         _ => None,
@@ -358,8 +362,7 @@ fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, ret
         && !team.just_closed
         && !battle.active
         && !returning
-        && s.game.dialogue.is_none()
-        && !field.active()
+        && field_screen::field_takes_keys(field, &s.game)
         && !s.game.busy()
 }
 
@@ -472,7 +475,7 @@ pub(super) fn controls(
                     menu.leaving = None;
                     menu.open = false;
                     menu.just_changed = true;
-                    if leave == Leave::Title { title.ask_return() } else { title.ask_quit() }
+                    if leave == Leave::Title { title.ask_return(true) } else { title.ask_quit() }
                 }
                 None => {}
             }
@@ -519,10 +522,8 @@ pub(super) fn controls(
         let pressed = [
             (KeyCode::ArrowUp, Press::Up),
             (KeyCode::KeyW, Press::Up),
-            (KeyCode::ArrowLeft, Press::Up),
             (KeyCode::ArrowDown, Press::Down),
             (KeyCode::KeyS, Press::Down),
-            (KeyCode::ArrowRight, Press::Down),
             (KeyCode::Space, Press::Choose),
             (KeyCode::Enter, Press::Back),
             (KeyCode::Escape, Press::Back),

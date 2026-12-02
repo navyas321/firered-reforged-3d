@@ -2044,6 +2044,17 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
     })
 }
 
+/// A scripted side's throw (BL-3248): its line (the string id of "The old man used {item}!"), how many times the ball shakes before the click,
+/// the catch's string id and the pause that follows it (frames of 60 a second). The row of a scripted battle holds it; the throw is
+/// `Battle::scripted_throw`, one for every scripted battle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptedThrow {
+    pub used: &'static str,
+    pub shakes: u8,
+    pub caught: &'static str,
+    pub pause_frames: u16,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
     pub mons: [Mon; 2],
@@ -3050,6 +3061,27 @@ impl Battle {
     pub fn break_out_line(data: &crate::battle_data::BattleData, shakes: u8) -> Option<(String, String)> {
         let id = data.string_tables.get("gBallEscapeStringIds")?.get(usize::from(shakes.min(3)))?.clone();
         Some((crate::engine::text_of(data, &id, &[])?, id))
+    }
+    /// The old man's lesson (BATTLE_TYPE_OLD_MAN_TUTORIAL): BattleScript_OldManThrowBall (battle_scripts_2.s 59-62) says
+    /// "The old man used POKe BALL!" (STRINGID_OLDMANUSEDITEM) and Cmd_handleballthrow's branch for the lesson
+    /// (battle_script_commands.c 9485-9489) throws the ball with BALL_3_SHAKES_SUCCESS: three shakes, the click, and
+    /// BattleScript_OldMan_Pokedude_CaughtMessage's "Gotcha!" (STRINGID_GOTCHAPKMNCAUGHT2, ending in a pause of 127 frames, no
+    /// button), the outcome B_OUTCOME_CAUGHT. It always succeeds, rolls nothing and touches no bag: nothing of the player's is
+    /// in the battle.
+    pub fn scripted_throw(&mut self, t: &ScriptedThrow, ball: u16, item_name: &str) -> Result<(), String> {
+        let used = crate::engine::text_of(engine_data()?, t.used, &[("{B_LAST_ITEM}", item_name)]).ok_or_else(|| format!("The line {} is missing from the battle data.", t.used))?;
+        self.say(used, Some(t.used));
+        self.show(ShowEvent::BallThrow { ball });
+        for _ in 0..t.shakes {
+            self.show(ShowEvent::BallRock);
+        }
+        self.show(ShowEvent::BallClick);
+        self.mons[1].poke_ball = ball;
+        self.caught = true;
+        self.winner = Some(0);
+        self.say(format!("Gotcha! {} was caught!", self.mons[1].name), Some(t.caught));
+        self.show(ShowEvent::Pause { frames: t.pause_frames });
+        Ok(())
     }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
@@ -5477,6 +5509,27 @@ mod tests {
             .map(|(t, i)| (t.to_string(), Some(i.to_string())))
         );
         assert!(!t.caught && t.winner.is_none());
+    }
+
+    /// The old man's lesson (BattleScript_OldManThrowBall, Cmd_handleballthrow's BATTLE_TYPE_OLD_MAN_TUTORIAL branch): his line,
+    /// the throw, three shakes, the click, "Gotcha!" with its pause, and the catch always succeeds, whatever the foe and the seed.
+    #[test]
+    fn the_old_man_always_catches_and_says_his_own_lines() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        for seed in 0..200 {
+            let mut b = Battle::wild(&d, me.clone(), foe.clone(), 3, seed);
+            let calls = b.rng.calls;
+            b.scripted_throw(&ScriptedThrow { used: "STRINGID_OLDMANUSEDITEM", shakes: 3, caught: "STRINGID_GOTCHAPKMNCAUGHT2", pause_frames: 127 }, 4, "POKé BALL").unwrap();
+            assert_eq!((b.caught, b.winner, b.rng.calls), (true, Some(0), calls), "caught with no roll, seed {seed}");
+            let events = b.show_events();
+            let lines: Vec<(String, Option<String>)> = events.iter().filter_map(|e| if let ShowEvent::Line { text, id } = e { Some((text.clone(), id.clone())) } else { None }).collect();
+            assert!(lines.contains(&("The old man used POKé BALL!".to_string(), Some("STRINGID_OLDMANUSEDITEM".to_string()))));
+            assert_eq!(lines.last().unwrap(), &(format!("Gotcha! {} was caught!", b.mons[1].name), Some("STRINGID_GOTCHAPKMNCAUGHT2".to_string())));
+            let kinds: Vec<&ShowEvent> = events.iter().filter(|e| !matches!(e, ShowEvent::Line { .. })).collect();
+            assert!(matches!(kinds[..], [ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick, ShowEvent::Pause { frames: 127 }]), "{kinds:?}");
+        }
     }
 
     /// CH-7, CT-1: each of the twelve balls' own factor (tenths), FireRed's (battle_script_commands.c 9505-9556, 808-814),
