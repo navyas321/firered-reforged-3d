@@ -4,8 +4,11 @@
 //!
 //! One small seam for the effect kit (move_look and the kit's parts): a [`DenseSpec`] says what to emit, and
 //! [`spawn_dense`] attaches an emitter to a given entity (a joint, a projectile) and answers `None` when the OPTION
-//! row DENSE PARTICLES is off or this GPU cannot run the library (compute shaders: one log line, once). The caller
-//! despawns the entity like any other part; the emitter goes with it (it is a child).
+//! row DENSE PARTICLES is off or this GPU cannot run the library (compute shaders: one log line, once). The emitter is a
+//! child of the entity while the look runs. When the look ENDS the caller calls [`end_dense`] and may then despawn the part
+//! at once: the emitter leaves its parent first (keeping its place in the world) and lets its particles finish; when the
+//! look is CUT the caller despawns the part (or calls [`cut_dense`]) and the emitter goes with it, and the battle's end
+//! takes every emitter that is still finishing.
 //!
 //! Nothing is built for the first time in the middle of a look: the library compiles a shader and a pipeline for each
 //! distinct effect description, and a frame stalls while it does. So there are only FOUR effect descriptions (a cone or a
@@ -190,7 +193,8 @@ impl Plugin for DensePlugin {
             .init_resource::<DenseKit>()
             .init_resource::<DenseWarm>()
             .add_systems(Startup, make_dot)
-            .add_systems(Update, (follow_clock, ending_tick, warm_tick, warm_when_wanted));
+            .init_resource::<DenseBattle>()
+            .add_systems(Update, (follow_clock, follow_battle, ending_tick, cut_when_battle_ends.after(follow_battle), warm_tick, warm_when_wanted));
     }
     fn finish(&self, app: &mut App) {
         let usable = app.get_sub_app(RenderApp).is_some_and(|r| gpu_can_run(r.world()));
@@ -282,8 +286,8 @@ impl Dense<'_> {
 }
 
 /// Attaches an emitter described by `spec` to `on` (a joint, a projectile) and returns it, or `None` when dense particles
-/// are off or cannot run on this GPU. The caller despawns the returned entity like any other part (and it goes when
-/// `on` goes: it is a child). Never builds a shader: the effect is one of the four shared descriptions and the spec's numbers
+/// are off or cannot run on this GPU. The emitter is a child of `on` (it goes when `on` is despawned: a look that is cut);
+/// a look that ENDS calls [`end_dense`] and then may despawn `on` at once. Never builds a shader: the effect is one of the four shared descriptions and the spec's numbers
 /// are the emitter's own properties.
 pub fn spawn_dense(commands: &mut Commands, effects: &mut Assets<EffectAsset>, settings: &DenseSettings, kit: &mut DenseKit, spec: &DenseSpec, on: Entity) -> Option<Entity> {
     if !settings.enabled || !settings.usable {
@@ -448,21 +452,51 @@ pub struct DenseEnding {
 }
 
 /// A look ENDS: the emitter's spawner stops (`EffectSpawner::active = false`: an inactive spawner emits nothing, the particles
-/// already born finish their life) and the emitter is removed once they have (the emitter is the library's own entity: nothing
-/// else is left to clean).
+/// already born finish their life), the emitter LEAVES ITS PARENT keeping the place it has in the world (its effect simulates in
+/// global space, so its live particles go on from where they are) and it is removed once its particles have finished, in the
+/// game's clock. So the caller may despawn the part the look hung it on in the same moment and the particles still finish. A
+/// battle that ends first takes it at once ([`cut_when_battle_ends`]).
 pub fn end_dense(commands: &mut Commands, emitter: Entity) {
     commands.queue(move |world: &mut World| {
         let Ok(mut e) = world.get_entity_mut(emitter) else { return };
         let life = e.get::<DenseEmitter>().map_or(1., |d| d.life);
+        let at = e.get::<GlobalTransform>().map(|g| g.compute_transform());
         if let Some(mut spawner) = e.get_mut::<EffectSpawner>() {
             spawner.active = false;
+        }
+        e.remove::<ChildOf>();
+        if let Some(at) = at {
+            e.insert(at);
         }
         e.insert(DenseEnding { left: life * 1.1 + 0.1 });
     });
 }
 
-/// A look is CUT (the battle ends, a faint, a switch): the emitter goes at once with its particles, with everything else
-/// the look owns (it is a child of the look's part: despawning the part despawns it too).
+/// Whether a battle is on, as the dense module sees it (kept equal to the battle screen's own flag): the owner of every emitter
+/// that is finishing after its part has gone.
+#[derive(Resource, Default)]
+pub struct DenseBattle {
+    pub active: bool,
+}
+
+fn follow_battle(screen: Res<super::battle_screen::Screen>, mut battle: ResMut<DenseBattle>) {
+    if battle.active != screen.active {
+        battle.active = screen.active;
+    }
+}
+
+/// The battle ends: every emitter that is still finishing goes at once, with its particles (nothing outlives the battle).
+pub fn cut_when_battle_ends(mut c: Commands, battle: Res<DenseBattle>, mut was: Local<bool>, finishing: Query<Entity, With<DenseEnding>>) {
+    if *was && !battle.active {
+        for e in &finishing {
+            c.entity(e).despawn();
+        }
+    }
+    *was = battle.active;
+}
+
+/// A look is CUT (a faint, a switch): the emitter goes at once with its particles, with everything else the look owns (it is
+/// a child of the look's part: despawning the part despawns it too; this does the same for one emitter).
 pub fn cut_dense(commands: &mut Commands, emitter: Entity) {
     commands.entity(emitter).despawn();
 }
@@ -573,52 +607,87 @@ mod tests {
         assert_eq!(effects.len(), 1, "a new look of the same shape makes no new description (nothing to build in its middle)");
     }
 
-    /// The game's clock: the game's speed, and still while OPTION is open (the director's own rule).
+    /// The game's clock, run for real: `follow_clock` in a small app against a real `Time<EffectSimulation>`: the game's speed 4
+    /// gives relative speed 4, OPTION open pauses it, leaving OPTION unpauses it (the director's own rule).
     #[test]
     fn the_particles_follow_the_games_clock() {
-        assert_eq!(clock_for(1, false), (1., false));
-        assert_eq!(clock_for(4, false), (4., false));
-        assert_eq!(clock_for(2, true), (2., true), "paused while the battle is");
-        assert_eq!(clock_for(0, false).0, 1., "a missing speed is 1x");
+        let mut app = App::new();
+        let path = std::env::temp_dir().join("fr3d-dense-clock-test-config.ini");
+        let _ = std::fs::remove_file(&path);
+        app.insert_resource(super::super::Preferences::load(path)).insert_resource(Time::<EffectSimulation>::default()).add_systems(Update, follow_clock);
+        app.update();
+        assert_eq!(app.world().resource::<Time<EffectSimulation>>().relative_speed(), 1.);
+        app.world_mut().resource_mut::<super::super::Preferences>().game_speed = 4;
+        app.update();
+        let t = app.world().resource::<Time<EffectSimulation>>();
+        assert_eq!((t.relative_speed(), t.is_paused()), (4., false), "4x: the particles run at 4x");
+        app.world_mut().resource_mut::<super::super::Preferences>().menu = true;
+        app.update();
+        assert!(app.world().resource::<Time<EffectSimulation>>().is_paused(), "OPTION open: still, as the director is");
+        app.world_mut().resource_mut::<super::super::Preferences>().menu = false;
+        app.update();
+        let t = app.world().resource::<Time<EffectSimulation>>();
+        assert_eq!((t.relative_speed(), t.is_paused()), (4., false), "leaving OPTION: running again");
     }
 
-    /// A look that ends stops its spawner and the emitter goes after its particles' life, in the game's clock; a look that is
-    /// cut loses the emitter at once.
+    /// A look that ENDS: spawn on a part, end, despawn the part in the same moment; the emitter is still there (off its parent)
+    /// until its particles' life has run on the effect clock, then gone. And a battle that ends first takes it at once.
     #[test]
-    fn an_ended_look_lets_its_particles_finish_and_a_cut_look_removes_them_at_once() {
+    fn an_ended_look_outlives_its_part_and_a_battle_that_ends_takes_it() {
         let mut world = World::new();
-        let on = world.spawn_empty().id();
         let mut effects = Assets::<EffectAsset>::default();
         let mut kit = DenseKit::default();
         let both = DenseSettings { enabled: true, usable: true };
         let mut spec = DenseSpec::of(DenseKind::Spray);
         spec.life = 2.;
+        world.insert_resource(Time::<EffectSimulation>::default());
+        world.insert_resource(DenseBattle { active: true });
+        let mut schedule = Schedule::default();
+        schedule.add_systems((ending_tick, cut_when_battle_ends));
+        let tick = |world: &mut World, schedule: &mut Schedule, secs: f32| {
+            world.resource_mut::<Time<EffectSimulation>>().advance_by(std::time::Duration::from_secs_f32(secs));
+            schedule.run(world);
+        };
+        schedule.run(&mut world); // the battle is on
+        // 1. The look ends first, then its part goes: the emitter stays and finishes.
+        let part = world.spawn(Transform::from_xyz(3., 1., -2.)).id();
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut c = Commands::new(&mut queue, &world);
-        let ended = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, on).unwrap();
-        let cut = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, on).unwrap();
+        let ended = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, part).unwrap();
+        let cut = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, part).unwrap();
         queue.apply(&mut world);
         assert!(world.get::<EffectSpawner>(ended).is_some_and(|s| s.active), "emitting");
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut c = Commands::new(&mut queue, &world);
         end_dense(&mut c, ended);
-        cut_dense(&mut c, cut);
         queue.apply(&mut world);
-        assert!(world.get_entity(cut).is_err(), "a cut look: gone at once");
-        assert!(world.get::<EffectSpawner>(ended).is_some_and(|s| !s.active), "an ended look: the spawner stopped");
-        assert!(world.get::<DenseEnding>(ended).is_some_and(|e| e.left > 2.), "and it waits for its particles' life");
-        // The clock runs the ending: after its time the emitter is removed.
-        world.insert_resource(Time::<EffectSimulation>::default());
-        let mut schedule = Schedule::default();
-        schedule.add_systems(ending_tick);
+        world.entity_mut(part).despawn(); // the look's end takes its part
+        assert!(world.get_entity(cut).is_err(), "a cut look: the part's despawn took its emitter at once");
+        assert!(world.get_entity(ended).is_ok(), "an ended look: the emitter outlived its part");
+        assert!(world.get::<ChildOf>(ended).is_none());
+        assert!(world.get::<EffectSpawner>(ended).is_some_and(|s| !s.active), "its spawner stopped");
         for _ in 0..4 {
-            world.resource_mut::<Time<EffectSimulation>>().advance_by(std::time::Duration::from_secs_f32(0.5));
-            schedule.run(&mut world);
+            tick(&mut world, &mut schedule, 0.5);
         }
-        assert!(world.get_entity(ended).is_ok(), "2 s into its 2.3 s (life 2 s times 1.1, and 0.1): still there");
-        world.resource_mut::<Time<EffectSimulation>>().advance_by(std::time::Duration::from_secs_f32(0.5));
-        schedule.run(&mut world);
+        assert!(world.get_entity(ended).is_ok(), "2 s into its 2.3 s (life 2 s times 1.1, and 0.1): its particles still finishing");
+        tick(&mut world, &mut schedule, 0.5);
         assert!(world.get_entity(ended).is_err(), "gone once its particles have finished");
+        // 2. A battle that ends while an emitter finishes takes it at once.
+        let part = world.spawn_empty().id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut c = Commands::new(&mut queue, &world);
+        let last = spawn_dense(&mut c, &mut effects, &both, &mut kit, &spec, part).unwrap();
+        queue.apply(&mut world);
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut c = Commands::new(&mut queue, &world);
+        end_dense(&mut c, last);
+        queue.apply(&mut world);
+        world.entity_mut(part).despawn();
+        tick(&mut world, &mut schedule, 0.5);
+        assert!(world.get_entity(last).is_ok(), "still finishing while the battle goes on");
+        world.resource_mut::<DenseBattle>().active = false;
+        tick(&mut world, &mut schedule, 0.1);
+        assert!(world.get_entity(last).is_err(), "the battle ended: nothing outlives it");
     }
 
     /// The draw rules (ML-9), as far as a test can say them: the four descriptions are added or laid over the picture (the

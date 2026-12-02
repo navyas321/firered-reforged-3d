@@ -1,3 +1,5 @@
+//! (`--offline`: the build has filled the registry by the time this runs; if a runner's registry lacks another platform's crates
+//! this fails with cargo's own message and the flag goes: then the test needs the network.)
 //! The licences of every package in Cargo.lock (the whole lock: the Linux-only and the other platforms' crates count too),
 //! against the allow-list in `licences-allowed.txt`. `cargo metadata --format-version 1 --locked` (cargo is already there) lists
 //! each package's licence expression; a package whose expression has no way to be met with allowed licences fails the test,
@@ -81,7 +83,7 @@ fn the_expression_rule_reads_or_and_with_and_parentheses() {
 fn every_package_in_the_lock_has_an_allowed_licence() {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let out = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked"])
+        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("cargo metadata runs");
