@@ -2379,6 +2379,43 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
     let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
+/// How many connections out from the player's map a map's Let's Go scenes are held (BL-3287). `in_view` draws two out,
+/// so this ring is the one the player has not reached yet: it is loaded before its edge, never at it.
+const RESIDENT_RING: usize = 3;
+/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and the ring beyond.
+pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> Vec<String> {
+    let mut ids: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
+    for (id, _) in neighbourhood(world, start, RESIDENT_RING) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+/// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
+/// every map it draws is held. Inside a building the outdoor maps stay held: the door out opens onto them.
+pub(super) fn keep_scenes(
+    s: Res<Simulation>,
+    scenery: Res<models::Scenery>,
+    mut held: ResMut<models::SceneResidency>,
+    preferences: Res<Preferences>,
+    server: Res<AssetServer>,
+    mut last: Local<Option<(String, bool)>>,
+) {
+    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    if last.as_ref() == Some(&key) {
+        return;
+    }
+    *last = Some(key);
+    let wanted = if !preferences.letsgo_scenery {
+        Vec::new()
+    } else if s.world.map(&s.game.map).indoor {
+        return;
+    } else {
+        resident_maps(&s.world, &s.game.map)
+    };
+    held.keep(&wanted, &scenery.scenes, &|p| server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned())));
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
@@ -2394,7 +2431,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
-    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
 ) {
     if !s.dirty {
         return;
@@ -2446,7 +2483,7 @@ pub(super) fn rebuild(
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
-            for (i, h) in scenery.scenes[id.as_str()].iter().enumerate() {
+            for (i, h) in residency.handles.get(id.as_str()).into_iter().flatten().enumerate() {
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
@@ -2799,6 +2836,28 @@ mod tests {
         assert_eq!(m.id, "viridian", "one row north of Route 1");
         assert_eq!(cell, Cell((10. - o.x).round() as i32, m.height() as i32 - 1));
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
+    }
+
+    /// BL-3287: the scenes held are the maps drawn plus one ring, never the whole world: a map two connections past
+    /// the drawn ones is not held, and every map the next step would draw already is.
+    #[test]
+    fn the_resident_maps_are_the_drawn_maps_and_one_ring_not_the_world() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let all = neighbourhood(&world, "route1", usize::MAX);
+        let held = resident_maps(&world, "route1");
+        for (id, _) in in_view(&world, "route1").0 {
+            assert!(held.contains(&id), "{id} is drawn, so it is held");
+        }
+        for (step, _) in neighbourhood(&world, "route1", 1) {
+            for (id, _) in neighbourhood(&world, &step, 2) {
+                assert!(held.contains(&id), "{id} is two connections from {step}, one step from Route 1, so it is held already");
+            }
+        }
+        assert!(held.len() < all.len(), "{} held of {} connected: not the whole world", held.len(), all.len());
+        let mut once = held.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), held.len(), "a map is held once");
     }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.

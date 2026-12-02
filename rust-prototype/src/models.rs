@@ -514,7 +514,9 @@ pub(super) fn warm(
 /// Absent manifest = no scenery; the FireRed block scenery is used instead.
 #[derive(Resource, Default)]
 pub(super) struct Scenery {
-    pub scenes: HashMap<String, Vec<Handle<Scene>>>,
+    /// Each map's scene files (asset paths). Having a key is what "this map has Let's Go scenery" means; the loaded
+    /// handles are held by `SceneResidency`, only for the maps near the player.
+    pub scenes: HashMap<String, Vec<String>>,
     /// Maps whose FireRed layout differs: kit pieces dress FireRed features on Let's Go terrain.
     pub overlay: std::collections::HashSet<String>,
     pub heights: HashMap<String, Heights>,
@@ -840,14 +842,32 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
 pub(super) struct Kit {
     pub ready: bool,
 }
-fn load_scenery(server: &AssetServer) -> Scenery {
+/// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
+/// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
+/// map's scenes were loaded at startup and held for the whole run.
+#[derive(Resource, Default)]
+pub(super) struct SceneResidency {
+    pub handles: HashMap<String, Vec<Handle<Scene>>>,
+}
+impl SceneResidency {
+    /// Holds exactly the `wanted` maps' scenes (those that have any): loads what is missing through `load`, lets go of
+    /// the rest.
+    pub fn keep(&mut self, wanted: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+        self.handles.retain(|id, _| wanted.contains(id));
+        for id in wanted {
+            if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
+                self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
+            }
+        }
+    }
+}
+fn load_scenery() -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
-    scenery_from(&path, &|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())))
+    scenery_from(&path)
 }
-/// The scenery manifest at `path` and the height files beside it, as the game reads them (`scene`: how a scene's file
-/// becomes a handle; a test passes a stand-in).
-fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -> Scenery {
+/// The scenery manifest at `path` and the height files beside it, as the game reads them.
+fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
     let manifest: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,
@@ -858,7 +878,7 @@ fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str())
-            .map(scene)
+            .map(str::to_owned)
             .collect();
         out.scenes.insert(map.clone(), scenes);
         if entry["overlay"].as_bool() == Some(true) {
@@ -1078,7 +1098,8 @@ pub(super) fn setup(
     }
     c.insert_resource(previews);
     c.insert_resource(catalog);
-    c.insert_resource(load_scenery(&server));
+    c.insert_resource(load_scenery());
+    c.insert_resource(SceneResidency::default());
     c.insert_resource(load_rooms(&server, &mut materials));
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
@@ -1829,13 +1850,35 @@ mod tests {
         let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
         assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
     }
+    /// BL-3287: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped, so its meshes and
+    /// textures go), a map that stays is not loaded again, and a map without scenery is never asked for.
+    #[test]
+    fn the_scenes_held_are_the_wanted_maps_only() {
+        use super::SceneResidency;
+        use bevy::prelude::Handle;
+        use std::cell::Cell;
+        let paths: std::collections::HashMap<String, Vec<String>> = [("a", 2), ("b", 1), ("c", 3), ("d", 0)]
+            .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let asked = Cell::new(0);
+        let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["a", "b", "x"]), &paths, &load);
+        assert_eq!((held.handles.len(), asked.get()), (2, 3), "a and b are loaded; x has no scenery");
+        held.keep(&ids(&["b", "c"]), &paths, &load);
+        let mut now: Vec<&String> = held.handles.keys().collect();
+        now.sort();
+        assert_eq!(now, ["b", "c"], "a is let go, c is loaded");
+        assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
+        held.keep(&[], &paths, &load);
+        assert!(held.handles.is_empty(), "nothing wanted, nothing held");
+    }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
     /// the same height, and at the grid's own edge (no step, no extrapolation).
     #[test]
     fn the_ground_of_a_made_up_height_file_steps_half_a_tile_at_a_ledge_and_is_level_at_a_seam_and_an_edge() {
         use super::scenery_from;
-        use bevy::prelude::Handle;
         let dir = std::env::temp_dir().join(format!("fr3d-ground-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         // One tile wide, two tall, 8 samples a tile: the high terrace (0.5) to z 0.5, the low (0.0) beyond it.
@@ -1850,7 +1893,7 @@ mod tests {
         std::fs::write(dir.join("letsgo/b_height.json"), other.to_string()).unwrap();
         let manifest = serde_json::json!({"a": {"scenes": [], "heights": "letsgo/a_height.json"}, "b": {"scenes": [], "heights": "letsgo/b_height.json"}});
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
-        let sc = scenery_from(&dir.join("letsgo/scenery.json"), &|_| Handle::default());
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         let g = |m: &str, x: f32, z: f32| sc.ground(true, m, x, z);
         // The ledge: the high terrace at 0.3 into the jump edge's cell, the low one at 0.7: a drop of 0.5.
         assert!((g("a", 0., 0.3) - g("a", 0., 0.7) - 0.5).abs() < 1e-4, "{} {}", g("a", 0., 0.3), g("a", 0., 0.7));
