@@ -23,6 +23,8 @@ use std::path::PathBuf;
 const STILLS: [f32; 6] = [0.05, 0.2, 0.4, 0.0, -1.0, 0.97];
 /// A look not over after this many frames of the game stands stuck.
 const STUCK_FRAMES: u32 = 4000;
+/// A frame longer than this while a look plays fails the run (nothing is built or compiled for the first time during a look).
+const SLOW_FRAME_MS: f32 = 50.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Phase {
@@ -83,6 +85,9 @@ pub(super) struct LooksSmoke {
     user: Option<usize>,
     /// The worst frame (milliseconds of the real clock) while each move's look played, and the worst of the run.
     worst_ms: BTreeMap<String, f32>,
+    /// Every frame over 50 ms while a look played: the move, the frame's number in its look, how long it took.
+    slow: Vec<String>,
+    look_frame: u32,
     move_worst: f32,
     real_look: Option<String>,
     failures: Vec<String>,
@@ -182,6 +187,9 @@ pub(super) fn drive(
         if !session.error.is_empty() {
             failures.push(format!("the game said: {}", session.error));
         }
+        if !sm.slow.is_empty() {
+            failures.push(format!("{} frames over {SLOW_FRAME_MS} ms during a look, the first: {}", sm.slow.len(), sm.slow[0]));
+        }
         if !sm.pictures && sm.real_look.is_none() {
             failures.push("the real turn (the key, the engine, the director) showed no look".into());
         }
@@ -199,6 +207,7 @@ pub(super) fn drive(
             "sound_set_installed": sm.installed,
             "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
+            "slow_frames": sm.slow,
             "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
             "worst_frame_ms_by_move": if sm.pictures { serde_json::json!(sm.worst_ms) } else { serde_json::Value::Null },
             "real_turn_look": sm.real_look,
@@ -358,14 +367,19 @@ pub(super) fn drive(
                 beats.push(battle_director::Beat::Choose);
                 director.player.chosen(beats);
                 sm.injected = true;
-                (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills, sm.move_worst) = (0, 0, 0., 0, 0, 0.);
+                (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills, sm.move_worst, sm.look_frame) = (0, 0, 0., 0, 0, 0., 0);
                 sm.serials.clear();
                 sm.charge_flags.clear();
                 return;
             }
             sm.move_frames += 1;
             if director.player.look.is_some() {
-                sm.move_worst = sm.move_worst.max(real.delta_secs() * 1000.);
+                let ms = real.delta_secs() * 1000.;
+                sm.move_worst = sm.move_worst.max(ms);
+                sm.look_frame += 1;
+                if ms > SLOW_FRAME_MS && !sm.pictures {
+                    sm.slow.push(format!("{id} frame {} of its look: {ms:.0} ms", sm.look_frame));
+                }
             }
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {

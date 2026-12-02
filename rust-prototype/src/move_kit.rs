@@ -32,7 +32,8 @@ pub(super) fn dense_or_own(_e: &Emitter) -> Emitting {
 pub(super) const PICTURES: [(&str, u32); 8] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1)];
 const N: usize = 64;
 
-/// The shared shapes and pictures, made once.
+/// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
+#[derive(Resource)]
 pub(super) struct Kit {
     pub sphere: Handle<Mesh>,
     pub cone: Handle<Mesh>,

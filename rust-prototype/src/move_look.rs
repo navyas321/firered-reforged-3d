@@ -11,6 +11,67 @@ use super::{battle_director, battle_screen, battle_stage, models};
 use firered_native_prototype::move_looks::{self, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
 
+/// The frame's height as a part of the distance from the battle's camera (2 tan of half its 42 degrees), and the floor of a part's
+/// size as a part of the frame's height.
+const FRAME_PER_DISTANCE: f32 = 0.7679;
+const FLOOR_OF_FRAME: f32 = 0.015;
+
+/// Makes the kit once, at the game's start: nothing is built when a look begins.
+pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>) {
+    c.insert_resource(Kit::new(&mut meshes, &mut images));
+}
+
+/// A tiny piece drawn once at a battle's start for each shape and each picture the kit can draw, so that no pipeline is compiled and
+/// no picture or shape is sent to the graphics card for the first time while a look plays.
+#[derive(Component)]
+pub(super) struct Warm;
+
+/// Warms the kit when a battle begins (the opening takes seconds): draws each shape and each picture once, nearly clear and
+/// nearly nothing in size, in front of the battle camera, and takes them away a few frames later.
+pub(super) fn warm(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    kit: Res<Kit>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    warm: Query<(Entity, &MeshMaterial3d<StandardMaterial>), With<Warm>>,
+    mut state: Local<(bool, u32)>,
+) {
+    if !screen.active {
+        *state = (false, 0);
+        return;
+    }
+    if !state.0 {
+        state.0 = true;
+        state.1 = 0;
+        let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
+        let shapes = [kit.sphere.clone(), kit.cone.clone(), kit.ring.clone(), kit.cylinder.clone(), kit.slash.clone(), kit.quad.clone()];
+        let mut textures: Vec<Option<Handle<Image>>> = vec![None];
+        textures.extend(move_kit::PICTURES.iter().map(|(name, _)| Some(kit.picture(name))));
+        for mesh in shapes {
+            for texture in &textures {
+                let material = materials.add(StandardMaterial {
+                    base_color: Color::srgba(1., 1., 1., 0.003),
+                    base_color_texture: texture.clone(),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Add,
+                    cull_mode: None,
+                    double_sided: true,
+                    fog_enabled: false,
+                    ..default()
+                });
+                c.spawn((Warm, Mesh3d(mesh.clone()), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            }
+        }
+    }
+    state.1 += 1;
+    if state.1 == 12 {
+        for (e, m) in &warm {
+            materials.remove(&m.0);
+            c.entity(e).despawn();
+        }
+    }
+}
+
 /// One drawn piece of a look: its piece's number in the row, which copy or particle of it, and the material only it uses.
 #[derive(Component)]
 pub(super) struct LookPart {
@@ -149,10 +210,8 @@ pub(super) fn update(
     bones: Query<(&Name, &GlobalTransform)>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut parts: Query<(Entity, &LookPart, &mut Transform, &mut Visibility)>,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut kit: Local<Option<Kit>>,
+    kit: Res<Kit>,
     mut live: Local<Option<u32>>,
 ) {
     let look = director.player.look.clone().filter(|_| screen.active);
@@ -167,7 +226,7 @@ pub(super) fn update(
         }
         return;
     };
-    let kit = kit.get_or_insert_with(|| Kit::new(&mut meshes, &mut images));
+    let kit = &*kit;
     // The two Pokemon: where they are, how tall, their effect joints (read every frame from the bones).
     let target_side = if look.at_self { look.side } else { look.target };
     let mon = |side: usize| -> Mon {
@@ -216,6 +275,10 @@ pub(super) fn update(
     // Sizes follow the larger of the two models (a WEEDLE's shot beside an ONIX is still seen), each piece measured on its own
     // model but never under half the larger one's height.
     let larger = user.height.max(target.height);
+    let eye = camera.iter().next().map_or(Vec3::ZERO, |g| g.translation());
+    // The floor of a part's size: never under about one and a half hundredths of the frame's height on screen (the frame is
+    // 2 tan(21 degrees) of the distance high at the battle's camera), so a small part is seen in the wide frame.
+    let floor = |p: Vec3| FLOOR_OF_FRAME * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
     let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(0.5 * larger);
     let at = |p: Place| if p == Place::Start { start } else { end };
     let secs = row.length_secs();
@@ -240,7 +303,7 @@ pub(super) fn update(
                     m.base_color_texture = Some(kit.picture(name));
                     m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::new(1. / frames as f32, 1.), 0., Vec2::new((pt.frame.min(frames - 1)) as f32 / frames as f32, 0.));
                 }
-                *tr = Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * pt.radius));
+                *tr = Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * pt.radius.max(floor(pt.pos))));
                 *vis = Visibility::Inherited;
             }
             Piece::Mesh(part) => {
@@ -250,7 +313,7 @@ pub(super) fn update(
                     *vis = Visibility::Hidden;
                     continue;
                 }
-                draw_mesh(part, lp, u, (u - s) / (e - s), &row, (start, end), (user.feet, larger, height_of(part.on)), tint, facing, &mut materials, &mut tr, &mut vis);
+                draw_mesh(part, lp, (u - s) / (e - s), &row, (start, end), (user.feet, larger, height_of(part.on)), &floor, tint, facing, &mut materials, &mut tr, &mut vis);
             }
         }
     }
@@ -261,11 +324,11 @@ pub(super) fn update(
 fn draw_mesh(
     part: &Part,
     lp: &LookPart,
-    _u: f32,
     w: f32,
     row: &move_looks::Row,
     (start, end): (Vec3, Vec3),
     (user_feet, larger, height): (Vec3, f32, f32),
+    floor: &dyn Fn(Vec3) -> f32,
     tint: [f32; 3],
     facing: Quat,
     materials: &mut Assets<StandardMaterial>,
@@ -275,7 +338,8 @@ fn draw_mesh(
     let at = |p: Place| if p == Place::Start { start } else { end };
     let (from, to) = (at(part.from), at(part.to));
     let reach = to - from;
-    let r = (part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w)).clamp(0.02 * larger.max(0.5), 1.8);
+    let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
+    let r = wanted.max(floor(from.lerp(to, w))).clamp(0.02 * larger.max(0.5), 1.8);
     // Colour and opacity.
     let alpha = if part.pulse { part.alpha[0].max(part.alpha[1]) * (std::f32::consts::PI * w).sin() } else { part.alpha[0] + (part.alpha[1] - part.alpha[0]) * w };
     let k = part.white.clamp(0., 1.);
