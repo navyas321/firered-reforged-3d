@@ -176,25 +176,28 @@ def tree_texture(m, mat, texdir):
 
 def _masked_blend_texture(m, mat, texdir):
     """S-25: a blended card (FieldGrassShader02, BlendMode 5: a rock's soft edge laid on the ground) takes its shape from the one of
-    its two pictures that is a mask (white colour, varying alpha) and its colour from the other. Without that mask picture the card
+    its pictures that is a mask (white colour, varying alpha: the 'green_hikari' one) and its colour from the other. Without that mask picture the card
     was drawn as the whole opaque rectangle of the ground picture (a pale patch). None when no picture is such a mask."""
     from PIL import Image
-    pics = [n for n in (tex_name(m, mat, 'TextureMap01'), tex_name(m, mat, 'TextureMap02')) if n]
-    if len(pics) != 2 or not all(os.path.exists(os.path.join(texdir, n + '.png')) for n in pics):
+    base_n = tex_name(m, mat, 'TextureMap01')
+    if not base_n or not os.path.exists(os.path.join(texdir, base_n + '.png')):
         return None
-    ims = [Image.open(os.path.join(texdir, n + '.png')).convert('RGBA') for n in pics]
     def is_mask(im):
         a = im.getchannel('A').getextrema()
         return a[0] < 255 and im.convert('RGB').getextrema() == ((255, 255), (255, 255), (255, 255))
-    masks = [i for i in range(2) if is_mask(ims[i])]
+    masks = []
+    for k, _ in mat['maps']:
+        n = tex_name(m, mat, k)
+        if n and k in ('TextureMap02', 'green_hikari', 'alpha01') and os.path.exists(os.path.join(texdir, n + '.png'))                 and is_mask(Image.open(os.path.join(texdir, n + '.png')).convert('RGBA')):
+            masks.append(n)
     if len(masks) != 1:
         return None
-    k = masks[0]
-    name = '%s__%s__mask' % (pics[1 - k], pics[k])
+    name = '%s__%s__mask' % (base_n, masks[0])
     path = os.path.join(texdir, name + '.png')
     if not os.path.exists(path):
-        base = ims[1 - k].convert('RGB').resize(ims[k].size)
-        base.putalpha(ims[k].getchannel('A'))
+        mk = Image.open(os.path.join(texdir, masks[0] + '.png')).convert('RGBA')
+        base = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize(mk.size)
+        base.putalpha(mk.getchannel('A'))
         base.save(path)
     return name
 
@@ -326,7 +329,7 @@ def choose(shader, mat, m, tri_n, tri_c):
     names = [s for s, _ in mat['maps']]
     if shader == 'FieldWaterShader01':
         return None, 3   # the net/caustic maps are overlays; flat Base_Color reads correctly
-    if shader in ('FieldTreeShader04', 'FieldTreeShader05') and 'Texture02' in names:
+    if shader.startswith('FieldTreeShader') and 'Texture02' in names:        # S-26: every tree shader with a colour ramp, not only 04/05 (02 drew the raw black leaf picture)
         return 'TREE', 3
     if shader.startswith('FieldGroundShader'):
         # vertex colour red channel = soil weight (checked against the in-game look)

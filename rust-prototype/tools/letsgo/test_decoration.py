@@ -68,7 +68,7 @@ def test_a_blended_card_takes_its_shape_from_its_mask_picture_and_its_colour_fro
             mask.putpixel((x, y), (255, 255, 255, 200))
     mask.save(os.path.join(d, 'rim.png'))
     m = dict(textures=['rim', 'soil'])
-    mat = dict(shader='FieldGrassShader02', values=dict(BlendMode=5), maps=[('TextureMap02', 0), ('TextureMap01', 1)])
+    mat = dict(shader='FieldGrassShader02', values=dict(BlendMode=5), maps=[('green_hikari', 0), ('TextureMap01', 1)])
     name = gf2glb._masked_blend_texture(m, mat, d)
     out = Image.open(os.path.join(d, name + '.png'))
     assert out.getpixel((0, 0))[3] == 0 and out.getpixel((3, 3))[3] == 200
