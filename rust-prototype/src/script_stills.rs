@@ -131,7 +131,8 @@ pub(super) fn drive(
             if st.want.is_none() && st.taken == 0 && now - st.placed_at > CAMERA_ARRIVES_S + 2. {
                 st.want = Some("stand");
             }
-            if st.taken >= 1 && st.want.is_none() {
+            // (The picture is written by the render thread: the run ends a moment after it was asked for.)
+            if st.taken >= 1 && st.want.is_none() && now - st.last_shot > 1.5 {
                 st.stage = Stage::After;
                 st.after_taken = AFTER_S.len();
                 finish(&mut st, &mut exit);
@@ -282,6 +283,7 @@ pub(super) fn capture(
         "controls_bar": field.active() && s.game.dialogue.is_none() && !hud.shown.prompts.is_empty(),
         "empty_box": box_up && field.active() && s.game.dialogue.is_none() && session.notice.is_none() && session.error.is_empty() && p.speed_hint.left <= 0.,
     }));
+    st.last_shot = time.elapsed_secs();
     if label != "after" {
         st.taken += 1;
     } else {
