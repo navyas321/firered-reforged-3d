@@ -39,7 +39,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 6
+RECIPE = 7
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50

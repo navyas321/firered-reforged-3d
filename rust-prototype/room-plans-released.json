@@ -3172,10 +3172,10 @@
    ],
    "pieces": {
     "bookshelf": {
-     "source": "t001r01/t001r0101_00:bm_shelf07_1",
+     "source": "t003r01/t003r0101_00:woodshelf_00",
      "size": [
-      2.0,
-      0.43,
+      3.649,
+      1.802,
       0.6
      ]
     },
@@ -3198,25 +3198,23 @@
      "grouping": "closed"
     },
     "counter": {
-     "source": "t003r01/t003r0101_00:counter_obj#lumps2",
-     "piece_cells": [
-      1,
-      2
+     "source": "t007r03/t007r0301_00:counter",
+     "whole": [
+      0.679,
+      1.0
      ],
-     "include_support": false,
      "size": [
-      0.938,
-      0.733,
-      1.389
-     ],
-     "grouping": "closed"
+      4.3,
+      1.041,
+      6.301
+     ]
     },
     "display case": {
-     "source": "t003r01/t003r0102_00:t003r0102_showcase_01",
+     "source": "t003r01/t003r0101_00:t003r0101_showcase_01",
      "size": [
-      2.571,
+      3.124,
       0.862,
-      1.021
+      1.08
      ]
     },
     "notice": {
@@ -3236,11 +3234,11 @@
      ]
     },
     "stairs up": {
-     "source": "t007r08/t007r0801_00:stairs_01#0",
+     "source": "t003r01/t003r0101_00:r0101_landing",
      "size": [
-      2.5,
-      2.94,
-      2.785
+      3.838,
+      2.677,
+      2.914
      ]
     },
     "window": {

@@ -37,8 +37,8 @@
   {"map": "Route4_PokemonCenter_1F", "at": [6, 1], "kind": "counter", "why": "RC-4: the nurse's counter stands on the healing machine's cells too (no Let's Go piece of the machine)"},
   {"map": "Route4_PokemonCenter_1F", "at": [5, 2], "kind": "counter", "why": "RC-4: the nurse's counter stands on the healing machine's cells too (no Let's Go piece of the machine)"},
   {"map": "Route4_PokemonCenter_1F", "at": [6, 2], "kind": "counter", "why": "RC-4: the nurse's counter stands on the healing machine's cells too (no Let's Go piece of the machine)"},
-  {"map": "PewterCity_Museum_1F", "at": [15, 2], "piece": "t003r01/t003r0101_00:counter_obj#lumps2", "piece_cells": [1, 2], "include_support": false, "why": "FA-13: one complete counter segment from the Museum's clustered counter, sized to fit both the long reception counter and its short returns without squeezing the whole counter assembly"},
-  {"map": "PewterCity_Museum_1F", "at": [3, 4], "piece": "t003r01/t003r0102_00:t003r0102_showcase_01", "why": "FA-13: use the Museum's own two-cell display case from its second floor; the first-floor glass case is a whole display row and does not fit one tile"},
-  {"map": "PewterCity_Museum_1F", "at": [17, 1], "piece": "t001r01/t001r0101_00:bm_shelf07_1", "why": "FA-13: the FireRed Museum has long wall bookshelves; use a full Let's Go bookshelf and repeat it along the four-cell row instead of a single book"}
+  {"map": "PewterCity_Museum_1F", "at": [15, 2], "piece": "t007r03/t007r0301_00:counter", "why": "BL-3286: one whole straight-armed counter with a foot (Let's Go's t007r03 counter) over the reception counter's group; the Museum's own counter_obj is a set of loose panels (the boards of 0.10.11's first look)"},
+  {"map": "PewterCity_Museum_1F", "at": [3, 4], "piece": "t003r01/t003r0101_00:t003r0101_showcase_01", "why": "BL-3286: the Museum's own long glass case of its ground floor, standing square to the wall"},
+  {"map": "PewterCity_Museum_1F", "at": [17, 1], "piece": "t003r01/t003r0101_00:woodshelf_00", "why": "BL-3286: the Museum's own wall bookcase, as long as FireRed's four-cell row"}
  ]
 }

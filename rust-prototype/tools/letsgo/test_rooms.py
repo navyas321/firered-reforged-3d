@@ -68,6 +68,75 @@ class KindTable(unittest.TestCase):
             self.assertRegex(r["letsgo"], r"^[a-z0-9]+/[a-z0-9_]+$")
             self.assertIn(r["building"], ("house", "center", "mart", "gym", "gate", "other"))
 
+    def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
+        pins = load("room-plans-released.json")["rooms"]["PewterCity_Museum_1F"]["pieces"]
+        for kind in ("counter", "bookshelf", "display case", "stairs up"):
+            self.assertIn(kind, pins)
+            self.assertNotIn("#lumps", pins[kind]["source"], (kind, "a loose lump of a set (the boards of 0.10.11's first Museum)"))
+            self.assertNotIn("counter_obj", pins[kind]["source"], kind)
+            self.assertIn("size", pins[kind], kind)
+
+    # BL-3286: the Museum's ground floor. Its pieces are pinned parts (room-plans-released.json); with the room import here, each
+    # piece's picture is read: no part of a piece without a texture, and the straight things (counter, bookshelf, display case,
+    # stairs) have their walls on the room's axes, never turned off them.
+    MUSEUM_STRAIGHT = ("counter", "bookshelf", "display case", "stairs up")
+
+    @staticmethod
+    def glb_parts(path):
+        """[(material has a texture picture, [(area, angle of a standing face from the x axis, in degrees)])] of a .glb."""
+        import struct
+        with open(path, "rb") as f:
+            b = f.read()
+        n = struct.unpack("<I", b[12:16])[0]
+        j = json.loads(b[20:20 + n])
+        off = 20 + n
+        binlen = struct.unpack("<I", b[off:off + 4])[0]
+        blob = b[off + 8:off + 8 + binlen]
+        def acc(i):
+            a = j["accessors"][i]
+            v = j["bufferViews"][a["bufferView"]]
+            start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
+            size = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}[a["type"]]
+            fmt, width = {5126: ("f", 4), 5123: ("H", 2), 5125: ("I", 4)}[a["componentType"]]
+            stride = v.get("byteStride") or size * width
+            return [struct.unpack_from("<" + fmt * size, blob, start + k * stride) for k in range(a["count"])]
+        out = []
+        for mesh in j["meshes"]:
+            for prim in mesh["primitives"]:
+                mat = j["materials"][prim["material"]] if "material" in prim else {}
+                textured = "baseColorTexture" in mat.get("pbrMetallicRoughness", {})
+                pos = acc(prim["attributes"]["POSITION"])
+                idx = [i[0] for i in acc(prim["indices"])] if "indices" in prim else list(range(len(pos)))
+                faces = []
+                for t in range(0, len(idx) - 2, 3):
+                    p0, p1, p2 = pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]
+                    u = [p1[k] - p0[k] for k in range(3)]
+                    v = [p2[k] - p0[k] for k in range(3)]
+                    nx, ny, nz = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+                    area = math.sqrt(nx * nx + ny * ny + nz * nz) / 2
+                    if area > 0 and abs(ny) < 0.5 * 2 * area:
+                        faces.append((area, math.degrees(math.atan2(nz, nx)) % 90))
+                out.append((textured, faces))
+        return out
+
+    def test_bl3286_the_museum_ground_floor_has_no_untextured_part_and_nothing_off_the_axes(self):
+        rooms = last_import()
+        room = rooms.get("PewterCity_Museum_1F")
+        if room is None:
+            self.skipTest("the import has no Pewter Museum ground floor")
+        base = os.environ.get("ROOMS_ASSETS") or os.path.join(PROTO, "assets")
+        for kind, item in room["pieces"].items():
+            path = os.path.join(base, item["path"]) if item.get("path") else None
+            if not path or not os.path.exists(path):
+                continue
+            parts = self.glb_parts(path)
+            self.assertTrue(all(t for t, _ in parts), ("an untextured part", kind, item["source"]))
+            if kind in self.MUSEUM_STRAIGHT:
+                faces = [f for _, fs in parts for f in fs]
+                total = sum(a for a, _ in faces)
+                aligned = sum(a for a, ang in faces if min(ang, 90 - ang) <= 3.0)
+                self.assertGreaterEqual(aligned / max(total, 1e-9), 0.8, ("a part turned off the room's axes", kind, item["source"]))
+
 
 class Rules(unittest.TestCase):
     def setUp(self):
