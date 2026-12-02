@@ -430,6 +430,10 @@ jobs:
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
           if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
+          # ML-7, ML-12, ML-13 (step L4's tool half): each move's own screen tasks as FireRed's scripts read them; the checked-in
+          # data/move-screen-tasks.json must be what the tool makes (its pairing of the added moves is read from move-sounds.json).
+          python -I tools/test_move_tasks.py
+          if ($LASTEXITCODE) { throw 'move_tasks.py tests failed, or data/move-screen-tasks.json differs from what the tool makes' }
           # ML-3: every shipped move has exactly one look row, the recipes' sorting on known moves, and the checked-in
           # move-looks.json is what the generator makes from this run's data (this test FAILS, never skips, when CI is set).
           python -I tools/test_gen_move_looks.py

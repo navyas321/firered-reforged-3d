@@ -10,6 +10,7 @@ pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
 mod engine_sweep;
+pub mod controls_guide;
 pub mod core;
 pub mod encounter;
 pub mod field;
@@ -24,6 +25,7 @@ pub mod own_words;
 pub mod people_models;
 pub mod ma0;
 pub mod move_looks;
+pub mod move_sounds;
 pub mod roam;
 pub mod shops;
 pub mod talk;
