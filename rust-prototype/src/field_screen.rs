@@ -3721,24 +3721,14 @@ mod text_tests {
 /// people are made from clean temporaries, what the map's own entry script sets stays set, and what a script set on this
 /// map's people on an earlier visit (or what a save from before 0.10.1 kept for ever) is gone before the entry script
 /// places them again.
-/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, a map load as any warp's, as a script's warp is
-/// (LoadMapFromWarp): the people are made, the map's scripts run on entering.
-pub(super) fn warp_to(field: &mut Field, session: &mut Session, simulation: &mut Simulation, map: &str, cell: firered_native_prototype::Cell) -> Result<(), String> {
+/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes
+/// (`Game::warps`), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
+/// scripts run on entering, the player is held until they are over) and lets him go afterwards.
+pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &mut Simulation, map: &str, cell: firered_native_prototype::Cell) -> Result<(), String> {
     simulation.place(map, cell, Some(firered_native_prototype::Cell(0, 1)));
     simulation.went_through = true;
-    {
-        let Field { actors, actor_data, .. } = &mut *field;
-        begin_map_load(session, map);
-        actors.send_home(&mut simulation.world);
-        actors.load(actor_data, map, &session.state, session.actors.get(map).map_or(&[], Vec::as_slice))?;
-    }
-    field.actors.sync(&mut simulation.world, &session.state);
-    field.stop();
-    field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
-    field.blocked.clear();
-    field.coord_cell = None;
-    field.entering = true;
-    simulation.game.script_locked = true;
+    simulation.game.warps = simulation.game.warps.wrapping_add(1);
+    simulation.game.script_locked = false;
     simulation.game.dialogue = None;
     Ok(())
 }
