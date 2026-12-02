@@ -245,6 +245,8 @@ pub struct Sign {
     #[serde(default)]
     pub facing: Option<String>,
 }
+/// The `source_index` of a warp the game adds beside FireRed's own (BL-3256: the other cells of a stairs' landing).
+pub const LANE: usize = usize::MAX;
 #[derive(Clone, Debug, Deserialize)]
 pub struct Warp {
     pub at: Cell,
@@ -346,6 +348,9 @@ impl World {
         // same objects by local id, present when their flag is clear.
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
+        }
+        for m in &mut w.maps {
+            rooms::complete_stair_warps(m);
         }
         w.validate()?;
         Ok(w)
