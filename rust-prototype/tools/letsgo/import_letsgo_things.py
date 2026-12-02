@@ -79,7 +79,7 @@ def main(romfs):
                 return
             os.replace(tmp, dst)
             entry.update(letsgo_pack=source, clip_speed=[0, 0, 0], moves='static',
-                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), extent=max(info['size']))
+                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), extent=max(info['size']), size_m=info['size'])
             entry.pop('height', None)
             entry.pop('scale', None)
             entries[key] = entry

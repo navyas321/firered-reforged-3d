@@ -108,6 +108,8 @@ struct Model {
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
     /// scales it by (exhibit.rs).
     extent: f32,
+    /// The thing's own width, height and depth in metres, from the importer (zero when unknown).
+    size: Vec3,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -161,6 +163,10 @@ impl Catalog {
     /// A thing's longest side in metres at its own size (0 when the import did not say).
     pub(super) fn extent(&self, key: &str) -> f32 {
         self.0.get(key).map_or(0., |m| m.extent)
+    }
+    /// A thing's own width, height and depth in metres (zero when the import did not say).
+    pub(super) fn size(&self, key: &str) -> Vec3 {
+        self.0.get(key).map_or(Vec3::ZERO, |m| m.size)
     }
     pub(super) fn scene(&self, key: &str) -> Handle<Scene> {
         self.1.load(GltfAssetLabel::Scene(0).from_asset(self.path(key)))
@@ -935,6 +941,7 @@ pub(super) fn setup(
             turn: turn_envelope(&entry),
             throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
             extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
+            size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {

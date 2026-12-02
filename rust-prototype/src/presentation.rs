@@ -2503,7 +2503,7 @@ pub(super) fn animate(
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup {
         *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 45_f32.to_radians(), near: 0.05, ..default() });
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
         return;
     }
     let mut near = false;

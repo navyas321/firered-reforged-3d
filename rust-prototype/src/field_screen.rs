@@ -4443,7 +4443,7 @@ mod exhibit_tests {
             }
             if opened.is_some() && open.is_none() && closed.is_none() {
                 closed = Some(frame);
-                assert!(super::super::exhibit::closeup(open.is_some(), &simulation.game).is_none(), "the world's camera is back");
+                assert!(super::super::exhibit::closeup(open.is_some(), &simulation.game, Vec3::ONE, 1.7).is_none(), "the world's camera is back");
             }
             if closed.is_some() && !field.active() {
                 break;
