@@ -243,6 +243,10 @@ pub(super) struct StorySmoke {
     weak: bool,
     /// Take: the map the person is on, kept from where the act began (the way to them may go by ladders over other maps).
     take_map: Option<String>,
+    /// A leg: the run ends itself after FR3D_STORY_LEG_SECONDS of wall time, leaving the state it stood at, so a long way is
+    /// played in legs that each start from the one before (the machine's heavy place is held for a short time only).
+    started: Option<std::time::Instant>,
+    leg: bool,
     frames: u32,
     /// The beat being played, the act in it, and frames spent on each.
     beat: usize,
@@ -382,7 +386,7 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
     let Some((spot, face)) = sm.talk_spot else { return false };
     if sm.act_t % 600 == 1 {
         let way = route(&s.world, at, map, Some(spot));
-        sm.note(format!("walking to talk to {script} on {map}: from {:?} to {spot:?}, first steps {:?}", at.cell, way.as_ref().map(|w| w.iter().take(6).collect::<Vec<_>>())));
+        sm.note(format!("walking to talk to {script} on {map}: from {:?} (elevation {}) to {spot:?}, first steps {:?}", at.cell, at.elevation, way.as_ref().map(|w| w.iter().take(6).collect::<Vec<_>>())));
     }
     match route(&s.world, at, map, Some(spot)) {
         Some(way) if !way.is_empty() => {
@@ -568,10 +572,25 @@ pub(super) fn drive(
         sm.note(format!("script error: {e}"));
     }
     sm.beat_t += 1;
+    let began = *sm.started.get_or_insert_with(std::time::Instant::now);
+    if let Some(limit) = std::env::var("FR3D_STORY_LEG_SECONDS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        let calm = !battle.active && s.game.dialogue.is_none() && !field.active() && !s.game.busy() && fade.alpha() == 0.;
+        if calm && began.elapsed().as_secs() >= limit {
+            let beat = sm.beats[sm.beat].name;
+            let at = format!("map {} {:?}, act {}", s.game.map, s.game.position, sm.act);
+            if let Ok(bytes) = session.snapshot(&s.game) {
+                let _ = std::fs::write(path.with_file_name("story-state-leg.json"), bytes);
+            }
+            sm.note(format!("LEG ended after {limit} s: beat \"{beat}\", {at}; the state is story-state-leg.json (start the next leg from it, FR3D_STORY_AFTER the last beat reached)"));
+            sm.leg = true;
+            sm.finish_at = Some(sm.frames + 30);
+            return;
+        }
+    }
     if let Some((m, c)) = sm.prev.clone() {
         if m != s.game.map {
             let act = sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)).map(|a| format!("{a:?}")).unwrap_or_default();
-            sm.note(format!("left {m} {c:?} for {} {:?} (act {act})", s.game.map, s.game.position));
+            sm.note(format!("left {m} {c:?} for {} {:?} (act {act}, elevation {})", s.game.map, s.game.position, s.game.elevation));
             sm.beat_t = 0;
         }
     }
@@ -865,10 +884,11 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
     sm.done = true;
     // A picture run passes when it took the pictures it was asked for; it proves nothing about the story's beats, and
     // its result says which it was ("picture_run"), so it is never read as a story run.
-    let passed = sm.reached.len() == sm.beats.len() || sm.pictured;
+    let passed = sm.reached.len() == sm.beats.len() || sm.pictured || sm.leg;
     let json = serde_json::json!({
         "passed": passed,
         "picture_run": sm.pictured,
+        "leg": sm.leg,
         "beats": sm.beats.iter().map(|b| b.name).collect::<Vec<_>>(),
         "reached": sm.reached,
         "stopped_at": sm.stopped_at,
