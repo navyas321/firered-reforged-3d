@@ -61,6 +61,9 @@ pub(super) struct Music {
     pub timeline: Vec<(f64, String)>,
     pub base: PathBuf,
     current: Option<String>,
+    /// An evolution scene was up on the last frame: when it ends the map's song starts again from the top (FireRed:
+    /// StopMapMusic and Overworld_PlaySpecialMapMusic at EVOSTATE_END), whatever was playing (BL-3263).
+    evolving: bool,
     /// A song being read from disk off the game's thread: its theme and where the result arrives.
     reading: Option<(String, std::sync::Mutex<std::sync::mpsc::Receiver<Option<Song>>>)>,
 }
@@ -78,6 +81,7 @@ impl Music {
             timeline: Vec::new(),
             base,
             current: None,
+            evolving: false,
             reading: None,
         }
     }
@@ -234,6 +238,11 @@ pub(super) fn update(
     } else {
         music.last_battle = None;
     }
+    // When the scene ends the map's song starts again from the top, whatever the scene left playing (BL-3263).
+    if music.evolving && evolution.run.is_none() {
+        music.stop(&mut sound);
+    }
+    music.evolving = evolution.run.is_some();
     // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
         theme = own;

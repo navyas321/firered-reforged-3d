@@ -53,7 +53,7 @@ pub(super) const END_AT: f32 = 12.0;
 /// The evolution is applied (the white screen is full).
 const SWAP_AT: f32 = 9.5;
 // The stop window closes before the evolution is applied, and the scene does not end before it.
-const _: () = assert!(BURST_AT <= SWAP_AT && SWAP_AT < END_AT);
+const _: () = assert!(STOP_FROM < BURST_AT && BURST_AT <= SWAP_AT && SWAP_AT < END_AT);
 /// The old kind's cry sounds at 0.0; the intro (263) after it, then song 264 when the intro is over (at the latest at SONG_LATEST).
 const INTRO_AT: f32 = 1.0;
 const SONG_LATEST: f32 = 4.0;
@@ -101,9 +101,15 @@ pub(super) fn step_at(t: f32) -> Step {
     }
 }
 
-/// B stops it from the moment the line has stood (stop_tap arms it) until the burst begins.
+/// FireRed's B cancels in one state only: EVOSTATE_WAIT_CYCLE_MON_SPRITE, while the Pokémon's picture cycles to the new
+/// kind's (evolution_scene.c, Task_EvolutionScene), never during the intro, the sparkles before it or the sparks after it
+/// (BL-3261). Here that is the model going white and shrinking into the ball: from WHITE_AT until the burst begins.
+pub(super) const STOP_FROM: f32 = WHITE_AT;
+
+/// B stops it only in FireRed's cancelable window (STOP_FROM until the burst begins; stop_tap arms the button); a press at
+/// any other moment does nothing and never skips the animation.
 pub(super) fn stoppable(scene_secs: f32) -> bool {
-    scene_secs < BURST_AT
+    (STOP_FROM..BURST_AT).contains(&scene_secs)
 }
 
 /// What the stage shows at one moment: the one place the table above becomes pictures (the stage reads nothing else).
@@ -275,13 +281,14 @@ impl Evolution {
         self.run.is_some() || self.just_closed
     }
 
-    /// The song the scene wants (music.rs): silence until FireRed's evolution song comes in after its intro, and again once the
-    /// evolution is stopped (FireRed's m4aMPlayAllStop); None when no scene runs.
+    /// The song the scene wants (music.rs): silence until FireRed's evolution song comes in after its intro, and silence again
+    /// from the moment the evolution is applied (FireRed's m4aMPlayAllStop at EVOSTATE_RESTORE_SCREEN, before the new kind's
+    /// cry and the fanfare) or stopped; None when no scene runs, and then the map's own song is wanted again (BL-3262,
+    /// BL-3263: the evolution song never plays on through the lines that wait or into the overworld).
     pub fn theme(&self) -> Option<&'static str> {
         let run = self.run.as_ref()?;
         Some(match run.phase {
-            Phase::Stopping(..) | Phase::Stopped => super::music::NO_SONG,
-            _ if self.cues.song_on => "song-264",
+            Phase::Hold(_) if self.cues.song_on && !self.cues.swapped => "song-264",
             _ => super::music::NO_SONG,
         })
     }
@@ -864,8 +871,40 @@ mod tests {
         let mut armed = false;
         assert!(!stop_tap(&mut armed, 0.3, true, false), "before the line has stood for half a second nothing counts");
         assert!(!armed);
-        assert!(stop_tap(&mut { true }, 0.6, true, false) && stoppable(0.6));
-        assert!(stoppable(8.99) && !stoppable(9.0) && !stoppable(10.5));
+        assert!(stop_tap(&mut { true }, 0.6, true, false) && !stoppable(0.6), "a tap at 0.6 s is a tap, and still stops nothing");
+        assert!(stoppable(STOP_FROM) && stoppable(8.99) && !stoppable(9.0) && !stoppable(10.5));
+    }
+
+    /// BL-3261: FireRed's B cancels only in the cycle window; before it (the intro, the charge) and after it nothing a button
+    /// does ends or skips the scene.
+    #[test]
+    fn a_press_before_the_cancelable_window_never_ends_the_scene() {
+        for t in [0.0, 0.5, 1.0, 2.9, 4.49] {
+            assert!(!stoppable(t), "at {t} s the scene is not cancelable");
+        }
+        assert!(stoppable(4.5) && stoppable(6.0));
+        assert_eq!(step_at(STOP_FROM), Step::White, "the window opens with the model going white, FireRed's cycle of the picture");
+    }
+
+    /// BL-3262 and BL-3263: the evolution song plays between FireRed's intro and the moment the evolution is applied, and
+    /// never during the lines that wait; with no scene the map's song is wanted again.
+    #[test]
+    fn the_evolution_song_ends_with_the_evolution_and_gives_the_map_its_song_back() {
+        let mut evo = Evolution::default();
+        assert_eq!(evo.theme(), None, "no scene: the map's song");
+        evo.run = Some(Run { slot: 0, name: "X".into(), into: 1, phase: Phase::Hold(2.0) });
+        assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "silence until the intro is over");
+        evo.cues.song_on = true;
+        assert_eq!(evo.theme(), Some("song-264"));
+        evo.cues.swapped = true;
+        assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "silent from the change, through the reveal");
+        for phase in [Phase::Done, Phase::Stopped, Phase::Stopping(5.0, 0.1)] {
+            evo.run.as_mut().unwrap().phase = phase;
+            evo.cues.swapped = false;
+            assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "{phase:?}");
+        }
+        evo.run = None;
+        assert_eq!(evo.theme(), None);
     }
 
     /// The pictures the table asks for: all white at the white step and the ball step's start, a ball that pulses larger and
