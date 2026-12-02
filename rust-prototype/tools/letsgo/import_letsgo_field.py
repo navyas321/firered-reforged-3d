@@ -53,6 +53,8 @@ MAPS = {
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
+    'viridian_forest': dict(),
+    'route3': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
@@ -60,9 +62,7 @@ MAPS = {
 UPCOMING = {
     'viridian': dict(),
     'route2': dict(),
-    'viridian_forest': dict(),
     'pewter': dict(),
-    'route3': dict(),
     'mt_moon_1f': dict(),
     'mt_moon_b1f': dict(),
     'mt_moon_b2f': dict(),

@@ -52,9 +52,9 @@
   {
     "area": "Viridian Forest",
     "buildings": "None",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "No buildings",
-    "state": "Partly done",
+    "state": "Done",
     "story": "Its trainers",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -72,9 +72,9 @@
   {
     "area": "Route 3",
     "buildings": "None",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "No buildings",
-    "state": "Not done",
+    "state": "Partly done",
     "story": "Not yet",
     "walk_around": "Yes",
     "wild_battles": "Yes"

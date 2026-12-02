@@ -57,3 +57,21 @@ def test_a_face_turned_into_ground_finds_the_nearest_ground_material_and_weight(
     assert near(90, 120) == (1, 1.0)
     assert near(4900, 5100) == (2, 0.0)
     assert gf2glb._ground_lookup(dict(materials=[dict(shader='FieldCliffShader01')]), dict(polys=[dict(material=0, faces=[0])]), cols, weight)(1, 1) is None
+
+
+def test_a_blended_card_takes_its_shape_from_its_mask_picture_and_its_colour_from_the_other():
+    d = tempfile.mkdtemp()
+    Image.new('RGBA', (8, 8), (200, 160, 90, 255)).save(os.path.join(d, 'soil.png'))
+    mask = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    for x in range(2, 6):
+        for y in range(2, 6):
+            mask.putpixel((x, y), (255, 255, 255, 200))
+    mask.save(os.path.join(d, 'rim.png'))
+    m = dict(textures=['rim', 'soil'])
+    mat = dict(shader='FieldGrassShader02', values=dict(BlendMode=5), maps=[('green_hikari', 0), ('TextureMap01', 1)])
+    name = gf2glb._masked_blend_texture(m, mat, d)
+    out = Image.open(os.path.join(d, name + '.png'))
+    assert out.getpixel((0, 0))[3] == 0 and out.getpixel((3, 3))[3] == 200
+    assert out.getpixel((3, 3))[:3] == (200, 160, 90)
+    assert gf2glb.decoration_texture(m, dict(mat, values=dict(BlendMode=0)), d) is None      # only the soft-edged kind
+
