@@ -2582,7 +2582,10 @@ pub(super) fn animate(
                     } else {
                         3.6
                     };
-            if building || solid {
+            // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field
+            // shader) and the camera keeps its distance: only a place's edge (no cell beyond it) pulls it in.
+            let faded = p.letsgo_scenery && !m.indoor && scenery.scenes.contains_key(m.id.as_str());
+            if (building || solid) && !faded {
                 distance = (t - 0.25).max(0.25);
                 break;
             }
@@ -2595,6 +2598,8 @@ pub(super) fn animate(
         let mut eye = target + direction * boom;
         let floor = scenery.ground(p.letsgo_scenery, &s.game.map, eye.x, eye.z) + 0.6;
         eye.y = eye.y.max(floor);
+        // S-12: the ground never pulls the camera under a minimum height above RED's head (a slope behind him, a short boom).
+        eye.y = eye.y.max(target.y + 0.25);
         // Pushed in against a tree or a wall: rise over RED, and stop drawing him before the view is inside him.
         let (lift, hide) = close_camera(boom);
         eye.y += lift;

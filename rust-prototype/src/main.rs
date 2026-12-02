@@ -1268,7 +1268,7 @@ fn main() {
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade).chain())
         .add_systems(
             Update,
             (

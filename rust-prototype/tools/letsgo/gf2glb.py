@@ -335,13 +335,15 @@ def light_mask(m, mesh, cols, texdir):
     return out
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
     with no FireRed entry, a thing standing on a cell one walks on).
     shift: {(group index, lowest vertex of a connected part): (dx, dz) in model units} (world_fit.fit_moves): each
     part named moves as one (buildings onto their doors' entry tiles, signs onto FireRed's sign cells).
+    flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
+    triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
@@ -470,6 +472,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     continue
                 tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
                 tc = (colr[a] + colr[b2] + colr[c]) / 3
+                if flat is not None and shader.startswith(('FieldCliffShader', 'FieldRockShader')) and flat(
+                        mat['name'] or '', ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3), tn):
+                    tn = 1.0
                 s, uvt = choose(shader, mat, m, tn, tc)
                 prims.setdefault((poly['material'], s, uvt), []).extend((a, b2, c))
         primitives = []

@@ -63,6 +63,8 @@ struct LgParams {
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
     white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
+    fade_a: vec4<f32>, // xyz the camera's eye, w the fade's strength (S-12)
+    fade_b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
@@ -256,6 +258,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // depth passes (which use the base material's shaders) cut the same pixels.
     if (lg.alpha_cut > 0.0 && pbr_input.material.base_color.a < lg.alpha_cut) {
         discard;
+    }
+    // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
+    if (lg.fade_a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
+        let eye = lg.fade_a.xyz;
+        let head = lg.fade_b.xyz;
+        let line = head - eye;
+        let t = dot(in.world_position.xyz - eye, line) / max(dot(line, line), 1e-4);
+        let off = length(in.world_position.xyz - (eye + line * clamp(t, 0.0, 1.0)));
+        let above = smoothstep(head.y - 1.2, head.y - 0.6, in.world_position.y);
+        let near = 1.0 - smoothstep(0.6 * lg.fade_b.w, lg.fade_b.w, off);
+        let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
+        let amount = lg.fade_a.w * above * near * between * 0.85;
+        let noise = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
+        if (noise < amount) {
+            discard;
+        }
     }
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     let keep = dark_keep(lg.flags, pbr_input.material.base_color.rgb);

@@ -661,6 +661,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 if scenery_kinds.is_encounter_grass(name):
                     grass_have.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
+    faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -708,8 +709,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             cell = area_rules.cell_of(x, z)
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):
                 return True                                                  # SF-8, S-7
-            if kind == 'water' and not water_on(c, tx, tz, wet):
-                return True                                                  # SF-9
+            if kind == 'water' and (firered or not water_on(c, tx, tz, wet)):
+                return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
             if reshaped is not None and terrain.is_ground(name, cave) and in_reshaped(x, z):
                 return True                                                  # S-1, S-2: the height map draws it
             if firered and terrain.is_ground(name, cave):
@@ -717,14 +718,25 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             if cave and kind == 'rock' and area_rules.walkable(fm, *cell):
                 return True                                                  # SF-10: a walkable cell is floor
             return False
+        def flat(name, c, tn, tx=tx, tz=tz):
+            # S-16: a cell one walks on (a ledge cell is a face on purpose) never wears a cliff's face: a steep triangle of a
+            # cliff or rock material over it takes the ground picture. The cells it was for are counted (`faces_before`).
+            if tn > 0.65:
+                return False
+            cell = area_rules.cell_of(c[0] * s + tx, c[1] * s + tz)
+            if area_rules.walkable(fm, *cell) and fm['tiles'][cell[1]][cell[0]] != 'L':
+                faces_before.add(cell)
+                return True
+            return False
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
+                              flat=flat,
                               thing_lift=thing_lift, is_ground=(lambda n, cave=md['cave']: terrain.is_ground(n, cave)) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
     # SF-9: water cells the models leave dry take the water files of the models' areas.
-    dry = set(W_cells)
+    dry = set(W_cells) if not firered else set()
     for md in md_list:
         mask = terrain.water_mask([md['rec']['m']], md['root'], w, h, md['res'])
         dry -= {(i // md['res'], j // md['res']) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
@@ -856,6 +868,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
     under = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and heights['cover'][z][x] < 0.5]
     drawn_by = sum(1 for f in heights['fill'] if f.get('drawn'))
+    log(f'{mid}: cells one walks on that wore a cliff face\'s picture: before {len(faces_before)}, after 0')
+    heights['faces_before'] = len(faces_before)
     log(f'{mid}: blocked cells {sum(r.count("X") for r in fm["tiles"])}: under half covered by the models {drawn_by + len(under)}, '
         f'drawn by a Let\'s Go fill {drawn_by}, left to the game\'s own filler {len(under)}, nothing drawn on them 0')
     heights['bare'] = 0
