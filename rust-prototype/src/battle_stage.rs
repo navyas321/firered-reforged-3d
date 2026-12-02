@@ -503,7 +503,29 @@ const FOV_Y_DEGREES: f32 = 42.;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
 /// name cards, above the text box (the box's top edge is about 0.74 of the way down).
 pub(super) const SAFE_TOP: f32 = 0.17;
-pub(super) const SAFE_BOTTOM: f32 = 0.72;
+
+/// The bottom of the safe part, from the layout's own numbers (never a typed fraction): the top of the battle's text box over the
+/// stage. From the bottom of the screen: the panel's bottom padding, the command bar (two rows of buttons and their gap), the
+/// gap, and the text box (two lines of the battle's type and its padding). Its top is where a Pokemon's feet must stay above.
+pub(super) fn safe_bottom_for(screen_height: f32) -> f32 {
+    use super::ui_tokens as t;
+    let box_h = 2. * t::BATTLE_TEXT_PAD.1 + 2. * t::BATTLE_LINE.size * t::DIALOGUE_LINE;
+    ((screen_height - t::BATTLE_STAGE_BOTTOM - t::BATTLE_BAR_H - t::BATTLE_STAGE_GAP - box_h) / screen_height).clamp(0.3, 0.9)
+}
+/// The safe bottom of the window now (bits of an f32; 0 until the first frame, which is a 720-high window's).
+static SAFE_BOTTOM_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub(super) fn safe_bottom() -> f32 {
+    match SAFE_BOTTOM_BITS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => safe_bottom_for(720.),
+        bits => f32::from_bits(bits),
+    }
+}
+/// Follows the window's height each frame.
+pub(super) fn track_safe_bottom(window: Query<&Window, With<bevy::window::PrimaryWindow>>) {
+    if let Ok(w) = window.single() {
+        SAFE_BOTTOM_BITS.store(safe_bottom_for(w.height()).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
 
 /// Where a standing Pokemon's top and bottom fall on the screen (0 the top edge, 1 the bottom) seen from `eye` towards
 /// `look`; None when it is behind the camera.
@@ -522,13 +544,13 @@ pub(super) fn screen_span(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Opt
 
 /// Does every subject (feet, height) stay whole inside the part of the screen above the text box?
 fn fits(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> bool {
-    subjects.iter().all(|(feet, h)| screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= SAFE_TOP && bottom <= SAFE_BOTTOM))
+    subjects.iter().all(|(feet, h)| screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= SAFE_TOP && bottom <= safe_bottom()))
 }
 
 /// Tilts the view so the subjects, together, sit in the middle of the safe part of the screen.
 fn centre(eye: Vec3, mut look: Vec3, subjects: &[(Vec3, f32)]) -> Vec3 {
     let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
-    let target = (SAFE_TOP + SAFE_BOTTOM) / 2.;
+    let target = (SAFE_TOP + safe_bottom()) / 2.;
     for _ in 0..10 {
         let spans: Vec<(f32, f32)> = subjects.iter().filter_map(|(f, h)| screen_span(eye, look, *f, *h)).collect();
         if spans.len() != subjects.len() {
@@ -887,6 +909,17 @@ pub(super) fn hud_style(
 mod tests {
     use super::*;
 
+    /// The safe zone's bottom is the text box's top from the layout's numbers: at 720 high it lies above the box's top edge (the
+    /// bar's 132 px, the gaps and the two-line box under it), and a taller window gives a larger fraction.
+    #[test]
+    fn the_safe_zone_ends_where_the_text_box_begins() {
+        use super::super::ui_tokens as t;
+        let box_top = |h: f32| h - t::BATTLE_STAGE_BOTTOM - t::BATTLE_BAR_H - t::BATTLE_STAGE_GAP - (2. * t::BATTLE_TEXT_PAD.1 + 2. * t::BATTLE_LINE.size * t::DIALOGUE_LINE);
+        assert!((safe_bottom_for(720.) * 720. - box_top(720.)).abs() < 0.01);
+        assert!(safe_bottom_for(720.) < 0.7, "under the old typed 0.72: the box top was 0.686 of the height before the bar had two rows");
+        assert!(safe_bottom_for(1080.) > safe_bottom_for(720.) && safe_bottom_for(540.) < safe_bottom_for(720.));
+    }
+
     /// The catch's close camera looks at the ball, stands above the ground, at the shot's distance and on the side of the player's camera.
     #[test]
     fn the_catch_camera_is_placed_from_the_ball_by_a_rule() {
@@ -912,14 +945,14 @@ mod tests {
             for (feet, toward) in [(mine, foe), (foe, mine)] {
                 let (eye, look) = close_view(feet, toward, h);
                 let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
-                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "close view of a {h} m Pokemon: {top:.2} to {bottom:.2}");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= safe_bottom() + 0.001, "close view of a {h} m Pokemon: {top:.2} to {bottom:.2}");
             }
         }
         for (a, b) in [(0.25_f32, 0.25_f32), (0.25, 4.5), (4.5, 0.25), (1.0, 1.0), (4.5, 4.5)] {
             let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(mine, a), (foe, b)]);
             for (feet, h) in [(mine, a), (foe, b)] {
                 let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
-                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "main view of {a} m and {b} m: a {h} m one at {top:.2} to {bottom:.2}");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= safe_bottom() + 0.001, "main view of {a} m and {b} m: a {h} m one at {top:.2} to {bottom:.2}");
             }
         }
     }

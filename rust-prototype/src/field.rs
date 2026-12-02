@@ -76,7 +76,7 @@ pub const VM_SPECIALS: [&str; 11] = [
 ];
 impl Data {
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/field.json")).expect("Original field script archive");
+        let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/field.json"))).expect("Original field script archive");
         for row in crate::own_words::table() {
             let at = data.label(&row.label).unwrap_or_else(|e| panic!("own-words.json: {e}"));
             data.own.insert(at, row.line);
@@ -287,6 +287,12 @@ impl Vm {
         let mut vm = Self::start(data, "EventScript_Return")?;
         vm.pc = Some(address);
         Ok(vm)
+    }
+    /// The battle mode of the `trainerbattle` the script stands at (the byte after the command): a trainer who sees the player is
+    /// fought in the mode his own command names.
+    pub fn peek_battle_mode(&self, data: &Data) -> Option<u8> {
+        self.peek_trainer(data)?;
+        data.bytes.get(self.pc? as usize + 1).copied()
     }
     pub fn peek_trainer(&self, data: &Data) -> Option<u16> {
         let pc = self.pc? as usize;

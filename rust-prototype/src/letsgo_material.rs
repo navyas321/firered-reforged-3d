@@ -135,6 +135,10 @@ pub(super) struct LgParams {
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
     white: Vec4,
+    /// S-12: x y z the camera's eye, w how much of what stands between it and the player fades (0 none, 1 full).
+    fade_a: Vec4,
+    /// x y z the player's head, w the radius round the line from the eye to it within which scenery fades.
+    fade_b: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -257,6 +261,12 @@ pub(super) fn swap(
         if keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")) { flags |= F_PAINTED_DARKS; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
+        if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
+            // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
+            // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
+            // (made before recipe 4: Pallet Town, Route 1) draws as it always did.
+            flags &= !(1 << 1);
+        }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
@@ -290,6 +300,8 @@ pub(super) fn swap(
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::ZERO,
+                    fade_a: Vec4::ZERO,
+                    fade_b: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -308,6 +320,54 @@ pub(super) fn swap(
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
+    }
+}
+
+/// Whether a tree is lit from its second picture as a colour ramp: yes unless the importer says that picture is another
+/// colour picture (`tex1` is "picture"); a file that says nothing keeps its old drawing (the ramp).
+fn uses_ramp(tex1: Option<&str>) -> bool {
+    tex1 != Some("picture")
+}
+
+/// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
+/// player's head, and how quickly the fade comes in (seconds).
+const FADE_RADIUS: f32 = 1.7;
+const FADE_SECONDS: f32 = 0.15;
+
+/// S-12: what stands between the camera and the player is drawn faded (a dither that leaves about 15 percent), on every
+/// outdoor map, by one rule in the field shader: a piece of scenery above the player's waist and within FADE_RADIUS of
+/// the line from the eye to the head. Nothing here knows a piece: the camera keeps its distance, and the pieces on the
+/// line thin out. This system gives every field material the line each frame (one change of a few numbers).
+pub(super) fn fade(
+    time: Res<Time<Real>>,
+    p: Res<Preferences>,
+    s: Res<Simulation>,
+    camera: Query<&GlobalTransform, With<SceneCamera>>,
+    battle: Res<battle_screen::Screen>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    mut strength: Local<f32>,
+    mut last: Local<Option<(Vec4, Vec4)>>,
+) {
+    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor;
+    // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
+    let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
+    let step = time.delta_secs() / FADE_SECONDS;
+    let before = *strength;
+    *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
+    // Idle: nothing to fade now and nothing was faded the frame before (indoors, in a battle, off): no work at all.
+    if *strength == 0. && before == 0. && last.is_none_or(|l| l.0.w == 0.) {
+        return;
+    }
+    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
+    let head = s.displayed + Vec3::Y * 1.15;
+    let want = (eye.extend(*strength), head.extend(FADE_RADIUS));
+    if *last == Some(want) {
+        return;
+    }
+    *last = Some(want);
+    for (_, m) in field.iter_mut() {
+        m.extension.p.fade_a = want.0;
+        m.extension.p.fade_b = want.1;
     }
 }
 
@@ -464,7 +524,17 @@ pub(super) fn sky(
     mut domes: Query<(&mut Transform, &mut Visibility), With<FieldSky>>,
     mut spawned: Local<bool>,
     shots: Res<super::world_shots::WorldShots>,
+    scenery: Res<super::models::Scenery>,
+    mut clear: ResMut<ClearColor>,
 ) {
+    // SF-10: no sky in a cave (as in a room, RC-14): outside its walls is black, and the dome is hidden.
+    let cave = p.letsgo_scenery && scenery.caves.contains(s.game.map.as_str());
+    if !shots.probe() {
+        let want = if cave { Color::BLACK } else { super::FIELD_SKY };
+        if clear.0 != want {
+            clear.0 = want;
+        }
+    }
     if !*spawned {
         *spawned = true;
         let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -476,7 +546,7 @@ pub(super) fn sky(
         return;
     }
     let indoor = s.world.map(&s.game.map).indoor;
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !battle.active && !shots.probe();
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !battle.active && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };
@@ -489,7 +559,7 @@ pub(super) fn sky(
 
 #[cfg(test)]
 mod tests {
-    use super::{CharShading, is_eye_material, keeps_painted_darks, KIND_CHAR, KIND_TREE};
+    use super::{CharShading, is_eye_material, keeps_painted_darks, uses_ramp, KIND_CHAR, KIND_TREE};
 
     #[test]
     fn painted_darks_are_kept_on_pokemon_only() {
@@ -520,5 +590,13 @@ mod tests {
         // A misspelt or missing value keeps the default.
         assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
+    }
+
+    /// S-6: only a tree whose second picture the importer calls another colour picture is not lit from it as a ramp;
+    /// a material file made before the importer said so (no `tex1`) keeps the ramp.
+    #[test]
+    fn a_tree_is_lit_from_a_ramp_unless_the_importer_says_its_picture_is_no_ramp() {
+        assert!(uses_ramp(None) && uses_ramp(Some("ramp")));
+        assert!(!uses_ramp(Some("picture")));
     }
 }

@@ -132,9 +132,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(m.split(0), ids, "split once")
 
     def test_a_rock_cell_takes_a_lump_or_a_small_group_of_the_gyms_own_rocks(self):
-        romfs = os.environ.get("LETSGO_ROMFS", r"C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs")
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
         if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t003gym")):
-            self.skipTest("no Let's Go files here")
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
         m = self.R.Model(romfs, "t003gym/t003gym01_00")
         rock = next(i for i, b in enumerate(m.m["bones"]) if b["name"] == "rock")
         whole = m.extent([rock])

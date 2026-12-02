@@ -350,6 +350,8 @@ pub(super) fn drive(
     // The step is a held key (a tap only turns the player), released once the step is judged.
     if sm.stage != Stage::Step {
         keys.release(KeyCode::ArrowDown);
+        // The row of moves in "Forget which move?" is stepped by right (BL-3244).
+        keys.release(KeyCode::ArrowRight);
     }
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
@@ -691,6 +693,14 @@ pub(super) fn drive(
             sm.then_run = false;
             sm.music_in_battle = None;
             sm.music_seen.clear();
+            // `FR3D_BAR_MOVES` (hidden pictures of the command bar): the lead's four moves, by name, as 'MOVE_A,MOVE_B,MOVE_C,MOVE_D'.
+            if let Ok(list) = std::env::var("FR3D_BAR_MOVES") {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let ids: Vec<u16> = list.split(',').filter_map(|n| data.ids.get(n.trim()).copied()).collect();
+                if let (Some(m), 4) = (state.party.get_mut(0), ids.len()) {
+                    m.set_moves(data, [ids[0], ids[1], ids[2], ids[3]]);
+                }
+            }
             let slot = 0;
             if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {
@@ -883,7 +893,7 @@ pub(super) fn drive(
                     return;
                 }
                 let key = match (case, sm.sub) {
-                    (Case::Forget, 0..=2) => KeyCode::ArrowDown,
+                    (Case::Forget, 0..=2) => KeyCode::ArrowRight,
                     (Case::Forget, _) => KeyCode::Space,
                     (Case::Jump, 0) => super::gamepad::FORGET_JUMP[3],
                     (Case::Jump, _) => super::gamepad::FORGET_JUMP[1],
