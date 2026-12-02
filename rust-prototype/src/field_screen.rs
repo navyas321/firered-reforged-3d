@@ -96,6 +96,11 @@ pub(super) struct Field {
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
     selected: u16,
+    /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
+    /// has begun.
+    pub(super) field_move: Option<(u16, usize)>,
+    /// The field move's scene while it plays.
+    pub(super) fx: Option<FieldMoveFx>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
     /// How many times the nurse's bow (FireRed's Movement_Bow) has been asked for: heal_screen.rs draws it (with MAP SCENES
@@ -200,6 +205,8 @@ impl Field {
             money_box: false,
             sighting: None,
             mon_pic: None,
+            field_move: None,
+            fx: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
@@ -1605,6 +1612,21 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
         game.inventory.remove("ITEM_POTION");
     }
 }
+/// FLDEFF_USE_CUT_ON_TREE (include/constants/field_effects.h): the field-move scene's effect (field_move.rs).
+const FLDEFF_USE_CUT_ON_TREE: u16 = 2;
+
+/// A field move's scene under way (0.12.0 T-3): the party slot and kind of the Pokemon that came out, the move, the cell it
+/// works on, and the frames played (sixtieths of a second, field_move.rs). models.rs draws it; the script waits for its release.
+#[derive(Clone, Debug)]
+pub(super) struct FieldMoveFx {
+    pub slot: usize,
+    pub species: u16,
+    pub move_id: u16,
+    pub target: firered_native_prototype::Cell,
+    pub frames: u32,
+    released: bool,
+}
+
 /// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
 
@@ -1668,12 +1690,13 @@ pub(super) fn update(
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
-        field.selected = field
-            .actors
-            .actors
-            .iter()
-            .find(|a| a.object.script == script && a.present)
-            .map_or(0, |a| a.object.local_id);
+        // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
+        // front of the player (two trees share a script), else the first.
+        let ahead = simulation.game.position.offset(simulation.game.facing);
+        field.selected = field.field_move.map(|(id, _)| id).unwrap_or_else(|| {
+            let with_script = |a: &&firered_native_prototype::actors::Actor| a.object.script == script && a.present;
+            field.actors.actors.iter().filter(with_script).find(|a| a.at == ahead).or_else(|| field.actors.actors.iter().find(with_script)).map_or(0, |a| a.object.local_id)
+        });
         if script.starts_with("EventScript_AfterWhiteOut") {
             // field_specials.c SetWhiteoutRespawnHealerNpc: the nurse or Mom is the one talked to.
             let map = simulation.world.map(&simulation.game.map);
@@ -1702,6 +1725,10 @@ pub(super) fn update(
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
                 vm.comparison = field.comparison;
+                // gFieldEffectArguments[0] = GetCursorSelectionMonId() (fldeff_cut.c FieldCallback_CutTree).
+                if let Some((_, slot)) = field.field_move.take() {
+                    vm.field_effect_arguments[0] = slot as i16;
+                }
                 field.vm = Some(vm);
                 field.stood = Some((simulation.game.map.clone(), simulation.game.position));
                 field.player_walked = false;
@@ -1734,6 +1761,17 @@ pub(super) fn update(
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
             field.teleporter.tick();
+            if let Some(fx) = field.fx.as_mut() {
+                fx.frames += 1;
+                if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
+                    // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on.
+                    fx.released = true;
+                    sound.sounds.effect("SE_M_CUT");
+                }
+                if firered_native_prototype::field_move::over(fx.frames) {
+                    field.fx = None;
+                }
+            }
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
             let around = hold.around(&sim.world, frozen, selected);
@@ -2140,6 +2178,12 @@ pub(super) fn update(
                     // The effect is over: the line that stayed up through it goes with it (the next line is the script's).
                     simulation.game.dialogue = None;
                 }
+                // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
+                Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                    if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        return Ok(());
+                    }
+                }
                 // `waitmoncry`: until the cry has sounded.
                 Host::WaitCry => {
                     if sound.sounds.cry_waiting() {
@@ -2310,6 +2354,27 @@ pub(super) fn update(
                             return Ok(());
                         }
                     }
+                    // The field move's scene (field_move.rs): the Pokemon of the party slot `setfieldeffectargument` stored comes out beside
+                    // RED; the script's `waitstate` waits for its release.
+                    Host::DoFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                        let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
+                        if let Some(m) = session.state.party.get(slot) {
+                            field.fx = Some(FieldMoveFx {
+                                slot,
+                                species: m.species,
+                                move_id: firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::CUT),
+                                target: simulation.game.position.offset(simulation.game.facing),
+                                frames: 0,
+                                released: false,
+                            });
+                        }
+                    }
+                    Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                        if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                            field.waiting = Some(Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE));
+                            return Ok(());
+                        }
+                    }
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
@@ -2416,7 +2481,12 @@ pub(super) fn update(
                         field.waiting = Some(Host::WaitButton);
                         return Ok(());
                     }
-                    Host::WaitState => {}
+                    Host::WaitState => {
+                        if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                            field.waiting = Some(Host::WaitState);
+                            return Ok(());
+                        }
+                    }
                     Host::Warp {
                         map: number,
                         warp_id: _,

@@ -94,13 +94,6 @@ NOT_YET_GROUPS = {
         'Script_HasEnoughBerryPowder': "Cerulean's berry powder vendor (House 5)",
         'Script_TakeBerryPowder': "Cerulean's berry powder vendor (House 5)",
     },
-    'CUT (0.13.0 R2)': {
-        'checkpartymove': 'EventScript_CutTree (data/scripts/field_moves.inc), the tree objects of Cerulean (26,32) and Vermilion (19,24): the first party Pokemon that knows the move',
-        'setfieldeffectargument': 'EventScript_CutTree: gFieldEffectArguments[n] for the field effect',
-        'buffermovename': 'EventScript_CutTree: the move name into a string var',
-        'bufferpartymonnick': 'EventScript_CutTree; also Route5_PokemonDayCare_EventScript_CheckOnMon / RetrieveMon (so it also waits on the Day Care)',
-        'movement:cut_tree': 'Movement_CutTreeDown (field_moves.inc), run by EventScript_CutTreeDown: MOVEMENT_ACTION_CUT_TREE 0x69',
-    },
     'the S.S. ANNE (0.13.0 R3)': {
         'getplayerxy': 'SSAnne_Exterior_ExitSSAnne: the player cell into two vars',
         'DoSSAnneDepartureCutscene': 'SSAnne_Exterior_ExitSSAnne: the horn, the ship sliding out with smoke and wake',
@@ -150,7 +143,6 @@ NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() fo
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
 STUB_GROUPS = {
     'CUT, SURF, STRENGTH, ROCK SMASH, WATERFALL, DIVE (the field moves)': {
-        'dofieldeffect FLDEFF_USE_CUT_ON_TREE': 'field.rs reads and leaves every field effect but the Center heal: no cut scene (EventScript_CutTree)',
         'dofieldeffect FLDEFF_USE_SURF': 'no surf scene (EventScript_UseSurf)',
         'dofieldeffect FLDEFF_USE_STRENGTH': 'no strength scene (EventScript_FldEffStrength)',
         'dofieldeffect FLDEFF_USE_ROCK_SMASH': 'no rock smash scene (EventScript_FldEffRockSmash)',
@@ -547,13 +539,11 @@ class Coverage(unittest.TestCase):
         self.assertEqual(gone, [], 'listed in NOT_YET but no longer missing: take them off the list')
 
     def test_a_shared_script_an_object_starts_is_walked_whatever_its_label(self):
-        # EventScript_CutTree has no map prefix: the trees of Cerulean (26,32) and Vermilion (19,24) start it. It uses four
-        # commands the runner lacks, and its movement 0x69 (cut_tree) is not in the action decoder.
+        # EventScript_CutTree has no map prefix: the trees of Cerulean (26,32) and Vermilion (19,24) start it. Its four commands
+        # and its movement 0x69 (cut_tree) are the runner's now (0.12.0 CUT): none is a gap any more.
         self.assertIn(self.labels['EventScript_CutTree'], self.seen)
         for name in ('checkpartymove', 'setfieldeffectargument', 'buffermovename', 'bufferpartymonnick', 'movement:cut_tree'):
-            self.assertIn(name, self.gaps, name)
-        reached_from = {m for m, _label in self.gaps['checkpartymove']}
-        self.assertTrue(reached_from & {'CeruleanCity', 'VermilionCity'}, reached_from)
+            self.assertNotIn(name, self.gaps, name)
         # The engine's own scripts are walked too: the hidden item, the PC, the signs, the field moves.
         for label in ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_PokemartSign', 'EventScript_UseSurf'):
             self.assertIn(self.labels[label], self.seen, label)

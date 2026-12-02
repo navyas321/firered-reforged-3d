@@ -1734,4 +1734,102 @@ mod tests {
         assert!(wrong.is_empty(), "a scripted walk ends off FireRed's cell:\n{}", wrong.join("\n"));
         assert!(scenes > 20 && checked.len() > 20, "{scenes} scenes, {} movements", checked.len());
     }
+
+    /// CUT (0.12.0, T-3) through the player's own start: A on Vermilion's tree (19,24) from the cell below it. With the badge and
+    /// a Pokemon that knows CUT FireRed's script asks, the field effect runs for the party slot of the Pokemon (`checkpartymove`,
+    /// `setfieldeffectargument`, `bufferpartymonnick`, `buffermovename`), the tree's cut movement (0x69) plays and the tree is gone
+    /// for the visit, its cell open; the map entered again brings it back (FLAG_TEMP_12 is a temporary flag). Without the badge, and
+    /// with the badge but no Pokemon that knows CUT, the script ends at FireRed's one refusal.
+    #[test]
+    fn cut_on_a_tree_runs_the_script_removes_the_tree_for_the_visit_and_the_map_brings_it_back() {
+        use crate::field::{Host, Step};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let core = crate::core::Data::source();
+        let tree_cell = Cell(19, 24);
+        // One visit: A on the tree; the party and the badge as given; yes to the question. Returns what the script did.
+        struct Visit {
+            asked: bool,
+            effect_slot: Option<i16>,
+            cut_frames: u16,
+            strings: [String; 3],
+            lines: Vec<String>,
+        }
+        let visit = |state: &mut State, actors: &mut Actors, game: &mut Game| -> Visit {
+            game.interact_at(&world, tree_cell);
+            let (label, _) = game.pending_script.take().expect("A on the tree starts its script");
+            assert_eq!(label, "EventScript_CutTree");
+            let tree = actors.actors.iter().find(|a| a.object.script == label && a.at == tree_cell && a.present).expect("the tree stands there").object.local_id;
+            state.events.var_set(0x800f, tree).unwrap();
+            let mut vm = crate::field::Vm::start(&scripts, &label).unwrap();
+            let mut out = Visit { asked: false, effect_slot: None, cut_frames: 0, strings: Default::default(), lines: vec![] };
+            for _ in 0..200 {
+                match vm.run(&scripts, &core, state, 10_000).unwrap() {
+                    Step::End => break,
+                    Step::Budget => panic!("the script never ended"),
+                    Step::Host(Host::Message(address)) => out.lines.push(scripts.text(address).unwrap().to_string()),
+                    Step::Host(Host::Choice(_)) => {
+                        out.asked = true;
+                        state.events.var_set(0x800d, 1).unwrap();
+                    }
+                    Step::Host(Host::DoFieldEffect(2)) => out.effect_slot = Some(vm.field_effect_arguments[0]),
+                    Step::Host(Host::ApplyMovement { id, address, .. }) => actors.apply(id, address, game),
+                    Step::Host(Host::WaitMovement { .. }) => {
+                        let hold = Hold { all: true, released: false };
+                        for _ in 0..400 {
+                            out.cut_frames = out.cut_frames.max(actors.cut_frames(tree).unwrap_or(0));
+                            if !actors.moving(tree) {
+                                break;
+                            }
+                            actors.tick(&scripts, game, &hold.around(&world, true, tree)).unwrap();
+                        }
+                    }
+                    Step::Host(Host::Object { command, id, .. }) if command == "removeobject" => actors.remove(id, state),
+                    Step::Host(_) => {}
+                }
+            }
+            out.strings = vm.strings.clone();
+            out
+        };
+        let mut start = || {
+            let mut state = State::new(&core, 1, 2);
+            let mut mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), crate::core::OtId::Player, state.trainer_id).unwrap();
+            mon.nickname = Some("SKY".into());
+            state.party = vec![mon];
+            let mut game = Game::new(&world, "vermilion");
+            game.position = Cell(19, 25);
+            game.facing = NORTH;
+            game.field_scripts = true;
+            let mut actors = Actors::default();
+            actors.load(&data, "vermilion", &state, &[]).unwrap();
+            (state, actors, game)
+        };
+        let standing = |actors: &Actors| actors.actors.iter().any(|a| a.at == tree_cell && a.object.script == "EventScript_CutTree" && a.present);
+        // Without the badge: FireRed's refusal, no question, the tree stays.
+        let (mut state, mut actors, mut game) = start();
+        state.party[0].moves[1] = core.ids["MOVE_CUT"];
+        let v = visit(&mut state, &mut actors, &mut game);
+        assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no badge: {:?}", v.lines);
+        assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"], "FireRed's one refusal");
+        // With the badge but no Pokemon that knows CUT: the same refusal.
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(0x821);
+        let v = visit(&mut state, &mut actors, &mut game);
+        assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no move: {:?}", v.lines);
+        assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"]);
+        // With both: the question, the effect for party slot 0, the cut and the tree gone, its cell open.
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(0x821);
+        state.party[0].moves[1] = core.ids["MOVE_CUT"];
+        let v = visit(&mut state, &mut actors, &mut game);
+        assert!(v.asked && v.effect_slot == Some(0), "asked {}, effect {:?}", v.asked, v.effect_slot);
+        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"), "the nickname and the move name, buffered for FireRed's line");
+        assert!(v.cut_frames > 0 && v.cut_frames < CUT_TREE_FRAMES, "the cut movement played ({} frames seen)", v.cut_frames);
+        assert!(!standing(&actors), "the tree is gone");
+        // Entering the map again clears the temporary flag: the tree is back.
+        state.events.clear_temp();
+        actors.load(&data, "vermilion", &state, &[]).unwrap();
+        assert!(standing(&actors), "the tree is back when the map is entered again");
+    }
 }

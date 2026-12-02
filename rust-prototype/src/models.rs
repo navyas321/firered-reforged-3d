@@ -12,6 +12,8 @@ use std::time::Duration;
 #[derive(Clone, Copy)]
 pub(super) enum Role {
     Player,
+    /// The Pokemon of a field move's scene (field_move.rs): out of its ball beside RED, its attack towards the target, back.
+    FieldMove,
     Npc(u16),
     Battle(usize),
     /// A wild Pokémon roaming the grass (roaming.rs).
@@ -66,6 +68,8 @@ pub(super) struct Character {
     /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
     throw_seen: u32,
     beaten_shown: bool,
+    /// A field move's Pokemon has played its attack.
+    attacked: bool,
 }
 struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -881,7 +885,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -1196,6 +1200,27 @@ pub(super) fn update(
                 // Not drawn while the camera is pushed right up to him (presentation::close_camera).
                 p.red_model && !close.0
             }
+            Role::FieldMove => {
+                let Some(fx) = field.fx.as_ref() else {
+                    c.entity(entity).despawn();
+                    continue;
+                };
+                let pose = firered_native_prototype::field_move::pose(fx.frames);
+                // Beside RED, to the left of the way he faces, a step ahead; turned to the cell it works on.
+                let face = Vec3::new(s.game.facing.0 as f32, 0., s.game.facing.1 as f32);
+                let side = Vec3::new(face.z, 0., -face.x);
+                let at = s.displayed + side * 0.9 + face * 0.4;
+                let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
+                transform.translation = at + Vec3::Y * 0.025;
+                transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                if pose.attack && !root.attacked && root.ready {
+                    root.attacked = true;
+                    root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                    root.acting = true;
+                }
+                p.pokemon_models && !battle.active
+            }
             Role::Npc(id) => {
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
                 // longer decides whether people move).
@@ -1214,11 +1239,19 @@ pub(super) fn update(
                         continue;
                     }
                 }
-                match thing {
+                let mut shown = match thing {
                     Some(t) if t.pokemon => p.pokemon_models,
                     Some(_) => true,
                     None => p.trainer_models,
+                };
+                // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
+                if let Some(f) = field.actors.cut_frames(id) {
+                    let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
+                    let base = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                    transform.scale = Vec3::new(base * (1. - 0.4 * split), base * (1. - 0.6 * split), base * (1. - 0.4 * split));
+                    shown &= f < firered_native_prototype::actors::CUT_TREE_ANIMATION || f % 2 == 0;
                 }
+                shown
             }
             Role::Wild(id) => {
                 let Some((at, r)) = roamers.drawn(id) else {
@@ -1365,6 +1398,7 @@ pub(super) fn update(
                 }
             }
             Role::Npc(id) => (walking, field.actors.pace(id)),
+            Role::FieldMove => (false, None),
             Role::Wild(id) => match roamers.state.get(id) {
                 Some(r) if r.moving() => match r.movement {
                     firered_native_prototype::roam::Movement::Walk(v) => (true, Some(v)),
@@ -1391,6 +1425,14 @@ pub(super) fn update(
         }
         if matches!(root.role, Role::Player) && p.character_animation && !p.menu {
             if let Some(motion) = preview.0 { root.motion = motion; }
+        }
+    }
+    // A field move's scene (field_move.rs): its Pokemon's model comes in when the scene starts and goes when it is over.
+    if let Some(fx) = field.fx.as_ref().filter(|_| p.pokemon_models && !battle.active) {
+        if !roots.iter().any(|(_, r, _, _, _)| matches!(r.role, Role::FieldMove)) {
+            if let Some(key) = catalog.pokemon_keys().into_iter().find(|k| catalog.dex(k) == fx.species) {
+                spawn(&mut c, &catalog, &key, Role::FieldMove, s.displayed);
+            }
         }
     }
     if battle.active && stage && p.red_model && !trainers[0] && catalog.0.contains_key("red") {

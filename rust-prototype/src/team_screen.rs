@@ -21,6 +21,8 @@ pub(super) enum Action {
     Switch,
     Nickname,
     Cancel,
+    /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
+    Field(usize),
 }
 pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
 impl Action {
@@ -30,6 +32,7 @@ impl Action {
             Action::Switch => "SWITCH",
             Action::Nickname => "NICKNAME",
             Action::Cancel => "CANCEL",
+            Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
         }
     }
 }
@@ -84,6 +87,9 @@ pub(super) struct Team {
     /// SWITCH (or party order): the card picked up.
     pub picked: Option<usize>,
     pub mode: Mode,
+    /// The choices of the highlighted Pokemon's card, set each frame by `controls` (SUMMARY, its field moves, SWITCH, NICKNAME,
+    /// CANCEL); empty until then, which reads as `ACTIONS`.
+    pub actions: Vec<Action>,
     /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
     pub move_cursor: usize,
     /// Opened straight into party order (X / T, D-40): A on a card picks it up.
@@ -134,6 +140,8 @@ pub(super) enum Effect {
     Swap(usize, usize),
     /// A new nickname for the slot: None gives the kind's own name back.
     Rename(usize, Option<String>),
+    /// A field move chosen in the card (its number in FIELD_MOVES): `controls` says what the world answers.
+    FieldMove(usize),
     /// The script's chooser: A on this card (the screen has closed).
     Chosen(usize),
     /// The script's chooser: B or Esc (the screen has closed).
@@ -218,6 +226,7 @@ impl Team {
             self.close();
             return Effect::None;
         }
+        let actions = self.list();
         match (&mut self.mode, press) {
             (Mode::Name(_), _) => {}
             (Mode::List, Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
@@ -234,11 +243,12 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            (Mode::Actions(i), Press::Up) => *i = (*i + ACTIONS.len() - 1) % ACTIONS.len(),
-            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % ACTIONS.len(),
+            (Mode::Actions(i), Press::Up) => *i = (*i + actions.len() - 1) % actions.len(),
+            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % actions.len(),
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
-            (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
+            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied().unwrap_or(Action::Cancel) {
+                Action::Field(k) => return Effect::FieldMove(k),
                 Action::Summary => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
@@ -276,6 +286,10 @@ impl Team {
         }
         Effect::None
     }
+    /// The choices of the card: the highlighted Pokemon's own, or the plain four before `controls` has set them.
+    pub fn list(&self) -> Vec<Action> {
+        if self.actions.is_empty() { ACTIONS.to_vec() } else { self.actions.clone() }
+    }
     /// Up or down on the MOVES page: the highlighted move among the `known` moves, wrapping.
     pub fn step_move(&mut self, known: usize, back: bool) {
         let n = known.max(1);
@@ -287,12 +301,12 @@ impl Team {
         match entry.press(press) {
             name_entry::Outcome::Open => Effect::None,
             name_entry::Outcome::Cancelled => {
-                self.mode = Mode::Actions(2);
+                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
                 self.end_script_name();
                 Effect::None
             }
             name_entry::Outcome::Done(name) => {
-                self.mode = Mode::Actions(2);
+                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
                 self.end_script_name();
                 Effect::Rename(self.cursor, name)
             }
@@ -403,9 +417,9 @@ pub(super) fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut typed: MessageReader<KeyboardInput>,
     p: Res<Preferences>,
-    s: Res<Simulation>,
+    mut s: ResMut<Simulation>,
     battle: Res<battle_screen::Screen>,
-    field: Res<field_screen::Field>,
+    mut field: ResMut<field_screen::Field>,
     mut session: ResMut<persistence::Session>,
     director: Res<super::battle_director::Director>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
@@ -506,7 +520,7 @@ pub(super) fn controls(
             continue;
         }
         // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
-        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_)) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_)) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
             break;
         }
         // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
@@ -536,6 +550,7 @@ pub(super) fn controls(
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
+            Effect::FieldMove(k) => use_field_move(&mut team, &mut field, &mut s, &session, k),
             _ => {}
         }
         // One press a frame: a key that opened the name entry must not also type in it.
@@ -546,6 +561,45 @@ pub(super) fn controls(
         hand.by_key();
     }
     team.cursor = team.cursor.min(len.saturating_sub(1));
+    // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY).
+    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m)).unwrap_or_default();
+    if team.actions != listed {
+        team.actions = listed;
+    }
+}
+
+/// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
+/// moves it knows, SWITCH, NICKNAME, CANCEL.
+pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon) -> Vec<Action> {
+    let mut list = vec![Action::Summary];
+    list.extend(firered_native_prototype::field_move::listed(data, m).into_iter().map(Action::Field));
+    list.extend([Action::Switch, Action::Nickname, Action::Cancel]);
+    list
+}
+
+/// A field move chosen in the card (CursorCB_FieldMove, party_menu.c): the badge, then what the world allows. CUT in front of a
+/// tree closes the screen and runs the tree's own script from its field-effect entry (EventScript_FldEffCut) with this Pokemon's
+/// slot; facing nothing, FireRed's "There's nothing to CUT."; a field move not built yet answers one line of ours.
+fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
+    use firered_native_prototype::field_move as fm;
+    let line = |text: &str| Some(text.replace("\n", " "));
+    team.note = if fm::badge_missing(&session.state, k) {
+        line(fm::CANT_USE_UNTIL_NEW_BADGE)
+    } else if k == fm::CUT {
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
+            Some(tree) => {
+                field.field_move = Some((tree.object.local_id, team.cursor));
+                s.game.pending_script = Some(("EventScript_FldEffCut".into(), String::new()));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            None => line(fm::NOTHING_TO_CUT),
+        }
+    } else {
+        line(fm::NOT_BUILT)
+    };
 }
 
 /// The keys of an item's chooser: A, B, the arrows and LB / RB.

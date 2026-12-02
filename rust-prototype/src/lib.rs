@@ -14,6 +14,7 @@ pub mod controls_guide;
 pub mod core;
 pub mod encounter;
 pub mod field;
+pub mod field_move;
 pub mod free;
 pub mod gait;
 pub mod game_flags;
