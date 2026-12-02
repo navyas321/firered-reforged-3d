@@ -2157,7 +2157,7 @@ pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// under MIN_BOOM. `faded`: what stands between the camera and him is drawn faded (S-12, the field shader), so scenery
 /// shortens nothing and the camera keeps its distance; the part of the rule that pulls the camera in then does not run.
 pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, faded: bool, target: Vec3, direction: Vec3) -> f32 {
-    let floor = if old_boom() { 0.25 } else { MIN_BOOM };
+    let floor = MIN_BOOM;
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
     let mut distance = 4.6;
@@ -2186,20 +2186,13 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
     }
     distance.max(floor)
 }
-/// A measuring run's switch (the before pictures of 0.10.4's camera): FR3D_OLD_BOOM puts the camera as it was, its boom
-/// down to 0.25 and its eye under no minimum. Nothing else reads it.
-fn old_boom() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("FR3D_OLD_BOOM").is_some())
-}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
     let mut eye = target + direction * boom;
     eye.y = eye.y.max(ground_at(eye.x, eye.z) + 0.6);
-    if !old_boom() {
-        eye.y = eye.y.max(target.y + EYE_ABOVE_HEAD);
-    }
+    eye.y = eye.y.max(target.y + EYE_ABOVE_HEAD);
     eye
 }
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
