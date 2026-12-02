@@ -62,7 +62,10 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let mut variants: Vec<(Option<Shape>, Option<String>, bool)> = Vec::new();
         let mut keys: std::collections::HashSet<move_kit::Key> = std::collections::HashSet::new();
         let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
-        rows.push(("NORMAL", looks.charge_turn.parts.as_slice()));
+        // The charge turn is worn by a move of any type: its mesh parts take that move's type's colour.
+        for kind in looks.types.keys() {
+            rows.push((kind.as_str(), looks.charge_turn.parts.as_slice()));
+        }
         for (kind, parts) in rows {
             let ramp = move_looks::type_ramp(kind);
             for piece in parts {

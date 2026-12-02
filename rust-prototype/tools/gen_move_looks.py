@@ -294,6 +294,8 @@ PARTS = {
         mesh('streak', 'start', 'end', 0.10, 0.90, 0.22, tail=1.0, alpha=(1, 0.0), pulse=True, white=0.45),
         mesh('glow', 'start', 'start', 0.05, 0.60, 0.30, grow=(0.5, 1.2), alpha=(0.9, 0), white=0.5),
         mesh('glow', 'end', 'end', 0.40, 1.0, 0.50, ref='target', grow=(0.4, 1.4), alpha=(1, 0), white=0.5),
+        # Rings run down the ray (seen end-on, along the camera's own axis, a ray is a disc: the rings show it runs away).
+        mesh('ring', 'start', 'end', 0.10, 0.85, 0.20, grow=(1.0, 1.0), alpha=(0.9, 0.2), plane='path', count=4, lag=0.07, white=0.1),
         emitter('end', 'end', 0.42, 0.85, 22, 0.22, 1.6, 160, (0.1, 0.02), gravity=1.5, picture='spark'),
         emitter('start', 'end', 0.12, 0.50, 14, 0.25, 0.2, 25, (0.12, 0.02), ref='user', aim='path', trail=True, white=0.3),
     ],
