@@ -645,6 +645,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if mask:
             colours = [(c[0] * mask.get(beside.get(v, v), 1.0), c[1] * mask.get(beside.get(v, v), 1.0), c[2] * mask.get(beside.get(v, v), 1.0), c[3])
                        for v, c in enumerate(colours)]
+        if colours is not None:
+            # S-27: a tree drawn from its colour ramp (shaders 04 and 05) takes no colour from its vertices: Let's Go keeps something else there
+            # (up to 58% of a sapling's vertices are black with alpha 0), and multiplied in they drew black shards on the leaves.
+            ramp_v = {i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '') in ('FieldTreeShader04', 'FieldTreeShader05')
+                      for i in poly['faces']}
+            if ramp_v:
+                colours = [(1.0, 1.0, 1.0, 1.0) if v in ramp_v else c for v, c in enumerate(colours)]
         ca = g.acc(colours, 'VEC4') if colours is not None else None
         u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]] + uv_ext[4], 'VEC2') if 4 in cols else None
         uv_acc = {}
