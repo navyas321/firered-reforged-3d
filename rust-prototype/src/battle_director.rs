@@ -2004,7 +2004,7 @@ mod tests {
     fn a_held_button_changes_no_beat_s_length_in_a_whole_wild_turn() {
         let beats = || vec![
             Beat::Line("Wild PIDGEY fainted!".into()),
-            Beat::ExpFill { side: 0, from: 10, to: 60, max: 100, level_up: false },
+            Beat::ExpFill { side: 0, from: 10, to: 60, max: 100, level_up: false, stats: None },
             Beat::Wait(1.),
             Beat::Choose,
         ];
