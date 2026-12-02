@@ -197,7 +197,7 @@ pub(super) fn drive(
                 eprintln!("[talk-stills] pressed {:.2} s ago: pending {} locked {} vm {} dialogue {}", now - ts.t_press, s.game.pending_script.is_some(), s.game.script_locked, field.active(), s.game.dialogue.is_some());
             }
             if let Some((_, pages, i)) = &s.game.dialogue {
-                ts.page_secs = firered_native_prototype::talk::printing_secs(&pages[*i]);
+                ts.page_secs = firered_native_prototype::talk::printing_secs(&pages[*i], firered_native_prototype::talk::MID);
                 ts.t_open = now;
                 ts.stage = Stage::Open;
             } else if now - ts.t_press > 1.5 && !s.game.script_locked && field.actors.map == MAP {
