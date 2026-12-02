@@ -1624,7 +1624,7 @@ pub(super) fn update(
     mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
-    mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
+    mut boxes: Option<ResMut<super::boxes_screen::BoxesScreen>>,
     scenery: Option<Res<super::models::Scenery>>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
@@ -2155,7 +2155,7 @@ pub(super) fn update(
                 // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
                 // The PC's storage (the boxes) is open: the script waits for it to close (`waitstate`).
                 Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" => {
-                    if boxes.blocks_field() {
+                    if boxes.as_ref().is_some_and(|b| b.blocks_field()) {
                         return Ok(());
                     }
                 }
@@ -2494,7 +2494,10 @@ pub(super) fn update(
                             return Ok(());
                         }
                         "ShowPokemonStorageSystemPC" => {
-                            boxes.open_keeping(session.state.rules().boxes_from_menu);
+                            // (The data check's small apps have no boxes screen: the storage then opens nothing.)
+                            if let Some(boxes) = boxes.as_mut() {
+                                boxes.open_keeping(session.state.rules().boxes_from_menu);
+                            }
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
