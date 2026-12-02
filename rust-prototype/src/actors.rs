@@ -588,11 +588,14 @@ impl Actors {
     pub fn face_talker(&mut self, game: &Game, counter: bool) {
         let ahead = game.position.offset(game.facing);
         let across = ahead.offset(game.facing);
+        // Only a person turns to the player: a ball, a tree, a fossil or a Pokemon placed as an object stands as it is (the people
+        // table's kind, BL-3184).
+        let person = |a: &Actor| crate::people_models::table().is_person(&a.object.graphics);
         let found = self
             .actors
             .iter()
-            .position(|a| a.present && a.at == ahead)
-            .or_else(|| self.actors.iter().position(|a| counter && a.present && a.at == across));
+            .position(|a| a.present && a.at == ahead && person(a))
+            .or_else(|| self.actors.iter().position(|a| counter && a.present && a.at == across && person(a)));
         if let Some(i) = found {
             self.actors[i].facing = Cell(-game.facing.0, -game.facing.1);
         }
