@@ -31,6 +31,7 @@ pub const RESULTS: [(&str, &str); 20] = [
     ("--choice-smoke", "choice-smoke-result.json"),
     ("--battle-looks-smoke", "battle-looks-smoke-result.json"),
     ("--bill-smoke", "bill-smoke-result.json"),
+    ("--pc-smoke", "pc-smoke-result.json"),
     ("--own-smoke", "own-smoke-result.json"),
     ("--exhibit-smoke", "exhibit-smoke-result.json"),
 ];

@@ -23,6 +23,7 @@
     { "paths": ["rust-prototype/src/launcher.rs", "rust-prototype/src/launcher_smoke.rs"], "smokes": ["launcher-smoke", "pad-smoke", "team-smoke"] },
     { "paths": ["rust-prototype/src/boxes_screen.rs"], "smokes": ["team-smoke", "service-smoke", "pad-smoke"] },
     { "paths": ["rust-prototype/src/evolution_screen.rs"], "smokes": ["team-smoke", "battle-flow-smoke"] },
+    { "paths": ["rust-prototype/src/scripted_battle.rs"], "smokes": ["team-smoke", "battle-flow-smoke"] },
     { "paths": ["rust-prototype/src/smoke_report.rs"], "smokes": ["check", "team-smoke"] },
     { "paths": ["rust-prototype/src/field_hud.rs"], "smokes": ["team-smoke", "pad-smoke", "service-smoke", "field-smoke"] },
     { "paths": ["rust-prototype/src/controller_routes.rs"], "smokes": ["pad-smoke"] },
