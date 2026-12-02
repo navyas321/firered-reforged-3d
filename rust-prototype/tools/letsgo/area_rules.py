@@ -502,7 +502,7 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
                 if kind == 'rock':
                     pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
                 else:
-                    pools[kind] = sources(things_by_model, kind)
+                    pools[kind] = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
             pool = pools[kind]
             if not pool:
                 out.append(dict(cell=[x, z], kind=kind, source=None))
@@ -528,6 +528,34 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
                 low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
     return out
 
+def is_cliff_face(p):
+    """S-28: a piece made of a Let's Go cliff material (cliff01_com_..., a terrain wall) is no rock: stood on a blocked cell as a
+    fill it was a thin brown plank on the grass (Route 2 drew 175 of them in rows)."""
+    names = [n for n, _ in p['tris']]
+    return sum(1 for n in names if re.match(r'cliff\d', n or '')) * 2 > len(names)
+
+
+def has_a_body(p):
+    """S-28: a boulder has a body: its shortest side (width, depth or height) is at least a quarter of its longest. A flat card
+    (a rock's soft-edged mask laid on the ground) is no boulder."""
+    ys = [v[1] for _, tri in p['tris'] for v in tri]
+    sides = (p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2], max(ys) - min(ys))
+    return max(sides) > 0 and min(sides) >= 0.25 * max(sides)
+
+
+TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree is
+
+
+def is_tree_sized(t):
+    """S-29: a tree FireRed blocks a cell with is drawn by a thing as wide as a tree. A low shrub or a hedge piece (a fifth of a cell
+    across) stood on every cell of a tree row drew it as one long dark streak of undergrowth (Route 2)."""
+    if 'bbox' not in t:
+        return True
+    x0, x1, z0, z1 = t['bbox']
+    return max(x1 - x0, z1 - z0) >= TREE_MIN
+
+
 def boulders(parts):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell)."""
-    return [p for p in parts if p['kind'] in ('rock', 'wall') and p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER]
+    return [p for p in parts if p['kind'] in ('rock', 'wall') and p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
+            and not is_cliff_face(p) and has_a_body(p)]
