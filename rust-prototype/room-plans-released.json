@@ -1341,6 +1341,7 @@
    "pieces": {
     "gym statue": {
      "source": "t003gym/t003gym01_00:statue_set#lumps0",
+     "grouping": "boxes",
      "size": [
       0.707,
       1.822,
@@ -1349,6 +1350,7 @@
     },
     "rock": {
      "source": "t003gym/t003gym01_00:rock#lumps10",
+     "grouping": "boxes",
      "size": [
       0.952,
       0.798,
@@ -2323,6 +2325,7 @@
    "pieces": {
     "counter": {
      "source": "t003fs01/t003fs01_00:counter_set#lumps8",
+     "grouping": "boxes",
      "size": [
       1.193,
       1.15,
@@ -2331,6 +2334,7 @@
     },
     "display case": {
      "source": "t003fs01/t003fs01_00:showcase_set#lumps0",
+     "grouping": "boxes",
      "size": [
       1.609,
       0.65,
@@ -3579,6 +3583,7 @@
    "pieces": {
     "counter": {
      "source": "t002fs01/t002fs01_00:counter_set#lumps8",
+     "grouping": "boxes",
      "size": [
       1.193,
       1.15,
@@ -3587,6 +3592,7 @@
     },
     "display case": {
      "source": "t002fs01/t002fs01_00:showcase_set#lumps0",
+     "grouping": "boxes",
      "size": [
       1.609,
       0.65,

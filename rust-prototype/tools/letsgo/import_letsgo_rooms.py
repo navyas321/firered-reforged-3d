@@ -303,6 +303,8 @@ class Model:
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
+        # How a lump group was made, for the pin (RC-24): "closed" (boxes within boxes and what stands on it, RC-26) or "boxes".
+        self.grouped = {}
         # What is worked out once per model (a part's extent, a surface, the lumps, the candidates) and kept: the
         # search looks at the same parts for every kind of every room. A part's triangles never change once made.
         self.extents = {}
@@ -577,12 +579,12 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12, contain=True):
+    def lump_groups(self, bone, want, most=12, contain=True, close=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain)
+        key = (bone, tuple(want), contain, close)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -628,7 +630,7 @@ class Model:
                     if j not in joined and ob[0] >= b[0] - 5 and ob[1] <= b[1] + 5 and ob[2] >= b[2] - 5 and ob[3] <= b[3] + 5:
                         members.append(j)
                         joined.add(j)
-                if contain:
+                if contain and close:
                     # RC-26: a piece goes with what it stands on, and a support with what stands on it: lumps that touch the
                     # group's lumps from above or below (a monitor on its desk, a desk's legs under its top, books on a shelf)
                     # are one piece with them, for placing and for the footprint. A group that then no longer fits its cells
@@ -660,6 +662,8 @@ class Model:
             seen.add(members)
             i = len(self.m["bones"]) + len(self.objects)
             self.objects[i] = (bone, [t for j in sorted(members) for t in lumps[j][1]], "lumps%d" % len(ids))
+            if contain:
+                self.grouped[i] = "closed" if close else "boxes"
             ids.append(i)
             if len(ids) >= most:
                 break
@@ -1365,9 +1369,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 if mdl is not None:
                     pool = [o for _, o, _ in mdl.candidates(words, stairs, table["kinds"][kind].get("parts", {}).get(room["building"], []), info.get("device", False))]
                     if key == room["letsgo"] and info["class"] == "piece":
+                        # A pin says how its lump group was made (the rooms 0.10.3 shipped have none: no containment).
+                        how = pin.get("grouping")
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
-                            pool += mdl.lump_groups(part, want[:2], contain=False)
+                            pool += mdl.lump_groups(part, want[:2], contain=bool(how), close=(how == "closed"))
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
@@ -1612,6 +1618,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
                     "size": [round((max(xs) - min(xs)) / UNIT, 3), round((max(ys) - min(ys)) / UNIT, 3), round((max(zs) - min(zs)) / UNIT, 3)],
                     "y": [round(min(ys) / UNIT, 3), round(max(ys) / UNIT, 3)]}
+            if mdl.grouped.get(bones[0]):
+                item["grouping"] = mdl.grouped[bones[0]]
             if info.get("stand"):
                 # FA-8: the height one stands at on it: its highest point over its middle.
                 mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
@@ -1691,6 +1699,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     e["joined_into"] = v["joined_into"]
                 else:
                     e["size"] = v["size"]
+                    if "grouping" in v:
+                        e["grouping"] = v["grouping"]
                     if "joins" in v:
                         e["joins"] = v["joins"]
                     if v.get("whole"):
