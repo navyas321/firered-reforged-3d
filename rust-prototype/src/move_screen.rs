@@ -185,6 +185,7 @@ mod tests {
         let event = |side: u8, id: &str, charging: bool, turn: u8| ShowEvent::AttackAnimation { side, target: 1 - side, move_id: id.into(), class: AttackClass::Physical, at_self: false, plays: true, charging, turn };
         let mut p = Player::default();
         p.begin(vec![Beat::Choose]);
+        p.step(0.01, false, false);
         let mut last = Last::default();
         let mut run = |p: &mut Player, e: ShowEvent| -> Vec<(f32, move_tasks::Pose, move_tasks::Pose)> {
             let beats = battle_director::turn_beats(&[e], false, "", true);
