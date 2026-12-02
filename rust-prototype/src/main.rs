@@ -80,6 +80,8 @@ mod mon_pic;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
 mod welcome;
 mod stage_scale;
+mod bindings;
+mod controls_screen;
 mod welcome_screen;
 mod option_screen;
 mod pokedex_screen;
@@ -1653,6 +1655,11 @@ fn input(
         if pick == Some(KeyCode::F19) {
             p.menu = false;
             report_screen.pending = 3;
+        }
+        // CONTROLS GUIDE (BL-3250): OPTION closes and the guide's pages open over the field, as a new game opens them.
+        if pick == Some(KeyCode::F29) && !battle.active && !title_screen.open && welcome.welcome.is_none() {
+            p.menu = false;
+            welcome.open_guide();
         }
         if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
             p.menu = false;

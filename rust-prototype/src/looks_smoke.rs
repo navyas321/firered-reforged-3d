@@ -89,6 +89,12 @@ pub(super) struct LooksSmoke {
     /// How many moves each recipe got, and how many of them had a look drawn (all of them, or a failure is written).
     recipes: BTreeMap<String, u32>,
     drawn: u32,
+    /// The sounds the move being played asked for, and the total over the moves (ML-6: a look that asks for none fails).
+    cues_total: u32,
+    /// How many cues asked for a sound whose file is not in the installed set (Setup did not render it): said as a number.
+    missing: u32,
+    /// Whether Setup's rendered sounds are installed here at all (a hidden run in a bare folder has none: then `missing` is 0).
+    installed: bool,
     models_checked: u32,
     shots: Vec<String>,
     done: bool,
@@ -155,6 +161,7 @@ pub(super) fn drive(
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
     real: Res<Time<Real>>,
+    sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform)>,
     mut exit: MessageWriter<AppExit>,
@@ -166,6 +173,8 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
+    sm.missing = sound.sounds.missing_sounds().len() as u32;
+    sm.installed = sound.sounds.has_files();
     keys.release(KeyCode::Digit1);
     keys.release(KeyCode::Space);
     let finish = |sm: &mut LooksSmoke, session: &persistence::Session, exit: &mut MessageWriter<AppExit>| {
@@ -186,6 +195,9 @@ pub(super) fn drive(
             "moves": sm.moves.len(),
             "recipes": sm.recipes,
             "looks_drawn": sm.drawn,
+            "sound_cues_asked": sm.cues_total,
+            "sound_set_installed": sm.installed,
+            "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
             "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
             "worst_frame_ms_by_move": if sm.pictures { serde_json::json!(sm.worst_ms) } else { serde_json::Value::Null },
@@ -329,12 +341,13 @@ pub(super) fn drive(
                 if row.length_secs() > move_looks::MAX_LOOK_SECS {
                     sm.failures.push(format!("{id}: its look runs {:.2} s", row.length_secs()));
                 }
-                let event = |charging: bool, plays: bool| ShowEvent::AttackAnimation { side: side as u8, target: (1 - side) as u8, move_id: id.clone(), class, at_self, plays, charging };
+                let event = |charging: bool, plays: bool, turn: u8| ShowEvent::AttackAnimation { side: side as u8, target: (1 - side) as u8, move_id: id.clone(), class, at_self, plays, charging, turn };
                 let events = match kind {
-                    Kind::Plain | Kind::Cut => vec![event(false, true)],
-                    Kind::NoEffect => vec![event(false, false)],
-                    Kind::Multi => vec![event(false, true); 3],
-                    Kind::TwoTurn => vec![event(true, true), event(false, true)],
+                    Kind::Plain | Kind::Cut => vec![event(false, true, 0)],
+                    Kind::NoEffect => vec![event(false, false, 0)],
+                    // The engine counts a multi-hit move's animations up from 0; a two-turn move's charge is 0 and its release 1.
+                    Kind::Multi => (0..3).map(|n| event(false, true, n)).collect(),
+                    Kind::TwoTurn => vec![event(true, true, 0), event(false, true, 1)],
                 };
                 if kind == Kind::Plain {
                     *sm.recipes.entry(row.recipe.clone()).or_default() += 1;
@@ -358,6 +371,11 @@ pub(super) fn drive(
                 if !sm.serials.contains(&l.serial) {
                     sm.serials.push(l.serial);
                     sm.charge_flags.push(l.charging);
+                    // ML-6: every look asks for at least one of its move's own sounds.
+                    sm.cues_total += director.player.look_cues as u32;
+                    if director.player.look_cues == 0 {
+                        sm.failures.push(format!("{id}: a look asked for no sound cue"));
+                    }
                 }
                 if l.move_id != id {
                     sm.failures.push(format!("{id}: the director played {}", l.move_id));

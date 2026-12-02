@@ -109,8 +109,9 @@ pub struct Room {
     /// Empty for a built room; otherwise why it is not built yet ("candidates", or "left: <fixture and reason>"),
     /// named by RC-9's count.
     pub status: String,
-    /// RC-24: a room released as built (0.10.2) is never taken back by a new rule: RC-19's bound lists its squeeze as a
-    /// fault to fix and the room stays built.
+    /// RC-24: a room the newest release shipped as built is never taken back by a new rule: RC-19's bound lists its squeeze
+    /// as a fault to fix and the room stays built. The set is "the rooms the newest release shipped as built" and grows
+    /// with every release (0.10.3 shipped these ten).
     pub released: bool,
 }
 
@@ -517,6 +518,19 @@ pub fn plan(map: &Map) -> Plan {
             } else {
                 toward(&feet, entrance)
             };
+            // RC-11n, RC-19: a long thin piece faces across its run, never along it (a booth counter along a wall faces the
+            // room, not the wall's end): the side of its long edge that is room.
+            let (run_w, run_d) = (x1 - x0 + 1, z1 - z0 + 1);
+            let room_on = |d: Side| feet.iter().all(|&c| inside(c.offset(d.step())));
+            let front = if stairs || info.class != Class::Piece || info.stand || event.is_some() || whole.is_some() {
+                front
+            } else if run_w >= 2 * run_d && matches!(front, Side::East | Side::West) {
+                [Side::South, Side::North].into_iter().find(|&d| room_on(d)).unwrap_or(front)
+            } else if run_d >= 2 * run_w && matches!(front, Side::North | Side::South) {
+                [Side::East, Side::West].into_iter().find(|&d| room_on(d)).unwrap_or(front)
+            } else {
+                front
+            };
             let stairs = stairs.then(|| {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
                 let landing = group.iter().copied().find(|&c| !blocked(c));
@@ -674,7 +688,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
         let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
             .iter()
             .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
-            .and_then(|p| p.stairs);
+            .map(|p| (p.stairs.map_or(false, |(up, _)| up), ()));
         if let Some((up, _)) = beside {
             if !out.iter().any(|(c, _)| *c == w.at) {
                 out.push((w.at, up));
@@ -706,10 +720,10 @@ mod tests {
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 15;
+    const RELEASED_NOT_BUILT: usize = 12;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_882;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_686;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -722,16 +736,13 @@ mod tests {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        // RC-24: the four rooms of 0.10.2 are built whatever a later rule says.
-        // The flag is on exactly these four and on no other room, so it cannot be put on one to dodge the bound.
+        // RC-24: the rooms the newest release (0.10.3) shipped as built are built whatever a later rule says.
+        // The flag is on exactly these ten and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
-        assert_eq!(flagged, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
-        for m in &flagged {
-            assert!(rooms().rooms.iter().any(|r| r.map == *m && r.status.is_empty()), "{m} was released as built");
-        }
         assert_eq!(
-            built,
+            flagged,
             [
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
@@ -741,6 +752,27 @@ mod tests {
                 "Route22_NorthEntrance",
                 "Route2_House",
                 "ViridianCity_House",
+                "ViridianCity_PokemonCenter_1F",
+                "ViridianCity_School",
+            ]
+        );
+        for m in &flagged {
+            assert!(rooms().rooms.iter().any(|r| r.map == *m && r.status.is_empty()), "{m} was released as built");
+        }
+        assert_eq!(
+            built,
+            [
+                "PalletTown_PlayersHouse_1F",
+                "PalletTown_PlayersHouse_2F",
+                "PalletTown_RivalsHouse",
+                "PewterCity_Gym",
+                "PewterCity_House1",
+                "PewterCity_House2",
+                "PewterCity_Mart",
+                "Route22_NorthEntrance",
+                "Route2_House",
+                "ViridianCity_House",
+                "ViridianCity_Mart",
                 "ViridianCity_PokemonCenter_1F",
                 "ViridianCity_School",
             ]
