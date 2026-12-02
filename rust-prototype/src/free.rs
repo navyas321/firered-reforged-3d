@@ -644,7 +644,7 @@ impl Controller {
                 // Door thresholds are solid cells; trigger before the circular body hits them.
                 if axis == 1 && amount < 0. && vector[1] < -0.5 && self.warp_ready {
                     if let Some(w) = m.warps.iter().find(|w| {
-                        m.behavior(w.at) == 0x69
+                        [0x69, 0x6f].contains(&m.behavior(w.at))
                             && (next[0] - w.at.0 as f32).abs() < 0.30
                             && self.position[1] > w.at.1 as f32 + 0.5
                             && next[1] <= w.at.1 as f32 + 0.75
