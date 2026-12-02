@@ -86,10 +86,6 @@ NOT_YET_GROUPS = {
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
     },
     "Bill's teleporter": {
-        'AnimateTeleporterCable': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
-        'AnimateTeleporterHousing': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
-        'SpawnCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
-        'RemoveCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
     },
     'berry powder': {
         'DisplayBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
@@ -153,9 +149,6 @@ NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() fo
 # Names the runner HAS but answers with a stand-in that is not FireRed's behaviour (facts 2.2). Each is a stub while its test
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
 STUB_GROUPS = {
-    'trades (with the party chooser)': {
-        'ChoosePartyMon': 'field_screen.rs sets VAR_0x8004 = 6 ("nothing chosen"): every script that asks (the trades, Daisy\'s grooming) answers declined',
-    },
     'CUT, SURF, STRENGTH, ROCK SMASH, WATERFALL, DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_CUT_ON_TREE': 'field.rs reads and leaves every field effect but the Center heal: no cut scene (EventScript_CutTree)',
         'dofieldeffect FLDEFF_USE_SURF': 'no surf scene (EventScript_UseSurf)',
@@ -263,8 +256,8 @@ def noop_names():
 
 
 def stub_names():
-    """The stand-ins that are still stand-ins, read from the runner's source: ChoosePartyMon while its arm only writes the
-    "nothing chosen" answer; a dofieldeffect for any FLDEFF_ the field screen has no arm of its own for."""
+    """The stand-ins that are still stand-ins, read from the runner's source: a dofieldeffect for any FLDEFF_ the field screen
+    has no arm of its own for."""
     screen = (ROOT / 'src/field_screen.rs').read_text(encoding='utf-8')
     out = set()
     handled = set(re.findall(r'Host::DoFieldEffect\((FLDEFF_\w+)\)', screen))
@@ -475,8 +468,6 @@ def walk_scripts(starts, archive, seen=None):
                     reached.setdefault(special, set()).add(origin)
                     if special not in specials:
                         gaps.setdefault(special, set()).add(origin)
-                    if special == 'ChoosePartyMon':
-                        gaps.setdefault('@use ChoosePartyMon', set()).add(origin)
                 elif name == 'dofieldeffect':
                     gaps.setdefault('@use dofieldeffect ' + effects.get(values[0], str(values[0])), set()).add(origin)
                 elif name in ('applymovement', 'applymovementat'):

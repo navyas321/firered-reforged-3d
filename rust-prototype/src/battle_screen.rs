@@ -24,11 +24,14 @@ pub(super) struct Screen {
     /// The world battle's opening lines before "Go! {mon}!" in FireRed's words (battle_director::opening_lines), set where
     /// the field starts it. Empty for the practice battle, which is not directed.
     pub opening: Vec<String>,
-    /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with: the one the field draws, or
-    /// the trainer class's when no person on the map is (people-models.json draws both). None in a wild battle.
+    /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
+    /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
     /// The old man's lesson is playing (old_man_lesson.rs): a battle the player takes no part in.
     pub demo: Option<super::old_man_lesson::Lesson>,
+    /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
+    /// (people-models.json draws both; `foe_specs` lists them in that order).
+    pub trainer_pic: Option<String>,
     /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
@@ -223,6 +226,10 @@ pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Sess
         .collect()
 }
 impl Screen {
+    /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture.
+    pub fn foe_specs(&self) -> Vec<&str> {
+        [self.trainer_graphics.as_deref(), self.trainer_pic.as_deref()].into_iter().flatten().collect()
+    }
     /// The rival practice battle ("Rival battle", B / Y; BL-3113, D-296 RB-1 to RB-3): opened from the save, a practice
     /// one (not integrated: nothing gained or lost, RESTART and RETURN). With no team Pokémon able to battle it does not
     /// open and the line to show comes back.
@@ -251,6 +258,7 @@ impl Screen {
             opening: Vec::new(),
             trainer_graphics: None,
             demo: None,
+            trainer_pic: None,
             modern: false,
             other: None,
             bag: None,
