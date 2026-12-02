@@ -9,7 +9,7 @@
 use super::persistence;
 use bevy::prelude::*;
 use firered_native_prototype::core::Data;
-use firered_native_prototype::list_move::{Along, Dir};
+use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 
 /// The pockets shown, in FireRed's order (TM Case and Berry Pouch are their own screens later, E-11).
 pub(super) const POCKETS: [&str; 3] = ["ITEMS", "KEY ITEMS", "POKé BALLS"];
@@ -97,16 +97,20 @@ pub(super) enum Press {
     NextTab,
 }
 
-impl Press {
-    /// The arrow this press is, for the shared rule of moving a drawn list (list_move.rs).
-    pub(super) fn dir(self) -> Option<Dir> {
-        match self {
-            Press::Up => Some(Dir::Up),
-            Press::Down => Some(Dir::Down),
-            Press::Left => Some(Dir::Left),
-            Press::Right => Some(Dir::Right),
+firered_native_prototype::directional_press!(Press);
+
+/// USE, TOSS and CANCEL (and the toss question's YES / NO, `YES_NO`) are drawn side by side.
+pub(super) const ACTIONS_SHAPE: Shape = Shape::Row;
+
+impl BagScreen {
+    /// The shape of what is on screen to choose from, when the BAG is open.
+    pub(super) fn shape(&self) -> Option<Shape> {
+        self.open.then_some(()).and_then(|_| match self.mode {
+            Mode::Actions(_) => Some(ACTIONS_SHAPE),
+            Mode::TossConfirm(..) => Some(YES_NO),
+            Mode::List => Some(Shape::Column),
             _ => None,
-        }
+        })
     }
 }
 
@@ -218,7 +222,7 @@ impl BagScreen {
             // USE, TOSS and CANCEL are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let Some(d) = press.dir() {
-                    *i = Along::Row.wrap(*i, actions(pocket).len(), d);
+                    *i = ACTIONS_SHAPE.step(*i, actions(pocket).len(), d, Wrap::Stops);
                 }
             }
             (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
@@ -259,7 +263,7 @@ impl BagScreen {
             (Mode::TossCount(_), Press::Back) => self.mode = Mode::Actions(1),
             (Mode::TossConfirm(_, yes), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let Some(d) = press.dir() {
-                    *yes = Along::Row.toggle(*yes, d);
+                    *yes = answer(*yes, d);
                 }
             }
             (Mode::TossConfirm(n, true), Press::Confirm) => {

@@ -8,7 +8,7 @@
 //! question, FireRed's lines, the money and the bag. The screens (shop_screen.rs, shop_draw.rs) turn keys into
 //! `Press`es and draw what `Shop` holds.
 use crate::core::{Data, State};
-use crate::list_move::{Along, Dir};
+use crate::list_move::{Shape, Wrap, YES_NO, answer};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -230,14 +230,21 @@ pub enum Press {
     NextTab,
 }
 
-impl Press {
-    /// The arrow this press is, for the shared rule of moving a drawn list (list_move.rs).
-    pub fn dir(self) -> Option<Dir> {
-        match self {
-            Press::Up => Some(Dir::Up),
-            Press::Down => Some(Dir::Down),
-            Press::Left => Some(Dir::Left),
-            Press::Right => Some(Dir::Right),
+crate::directional_press!(Press);
+
+/// BUY, SELL and EXIT are drawn side by side.
+pub const MENU_SHAPE: Shape = Shape::Row;
+
+impl Shop {
+    /// The shape of what is on screen to choose from, when the shop is open.
+    pub fn shape(&self) -> Option<Shape> {
+        if !self.open {
+            return None;
+        }
+        match self.mode {
+            Mode::Menu => Some(MENU_SHAPE),
+            Mode::BuyConfirm { .. } | Mode::SellConfirm { .. } => Some(YES_NO),
+            Mode::Buy | Mode::Sell => Some(Shape::Column),
             _ => None,
         }
     }
@@ -371,7 +378,7 @@ impl Shop {
                 // BUY, SELL and EXIT are drawn side by side: left and right move them (BL-3244).
                 Press::Up | Press::Down | Press::Left | Press::Right => {
                     if let Some(d) = press.dir() {
-                        self.menu_cursor = Along::Row.clamp(self.menu_cursor, MENU.len(), d);
+                        self.menu_cursor = MENU_SHAPE.step(self.menu_cursor, MENU.len(), d, Wrap::Stops);
                     }
                 }
                 Press::Confirm => match self.menu_cursor {
@@ -409,7 +416,7 @@ impl Shop {
                 _ => {}
             },
             Mode::BuyConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: press.dir().map_or(yes, |d| Along::Row.toggle(yes, d)) },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: press.dir().map_or(yes, |d| answer(yes, d)) },
                 Press::Confirm if yes => {
                     self.mode = match buy(data, state, item, n) {
                         Ok(_) => {
@@ -457,7 +464,7 @@ impl Shop {
                 _ => {}
             },
             Mode::SellConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: press.dir().map_or(yes, |d| Along::Row.toggle(yes, d)) },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: press.dir().map_or(yes, |d| answer(yes, d)) },
                 Press::Confirm if yes => {
                     self.mode = match sell(data, shops, state, item, n) {
                         Ok(pay) => {

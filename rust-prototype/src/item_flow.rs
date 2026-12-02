@@ -11,7 +11,7 @@ use super::team_screen::{Mode, Press, Team};
 use firered_native_prototype::core::{Data, Pokemon, State};
 use firered_native_prototype::item_use as iu;
 use firered_native_prototype::learn;
-use firered_native_prototype::list_move::Along;
+use firered_native_prototype::list_move::answer;
 use firered_native_prototype::tm_case;
 use std::collections::HashSet;
 
@@ -59,7 +59,7 @@ fn leave(team: &mut Team) {
 /// One line is said and waits for A or B; the lines after it follow one by one.
 /// YES / NO side by side: left and right (the arrows) answer between them; LB and RB (Prev, Next) turn it over too.
 fn row_toggle(yes: bool, press: Press) -> bool {
-    press.dir().map_or(!yes, |d| Along::Row.toggle(yes, d))
+    press.dir().map_or(!yes, |d| answer(yes, d))
 }
 
 fn say(team: &mut Team, lines: Vec<String>) {

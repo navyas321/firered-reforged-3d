@@ -11,6 +11,7 @@ use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::{Preferences, Simulation, battle_screen, field_screen, models, persistence, portraits, team_screen};
 use bevy::prelude::*;
+use firered_native_prototype::list_move::{Dir, answer};
 
 /// A start-menu entry, in FireRed's order (POKéDEX, BAG and the Trainer Card are shown from L3 to L6).
 #[allow(dead_code)]
@@ -260,7 +261,9 @@ pub(super) fn pick_press(n: usize, p: Press) -> (usize, Option<bool>) {
 /// given: Some(true) saves, Some(false) goes back to the menu, None keeps asking.
 pub(super) fn ask(yes: bool, p: Press) -> (bool, Option<bool>) {
     match p {
-        Press::Up | Press::Down => (!yes, None),
+        // YES is the left answer and NO the right one, and the ends stop (FireRed's NoWrap yes / no).
+        Press::Up => (answer(yes, Dir::Left), None),
+        Press::Down => (answer(yes, Dir::Right), None),
         Press::Choose => (yes, Some(yes)),
         Press::Back => (yes, Some(false)),
         Press::PartyOrder => (yes, None),

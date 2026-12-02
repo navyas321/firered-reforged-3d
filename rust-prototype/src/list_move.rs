@@ -1,10 +1,15 @@
-//! The one rule for moving the highlight of a drawn list of choices (BL-3244): a list is moved along the direction it is
-//! DRAWN in. A row (SUMMARY, SWITCH, NICKNAME, CANCEL side by side; YES and NO side by side) is moved by LEFT and RIGHT;
-//! a column by UP and DOWN. The other pair does nothing there. The keyboard's arrows, the d-pad and the stick all arrive
-//! as the arrow keys, so each screen turns its press into a `Dir` and asks this part; none keeps its own rule.
-//! (A grid, FireRed's `multichoicegrid`, moves both ways by its own cells: choice_list.rs.)
+//! The one rule for moving the highlight of a set of choices (BL-3244): a set of choices gets its SHAPE once, where it is
+//! built and drawn (`Shape::Row`, `Shape::Column`, `Shape::Grid`), and `Shape::step` turns an arrow into its move. A row is
+//! moved by LEFT and RIGHT, a column by UP and DOWN, a grid by all four along its cells; the other pair does nothing on a
+//! row or a column. The keyboard's arrows, the d-pad and the stick all arrive as the arrow keys, so one rule covers all
+//! three; a held key repeats along the shape (`Shape::repeats`); the bottom bar names the keys the shape moves by
+//! (`Shape::keys`), so no screen shows keys that do not move it.
+//!
+//! Wrap is FireRed's one rule (`Wrap`): the party's action list and every YES / NO stop at their ends (party_menu.c and
+//! menu.c: the NoWrap menu inputs); the lists FireRed wraps (script lists with more than three rows, never on a held
+//! repeat) keep theirs in choice_list.rs.
 
-/// A direction press.
+/// An arrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
     Up,
@@ -13,71 +18,130 @@ pub enum Dir {
     Right,
 }
 
-/// The way a list is drawn.
+/// How a set of choices is laid out, and so how it moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Along {
+pub enum Shape {
+    /// Side by side: SUMMARY, SWITCH, NICKNAME, CANCEL; YES and NO.
     Row,
+    /// One under the other.
     Column,
+    /// Cells in rows of `columns`: left and right along a row, up and down by a row.
+    Grid(usize),
 }
 
-impl Along {
-    /// Back (-1) or forward (+1) for the pair that belongs to this direction; None for the other pair.
-    pub fn delta(self, d: Dir) -> Option<i32> {
-        match (self, d) {
-            (Along::Row, Dir::Left) | (Along::Column, Dir::Up) => Some(-1),
-            (Along::Row, Dir::Right) | (Along::Column, Dir::Down) => Some(1),
-            _ => None,
+/// What an end of the set does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrap {
+    Wraps,
+    Stops,
+}
+
+/// The two answers of every YES / NO: side by side, stopping at their ends (FireRed's NoWrap yes / no menu).
+pub const YES_NO: Shape = Shape::Row;
+
+impl Shape {
+    /// Whether the arrow moves a set of this shape.
+    pub fn moves(self, d: Dir) -> bool {
+        match self {
+            Shape::Row => matches!(d, Dir::Left | Dir::Right),
+            Shape::Column => matches!(d, Dir::Up | Dir::Down),
+            Shape::Grid(_) => true,
         }
     }
-    /// The cursor of `n` choices after the press, wrapping round; unchanged by the other pair.
-    pub fn wrap(self, cursor: usize, n: usize, d: Dir) -> usize {
-        let n = n.max(1);
-        match self.delta(d) {
-            Some(step) => (cursor as i32 + step).rem_euclid(n as i32) as usize,
-            None => cursor.min(n - 1),
+    /// The cursor of `len` choices after the arrow; unchanged by an arrow the shape does not move by, and at an end where
+    /// the set stops.
+    pub fn step(self, cursor: usize, len: usize, d: Dir, wrap: Wrap) -> usize {
+        let len = len.max(1);
+        let cursor = cursor.min(len - 1);
+        let (back, by) = match (self, d) {
+            (Shape::Row, Dir::Left) | (Shape::Column, Dir::Up) | (Shape::Grid(_), Dir::Left) => (true, 1),
+            (Shape::Row, Dir::Right) | (Shape::Column, Dir::Down) | (Shape::Grid(_), Dir::Right) => (false, 1),
+            (Shape::Grid(columns), Dir::Up) => (true, columns.max(1)),
+            (Shape::Grid(columns), Dir::Down) => (false, columns.max(1)),
+            _ => return cursor,
+        };
+        match wrap {
+            Wrap::Wraps => {
+                let moved = if back { (cursor + len - by % len) % len } else { (cursor + by) % len };
+                moved
+            }
+            Wrap::Stops => {
+                if back {
+                    cursor.saturating_sub(by)
+                } else {
+                    let to = cursor + by;
+                    if to < len { to } else { cursor }
+                }
+            }
         }
     }
-    /// The cursor after the press, stopping at the ends.
-    pub fn clamp(self, cursor: usize, n: usize, d: Dir) -> usize {
-        let n = n.max(1);
-        match self.delta(d) {
-            Some(step) => (cursor as i32 + step).clamp(0, n as i32 - 1) as usize,
-            None => cursor.min(n - 1),
-        }
+    /// The arrows a held key repeats along: the ones the shape moves by.
+    pub fn repeats(self, d: Dir) -> bool {
+        self.moves(d)
     }
-    /// Two choices (YES / NO): the highlighted answer after the press. `yes` is the first choice.
-    pub fn toggle(self, yes: bool, d: Dir) -> bool {
-        self.wrap(usize::from(!yes), 2, d) == 0
-    }
-    /// What a bottom bar names for the keys that move this list.
+    /// What a bottom bar names for the keys that move a set of this shape.
     pub fn keys(self, pad_ui: bool) -> &'static str {
         match (pad_ui, self) {
             (true, _) => "D-pad",
-            (false, Along::Row) => "Left / Right",
-            (false, Along::Column) => "Up / Down",
+            (false, Shape::Row) => "Left / Right",
+            (false, Shape::Column) => "Up / Down",
+            (false, Shape::Grid(_)) => "Arrows",
         }
     }
+}
+
+/// The highlighted answer of a YES / NO after the arrow: YES is the left one, NO the right one, and the ends stop.
+pub fn answer(yes: bool, d: Dir) -> bool {
+    YES_NO.step(usize::from(!yes), 2, d, Wrap::Stops) == 0
+}
+
+/// Gives a press enum with the four arrows (`Up`, `Down`, `Left`, `Right`) its `dir()`: the one place the mapping is written.
+#[macro_export]
+macro_rules! directional_press {
+    ($press:ident) => {
+        impl $press {
+            /// The arrow this press is, for the shared rule of moving a set of choices (list_move.rs).
+            pub fn dir(self) -> Option<$crate::list_move::Dir> {
+                use $crate::list_move::Dir;
+                match self {
+                    $press::Up => Some(Dir::Up),
+                    $press::Down => Some(Dir::Down),
+                    $press::Left => Some(Dir::Left),
+                    $press::Right => Some(Dir::Right),
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The rule through a four-choice row and column: only the drawn pair moves, with wrap; two choices toggle on it.
+    /// A row and a column through every arrow: only the shape's pair moves; the ends stop or wrap as asked; a grid moves by
+    /// its cells.
     #[test]
-    fn a_list_moves_along_the_way_it_is_drawn() {
-        for (along, back, forward, other) in [(Along::Row, Dir::Left, Dir::Right, [Dir::Up, Dir::Down]), (Along::Column, Dir::Up, Dir::Down, [Dir::Left, Dir::Right])] {
-            assert_eq!(along.wrap(0, 4, forward), 1);
-            assert_eq!(along.wrap(3, 4, forward), 0);
-            assert_eq!(along.wrap(0, 4, back), 3);
-            assert_eq!(along.clamp(0, 4, back), 0);
-            assert_eq!(along.clamp(3, 4, forward), 3);
+    fn a_set_moves_along_its_shape_and_stops_at_its_ends() {
+        for (shape, back, forward, other) in [(Shape::Row, Dir::Left, Dir::Right, [Dir::Up, Dir::Down]), (Shape::Column, Dir::Up, Dir::Down, [Dir::Left, Dir::Right])] {
+            assert_eq!((shape.step(0, 4, forward, Wrap::Stops), shape.step(3, 4, forward, Wrap::Stops)), (1, 3), "{shape:?} stops at its end");
+            assert_eq!((shape.step(0, 4, back, Wrap::Stops), shape.step(3, 4, back, Wrap::Stops)), (0, 2));
+            assert_eq!((shape.step(3, 4, forward, Wrap::Wraps), shape.step(0, 4, back, Wrap::Wraps)), (0, 3));
             for d in other {
-                assert_eq!((along.wrap(2, 4, d), along.clamp(2, 4, d), along.delta(d)), (2, 2, None), "{along:?} {d:?}");
-                assert!(along.toggle(true, d));
+                assert!(!shape.moves(d) && !shape.repeats(d));
+                assert_eq!((shape.step(2, 4, d, Wrap::Stops), shape.step(2, 4, d, Wrap::Wraps)), (2, 2), "{shape:?} {d:?}");
             }
-            assert!(!along.toggle(true, forward));
-            assert!(along.toggle(false, back));
         }
+        // Two rows of three: left and right along a row, up and down by a row.
+        let grid = Shape::Grid(3);
+        assert_eq!((grid.step(1, 6, Dir::Right, Wrap::Stops), grid.step(1, 6, Dir::Down, Wrap::Stops), grid.step(4, 6, Dir::Up, Wrap::Stops)), (2, 4, 1));
+        assert_eq!((grid.step(4, 6, Dir::Down, Wrap::Stops), grid.step(0, 6, Dir::Up, Wrap::Stops)), (4, 0));
+    }
+
+    /// FireRed's yes / no: YES on the left, NO on the right, neither wraps.
+    #[test]
+    fn a_yes_no_answers_left_and_right_and_stops() {
+        assert!(answer(true, Dir::Left) && !answer(true, Dir::Right) && !answer(false, Dir::Right) && answer(false, Dir::Left));
+        assert!(answer(true, Dir::Up) && answer(true, Dir::Down) && !answer(false, Dir::Up) && !answer(false, Dir::Down));
     }
 }

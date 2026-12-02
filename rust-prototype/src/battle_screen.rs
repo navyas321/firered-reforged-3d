@@ -1,6 +1,7 @@
 //! Native UI adapter. World wild battles update only the native session state.
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
+use firered_native_prototype::list_move::{Shape, Wrap};
 use firered_native_prototype::battle::{Battle, Data};
 
 #[derive(Resource)]
@@ -751,6 +752,9 @@ pub(super) enum Action {
 /// What the battle's buttons say besides a move's or a Pokémon's name: in capitals, as FireRed writes its
 /// own choices (owner: "Do what pkmn actual uses", D-185; FireRed's own lower-case e with an accent kept).
 const CHOICES: [&str; 6] = ["POKéMON", "BALL", "RUN", "RESTART", "RETURN", "DO NOT LEARN"];
+/// The three choosers the battle shows in place of its actions (the moves and "Do not learn", a PP item's move, the team's
+/// slots) are rows of buttons: left and right move them, and they stop at their ends (BL-3244).
+const CHOOSER_SHAPE: Shape = Shape::Row;
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
 pub(super) struct LearnRow;
@@ -918,10 +922,8 @@ pub(super) fn controls(
             }
         }
         if let Some(ask) = screen.learn.front_mut() {
-            if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft) {
-                ask.cursor = (ask.cursor + 4) % 5;
-            } else if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight) {
-                ask.cursor = (ask.cursor + 1) % 5;
+            if let Some(d) = super::menu_repeat::arrow(&keys) {
+                ask.cursor = CHOOSER_SHAPE.step(ask.cursor, 5, d, Wrap::Stops);
             }
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
                 ask.cursor = 4;
@@ -938,10 +940,8 @@ pub(super) fn controls(
         const DIGITS: [KeyCode; 5] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
         if let Some(m) = screen.item_move.as_mut() {
-            if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft) {
-                m.cursor = (m.cursor + 4) % 5;
-            } else if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight) {
-                m.cursor = (m.cursor + 1) % 5;
+            if let Some(d) = super::menu_repeat::arrow(&keys) {
+                m.cursor = CHOOSER_SHAPE.step(m.cursor, 5, d, Wrap::Stops);
             }
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
                 chosen = Some(4);
@@ -959,16 +959,10 @@ pub(super) fn controls(
         const DIGITS: [KeyCode; 6] =
             [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
-        let step = if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft) {
-            len - 1
-        } else if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight) {
-            1
-        } else {
-            0
-        };
-        if step > 0 {
-            if let Some(t) = screen.team.as_mut() {
-                t.cursor = (t.cursor + step) % len;
+        if let (Some(d), Some(t)) = (super::menu_repeat::arrow(&keys), screen.team.as_mut()) {
+            let to = CHOOSER_SHAPE.step(t.cursor, len, d, Wrap::Stops);
+            if to != t.cursor {
+                t.cursor = to;
                 t.note = None;
             }
         }
