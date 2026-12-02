@@ -1763,6 +1763,9 @@ pub(super) fn drive(
                 sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), evo.shown.line.contains(want), format!("{:?} for {want:?}", evo.shown.line));
                 shot(sm, &mut c, &format!("trade-{}", sm.strip_shot + 1));
                 sm.strip_shot += 1;
+                // The last still is taken before A ends the scene (the picture is of the frame the key leaves alone).
+                sm.wait = if sm.strip_shot == TRADE_STILLS.len() + 1 { 30 } else { 1 };
+                return;
             }
             // A ends the last line.
             if matches!(run.phase, evolution_screen::Phase::Done) && sm.strip_shot == TRADE_STILLS.len() + 1 {

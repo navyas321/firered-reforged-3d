@@ -86,7 +86,7 @@ const TRADE_IN_SECS: f32 = 0.5;
 /// The player's ball leaves (rising out of the picture) and the other ball comes down, crossing it; SE_WARP_OUT at the start of
 /// the crossing and SE_WARP_IN when they pass (STATE_WAIT_FADE_IN_TO_CROSSING, STATE_CROSSING_MON_PICS_MOVE).
 const TRADE_OUT_AT: f32 = 3.0;
-const TRADE_OUT_SECS: f32 = 1.2;
+const TRADE_OUT_SECS: f32 = 1.6;
 const TRADE_DROP_AT: f32 = 3.4;
 const TRADE_PASS_AT: f32 = 3.9;
 /// The ball lands and bounces four times (sTradeBallVerticalVelocityTable's four bounces, SE_BALL_BOUNCE_1 to 4), then rests.
@@ -258,7 +258,7 @@ pub(super) fn trade_look(t: f32) -> Look {
 pub(super) fn trade_balls(t: f32) -> [(f32, f32, f32); 2] {
     let ramp = |from: f32, to: f32| smooth((t - from) / (to - from));
     const REST: f32 = 0.0;
-    const TOP: f32 = 1.8;
+    const TOP: f32 = 2.0;
     // The player's ball: grows where the Pokémon stood, drops to the floor beside it, rests, rises away.
     let mine = {
         let size = ramp(TRADE_BYE_AT, TRADE_BYE_AT + TRADE_IN_SECS) * (1. - ramp(TRADE_OUT_AT + TRADE_OUT_SECS - 0.2, TRADE_OUT_AT + TRADE_OUT_SECS));
@@ -268,7 +268,7 @@ pub(super) fn trade_balls(t: f32) -> [(f32, f32, f32); 2] {
     };
     // The other ball: it falls (quickening) from the top, crossing the first, then bounces.
     let fall = ((t - TRADE_DROP_AT) / (TRADE_LAND_AT - TRADE_DROP_AT)).clamp(0., 1.);
-    let mut height = lerp(TOP, REST, fall * fall);
+    let mut height = lerp(TOP, REST, fall);
     for (start, length, hop) in TRADE_BOUNCES {
         if t >= start && t < start + length {
             let u = (t - start) / length;
@@ -773,8 +773,8 @@ fn spawn_ball(c: &mut Commands, catalog: Option<&Catalog>, mats: &mut Assets<Sta
 
 /// The ball model is 8.5 cm across at its own size (battle_stage.rs BALL_SCALE).
 const BALL_SIZE: f32 = 0.085;
-/// A trade's ball is drawn this share of the Pokémon's height across.
-const TRADE_BALL_SHARE: f32 = 0.3;
+/// A trade's ball is drawn this share of the height of the Pokémon in view across.
+const TRADE_BALL_SHARE: f32 = 0.25;
 
 fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &AssetServer, mats: &mut Assets<StandardMaterial>, card: &Handle<Mesh>, layers: &RenderLayers, key: &str, at: Vec3) -> Actor {
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
@@ -916,9 +916,9 @@ pub(super) fn stage(
         }
     }
 
-    // A trade's two balls, in model heights of the bigger of the two Pokémon, each its own size (a share of that height).
+    // A trade's two balls, in model heights of the Pokémon in view (the camera's own unit), each a share of that height across.
     if let Phase::Hold(t) = run.phase {
-        let unit = p.old.height.max(p.new.height).max(0.4);
+        let unit = (if look.focus_new { p.new.height } else { p.old.height }).max(0.3);
         for (ball, (size, x, y)) in p.balls.iter_mut().zip(trade_balls(t)) {
             if ball.base.is_none() {
                 ball.base = transforms.get(ball.entity).ok().map(|t| t.scale);
