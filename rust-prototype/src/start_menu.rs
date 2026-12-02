@@ -358,7 +358,7 @@ fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, ret
         && !team.just_closed
         && !battle.active
         && !returning
-        && field_screen::field_free(field, &s.game)
+        && field_screen::field_takes_keys(field, &s.game)
         && !s.game.busy()
 }
 

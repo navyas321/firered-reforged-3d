@@ -1626,13 +1626,14 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
 /// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
 
-/// The field is free (field_control_avatar.c: input is not processed while a script's context is enabled): no script runs or waits
+/// The field takes the keys that act on it (field_control_avatar.c: input is not processed while a script's context is enabled): no script runs or waits
 /// (a chooser, a naming screen, a shop, a message), no trainer has seen the player, no map is being entered, nothing holds the
 /// player's body, and no line is up. Only then do the keys that act on the field act (quick save, the start menu, the team and
 /// its shortcuts, the game speed, the practice battle); while it is not, they do nothing: no sound, no half-open menu. A player's
 /// own step is not a hold (a key pressed mid-step is taken). OPTION (Tab) is the one way that stays: it only changes settings and
-/// holds I'M STUCK, the way out of a script that never ends (BL-2932).
-pub(super) fn field_free(field: &Field, game: &firered_native_prototype::Game) -> bool {
+/// holds I'M STUCK, the way out of a script that never ends (BL-2932). Not main.rs's `field_free` (the HUD's: no script and nothing in the box): a hint or a save's notice in the box must not
+/// stop the next key.
+pub(super) fn field_takes_keys(field: &Field, game: &firered_native_prototype::Game) -> bool {
     !field.active() && !field.sighting() && !field.entering() && !game.script_locked && game.dialogue.is_none()
 }
 
