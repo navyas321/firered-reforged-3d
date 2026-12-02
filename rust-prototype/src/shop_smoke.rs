@@ -27,6 +27,8 @@ enum Stage {
     Full,
     /// No balls and no money.
     Net,
+    /// B-14: a trainer of the Viridian Forest spots the player, a battle follows: the songs asked for.
+    Spot,
     Done,
 }
 
@@ -70,9 +72,10 @@ pub(super) fn drive(
     mut sm: ResMut<ShopSmoke>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
-    p: Res<Preferences>,
+    mut p: ResMut<Preferences>,
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
+    (battle, music): (Res<super::battle_screen::Screen>, Res<super::music::Music>),
     mut exit: MessageWriter<AppExit>,
     (screen, draw): (Res<ShopScreen>, Res<ShopDraw>),
 ) {
@@ -299,11 +302,68 @@ pub(super) fn drive(
                             }
                         } else if u > 100 {
                             sm.check("the shop closes after the net", !shop.open, String::new());
-                            finish(sm, &path, &session, &mut exit);
+                            sm.next(Stage::Spot);
                         }
                     }
                     _ => {}
                 },
+            }
+        }
+        // B-14: the Viridian Forest's trainer who sees two or more cells. The player is set in his sight with a strong team; his "!"
+        // asks for his song, the battle for the battle's, and the field's song is asked for again when it ends.
+        Stage::Spot => {
+            if sm.t == 1 {
+                p.actor_scenes = true;
+                p.field_scripts = true;
+                let persistence::Session { data, state, .. } = &mut *session;
+                let mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, 4, 40, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+                state.party.insert(0, mon);
+                s.place("viridian_forest", Cell(1, 1), None);
+                return;
+            }
+            if sm.t == 60 {
+                // The people of the forest are made: the player goes where one of them sees two cells.
+                let found = field.actors.actors.iter().find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2).map(|a| (a.at, a.facing, a.object.trainer_sight as i32));
+                let Some((at, facing, sight)) = found else {
+                    sm.check("a trainer of the forest stands where he can see the player", false, "none found".into());
+                    finish(sm, &path, &session, &mut exit);
+                    return;
+                };
+                s.place("viridian_forest", Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight), Some(Cell(-facing.0, -facing.1)));
+                return;
+            }
+            if sm.t > 60 {
+                if battle.active {
+                    sm.talked = true;
+                    // The battle: the first move, and the pages after it.
+                    match sm.t % 16 {
+                        0 => keys.press(KeyCode::Digit1),
+                        8 => keys.press(KeyCode::Space),
+                        _ => {}
+                    }
+                } else if sm.talked || sm.t % 12 == 0 {
+                    if !sm.talked {
+                        keys.press(KeyCode::Space);
+                    }
+                }
+                let ended = sm.talked && !battle.active;
+                if ended && sm.open_t.is_none() {
+                    sm.open_t = Some(sm.t);
+                }
+                if sm.open_t.is_some_and(|at| sm.t > at + 90) || sm.t > 6000 {
+                    let line: Vec<&str> = music.timeline.iter().map(|(_, t)| t.as_str()).collect();
+                    let spotted = line.iter().position(|t| t.starts_with("encounter song-28"));
+                    let fights = line.iter().position(|t| *t == "theme battle_trainer");
+                    let after = fights.and_then(|f| line.iter().skip(f + 1).find(|t| t.starts_with("theme") && **t != "theme battle_trainer"));
+                    let log: Vec<String> = music.timeline.iter().map(|(at, t)| format!("{at:.2}s {t}")).collect();
+                    eprintln!("[trainer-music] {}", log.join("; "));
+                    sm.check(
+                        "a trainer who spots the player asks for his song, the battle for its own, the field for its own again",
+                        matches!((spotted, fights), (Some(a), Some(b)) if a < b) && after.is_some(),
+                        log.join("; "),
+                    );
+                    finish(sm, &path, &session, &mut exit);
+                }
             }
         }
         Stage::Done => {}

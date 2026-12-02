@@ -109,6 +109,9 @@ pub(super) struct Field {
     pub(super) money_box: bool,
     /// A trainer that has seen the player, its scene under way (S-5): the "!", then its walk up, then its script.
     pub(super) sighting: Option<Sighting>,
+    /// The song a trainer plays now that he has spotted the player or been talked to (battle_setup.c PlayTrainerEncounterMusic,
+    /// by FireRed's number): from his "!" (or his first line) until the battle starts its own. music.rs plays it.
+    pub(super) encounter: Option<u16>,
     /// The Pokémon a script shows (FireRed's showmonpic, S-4's choosing scene, mon_pic.rs), until hidemonpic or the
     /// script's end.
     pub(super) mon_pic: Option<u16>,
@@ -156,6 +159,14 @@ impl Field {
     pub(super) fn waits_for_button(&self) -> bool {
         button_wait(self.waiting.as_ref())
     }
+    /// PlayTrainerEncounterMusic: the trainer's song begins, unless the battle's mode is one of FireRed's two that play none
+    /// (TRAINER_BATTLE_CONTINUE_SCRIPT_NO_MUSIC, ..._DOUBLE_NO_MUSIC) or a song is already playing (a sighting began it).
+    pub(super) fn start_encounter_music(&mut self, data: &firered_native_prototype::core::Data, trainer: u16, mode: u8) {
+        if matches!(mode, 1 | 8) || self.encounter.is_some() {
+            return;
+        }
+        self.encounter = data.encounter_song(trainer);
+    }
     /// A field effect plays and the script waits for it (the Pokemon Center's healing scene): the field is to be seen, with
     /// no empty text box over it.
     pub(super) fn effect_playing(&self) -> bool {
@@ -201,6 +212,7 @@ impl Field {
             script_label: String::new(),
             money_box: false,
             sighting: None,
+            encounter: None,
             mon_pic: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
@@ -426,6 +438,11 @@ impl Field {
                     let trainer = &self.actors.actors[i];
                     let (id, facing, script) = (trainer.object.local_id, trainer.facing, trainer.object.script.clone());
                     self.actors.exclaim(id);
+                    // ConfigureAndSetUpOneTrainerBattle runs the approach script at once, and it begins with
+                    // PlayTrainerEncounterMusic: the song starts with the "!".
+                    if let Some(trainer_id) = Vm::start(&self.data, &script).ok().and_then(|vm| vm.peek_trainer(&self.data)) {
+                        self.start_encounter_music(&session.data, trainer_id, 0);
+                    }
                     self.sighting = Some(Sighting::new(id, (distance - 1) as u8, script));
                     simulation.game.script_locked = true;
                     // TS-5: the player turns to face the trainer, except under FireRed original's rules, where the
@@ -1581,6 +1598,11 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
+    // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
+    // battle (a trainer who could not battle) leaves none playing.
+    if field.encounter.is_some() && (battle.active || (field.vm.is_none() && field.sighting.is_none() && simulation.game.pending_script.is_none())) {
+        field.encounter = None;
+    }
     // Y-6: the scripts' texts say the save's names.
     if field.names[0] != session.state.player_name() || field.names[1] != session.state.rival_name() {
         field.names = [session.state.player_name().into(), session.state.rival_name().into()];
@@ -2611,8 +2633,11 @@ pub(super) fn update(
                                 return Ok(());
                             }
                         }
+                        "PlayTrainerEncounterMusic" => {
+                            let (trainer, mode) = field.vm.as_ref().map_or((0, 0), |vm| (vm.battle_trainer, vm.battle_mode));
+                            field.start_encounter_music(&session.data, trainer, mode);
+                        }
                         "NullFieldSpecial"
-                        | "PlayTrainerEncounterMusic"
                         | "ShowTrainerIntroSpeech"
                         | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
@@ -4290,5 +4315,161 @@ mod button_wait_tests {
         assert!(button_wait(None) && button_wait(Some(&Host::WaitMessage)) && button_wait(Some(&Host::WaitButton)));
         assert!(!button_wait(Some(&Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL))));
         assert!(!button_wait(Some(&Host::WaitCry)));
+    }
+}
+
+/// B-14: the music a trainer plays when he spots the player.
+#[cfg(test)]
+mod trainer_music_tests {
+    use super::*;
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// Every trainer class that stands on a map the game has, and the song FireRed's table gives the trainers of it
+    /// (PlayTrainerEncounterMusic: 283 the ROCKET song, 284 the GIRL song, 285 the BOY song); read from the imported data, so the
+    /// table is FireRed's own. A class whose trainers differ in kind (a gym LEADER) names every song it plays.
+    #[test]
+    fn every_trainer_class_on_the_maps_has_the_song_firered_gives_it() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let core = firered_native_prototype::core::Data::source();
+        let script = Data::source();
+        let mut table: std::collections::BTreeMap<String, std::collections::BTreeSet<u16>> = Default::default();
+        for map in &world.maps {
+            for npc in &map.npcs {
+                if let Some(trainer) = Vm::start(&script, &npc.script).ok().and_then(|vm| vm.peek_trainer(&script)) {
+                    let class = core.trainer(trainer).map_or(String::new(), |t| t.cls.clone());
+                    table.entry(class).or_default().insert(core.encounter_song(trainer).expect("a trainer on a map has a song"));
+                }
+            }
+        }
+        // The table as the maps give it today (a class on a map added later is a line to add, with its song from FireRed's table).
+        // Spot-checked against trainers.h and battle_setup.c: the girls' classes (BEAUTY, LASS, PICNICKER, TWINS, YOUNG COUPLE)
+        // play the GIRL song, the SUSPICIOUS kinds (CHANNELER, POKéMANIAC, SUPER NERD) the ROCKET song, the rest the BOY song.
+        const EXPECTED: [(&str, u16); 27] = [
+            ("BEAUTY", 284), ("BIKER", 285), ("BIRD KEEPER", 285), ("BLACK BELT", 285), ("BUG CATCHER", 285), ("CAMPER", 285),
+            ("CHANNELER", 283), ("COOLTRAINER", 285), ("CRUSH KIN", 285), ("CUE BALL", 285), ("ENGINEER", 285), ("FISHERMAN", 285),
+            ("GAMER", 285), ("GENTLEMAN", 285), ("HIKER", 285), ("JUGGLER", 285), ("LASS", 284), ("PICNICKER", 284),
+            ("POK\u{e9}MANIAC", 283), ("ROCKER", 285), ("SAILOR", 285), ("SUPER NERD", 283), ("SWIMMER\u{2642}", 285), ("TAMER", 285),
+            ("TWINS", 284), ("YOUNG COUPLE", 284), ("YOUNGSTER", 285),
+        ];
+        let got: Vec<(String, Vec<u16>)> = table.iter().map(|(c, songs)| (c.clone(), songs.iter().copied().collect())).collect();
+        let want: Vec<(String, Vec<u16>)> = EXPECTED.iter().map(|(c, n)| (c.to_string(), vec![*n])).collect();
+        assert_eq!(got, want);
+    }
+
+    /// The real update path (the field's system and the music's, as the game runs them): a trainer in the Viridian Forest sees the
+    /// player, and the encounter song is asked for at the "!", the battle's song when the battle begins, and the field's after it.
+    #[test]
+    fn a_trainer_who_spots_the_player_plays_his_song_then_the_battles_then_the_fields() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut game = Game::new(&world, "viridian_forest");
+        game.map = "viridian_forest".into();
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 40, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        // A trainer of the forest who sees two or more cells and has not been fought, and the cell he sees the player from.
+        let mut probe = Field::new(0);
+        probe.actors.load(&probe.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight, trainer) = probe
+            .actors
+            .actors
+            .iter()
+            .filter(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .find_map(|a| Vm::start(&probe.data, &a.object.script).ok().and_then(|vm| vm.peek_trainer(&probe.data)).map(|t| (a.at, a.facing, a.object.trainer_sight as i32, t)))
+            .expect("a trainer with sight 2 or more in the forest");
+        let song = session.data.encounter_song(trainer).unwrap();
+        let spotted = super::super::music::encounter_file(song).unwrap();
+        game.position = Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        game.facing = Cell(-facing.0, -facing.1);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = true;
+        prefs.music = false;
+        let dir = std::env::temp_dir().join(format!("fr3d-trainer-music-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        let forest = super::super::music::map_song(world.map("viridian_forest").music);
+        for f in [spotted, "battle_trainer", forest] {
+            std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+        }
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .insert_resource(super::super::music::Music::new(dir.clone(), true))
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .add_systems(Update, (update, super::super::music::update).chain());
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        let mut heard: Vec<(u32, &'static str)> = Vec::new();
+        let mut battle_at = None;
+        for frame in 0..6000u32 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(KeyCode::Space);
+                if frame % 12 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+            }
+            app.update();
+            let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
+            if heard.last().map(|h| h.1) != Some(wanted) {
+                heard.push((frame, wanted));
+            }
+            if app.world().resource::<super::super::battle_screen::Screen>().active {
+                battle_at = Some(frame);
+                break;
+            }
+        }
+        assert!(battle_at.is_some(), "the trainer never began a battle: {heard:?}");
+        // The battle runs a while (the battle's song), then the player wins: the script goes on and the field's own song is asked
+        // for again.
+        for _ in 0..30 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+            app.update();
+        }
+        {
+            let mut screen = app.world_mut().resource_mut::<super::super::battle_screen::Screen>();
+            screen.battle.winner = Some(0);
+            screen.active = false;
+        }
+        for frame in 0..600u32 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+            app.update();
+            let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
+            if heard.last().map(|h| h.1) != Some(wanted) {
+                heard.push((10_000 + frame, wanted));
+            }
+        }
+        let names: Vec<&str> = heard.iter().map(|h| h.1).collect();
+        // The forest's song, the trainer's at the "!", the battle's at its start, the forest's again after it.
+        assert_eq!(names, [forest, spotted, "battle_trainer", forest], "{heard:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
