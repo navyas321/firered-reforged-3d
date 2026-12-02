@@ -12,11 +12,11 @@ shown with a brace in it.
 import re
 
 
-def active_lines(text, defined):
+def active_lines(text, defined, passthrough=()):
     out, stack = [], []  # each open #if: [this branch is kept, a branch of it was already kept]
     for line in text.splitlines():
         word = line.strip()
-        if word.startswith('#'):
+        if word.startswith('#') and not word.startswith(passthrough):
             if word.startswith('#if') or word.startswith('#elif'):
                 found = re.fullmatch(r'#(?:el)?if\s+(?:defined\((\w+)\)|(REVISION\s*>=\s*0xA))', word)
                 assert found, f'a condition the importer does not know: {word}'
@@ -38,6 +38,26 @@ def active_lines(text, defined):
             out.append(line)
     assert not stack, 'an #if with no #endif'
     return '\n'.join(out)
+
+
+def firered_text(text):
+    """The FireRed build's text of a pokefirered source that holds both versions (#if defined(FIRERED) ... #elif
+    defined(LEAFGREEN) ... #endif): the LeafGreen side is never read (BL-3254: a regex over the raw text read both
+    sides of Dugtrio's learnset and took the last of Deoxys's two). #define lines pass through; any other directive
+    fails the import."""
+    return active_lines(text, {'FIRERED': 1, 'REVISION': 0}, ('#define',))
+
+
+def firered_deoxys_base(pokemon_c):
+    """FireRed's DEOXYS base stats: CalculateMonStats takes them from pokemon.c's sDeoxysBaseStats (GetDeoxysStat, the
+    ATTACK forme in a FireRed build), not from species_info.h, which holds the normal forme. Read with the same
+    `#if defined(FIRERED)` rule as the learnsets; returns the species_info.h field names (baseHP ... baseSpDefense)."""
+    at = pokemon_c.index('sDeoxysBaseStats[]')
+    block = pokemon_c[pokemon_c.rindex('#if defined(FIRERED)', 0, at):pokemon_c.index('#endif', at) + len('#endif')]
+    stats = dict(re.findall(r'\[STAT_(\w+)\]\s*=\s*(\d+)', firered_text(block)))
+    names = {'HP': 'baseHP', 'ATK': 'baseAttack', 'DEF': 'baseDefense', 'SPEED': 'baseSpeed', 'SPATK': 'baseSpAttack', 'SPDEF': 'baseSpDefense'}
+    assert set(stats) == set(names), stats
+    return {names[k]: int(v) for k, v in stats.items()}
 
 
 def split_row(text, label):

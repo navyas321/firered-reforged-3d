@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from choice_rows import active_lines, split_row  # noqa: E402
+from choice_rows import active_lines, firered_deoxys_base, firered_text, split_row  # noqa: E402
 
 REF = ROOT / 'reference' / 'pokefirered'
 
@@ -49,6 +49,24 @@ class ActiveLines(unittest.TestCase):
         for bad in ['#if MODERN\nx\n#endif', '#ifdef FIRERED\nx\n#endif', '#if 1\nx\n#endif', '#define X 1', '#if defined(FIRERED)\nx']:
             with self.assertRaises(AssertionError, msg=bad):
                 active_lines(bad, {'FIRERED': 1, 'REVISION': 0})
+
+
+class FireRedText(unittest.TestCase):
+    def test_the_leafgreen_side_is_never_read(self):
+        text = '#define LEVEL_UP_END 0xFFFF\nA\n#if defined(FIRERED)\nB\n#elif defined(LEAFGREEN)\nC\n#endif\nD\n'
+        self.assertEqual(firered_text(text).split(), ['#define', 'LEVEL_UP_END', '0xFFFF', 'A', 'B', 'D'])
+        # The pinned learnsets: Deoxys has one list, FireRed's (ZAP CANNON at 40), and Dugtrio one SCRATCH.
+        raw = (ROOT / 'reference/pokefirered/src/data/pokemon/level_up_learnsets.h').read_text(encoding='utf-8')
+        kept = firered_text(raw)
+        self.assertEqual(kept.count('sDeoxysLevelUpLearnset[]'), 1)
+        self.assertIn('LEVEL_UP_MOVE(40, MOVE_ZAP_CANNON)', kept)
+        self.assertNotIn('MOVE_RECOVER', kept[kept.index('sDeoxysLevelUpLearnset[]'):])
+
+
+class DeoxysStats(unittest.TestCase):
+    def test_the_attack_forme_of_a_firered_build(self):
+        c = (ROOT / 'reference/pokefirered/src/pokemon.c').read_text(encoding='utf-8')
+        self.assertEqual(firered_deoxys_base(c), dict(baseHP=50, baseAttack=180, baseDefense=20, baseSpeed=150, baseSpAttack=180, baseSpDefense=20))
 
 
 class Imported(unittest.TestCase):
