@@ -32,6 +32,7 @@ mod gamepad;
 mod input_gate;
 mod menu_sounds;
 mod music;
+mod script_music;
 mod sound_device;
 mod models;
 mod files;
@@ -1181,6 +1182,7 @@ fn main() {
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
         .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -1248,6 +1250,8 @@ fn main() {
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<script_music::ScriptMusic>()
+        .init_resource::<script_music::ScriptFade>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))

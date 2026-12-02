@@ -69,6 +69,9 @@ SONGS=[(300,'pallet','mus_pallet',10),(291,'route1','mus_route1',10),
 # U1: every song today's maps play, by its number in the song table (never by FireRed's name for it), as
 # music.rs MAP_SONGS names them; Pallet Town's and Route 1's are the two above.
 MAP_SONGS=[264,273,274,275,280,287,288,289,292,293,294,301,303,304,306,308,309,313,314]
+# Recipe 8: the songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm): MUS_FOLLOW_ME, MUS_JIGGLYPUFF,
+# MUS_ENCOUNTER_ROCKET, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER (music.rs MAP_SONGS names them).
+MAP_SONGS+=[272,276,283,302,305,315,316,342]
 SONGS+=[(n,f'song-{n}',None,10) for n in MAP_SONGS]
 for index,name,symbol,shortest in SONGS:
     if symbol is not None:
