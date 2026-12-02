@@ -186,8 +186,9 @@ pub(super) fn drive(
     let light = c
         .spawn((
             ExhibitPart,
-            PointLight { color: Color::srgb(1., 0.95, 0.85), intensity: 450_000., range: dims.max_element() * 6., shadows_enabled: false, ..default() },
-            Transform::from_translation(at - ahead * (dims.z * 0.5 + 1.2) + Vec3::Y * (dims.y * 0.4)),
+            // From where the camera stands, a little above: it lights what the camera sees and does not glare off the furniture between.
+            PointLight { color: Color::srgb(1., 0.95, 0.85), intensity: 300_000., range: dims.max_element() * 8., shadows_enabled: false, ..default() },
+            Transform::from_translation(view.closeup.map_or(at - ahead * 3., |c| c.eye) + Vec3::Y * 0.8),
         ))
         .id();
     let ambient_was = ambient.brightness;
