@@ -21,7 +21,7 @@ const SIZE: f32 = 1.5;
 const BOOM: f32 = 2.6;
 const RISE: f32 = 0.25;
 /// What is left of the room's light while the thing is shown.
-const DIM: f32 = 0.18;
+const DIM: f32 = 0.12;
 
 /// Where the camera stands and what it looks at while a thing is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,7 +114,7 @@ pub(super) fn drive(
     let light = c
         .spawn((
             ExhibitPart,
-            PointLight { color: Color::srgb(1., 0.95, 0.85), intensity: 2_500_000., range: 9., shadows_enabled: false, ..default() },
+            PointLight { color: Color::srgb(1., 0.95, 0.85), intensity: 450_000., range: 9., shadows_enabled: false, ..default() },
             Transform::from_translation(at + toward * 1.6 + Vec3::Y * 1.0),
         ))
         .id();
