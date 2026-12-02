@@ -3,7 +3,8 @@
   "player": {
     "key": "red",
     "pack": "tr0022_00_red",
-    "why": "The player's own model is already imported from this pack under the key red; a person drawn with RED's picture uses it."
+    "rider": "tr0001_00_hero",
+    "why": "The player's own model is already imported from this pack under the key red; a person drawn with RED's picture uses it. rider: the Let's Go player pack whose riding motions the player's model is given, carried onto his skeleton by bone name (RD-6, tools/letsgo/ride_rule.py)."
   },
   "pics_about": "A trainer's own picture (FireRed's trainerPic, src/data/trainers.h) to the Let's Go pack that draws it, for a trainer's battle that is not with a person on the map (the rival's in OAK's lab, a script's). Every picture a trainer uses has a row. Let's Go has no trainer of the eleven classes COOL_COUPLE, CRUSH_KIN, PAINTER, POKEMON_BREEDER, POKEMON_RANGER_F and _M, RUIN_MANIAC, SIS_AND_BRO, TUBER_F, TWINS and YOUNG_COUPLE, so each takes the closest person of Let's Go (BL-3231 follow-up; the reasons are in the pull request). A pair is drawn as one person of it: the second is not drawn yet (two-against-two battles are not built).",
   "aliases": {
