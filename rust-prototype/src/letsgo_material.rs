@@ -577,6 +577,28 @@ pub(super) fn sky(
 mod tests {
     use super::{CharShading, is_eye_material, keeps_painted_darks, uses_ramp, KIND_CHAR, KIND_TREE};
 
+    /// S-12: the fade runs every frame the camera or RED moves; it must never write a field material (a changed material
+    /// asset is prepared again by the renderer, 10 ms a frame on Route 4: measured 15.33 ms against 5.12 ms). Its one write
+    /// is the shared buffer. The system's own data access says so: it can write no `Assets<FieldMaterial>`, so no material
+    /// is marked changed.
+    #[test]
+    fn the_fade_touches_no_field_material() {
+        use bevy::ecs::system::{IntoSystem, System};
+        use bevy::ecs::world::World as EcsWorld;
+        let mut world = EcsWorld::new();
+        world.init_resource::<bevy::asset::Assets<super::FieldMaterial>>();
+        let materials = world.resource_id::<bevy::asset::Assets<super::FieldMaterial>>().expect("the assets resource");
+        let buffers = {
+            world.init_resource::<bevy::asset::Assets<bevy::render::storage::ShaderStorageBuffer>>();
+            world.resource_id::<bevy::asset::Assets<bevy::render::storage::ShaderStorageBuffer>>().expect("the buffers")
+        };
+        let mut fade = IntoSystem::into_system(super::fade);
+        let access = fade.initialize(&mut world);
+        let all = access.combined_access();
+        assert!(!all.has_resource_write(materials) && !all.has_resource_read(materials), "the fade must not reach the field materials");
+        assert!(all.has_resource_write(buffers), "its one write is the shared buffer");
+    }
+
     #[test]
     fn painted_darks_are_kept_on_pokemon_only() {
         assert!(keeps_painted_darks(KIND_CHAR, "PokeDefaultShader"));
