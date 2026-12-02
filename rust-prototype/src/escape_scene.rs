@@ -80,6 +80,9 @@ pub(super) fn drive(
                 Stage::Spin
             };
             scene.active = Some(Active { dest: b.dest, stage, frames: 0, acc: 0., turns: 0, delay: 0 });
+            // The press that used the rope is not the press that dismisses its line.
+            keys.clear();
+            return;
         }
     }
     let Some(a) = scene.active.as_mut() else { return };
