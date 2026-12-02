@@ -10,6 +10,7 @@ pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
 mod engine_sweep;
+pub mod controls_guide;
 pub mod core;
 pub mod encounter;
 pub mod field;
@@ -33,6 +34,7 @@ pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;
 pub mod heal_scene;
+pub mod teleporter_scene;
 pub mod rooms;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;

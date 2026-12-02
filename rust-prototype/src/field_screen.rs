@@ -147,6 +147,9 @@ pub(super) struct Field {
     /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
     /// until the player has switched or kept theirs.
     shift_pending: bool,
+    /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
+    /// by teleporter_screen.rs.
+    pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
 }
 impl Field {
     /// Whether the line in the box waits for a button press: a script's own wait for one (waitmessage, waitbutton, a list)
@@ -156,10 +159,10 @@ impl Field {
     pub(super) fn waits_for_button(&self) -> bool {
         button_wait(self.waiting.as_ref())
     }
-    /// A field effect plays and the script waits for it (the Pokemon Center's healing scene): the field is to be seen, with
-    /// no empty text box over it.
+    /// A field effect plays and the script waits for it (the Pokemon Center's healing scene), or BILL's machines run with the
+    /// camera away from the player: the field is to be seen, with no empty text box over it.
     pub(super) fn effect_playing(&self) -> bool {
-        matches!(self.waiting, Some(Host::WaitFieldEffect(_)))
+        matches!(self.waiting, Some(Host::WaitFieldEffect(_))) || self.teleporter.running() || self.actors.camera_at().is_some()
     }
     /// The local id of the person talked to (the nurse, for the healing scene).
     pub(super) fn selected_person(&self) -> u16 {
@@ -222,6 +225,7 @@ impl Field {
             trainer_fainted: Vec::new(),
             trainer_label: String::new(),
             shift_pending: false,
+            teleporter: Default::default(),
         }
     }
     /// A host step (battle result, movement, ...) is still pending.
@@ -293,10 +297,25 @@ impl Field {
         self.before_game = None;
         self.before_actors = None;
         self.actors.clear_tasks();
+        // RemoveCameraObject: the camera is the player's again, whatever ended the script.
+        self.actors.remove_camera();
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
-    /// script waits can act again after the move. What the script already did stays done.
-    pub fn abandon(&mut self, simulation: &mut Simulation) {
+    /// script waits can act again after the move.
+    ///
+    /// A script cut short never half happened (BILL's scene: the computer's script sets "helped" long before it brings BILL
+    /// back, and a cut between left the ticket out of reach for good): the game goes back to what it was when the script
+    /// began (its flags, vars, items and people), one of the states the script's own start could be played from again.
+    /// An early end by an error stays as Y-11 has it (what was done stays done).
+    pub fn abandon(&mut self, simulation: &mut Simulation, state: &mut State) {
+        if self.vm.is_some() {
+            if let Some(before) = self.before.take() {
+                *state = before;
+            }
+            if let Some(actors) = self.before_actors.take() {
+                self.actors = actors;
+            }
+        }
         self.stop();
         self.entering = false;
         self.remaining = 0.;
@@ -1690,6 +1709,7 @@ pub(super) fn update(
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
+            field.teleporter.tick();
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
             let around = hold.around(&sim.world, frozen, selected);
@@ -1793,6 +1813,7 @@ pub(super) fn update(
         let map_changed = previous.as_ref().is_none_or(|(map, _)| map != &cur_cell.0);
         if map_changed {
             field.encounters.reset_modifiers();
+            field.teleporter.clear();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
             if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
                 session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
@@ -2327,7 +2348,20 @@ pub(super) fn update(
                             }
                         }
                     }
-                    Host::Door { .. } => {}
+                    // The Sea Cottage's teleporter doors slide (field_door.c: SE_SLIDING_DOOR as it opens, 20 frames): the script's
+                    // waitdooranim follows at once, so the wait is made here. Every other door is the field's own, as before.
+                    Host::Door { open, x, y } => {
+                        let here = simulation.world.map(&simulation.game.map);
+                        let cell = firered_native_prototype::Cell(i32::from(x), i32::from(y));
+                        if let Some(frames) = field.teleporter.door(open, cell, here) {
+                            if open {
+                                sound.sounds.effect("SE_SLIDING_DOOR");
+                            }
+                            field.remaining = f64::from(frames) / firered_native_prototype::TICK_HZ;
+                            field.waiting = Some(Host::Delay(frames as u16));
+                            return Ok(());
+                        }
+                    }
                     Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),
                     Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
@@ -2411,6 +2445,13 @@ pub(super) fn update(
                     }
                     Host::WildBattle => return Ok(()),
                     Host::Special { name, destination } => match name.as_str() {
+                        // Bill's teleporter scene (teleporter_scene.rs): the machines' lights, the cable's ball, the camera object.
+                        "AnimateTeleporterHousing" | "AnimateTeleporterCable" | "SpawnCameraObject" | "RemoveCameraObject" => {
+                            let which = session.state.events.var_get(0x8004)?;
+                            let at = simulation.game.position;
+                            let Field { teleporter, actors, .. } = &mut *field;
+                            teleporter.special(&name, simulation.world.map(&simulation.game.map), actors, at, which)?;
+                        }
                         "HealPlayerParty" => {
                             let Session { data, state, .. } = &mut *session;
                             state.heal_party(data)?;
