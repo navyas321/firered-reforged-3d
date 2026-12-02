@@ -13,8 +13,8 @@ use firered_native_prototype::{Cell, Service};
 /// across); the machine's cups take it as it is. No second number: the places are fractions of the machine's own rectangle
 /// (`heal_scene::places`), so nothing of the machine asks the ball to be larger; the glow and the pulse scale with the radius.
 use super::battle_stage::{BALL_RADIUS, BALL_SCALE};
-/// How many cells high the room's view is while the machine is framed (the museum exhibit's view uses the same hook).
-const CLOSE_VIEW_CELLS: f32 = 3.4;
+/// How many times wider than the row of balls the close view is (the row spans a third of the picture's width).
+const ROW_IN_VIEW: f32 = 2.;
 /// A ball is put down over this many frames (it grows from nothing to its size).
 const POP: f32 = 6.;
 /// How far above the machine's top a Let's Go ball stands (a hair, so it never sinks into it).
@@ -27,6 +27,25 @@ const WARM: [f32; 3] = [1.0, 0.86, 0.35];
 /// Where a ball stands on the machine: its bottom (a Let's Go model stands on its origin) a hair above the machine's top at its place.
 pub(super) fn seat(top: f32, at: [f32; 2]) -> Vec3 {
     Vec3::new(at[0], top + LIFT, at[1])
+}
+
+/// The close view of the machine's balls: the camera on the machine's front side looking along it, the box of the six places (and the
+/// balls' own size) widened so that the row spans a third of the picture's width, from slightly above.
+pub(super) fn balls_view(machine: &heal_scene::Machine, spots: &[[f32; 2]], top: f32, aspect: f32) -> super::exhibit::Closeup {
+    let front = machine.front.step();
+    let ahead = Vec3::new(-(front.0 as f32), 0., -(front.1 as f32)).normalize_or_zero();
+    let right = ahead.cross(Vec3::Y).normalize_or_zero();
+    let (mut across, mut deep) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN));
+    for at in spots {
+        let p = Vec3::new(at[0], 0., at[1]);
+        let (a, d) = (p.dot(right), p.dot(ahead));
+        across = (across.0.min(a), across.1.max(a));
+        deep = (deep.0.min(d), deep.1.max(d));
+    }
+    let (a, d) = ((across.0 + across.1) / 2., (deep.0 + deep.1) / 2.);
+    let centre = right * a + ahead * d + Vec3::Y * (top + LIFT + BALL_RADIUS);
+    let dims = Vec3::new((across.1 - across.0 + 2. * BALL_RADIUS) * ROW_IN_VIEW, 2. * BALL_RADIUS, deep.1 - deep.0 + 2. * BALL_RADIUS);
+    super::exhibit::frame_box(centre, ahead, dims, aspect)
 }
 
 /// The model of each ball the team was caught in, by the ball's item number: Let's Go's for the kinds that have one, the
@@ -118,7 +137,7 @@ pub(super) fn update(
     sound: Res<SoundPlayer>,
     session: Res<Session>,
     (s, p, rooms, catalog, _time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
-    (mut meshes, mut materials, mut view): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<super::world_shots::ViewOverride>),
+    (mut meshes, mut materials, mut exhibit, windows): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<super::exhibit::View>, Query<&Window, With<bevy::window::PrimaryWindow>>),
     mut placed: Query<(&mut Transform, &mut Visibility), (With<HealPart>, Without<models::Character>)>,
     mut lights: Query<&mut PointLight, With<HealPart>>,
     mut people: Query<(&models::Character, &mut Transform), Without<HealPart>>,
@@ -192,16 +211,17 @@ pub(super) fn update(
             }
         }
     }
-    // The camera is on the machine while the effect plays, from the first ball put down to the jingle's end: the room's fixed camera
-    // frames the machine's top (at the counter's view six true-size balls are dots), and goes back to the counter's view when the
-    // effect ends or is cut (the sound player's own clock says which: no frame, no close view).
+    // The camera is on the balls while the effect plays, from the first ball put down to the jingle's end: the museum exhibit's framing
+    // (exhibit.rs `frame_box`) of the balls' own box (at the counter's view six true-size balls are dots), and the counter's view again
+    // when the effect ends or is cut (the sound player's own clock says which: no frame, no close view).
     match (frame, heal.scene.as_ref()) {
         (Some(_), Some(sc)) => {
-            view.frame = Some((Vec3::new(sc.machine.rect.centre()[0] - 0.3, sc.top, sc.machine.rect.centre()[1] - 0.2), CLOSE_VIEW_CELLS));
+            let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+            exhibit.framed = Some(balls_view(&sc.machine, &sc.spots, sc.top, aspect));
             heal.framed = true;
         }
         _ if heal.framed => {
-            view.frame = None;
+            exhibit.framed = None;
             heal.framed = false;
         }
         _ => {}
@@ -271,6 +291,23 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The close view: the camera is on the machine's front side, above the balls, and every ball is in the picture with the row about a
+    /// third of its width (one, three and six balls).
+    #[test]
+    fn the_close_view_has_the_row_of_balls_a_third_of_the_picture_wide() {
+        let m = heal_scene::Machine { rect: firered_native_prototype::rooms::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::rooms::Side::South };
+        let top = 0.945;
+        for n in [3, 6] {
+            let spots = heal_scene::places(&m, n);
+            let look = balls_view(&m, &spots, top, 16. / 9.);
+            assert!(look.eye.z > spots[0][1] && look.eye.y > top, "on the machine's front side, above");
+            let xs: Vec<f32> = spots.iter().map(|at| super::super::exhibit::ndc(look.eye, look.target, seat(top, *at) + Vec3::Y * BALL_RADIUS, 16. / 9.).expect("in front of the camera").x).collect();
+            let span = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
+            assert!(xs.iter().all(|x| x.abs() < 1.), "every ball is in the picture: {xs:?}");
+            assert!((0.5..=0.9).contains(&span), "the row spans {span} of the picture's width (0 to 2): about a third of it");
+        }
+    }
 
     /// One to six balls on the machine: each at a place of the rule, its bottom on the machine's top (a plain ball's centre one
     /// radius above it), all of them the game's one ball size.

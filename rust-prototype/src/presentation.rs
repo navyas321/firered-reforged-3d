@@ -2540,7 +2540,7 @@ pub(super) fn animate(
     }
     // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
     // again the frame after (nothing is kept).
-    if let Some(look) = exhibit.closeup {
+    if let Some(look) = exhibit.closeup.or(exhibit.framed) {
         *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
         return;
