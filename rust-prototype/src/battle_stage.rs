@@ -745,6 +745,16 @@ pub(super) fn camera(
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
     ball: Query<&Transform, (With<BallPart>, Without<SceneCamera>)>,
 ) {
+    // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
+    if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
+        if let Ok(b) = ball.single() {
+            // From above and a little in front: the Pokemon beside the ball does not stand between it and the camera.
+            let eye = b.translation + Vec3::new(0.15, 0.85, 0.45) * (BALL_RADIUS / 0.127);
+            *camera.0 = Transform::from_translation(eye).looking_at(b.translation, Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 30_f32.to_radians(), near: 0.02, far: 600., ..default() });
+            return;
+        }
+    }
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on stage.
