@@ -167,16 +167,20 @@ pub fn inexact_count(move_id: &str, turn: usize) -> u32 {
 
 /// Whether the turn's tasks leave the user gone at their end (a charge turn that hides it and has no show before the end).
 pub fn ends_hidden(move_id: &str, turn: usize, ctx: &Ctx) -> bool {
-    let Some(t) = table().get(move_id).and_then(|t| t.get(turn)) else { return false };
+    let Some(turns) = table().get(move_id) else { return false };
+    let Some(t) = turns.get(turn) else { return false };
     let far = t.tasks.iter().map(|x| x.frame + x.frames()).fold(t.length, f32::max) + 600.;
-    evaluate_turn(t, ctx, far, false).pose[ctx.attacker].visible < 0.5
+    evaluate_turn(t, ctx, far, false, turns.len() == 1 || turn >= 1).pose[ctx.attacker].visible < 0.5
 }
 
 /// What the move's turn shows at `frame` of the look's clock (60 a second from the turn's start); `held`: the user is already
 /// gone when the turn begins (the release turn of a move whose charge turn took it away).
 pub fn evaluate(move_id: &str, turn: usize, ctx: &Ctx, frame: f32, held: bool) -> Out {
-    match table().get(move_id).and_then(|t| t.get(turn)) {
-        Some(t) => evaluate_turn(t, ctx, frame, held),
+    let turns = table().get(move_id);
+    match turns.and_then(|t| t.get(turn)) {
+        // A turn that hides its user and never shows it (a one-turn move, or a release turn) shows it again as the turn ends; only a charge
+        // turn that has a release after it leaves it gone.
+        Some(t) => evaluate_turn(t, ctx, frame, held, turns.is_some_and(|ts| ts.len() == 1 || turn >= 1)),
         None => Out::REST,
     }
 }
@@ -222,7 +226,7 @@ fn shake_wave(f: f32, delay: f32, count: f32, mirrored: bool) -> f32 {
     if mirrored { if even { 1. } else { -1. } } else if even { 1. } else { 0. }
 }
 
-fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
+fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool, auto_show: bool) -> Out {
     let mut out = Out::REST;
     if held {
         out.pose[ctx.attacker] = Pose::GONE;
@@ -239,6 +243,12 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool) -> Out {
             visible = if e.kind == "battler_hide" { 0. } else { 1. };
             style = how_style(e.text("how"));
             since = e.frame;
+        }
+        let end = t.length.max(events.last().map_or(0., |e| e.frame + LEAVE_FRAMES));
+        if auto_show && visible < 0.5 && f >= end {
+            visible = 1.;
+            style = "";
+            since = end;
         }
         let k = rise(f, since, LEAVE_FRAMES);
         let p = &mut out.pose[side];
