@@ -15,11 +15,13 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Coming from 0.10.9, Setup makes the new scenery and rooms once.
 
-**Still to come:**
+**Not yet:**
 - The Pewter Museum's ground floor is still FireRed's plain blocks; it is next up for 0.10.11.
 - The story after the BOULDERBADGE, the rooms in the rest of Kanto, and the field moves that open FireRed's blocked paths.
+- The newer forms of FireRed's abilities in MODERN BATTLES; held items, berries and the TOWN MAP.
 - A battle's attacks, hits and sounds in FireRed's script order, with real Poké Ball clips, blinking eyes and drifting gas; each move's own effect comes later.
-- Held items, berries and the TOWN MAP; the Pokémon Tower and Safari Zone's battles; Mega Evolution and Alolan forms.
+- Wild battles in the Pokémon Tower and Safari Zone; Mega Evolution, Alolan forms and Pokémon from beyond Kanto.
+- The first-catch nickname and POKéDEX pages, a model for every Pokémon in BOXES and the POKéDEX, and FireRed's gender signs in NIDORAN's names.
 - A few pale triangles remain in Route 3's dirt.
 
 ### What's new in 0.10.9: Viridian Forest, Route 3, Professor Oak's lab, and the stairs fixed
