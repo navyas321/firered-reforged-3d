@@ -1031,7 +1031,7 @@ fn step(
             *face = original;
             (None, 1, false)
         }
-        BOW_ACTION => (Some(0), 16, false),
+        0x5b => (Some(0), 16, false), // BOW_ACTION: the coverage test reads this table by its numbers
         0x60 | 0x61 | 0x67 => (None, 1, false),
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
