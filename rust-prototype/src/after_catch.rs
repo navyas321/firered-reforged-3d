@@ -70,7 +70,7 @@ pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, 
                     match entry.press(press) {
                         Outcome::Open => {}
                         Outcome::Done(name) => {
-                            answer = Some(nickname(&name, &super::team_screen::species_name(&session.data, flow.species)));
+                            answer = Some(name.and_then(|n| nickname(&n, &super::team_screen::species_name(&session.data, flow.species))));
                             break;
                         }
                         // The naming screen left as it was: no nickname.
