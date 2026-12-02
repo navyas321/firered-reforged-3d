@@ -419,10 +419,11 @@ impl Screen {
                 }
                 self.bag = None;
                 self.error.clear();
-                if !caught {
-                    if let Err(e) = self.battle.enemy_turn(&self.data) {
-                        self.error = e;
-                    }
+                if caught {
+                    // MODERN: the catch is worth the experience of a defeat (BL-3271).
+                    self.battle.give_catch_exp(&self.data);
+                } else if let Err(e) = self.battle.enemy_turn(&self.data) {
+                    self.error = e;
                 }
                 Ok(())
             }

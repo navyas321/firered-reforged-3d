@@ -2,7 +2,7 @@
 //! member levelled up, each one at or past its kind's evolution level evolves, in team order (and one a stone evolves, from the
 //! team screen: the same scene). The scene is a 3D stage of its own on a render layer far from every map, drawn into a picture
 //! that fills the screen under FireRed's text box: a dark stage with a soft floor glow, the Pokémon's live model in the middle,
-//! the camera slowly pushing in. Its steps and times are the table below (`step_at`, `look_at`; about 14 seconds):
+//! the camera slowly pushing in. Its steps and times are the table below (`step_at`, `look_at`; FireRed's own frame counts, about 19 seconds):
 //! charge (small lights fly in from all round, faster and more), white (the model all white and glowing: the evolution
 //! scene's `white` in the Let's Go material), ball (it shrinks into a ball of light that pulses, each pulse larger and quicker:
 //! where FireRed swaps its two white pictures), burst (the ball flashes to a full white screen with rays; behind the white the
@@ -38,22 +38,34 @@ use firered_native_prototype::sound::{CryMode, Kind};
 use std::collections::{HashMap, VecDeque};
 
 // ---- The scene's table: every time, in seconds from its start, and every size, in model heights --------------------------
-/// The charge begins: small lights fly in.
-pub(super) const CHARGE_AT: f32 = 1.5;
-/// The model turns all white and glows.
-pub(super) const WHITE_AT: f32 = 4.5;
+// BL-3262: FireRed's own frame counts (evolution_graphics.c, evolution_scene.c), at 60 a second: the sparkles that spiral up
+// 64 + 96 = 160 frames and arc down 96 (EvolutionSparkles_SpiralUpward, _ArcDown: 256), then CycleEvolutionMonSprite's 60
+// swaps of the two pictures, each one's speed 2 more than the last from 10 to 128 (240 / speed frames and one to choose
+// the next: 405), then the sparkles circling in 48 and the spray 128 (white at its frame 32), the screen restored in 16.
+/// FireRed's frames in seconds.
+const fn frames(n: u32) -> f32 {
+    n as f32 / 60.
+}
+/// The intro before the charge: the old kind's cry, the intro jingle (MUS_EVOLUTION_INTRO, about 2.5 s) and the background's
+/// fade to black (16 steps of 4 frames: 64) that comes before FireRed's first sparkle.
+const INTRO_SECS: f32 = 1.0 + 2.5 + frames(64);
+/// The charge begins: small lights fly in (FireRed's spiral and arc: 256 frames).
+pub(super) const CHARGE_AT: f32 = INTRO_SECS;
+/// The model turns all white and glows: FireRed's cycle of the two pictures begins (405 frames, the cancelable window).
+pub(super) const WHITE_AT: f32 = CHARGE_AT + frames(256);
 /// It shrinks into a ball of light that pulses.
-pub(super) const BALL_AT: f32 = 6.0;
-/// The ball flashes to a white screen with rays; the stage turns bright and warm behind it. From here B no longer stops it.
-pub(super) const BURST_AT: f32 = 9.0;
+pub(super) const BALL_AT: f32 = WHITE_AT + 1.5;
+/// The sparkles close in (48 frames) and the spray flashes to a white screen with rays; the stage turns bright and warm behind
+/// it. From here B no longer stops it.
+pub(super) const BURST_AT: f32 = WHITE_AT + frames(405 + 48);
 /// The new kind stands there white; the white drains; dust falls; the camera pulls back.
-pub(super) const REVEAL_AT: f32 = 10.0;
-/// The new kind's cry, the fanfare and "Congratulations!".
-pub(super) const END_AT: f32 = 12.0;
-/// The evolution is applied (the white screen is full).
-const SWAP_AT: f32 = 9.5;
+pub(super) const REVEAL_AT: f32 = BURST_AT + 0.4;
+/// The new kind's cry, the fanfare and "Congratulations!": the spray's 128 frames and the restored screen's 16 after the burst.
+pub(super) const END_AT: f32 = REVEAL_AT + 2.0;
+/// The evolution is applied (the white screen is full: FireRed's flash at the spray's frame 32).
+const SWAP_AT: f32 = BURST_AT + frames(32);
 // The stop window closes before the evolution is applied, and the scene does not end before it.
-const _: () = assert!(BURST_AT <= SWAP_AT && SWAP_AT < END_AT);
+const _: () = assert!(STOP_FROM < BURST_AT && BURST_AT <= SWAP_AT && SWAP_AT < END_AT);
 /// The old kind's cry sounds at 0.0; the intro (263) after it, then song 264 when the intro is over (at the latest at SONG_LATEST).
 const INTRO_AT: f32 = 1.0;
 const SONG_LATEST: f32 = 4.0;
@@ -101,9 +113,15 @@ pub(super) fn step_at(t: f32) -> Step {
     }
 }
 
-/// B stops it from the moment the line has stood (stop_tap arms it) until the burst begins.
+/// FireRed's B cancels in one state only: EVOSTATE_WAIT_CYCLE_MON_SPRITE, while the Pokémon's picture cycles to the new
+/// kind's (evolution_scene.c, Task_EvolutionScene), never during the intro, the sparkles before it or the sparks after it
+/// (BL-3261). Here that is the model going white and shrinking into the ball: from WHITE_AT until the burst begins.
+pub(super) const STOP_FROM: f32 = WHITE_AT;
+
+/// B stops it only in FireRed's cancelable window (STOP_FROM until the burst begins; stop_tap arms the button); a press at
+/// any other moment does nothing and never skips the animation.
 pub(super) fn stoppable(scene_secs: f32) -> bool {
-    scene_secs < BURST_AT
+    (STOP_FROM..BURST_AT).contains(&scene_secs)
 }
 
 /// What the stage shows at one moment: the one place the table above becomes pictures (the stage reads nothing else).
@@ -275,13 +293,14 @@ impl Evolution {
         self.run.is_some() || self.just_closed
     }
 
-    /// The song the scene wants (music.rs): silence until FireRed's evolution song comes in after its intro, and again once the
-    /// evolution is stopped (FireRed's m4aMPlayAllStop); None when no scene runs.
+    /// The song the scene wants (music.rs): silence until FireRed's evolution song comes in after its intro, and silence again
+    /// from the moment the evolution is applied (FireRed's m4aMPlayAllStop at EVOSTATE_RESTORE_SCREEN, before the new kind's
+    /// cry and the fanfare) or stopped; None when no scene runs, and then the map's own song is wanted again (BL-3262,
+    /// BL-3263: the evolution song never plays on through the lines that wait or into the overworld).
     pub fn theme(&self) -> Option<&'static str> {
         let run = self.run.as_ref()?;
         Some(match run.phase {
-            Phase::Stopping(..) | Phase::Stopped => super::music::NO_SONG,
-            _ if self.cues.song_on => "song-264",
+            Phase::Hold(_) if self.cues.song_on && !self.cues.swapped => "song-264",
             _ => super::music::NO_SONG,
         })
     }
@@ -857,15 +876,47 @@ mod tests {
     /// The steps follow the design's table, and a tap stops the scene from 0.5 s only until the burst begins.
     #[test]
     fn the_steps_come_in_the_designed_order_and_the_stop_window_ends_at_the_burst() {
-        let order = [(0.0, Step::Start), (1.49, Step::Start), (1.5, Step::Charge), (4.49, Step::Charge), (4.5, Step::White), (6.0, Step::Ball), (8.99, Step::Ball), (9.0, Step::Burst), (10.0, Step::Reveal), (11.99, Step::Reveal), (12.0, Step::End), (30.0, Step::End)];
+        let order = [(0.0, Step::Start), (CHARGE_AT - 0.01, Step::Start), (CHARGE_AT, Step::Charge), (WHITE_AT - 0.01, Step::Charge), (WHITE_AT, Step::White), (BALL_AT, Step::Ball), (BURST_AT - 0.01, Step::Ball), (BURST_AT, Step::Burst), (REVEAL_AT, Step::Reveal), (END_AT - 0.01, Step::Reveal), (END_AT, Step::End), (60.0, Step::End)];
         for (t, step) in order {
             assert_eq!(step_at(t), step, "at {t}");
         }
         let mut armed = false;
         assert!(!stop_tap(&mut armed, 0.3, true, false), "before the line has stood for half a second nothing counts");
         assert!(!armed);
-        assert!(stop_tap(&mut { true }, 0.6, true, false) && stoppable(0.6));
-        assert!(stoppable(8.99) && !stoppable(9.0) && !stoppable(10.5));
+        assert!(stop_tap(&mut { true }, 0.6, true, false) && !stoppable(0.6), "a tap at 0.6 s is a tap, and still stops nothing");
+        assert!(stoppable(STOP_FROM) && stoppable(BURST_AT - 0.01) && !stoppable(BURST_AT) && !stoppable(REVEAL_AT + 0.5));
+    }
+
+    /// BL-3261: FireRed's B cancels only in the cycle window; before it (the intro, the charge) and after it nothing a button
+    /// does ends or skips the scene.
+    #[test]
+    fn a_press_before_the_cancelable_window_never_ends_the_scene() {
+        for t in [0.0, 0.5, 1.0, 2.9, WHITE_AT - 0.01] {
+            assert!(!stoppable(t), "at {t} s the scene is not cancelable");
+        }
+        assert!(stoppable(WHITE_AT) && stoppable(BALL_AT));
+        assert_eq!(step_at(STOP_FROM), Step::White, "the window opens with the model going white, FireRed's cycle of the picture");
+    }
+
+    /// BL-3262 and BL-3263: the evolution song plays between FireRed's intro and the moment the evolution is applied, and
+    /// never during the lines that wait; with no scene the map's song is wanted again.
+    #[test]
+    fn the_evolution_song_ends_with_the_evolution_and_gives_the_map_its_song_back() {
+        let mut evo = Evolution::default();
+        assert_eq!(evo.theme(), None, "no scene: the map's song");
+        evo.run = Some(Run { slot: 0, name: "X".into(), into: 1, phase: Phase::Hold(2.0) });
+        assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "silence until the intro is over");
+        evo.cues.song_on = true;
+        assert_eq!(evo.theme(), Some("song-264"));
+        evo.cues.swapped = true;
+        assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "silent from the change, through the reveal");
+        for phase in [Phase::Done, Phase::Stopped, Phase::Stopping(5.0, 0.1)] {
+            evo.run.as_mut().unwrap().phase = phase;
+            evo.cues.swapped = false;
+            assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "{phase:?}");
+        }
+        evo.run = None;
+        assert_eq!(evo.theme(), None);
     }
 
     /// The pictures the table asks for: all white at the white step and the ball step's start, a ball that pulses larger and
@@ -873,10 +924,10 @@ mod tests {
     /// only once the white screen is full; a stopped scene grows back into the old kind in its colours.
     #[test]
     fn the_stage_follows_the_table() {
-        let l = look_at(5.5);
+        let l = look_at(WHITE_AT + 1.0);
         assert_eq!((l.old_white, l.old_size, l.new_size), (1., 1., 0.));
-        assert!(look_at(3.0).charge > look_at(2.0).charge && look_at(2.0).charge > 0. && look_at(1.0).charge == 0.);
-        assert!(look_at(7.0).old_size == 0. && look_at(7.0).ball > 0.);
+        assert!(look_at(CHARGE_AT + 2.0).charge > look_at(CHARGE_AT + 1.0).charge && look_at(CHARGE_AT + 1.0).charge > 0. && look_at(CHARGE_AT - 0.5).charge == 0.);
+        assert!(look_at(BALL_AT + 1.0).old_size == 0. && look_at(BALL_AT + 1.0).ball > 0.);
         // Each pulse is larger and they come quicker: the peaks of the ball by time.
         let mut peaks = Vec::new();
         let (mut prev, mut up) = (0., false);
@@ -896,16 +947,16 @@ mod tests {
         assert!(peaks.len() >= 5, "{peaks:?}");
         assert!(peaks.windows(2).all(|w| w[1].1 > w[0].1), "larger: {peaks:?}");
         let gaps: Vec<f32> = peaks.windows(2).map(|w| w[1].0 - w[0].0).collect();
-        assert!(gaps.windows(2).all(|w| w[1] < w[0]), "quicker: {gaps:?}");
-        assert!(look_at(9.5).flash == 1. && look_at(9.5).rays > 0.9 && look_at(9.5).warm > 0.4 && look_at(9.7).warm == 1.);
-        assert!(look_at(9.4).new_size == 0. && look_at(9.5).new_size == 1. && look_at(9.5).flash == 1., "the kind changes under a full white screen");
-        assert!(look_at(10.1).new_white == 1. && look_at(11.9).new_white < 0.01 && look_at(11.9).dust == 1.);
-        assert!(look_at(12.0).dolly > look_at(10.0).dolly, "the camera pulls back");
+        assert!(gaps.windows(2).all(|w| w[1] <= w[0] + 0.011) && gaps.last().unwrap() < &(gaps[0] * 0.6), "quicker: {gaps:?}");
+        assert!(look_at(BURST_AT + 0.5).flash == 1. && look_at(BURST_AT + 0.5).rays > 0.9 && look_at(BURST_AT + 0.5).warm > 0.4 && look_at(BURST_AT + 0.7).warm == 1.);
+        assert!(look_at(SWAP_AT - 0.1).new_size == 0. && look_at(SWAP_AT).new_size == 1. && look_at(SWAP_AT).flash == 1., "the kind changes under a full white screen");
+        assert!(look_at(REVEAL_AT + 0.1).new_white == 1. && look_at(END_AT - 0.1).new_white < 0.01 && look_at(END_AT - 0.1).dust == 1.);
+        assert!(look_at(END_AT).dolly > look_at(REVEAL_AT).dolly, "the camera pulls back");
         // A stop in the ball: the old kind comes back whole and in its colours, the lights and the ball gone.
-        let s = stopped_look(7.0, STOP_BACK_SECS);
+        let s = stopped_look(BALL_AT + 1.0, STOP_BACK_SECS);
         assert_eq!((s.old_size, s.old_white, s.ball, s.glow, s.flash, s.warm), (1., 0., 0., 0., 0., 0.));
-        let half = stopped_look(7.0, STOP_BACK_SECS / 2.);
+        let half = stopped_look(BALL_AT + 1.0, STOP_BACK_SECS / 2.);
         assert!(half.old_size > 0. && half.old_size < 1. && half.old_white > 0.);
-        assert_eq!(stopped_look(7.0, 0.), look_at(7.0));
+        assert_eq!(stopped_look(BALL_AT + 1.0, 0.), look_at(BALL_AT + 1.0));
     }
 }

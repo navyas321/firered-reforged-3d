@@ -1682,6 +1682,12 @@ fn input(
             r.nickname_catch = Some(!r.nickname_after_catch());
             session.state.rules = Some(r);
         }
+        // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
+        if pick == Some(KeyCode::F31) {
+            let mut r = session.state.rules();
+            r.premier_bonus = Some(!r.premier_ball_bonus());
+            session.state.rules = Some(r);
+        }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
         session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {

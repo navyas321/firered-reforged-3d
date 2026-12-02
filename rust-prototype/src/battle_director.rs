@@ -544,6 +544,8 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
 fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) -> Vec<Beat> {
     let mut beats: Vec<Beat> = Vec::new();
     let mut clicked = false;
+    // A catch has its own song; the experience it gives (Modern) does not start the victory music over it.
+    let caught_turn = events.iter().any(|e| matches!(e, ShowEvent::BallClick));
     for e in events {
         beats.extend(event_sounds(e));
         match e {
@@ -551,7 +553,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::Line { text, id } => {
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
                 match id.as_deref() {
-                    Some("STRINGID_PKMNGAINEDEXP") => beats.push(Beat::WinMusic { wild: true }),
+                    Some("STRINGID_PKMNGAINEDEXP") if !caught_turn => beats.push(Beat::WinMusic { wild: true }),
                     Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
                     _ => {}
                 }
@@ -655,7 +657,15 @@ added to the POKéDEX.", foe.to_uppercase())));
         extra.push(Beat::Flow(FlowStage::Ask));
         beats.retain(|b| !matches!(b, Beat::Line(l) if l.ends_with("was added to your team.")));
     }
-    beats.splice(at + 1..at + 1, extra);
+    // Experience a catch gave (Modern) comes first, with its bar and its level-up lines: then the Pokédex page and the question.
+    let mut after = at + 1;
+    if let Some(last) = beats.iter().rposition(|b| matches!(b, Beat::ExpFill { .. })) {
+        after = after.max(last + 1);
+        while matches!(beats.get(after), Some(Beat::Sound(..) | Beat::Line(_) | Beat::Page(_) | Beat::Message(..))) {
+            after += 1;
+        }
+    }
+    beats.splice(after..after, extra);
     beats
 }
 
@@ -803,9 +813,18 @@ pub(super) struct Player {
     pub exp_bar: Option<(u32, u32)>,
 }
 
+/// The experience bar as it stood before the turn's first fill: its start and its size (None: the turn gives no experience).
+fn exp_bar_before(beats: &[Beat]) -> Option<(u32, u32)> {
+    beats.iter().find_map(|b| match b {
+        Beat::ExpFill { from, max, .. } => Some((*from, *max)),
+        _ => None,
+    })
+}
+
 impl Player {
     pub fn begin(&mut self, beats: Vec<Beat>) {
         *self = Self::default();
+        self.exp_bar = exp_bar_before(&beats);
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
     }
@@ -1445,6 +1464,11 @@ impl Player {
             self.current = None;
         }
         self.turns_begun = true;
+        // The engine has already given the experience; the bar shows what it was until the fill's own beat, after the
+        // move, the faint and the line (BL-3272: FireRed's order is the attack, the faint, then the experience).
+        if let Some(bar) = exp_bar_before(&beats) {
+            self.exp_bar = Some(bar);
+        }
         self.queue.extend(beats);
     }
 }
@@ -1687,6 +1711,30 @@ mod tests {
         assert_eq!(asked, [Ask::Hook("exp"), Ask::Stop("exp"), Ask::Hook("level.full")]);
         assert_eq!(p.exp_bar, Some((0, 100)), "the next level's bar starts empty");
         assert!(firered_native_prototype::sound_hooks::lookup("level.full").is_some());
+    }
+
+    /// BL-3272: the experience was given by the engine before the move was shown, but the bar stands where it was while the
+    /// move, the faint and the lines play, and fills only at its own beat.
+    #[test]
+    fn the_experience_bar_waits_for_the_move_and_the_faint() {
+        let mut p = Player::default();
+        let events = [
+            ShowEvent::Line { text: "Wild PIDGEY
+fainted!".into(), id: None },
+            ShowEvent::ExpBar { side: 0, from: 10, to: 40, max: 100, level_up: false, stats: None },
+        ];
+        let mut beats = vec![Beat::Wait(1.0)];
+        beats.extend(turn_beats(&events, false, "PIDGEY", true));
+        p.chosen(beats);
+        assert_eq!(p.exp_bar, Some((10, 100)), "before the turn plays: the bar as it was, not the experience already given");
+        for _ in 0..30 {
+            p.step(1. / 60., false, false);
+            assert_eq!(p.exp_bar, Some((10, 100)), "while the first beats play the bar stays");
+        }
+        for _ in 0..900 {
+            p.step(1. / 60., true, false);
+        }
+        assert_eq!(p.exp_bar, Some((40, 100)), "the fill, once its beat has come");
     }
 
     /// W-3: the sounds a turn's events ask for, in order: the beats played to the end at 60 frames a second (a stage
