@@ -1456,7 +1456,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                         how = pin.get("grouping")
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
-                            pool += mdl.lump_groups(part, want[:2], contain=bool(how), close=(how == "closed"))
+                            pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"))
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
@@ -1472,9 +1472,19 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             elif hand:
                 key, bone_name = hand[0]["piece"].split(":")
                 mdl = model(key)
-                bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
+                # FA-13 may name a real lump group from a clustered part (the Pewter
+                # Museum counter is a row of separate counter pieces in counter_obj).
+                # Resolve it with the same deterministic grouping used by normal
+                # candidate search, so a hand-picked piece can be pinned on release.
+                lump = re.fullmatch(r"(.+)#lumps(\d+)", bone_name)
+                if lump:
+                    parent = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == lump.group(1))
+                    groups = mdl.lump_groups(parent, hand[0].get("piece_cells", want[:2]), contain=not frozen(name))
+                    bone = next(i for i in groups if mdl.name(i) == bone_name)
+                else:
+                    bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
                 e = mdl.extent([bone])
-                under = support(mdl, bone, e)
+                under = support(mdl, bone, e) if hand[0].get("include_support", True) else None
                 ext = mdl.extent([bone] + ([under] if under is not None else []))
                 _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                 sqh = squeeze(ext_h, qh, want)
@@ -1778,6 +1788,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             pieces = {}
             for kind, v in manifest["rooms"][n]["pieces"].items():
                 e = {"source": v["source"]}
+                hand = next((c for c in rooms_data["corrections"] if c["map"] == n and c.get("piece") == v["source"]), None)
+                if hand and "piece_cells" in hand:
+                    e["piece_cells"] = hand["piece_cells"]
+                if hand and hand.get("include_support") is False:
+                    e["include_support"] = False
                 if "joined_into" in v:
                     e["joined_into"] = v["joined_into"]
                 else:
