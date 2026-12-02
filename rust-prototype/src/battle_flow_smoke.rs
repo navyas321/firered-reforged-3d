@@ -221,6 +221,7 @@ pub(super) struct BattleFlowSmoke {
     /// The first-catch page's pictures: during its zoom, and after it.
     dex_zoom_pic: bool,
     dex_open_pic: bool,
+    dex_back_pic: bool,
     dex_pages: u32,
     /// Presses made at a waiting line, in all and when the case began (BL-3226: the `win` case counts them).
     wait_presses: u32,
@@ -536,6 +537,11 @@ pub(super) fn drive(
     if battle.after.as_ref().is_some_and(|f| f.stage == battle_director::FlowStage::Dex) && sm.flow_code == 0 {
         sm.dex_pages += 1;
     }
+    // FD-1: the battle back from black with the caught Pokemon where the foe stood.
+    if !sm.dex_back_pic && dex_page.back.is_some_and(|t| t > 0.4) {
+        sm.dex_back_pic = true;
+        shot(&mut c, sm, format!("{tag}-dex-back"));
+    }
     // CT-2, CT-3: the after-catch screens, answered as a player answers them, each held up for a picture first: the page and the question
     // wait for A; YES opens the naming screen, A types the highlighted key, Enter finishes it. The lines before and after are pictured too.
     if matches!(case, Case::Catch | Case::CatchFull | Case::Mark) {
@@ -791,6 +797,7 @@ pub(super) fn drive(
             sm.mark_pic = false;
             sm.dex_zoom_pic = false;
             sm.dex_open_pic = false;
+            sm.dex_back_pic = false;
             sm.dex_pages = 0;
             let _ = sound.sounds.take_requests();
             sm.forget_keys = 0;
@@ -1587,7 +1594,7 @@ pub(super) fn drive(
                 let music_ok = !matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
                 let ok = moved && lines_ok && opening && sounds_ok && music_ok && waits_ok;
                 if !ok {
-                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));
+                    sm.failures.push(format!("{tag}: mark seen {:?}, dex pages {}, moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.mark_seen, sm.dex_pages, sm.music_seen, proof.faults, sm.lines));
                 }
                 let timeline: Vec<String> = sm
                     .timeline

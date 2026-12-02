@@ -240,7 +240,7 @@ pub(super) fn draw(
                 let category = data.text.dex_categories.get(&number.to_string()).map(|c| format!("{c} POKéMON")).unwrap_or_default();
                 let (h, w) = super::pokedex_screen::height_weight(data, flow.species);
                 let entry = data.text.dex_descriptions.get(&number.to_string()).cloned().unwrap_or_default();
-                parts::dim(root);
+                // No dim: the page stands on the white the battle faded to.
                 root.spawn((DexZoom, Node { width: percent(100.), height: percent(100.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() })).with_children(|centre| {
                     parts::panel(centre, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, max_width: px(t::TEXT_BOX_W), ..default() }, |p| {
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
