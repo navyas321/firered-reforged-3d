@@ -295,7 +295,7 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
-    ball_models: Query<(&battle_stage::BallModel, &Visibility)>,
+    ball_models: Query<(&super::battle_stage::BallModel, &Visibility)>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
