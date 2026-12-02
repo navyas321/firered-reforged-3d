@@ -4440,10 +4440,8 @@ mod chooser_tests {
     use super::super::team_screen::{self, Effect, Mode, Press, Team};
     use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
 
-    /// The number of a script's flag (the decomp's constant).
-    fn flag(name: &str) -> u16 {
-        firered_native_prototype::own_scenes::term(name).unwrap().0 as u16
-    }
+    /// FLAG_DID_MIMIEN_TRADE (include/constants/flags.h 609): REYLEY's trade has been done.
+    const FLAG_DID_MIMIEN_TRADE: u16 = 0x248;
 
     /// What the player does at the chooser.
     #[derive(Clone, Copy)]
@@ -4455,7 +4453,7 @@ mod chooser_tests {
     }
 
     /// A game on the Pallet Town map with `team` (kind, level) and the script's flags in `flags` and variables in `vars`.
-    fn app_with(team: &[(&str, u8)], flags: &[&str], vars: &[(u16, u16)]) -> App {
+    fn app_with(team: &[(&str, u8)], flags: &[u16], vars: &[(u16, u16)]) -> App {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
@@ -4464,8 +4462,8 @@ mod chooser_tests {
             let mon = Pokemon::create(&session.data, &mut session.state.rng, id, *level, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
             session.state.party.push(mon);
         }
-        for name in flags {
-            session.state.events.flag_set(flag(name));
+        for flag in flags {
+            session.state.events.flag_set(*flag);
         }
         for (var, value) in vars {
             session.state.events.var_set(*var, *value).unwrap();
@@ -4630,7 +4628,7 @@ mod chooser_tests {
             assert_eq!((got.species, got.level, got.friendship, got.ot_id, got.personality), (mime, 8, 70, 1985, 0x9cae), "the table's MR. MIME at the ABRA's level");
             assert_eq!((got.nickname.as_deref(), got.ot_name.as_deref(), got.held_item, got.ivs), (Some("MIMIEN"), Some("REYLEY"), 0, [20, 15, 17, 24, 23, 22]));
             assert!(got.is_traded() && session.state.party.len() == 2 && session.state.party[0].species != abra);
-            assert!(session.state.events.flag_get(flag("FLAG_DID_MIMIEN_TRADE")) && session.state.pokedex.caught_national(122));
+            assert!(session.state.events.flag_get(FLAG_DID_MIMIEN_TRADE) && session.state.pokedex.caught_national(122));
             assert_eq!(session.state.party[1].hp, session.state.party[1].stats[0]);
         }
         let again = play(&mut app, "Route2_House_EventScript_Reyley", Pick::Slot(1));
@@ -4640,7 +4638,7 @@ mod chooser_tests {
         let said = play(&mut app, "Route2_House_EventScript_Reyley", Pick::Slot(0));
         assert!(said.iter().any(|l| l.contains("That's no ABRA!")), "{said:?}");
         let session = app.world().resource::<Session>();
-        assert!(session.state.party.iter().all(|m| !m.is_traded()) && !session.state.events.flag_get(flag("FLAG_DID_MIMIEN_TRADE")));
+        assert!(session.state.party.iter().all(|m| !m.is_traded()) && !session.state.events.flag_get(FLAG_DID_MIMIEN_TRADE));
         // A held item and FireRed's side: SAIGE's MS. NIDO.
         let mut app = app_with(&[("NIDORAN_M", 15)], &[], &[]);
         let said = play(&mut app, "UndergroundPath_NorthEntrance_EventScript_Saige", Pick::Slot(0));
