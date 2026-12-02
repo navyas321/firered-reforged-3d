@@ -702,8 +702,8 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     if ledge(m.behavior(q), d) {
         return Collision::Ledge;
     }
-    // TryDoorWarp is handled before ordinary collision in field_control_avatar.c.
-    if d == NORTH && m.behavior(q) == 0x69 && m.warps.iter().any(|w| w.at == q) {
+    // TryDoorWarp and the down-left stair landing are handled before ordinary collision in field_control_avatar.c.
+    if d == NORTH && [0x69, 0x6f].contains(&m.behavior(q)) && m.warps.iter().any(|w| w.at == q) {
         return Collision::None;
     }
     if !m.terrain_walkable(q)
@@ -1473,6 +1473,18 @@ mod tests {
         g.position = Cell(10, 3);
         complete(&mut g, &w, NORTH, false);
         assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 3)));
+    }
+    #[test]
+    fn bedroom_down_stair_warp_can_be_entered_from_the_room_floor() {
+        let w = world();
+        assert_eq!(
+            collision(&w, "bedroom", Cell(10, 3), 0, NORTH),
+            Collision::None
+        );
+        let mut g = Game::new(&w, "bedroom");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("home", Cell(10, 2)));
     }
     #[test]
     fn source_ledges() {
