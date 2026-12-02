@@ -40,6 +40,10 @@ pub(super) struct ScriptStills {
     place: Option<(String, Cell, Cell)>,
     /// A walk played by hand (the key held), not a scene's script: the same pictures, taken while he walks on.
     played: bool,
+    /// The TOWN MAP through the real path (the Center's wall map): four pictures with the cursor moved by keys.
+    town: bool,
+    town_step: usize,
+    town_at: f32,
     frame: u32,
     waited: f32,
     stage: Stage,
@@ -57,8 +61,8 @@ pub(super) struct ScriptStills {
 }
 
 impl ScriptStills {
-    pub fn new(dir: Option<PathBuf>, place: Option<(String, Cell, Cell)>, played: bool, result: PathBuf) -> Self {
-        Self { dir, place, played, result, ..default() }
+    pub fn new(dir: Option<PathBuf>, place: Option<(String, Cell, Cell)>, played: bool, town: bool, result: PathBuf) -> Self {
+        Self { dir, place, played, town, result, ..default() }
     }
     pub fn enabled(&self) -> bool {
         self.dir.is_some() && self.place.is_some()
@@ -75,6 +79,7 @@ pub(super) fn drive(
     field: Res<field_screen::Field>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
+    town: Res<super::town_map_screen::TownMapScreen>,
 ) {
     if !st.enabled() || st.done {
         return;
@@ -123,6 +128,64 @@ pub(super) fn drive(
             if now - st.placed_at > CAMERA_ARRIVES_S && field.actors.map == map && s.game.map == map && !field.entering() && !s.game.busy() {
                 st.stage = Stage::Walk;
             }
+        }
+        Stage::Walk if st.town => {
+            // The wall map: A in front of it (Space once), its line turned, the map open; then a picture, the cursor moved by the
+            // keys to Pallet Town, to Route 2 and to Viridian Forest (a cave: the second name box), a picture at each.
+            const ACTS: [(KeyCode, u8); 12] = [
+                (KeyCode::Space, 0),
+                (KeyCode::ArrowDown, 1), (KeyCode::ArrowDown, 1), (KeyCode::ArrowDown, 1),
+                (KeyCode::Space, 2),
+                (KeyCode::ArrowUp, 1), (KeyCode::ArrowUp, 1), (KeyCode::ArrowUp, 1), (KeyCode::ArrowUp, 1),
+                (KeyCode::Space, 2),
+                (KeyCode::ArrowUp, 1),
+                (KeyCode::Space, 2),
+            ];
+            if st.want.is_some() {
+                return;
+            }
+            if st.town_step == 0 {
+                if !s.game.script_locked && !field.active() && !s.game.busy() && now - st.last_flip > 0.5 {
+                    keys.press(KeyCode::Space);
+                    st.last_flip = now;
+                    st.town_step = 1;
+                }
+                return;
+            }
+            if !town.open {
+                // The script's line ("A TOWN MAP.") is turned until the map opens.
+                if s.game.dialogue.is_some() && now - st.last_flip > 0.6 {
+                    st.last_flip = now;
+                    keys.press(KeyCode::Space);
+                }
+                st.town_at = now;
+                return;
+            }
+            if now - st.town_at < 0.7 {
+                return;
+            }
+            // The opening picture first, then the table's own: a key (kind 1) or a picture (kind 2).
+            let i = st.town_step - 1;
+            if i == 0 {
+                st.want = Some("town");
+                st.town_step += 1;
+                st.town_at = now;
+                return;
+            }
+            match ACTS.get(i) {
+                Some((key, 1)) => keys.press(*key),
+                Some((_, 2)) => st.want = Some("town"),
+                _ => {
+                    if now - st.last_shot > 1.6 {
+                        st.stage = Stage::After;
+                        st.after_taken = AFTER_S.len();
+                        finish(&mut st, &mut exit);
+                    }
+                    return;
+                }
+            }
+            st.town_step += 1;
+            st.town_at = now - 0.4;
         }
         Stage::Walk => {
             if field.active() || st.played {
@@ -192,7 +255,9 @@ fn finish(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
     if !ok {
         st.notes.push("the scene did not run to its end".into());
     }
-    for p in &st.pictures {
+    // The map's pictures only record what it shows.
+    let pictures = if st.town { Vec::new() } else { st.pictures.clone() };
+    for p in &pictures {
         if p["on_ground"].as_bool() != Some(true) {
             ok = false;
             st.notes.push(format!("{} {}: the player is at height {} where the ground is {}", p["label"], p["n"], p["player"][1], p["ground"]));
@@ -240,6 +305,7 @@ pub(super) fn capture(
     time: Res<Time>,
     scenery: Option<Res<super::models::Scenery>>,
     hud: Res<super::field_hud::FieldHud>,
+    town: Res<super::town_map_screen::TownMapScreen>,
 ) {
     if !st.enabled() || st.done {
         return;
@@ -263,6 +329,7 @@ pub(super) fn capture(
         "label": label, "n": n, "file": file, "t": time.elapsed_secs(),
         "eye": [eye.x, eye.y, eye.z], "player": [s.displayed.x, s.displayed.y, s.displayed.z], "boom": boom,
         "eye_above_player": eye.y - s.displayed.y, "ground": ground, "on_ground": (s.displayed.y - ground).abs() < 0.05,
+        "town": {"open": town.open, "name": town.shown.name, "dungeon": town.shown.dungeon, "cursor": [town.shown.cursor.0, town.shown.cursor.1], "here": [town.shown.here.0, town.shown.here.1]},
         "cameras": all, "dialogue": s.game.dialogue.is_some(), "script": field.active(),
         "controls_bar": field.active() && s.game.dialogue.is_none() && !hud.shown.prompts.is_empty(),
         "empty_box": box_up && field.active() && s.game.dialogue.is_none() && session.notice.is_none() && session.error.is_empty() && p.speed_hint.left <= 0.,
@@ -273,4 +340,5 @@ pub(super) fn capture(
         st.after_taken += 1;
     }
     st.want = None;
+    st.last_shot = time.elapsed_secs();
 }
