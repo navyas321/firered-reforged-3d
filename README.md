@@ -58,7 +58,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 |---|---|---|---|---|---|
 | Pallet Town | Done | Oak's welcome, your first Pokémon and your rival | Yes | All 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
-| Viridian City | Partly done | OAK's PARCEL | Not yet | 5 of 6 | No wild Pokémon |
+| Viridian City | Partly done | OAK's PARCEL | Yes | 5 of 6 | No wild Pokémon |
 | Route 22 | Done | Your rival | Yes | All 1 | Yes |
 | Route 2 | Done | Yes | Yes | All 4 | Yes |
 | Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
