@@ -4960,7 +4960,7 @@ mod trainer_music_tests {
         let mut game = Game::new(&world, "viridian_forest");
         game.map = "viridian_forest".into();
         let mut session = Session::open(Default::default(), false, &mut game, &world);
-        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 40, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 12, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
         // A trainer of the forest who sees two or more cells and has not been fought, and the cell he sees the player from.
         let mut probe = Field::new(0);
@@ -5618,7 +5618,7 @@ mod songs_reach_the_music_tests {
         game.position = at;
         game.facing = facing;
         let mut session = Session::new_game_as(Default::default(), &mut game, world, firered_native_prototype::core::Play::Story);
-        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 12, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
         for (var, value) in vars {
             session.state.events.var_set(*var, *value).unwrap();
@@ -5677,6 +5677,13 @@ mod songs_reach_the_music_tests {
             if press {
                 keys.press(KeyCode::Space);
             }
+        }
+        // A on what he faces, as the game's own step hands it over, once nothing holds him.
+        let idle = !app.world().resource::<Field>().active();
+        let mut simulation = app.world_mut().resource_mut::<Simulation>();
+        if press && idle && simulation.game.dialogue.is_none() && !simulation.game.busy() && !simulation.game.script_locked && simulation.game.pending_script.is_none() {
+            let simulation = &mut *simulation;
+            simulation.game.interact(&simulation.world);
         }
         app.update();
     }
