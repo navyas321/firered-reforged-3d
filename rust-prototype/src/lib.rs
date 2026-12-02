@@ -300,6 +300,9 @@ pub struct Map {
     /// are allowed here. False for an import from before riding.
     #[serde(default)]
     pub allow_cycling: bool,
+    /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
+    #[serde(default)]
+    pub region_section: String,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
     pub music: u16,
@@ -584,6 +587,7 @@ impl Map {
             map_type: String::new(),
             allow_running: true,
             allow_cycling: false,
+            region_section: String::new(),
             music: 0,
             props: vec![],
             npcs: vec![],
@@ -842,7 +846,7 @@ impl Game {
     /// (FieldUseFunc_Bike: Overworld_IsBikingAllowed and IsBikingDisallowedByPlayer; MB_RUNNING_DISALLOWED).
     pub fn can_ride_here(&self, world: &World) -> bool {
         let m = world.map(&self.map);
-        m.allow_cycling && m.behavior(self.position) != 0x0a
+        m.allow_cycling && riding::bike_tile(m.behavior(self.position)) != riding::BikeTile::Forbidden
     }
     /// GetOnOffBike, getting on: false (nothing changes) where riding is not allowed.
     pub fn get_on(&mut self, world: &World, mount: riding::Mount) -> bool {
@@ -892,14 +896,23 @@ impl Game {
         if ![NORTH, SOUTH, EAST, WEST].contains(&d) && !(self.allow_diagonal && diagonal) {
             return;
         }
-        // CheckMovementInputNotOnBike: a fresh direction turns in place; continuous movement can turn directly.
+        // CheckMovementInputNotOnBike: a fresh direction turns in place; continuous movement can turn directly. On the bike
+        // (BikeInputHandler_Normal, _Turning) the same input is BikeTransition_TurnDirection = PlayerFaceDirection, one frame
+        // with no wait: he faces it and moves on the next tick.
         if d != self.facing && !self.continuous {
             self.facing = d;
-            self.turn_ticks = 7;
+            self.turn_ticks = if self.mount.is_some() { 0 } else { 7 };
             return;
         }
         self.facing = d;
         self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        // GetBikeCollisionAt: the bike rides onto cracked ice whatever else the tile's collision says.
+        if self.mount.is_some() {
+            let ahead = world.destination(&self.map, self.position.offset(d));
+            if ahead.is_some_and(|(m, c)| riding::bike_tile(world.map(&m).behavior(c)) == riding::BikeTile::Passes) {
+                self.last_collision = Collision::None;
+            }
+        }
         let distance = if self.last_collision == Collision::Ledge {
             2
         } else {
@@ -919,7 +932,7 @@ impl Game {
             return;
         }
         // GetBikeCollisionAt: a tile that forbids biking is impassable for the bike.
-        if self.mount.is_some() && world.map(&target).behavior(to) == 0x0a {
+        if self.mount.is_some() && riding::bike_tile(world.map(&target).behavior(to)) == riding::BikeTile::Forbidden {
             self.continuous = false;
             return;
         }

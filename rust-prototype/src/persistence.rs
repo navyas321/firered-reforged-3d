@@ -435,6 +435,9 @@ impl Session {
         session
     }
     fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
+        // overworld.c: the avatar's state (sInitialPlayerAvatarState) is not in the save, and a continued game starts it on foot: a
+        // load puts him on foot, whatever the running game was riding.
+        game.mount = None;
         game.map = saved.exploration_fixture.map;
         game.position = saved.exploration_fixture.cell;
         game.facing = saved.exploration_fixture.facing;
@@ -794,6 +797,26 @@ mod tests {
     /// BL-3113 (D-296 RB-4, RB-5): a save made before 0.7.4 by the quick start (the choice never recorded, the rival's
     /// ball wrong for CHARMANDER and SQUIRTLE) loads with VAR_STARTER_MON set and the lab right; a new quick start
     /// records both itself.
+    /// R6: FireRed does not save the avatar's bike state (overworld.c sInitialPlayerAvatarState is in no save block) and a continued game
+    /// starts on foot, so a save taken while riding loads on foot: into a RUNNING game that was riding something else too.
+    #[test]
+    fn a_load_puts_him_on_foot_whatever_the_running_game_rode() {
+        use firered_native_prototype::riding::Mount;
+        let world = world();
+        let save = std::env::temp_dir().join(format!("fr3d-ride-{}.json", std::process::id()));
+        let mut game = Game::new(&world, "route1");
+        let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
+        game.mount = Some(Mount::new(59, 8.0, 0, 11));
+        session.save_now(&game).unwrap();
+        // Another game is running, riding something else; the save is loaded into it.
+        let mut running = Game::new(&world, "route1");
+        running.mount = Some(Mount::new(78, 8.4, 2, 99));
+        let loaded = Session::open(save.clone(), true, &mut running, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert!(running.mount.is_none(), "a load is on foot");
+        let _ = std::fs::remove_file(save);
+    }
+
     #[test]
     fn an_older_quick_start_save_loads_with_its_starter_recorded() {
         use firered_native_prototype::starter::{VAR_STARTER_MON, ball_flag};

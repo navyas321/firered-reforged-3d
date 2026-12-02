@@ -60,6 +60,8 @@ $smokes = @(
     @{ Label = 'service-smoke'; Mode = 'service-smoke' },
     # The shops (0.10.0 S-6): a Story game's clerk, BUY and SELL, a full bag, the five-ball net.
     @{ Label = 'shop-smoke'; Mode = 'shop-smoke'; Arguments = @('--shop-smoke', '--field-scripts') },
+    # Riding in the field (R6): the card's RIDE and the BICYCLE, real key events, a counted walk, a wild battle, a ledge, FireRed's refusal.
+    @{ Label = 'ride-smoke'; Mode = 'ride-smoke'; Arguments = @('--ride-smoke', '--field-scripts') },
     # B-14: a trainer of the Viridian Forest spots the player; the songs asked for at the "!", at the battle and after it (the shop smoke's
     # last stage, run alone and named by itself, so a music fault is never read as the shop's).
     @{ Label = 'trainer-music-smoke'; Mode = 'shop-smoke'; Arguments = @('--shop-smoke', '--field-scripts', '--trainer-music') },

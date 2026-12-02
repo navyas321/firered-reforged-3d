@@ -2156,10 +2156,14 @@ pub(super) fn close_camera(boom: f32) -> (f32, bool) {
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
 /// that it cannot sit inside buildings. Past the map's edge the neighbour's trees and walls count too (S3, SW-9).
 pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
+    clear_boom_up_to(world, map, scenery, letsgo, target, direction, firered_native_prototype::riding::CAMERA_BOOM)
+}
+/// clear_boom for a boom that may be longer than the game's own 4.6 (a tall mount, riding::framing).
+pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3, longest: f32) -> f32 {
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
-    let mut distance = 4.6;
-    for step in 3..47 {
+    let mut distance = longest;
+    for step in 3..((longest * 10.).ceil() as i32 + 1) {
         let t = step as f32 * 0.1;
         let point = target + direction * t;
         let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
@@ -2488,7 +2492,13 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     view: Res<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
+    catalog: Res<models::Catalog>,
 ) {
+    // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
+    // on foot they are the game's own.
+    let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
+        s.game.mount.and_then(|m| catalog.land_mount(m.species)).map_or(0., |r| r.top),
+    );
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -2569,7 +2579,7 @@ pub(super) fn animate(
         };
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
         let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
-        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
+        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * frame_height);
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
         let rate = if look.1 { 4. } else { 14. };
@@ -2582,7 +2592,7 @@ pub(super) fn animate(
             p.angle.cos() * p.pitch.cos(),
         );
         // Shorten the boom against solid scenery, so the camera cannot sit inside buildings (clear_boom).
-        let distance = clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction);
+        let distance = clear_boom_up_to(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction, frame_boom);
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };

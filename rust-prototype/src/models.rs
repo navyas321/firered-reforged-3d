@@ -126,6 +126,8 @@ pub(super) struct Model {
     /// metres a second at the size drawn.
     ride_water: bool,
     ride_speed: f32,
+    /// The highest point of the ride pose at the size drawn, metres (the importer's `ride_top_m`; 0 when it says none).
+    ride_top: f32,
     /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
     lift_m: f32,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
@@ -239,7 +241,7 @@ impl Catalog {
     /// files do not make it a water rider (the manifest's `rideable` and `ride_medium`): the model's key, the Mount (its speed from the
     /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
     /// ride-walk speed in metres a second at that size.
-    pub(super) fn land_mount(&self, dex: u16) -> Option<(String, firered_native_prototype::riding::Mount, f32, f32, f32)> {
+    pub(super) fn land_mount(&self, dex: u16) -> Option<LandMount> {
         land_mount_in(&self.0, dex)
     }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
@@ -1018,17 +1020,24 @@ pub(super) fn setup(
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
 }
+/// A kind the made files let carry RED on land (RD-1): its model's key, the ride-walk speed (metres a second at the size it is
+/// made), the factor the mount is drawn at, how high the rider's origin goes, and how high the mount's ride pose reaches at that size.
+pub(super) struct LandMount {
+    pub key: String,
+    pub speed: f32,
+    pub scale: f32,
+    pub lift: f32,
+    pub top: f32,
+}
 /// land_mount over the catalog's models.
-pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<(String, firered_native_prototype::riding::Mount, f32, f32, f32)> {
+pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
     let (key, m) = models.iter().find(|(_, m)| m.dex == dex && dex != 0)?;
     if !m.rideable || m.ride_water {
         return None;
     }
     let red = models.get("red")?;
     let mount = 1. / m.ride_scale;
-    let (scale, lift) = (mount, mount * m.lift_m - red.lift_m);
-    let native = m.ride_speed / m.ride_scale;
-    Some((key.clone(), firered_native_prototype::riding::Mount::new(dex, native), scale, lift, native))
+    Some(LandMount { key: key.clone(), speed: m.ride_speed / m.ride_scale, scale: mount, lift: mount * m.lift_m - red.lift_m, top: m.ride_top * mount })
 }
 /// A manifest entry of assets/models/slice-models.json as the catalog holds it: everything the importers wrote, with the
 /// defaults of an import from before it.
@@ -1061,6 +1070,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         ride_water: entry["ride_medium"].as_str() == Some("water"),
         ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
+        ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
     }
 }
@@ -1476,7 +1486,8 @@ pub(super) fn update(
         // Riding (R6): RED plays his rider motion for the mount, raised to sit on it (the mount follows him, ride_mount).
         if matches!(root.role, Role::Player) {
             match s.game.mount.filter(|_| firered_native_prototype::riding::rider_shown(true, battle.active)).and_then(|m| catalog.land_mount(m.species).map(|r| (m, r))) {
-                Some((mount, (_, _, _, lift, native))) => {
+                Some((mount, r)) => {
+                    let (lift, native) = (r.lift, r.speed);
                     let walking = root.motion != 0;
                     root.ride = Some((format!("Ride{:04}{}", mount.species, if walking { "Walk" } else { "Idle" }), None));
                     root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
@@ -1629,7 +1640,8 @@ pub(super) fn ride_mount(
             continue;
         }
         match (&wanted, &player) {
-            (Some((key, _, scale, _, _)), Some((at, shown, walking, rate, lift))) if *key == root.key && !found => {
+            (Some(r), Some((at, shown, walking, rate, lift))) if r.key == root.key && !found => {
+                let scale = &r.scale;
                 found = true;
                 transform.translation = at.translation - Vec3::Y * *lift;
                 transform.rotation = at.rotation;
@@ -1641,9 +1653,9 @@ pub(super) fn ride_mount(
             _ => c.entity(entity).despawn(),
         }
     }
-    if let (false, Some((key, _, scale, _, _)), Some((at, _, _, _, lift))) = (found, wanted, player) {
-        let e = spawn(&mut c, &catalog, &key, Role::Mount, at.translation - Vec3::Y * lift);
-        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(scale)));
+    if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
+        let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
+        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
 /// A model's head joint by its name, whatever its case or prefix: ends with "head", not an effect locator (loc_eff_head). The

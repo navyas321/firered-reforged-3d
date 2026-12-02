@@ -585,7 +585,7 @@ pub(super) fn draw(
                             });
                         } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
-                                for (i, a) in team_screen::actions(team.rideable).iter().enumerate() {
+                                for (i, a) in team_screen::actions(team.ride_entry).iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
                                 }
                             });

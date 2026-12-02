@@ -4,5 +4,5 @@
   "bicycle_ticks": 6,
   "run_ticks": 8,
   "song": "MUS_CYCLING",
-  "no_song_on": ["victory_road", "route23", "indigo_plateau"]
+  "no_song_sections": ["MAPSEC_KANTO_VICTORY_ROAD", "MAPSEC_ROUTE_23", "MAPSEC_INDIGO_PLATEAU"]
 }

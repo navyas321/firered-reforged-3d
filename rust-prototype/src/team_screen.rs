@@ -21,16 +21,22 @@ pub(super) enum Action {
     Summary,
     Switch,
     Nickname,
-    /// RIDE (R6): in a rideable Pokemon's list only, before CANCEL.
+    /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
     Ride,
+    GetOff,
     Cancel,
 }
 pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
-/// The same with RIDE, for a Pokemon the made files let carry RED on land.
+/// The same with RIDE, for a Pokemon that may carry RED here (ride_field::may_ride), and with GET OFF while he rides it.
 pub(super) const ACTIONS_RIDE: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Ride, Action::Cancel];
+pub(super) const ACTIONS_GET_OFF: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::GetOff, Action::Cancel];
 /// The actions of the highlighted Pokemon's panel.
-pub(super) fn actions(rideable: bool) -> &'static [Action] {
-    if rideable { &ACTIONS_RIDE } else { &ACTIONS }
+pub(super) fn actions(entry: super::ride_field::Entry) -> &'static [Action] {
+    match entry {
+        super::ride_field::Entry::None => &ACTIONS,
+        super::ride_field::Entry::Ride => &ACTIONS_RIDE,
+        super::ride_field::Entry::GetOff => &ACTIONS_GET_OFF,
+    }
 }
 impl Action {
     pub fn label(self) -> &'static str {
@@ -39,6 +45,7 @@ impl Action {
             Action::Switch => "SWITCH",
             Action::Nickname => "NICKNAME",
             Action::Ride => "RIDE",
+            Action::GetOff => "GET OFF",
             Action::Cancel => "CANCEL",
         }
     }
@@ -117,8 +124,8 @@ pub(super) struct Team {
     /// A script's `special ChangePokemonNickname` opened the screen on the name entry of one Pokemon (FireRed's
     /// naming screen over the field): finishing or leaving closes the screen and the script goes on.
     pub script_name: bool,
-    /// The highlighted Pokemon can be ridden (R6): its list has RIDE. Set by the controls before each press.
-    pub rideable: bool,
+    /// The highlighted Pokemon's riding entry (R6): none, RIDE or GET OFF. Set by the controls before each press.
+    pub ride_entry: super::ride_field::Entry,
 }
 
 /// One press on the open screen.
@@ -281,7 +288,7 @@ impl Team {
             self.close();
             return Effect::None;
         }
-        let list = actions(self.rideable);
+        let list = actions(self.ride_entry);
         let shape = self.mode.shape();
         match (&mut self.mode, press) {
             (Mode::Name(_), _) => {}
@@ -317,7 +324,7 @@ impl Team {
                     self.mode = Mode::List;
                 }
                 Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
-                Action::Ride => {
+                Action::Ride | Action::GetOff => {
                     let slot = self.cursor;
                     self.close();
                     return Effect::Ride(slot);
@@ -489,6 +496,7 @@ pub(super) fn controls(
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
+    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), &session.state.party, team.cursor);
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() {
         return;
@@ -590,7 +598,7 @@ pub(super) fn controls(
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
         // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
-        team.rideable = session.state.party.get(team.cursor).is_some_and(|m| catalog.land_mount(session.data.species.get(&m.species).map_or(0, |s| s.dex)).is_some());
+        team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
             Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),

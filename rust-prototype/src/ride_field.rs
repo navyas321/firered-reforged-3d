@@ -1,17 +1,23 @@
-//! Getting on and off a ridden Pokemon (R6, design 0.13.0 RD-2, RD-3, RD-8): the BICYCLE's USE from the BAG and RIDE on a Pokemon's
-//! card in the POKéMON screen ask here, and the answer is FireRed's (riding.rs lists the lines it stands on).
-//! - The BICYCLE (FieldUseFunc_Bike): where riding is allowed it puts RED on the first Pokemon of the party that can carry him
-//!   (a rideable land kind that has not fainted), and the same use gets him off. With no such Pokemon in the party it answers
-//!   FireRed's "can't" line: the bicycle's own look is a later step (RD-7), until then it cannot be ridden by itself.
-//! - RIDE on a card gets RED on that Pokemon (or off, when he is on it); a fainted Pokemon cannot be ridden (RD-8).
-//! - Where riding is not allowed (the map's `allow_cycling`, the tile) the answer is FireRed's gText_OakForbidsUseOfItemHere.
+//! Getting on and off a ridden Pokemon (R6, design 0.13.0 RD-2, RD-3, RD-8): the BICYCLE's USE from the BAG and RIDE / GET OFF on a
+//! Pokemon's card in the POKéMON screen ask here, and the answer is FireRed's (riding.rs lists the lines it stands on).
+//! - ONE function says whether a party Pokemon may carry him here (`may_ride`): its kind rideable and a land rider by the made
+//!   files, not fainted, and riding allowed where he stands (the map's `allow_cycling`, the tile). The card's entry, the BAG's
+//!   choice and `answer` all read it.
+//! - The BICYCLE (FieldUseFunc_Bike): where riding is allowed it puts RED on the first Pokemon of the party that may carry him,
+//!   and the same use gets him off. With no such Pokemon it answers FireRed's "can't" line: the bicycle's own look is a later step
+//!   (RD-7), until then it cannot be ridden by itself.
+//! - RIDE on a card gets RED on that Pokemon; while he rides THAT Pokemon the same entry reads GET OFF.
+//! - He rides a party Pokemon, not a kind: if it is gone, fainted, or no longer the one in that slot after a reorder, he is on foot
+//!   (`keep`, every frame).
+//! - Nothing happens while a script runs or a line is up (FireRed's field controls are locked): the ask is dropped.
 use super::*;
+use firered_native_prototype::core::{Data, Pokemon};
 use firered_native_prototype::riding::Mount;
 
 /// What the screens asked for since the last frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ask {
-    /// RIDE on the card of this party slot.
+    /// RIDE or GET OFF on the card of this party slot.
     Slot(usize),
     /// The BICYCLE, used from the BAG.
     Bicycle,
@@ -20,27 +26,72 @@ pub(super) enum Ask {
 #[derive(Resource, Default)]
 pub(super) struct RideAsk(pub Option<Ask>);
 
-/// The Pokemon of the party slot as a mount: the kind's Pokedex number, if it has not fainted and the made files let it carry him on land.
-fn mount_of(session: &persistence::Session, catalog: &models::Catalog, slot: usize) -> Option<Mount> {
-    let member = session.state.party.get(slot).filter(|m| m.hp > 0)?;
-    let dex = session.data.species.get(&member.species).map_or(0, |s| s.dex);
-    catalog.land_mount(dex).map(|(_, mount, ..)| mount)
+/// What the card's entry for a Pokemon is: none, RIDE, or GET OFF (he rides this one).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Entry {
+    #[default]
+    None,
+    Ride,
+    GetOff,
 }
 
-/// The answer to an ask, the one rule for the BAG and the card: the same use that got him on gets him off (GetOnOffBike); else he
-/// gets on the Pokemon the ask names (the first of the party for the BICYCLE) if it can carry him and riding is allowed here, and
-/// otherwise FireRed's refusal line is said. `mount_of(slot)` is what the party's slot can carry him as.
-pub(super) fn answer(game: &mut Game, world: &World, slots: usize, mount_of: &dyn Fn(usize) -> Option<Mount>, asked: Ask, refusal: String) {
-    if game.mount.is_some() {
-        game.mount = None;
+/// MAY THIS ONE BE RIDDEN HERE: the one rule. `land_speed(dex)` is the kind's ride-walk speed (metres a second at its made size)
+/// when the made files let it carry him on land, None otherwise. (The game cannot represent an egg yet: there is none to refuse.)
+pub(super) fn may_ride(game: &Game, world: &World, data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, member: &Pokemon, slot: usize) -> Option<Mount> {
+    if member.hp == 0 || !game.can_ride_here(world) {
+        return None;
+    }
+    let dex = data.species.get(&member.species).map_or(0, |s| s.dex);
+    land_speed(dex).map(|speed| Mount::new(member.species, speed, slot, member.personality))
+}
+
+/// The card's entry for the Pokemon in `slot`.
+pub(super) fn entry(game: &Game, world: &World, data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, party: &[Pokemon], slot: usize) -> Entry {
+    let Some(member) = party.get(slot) else { return Entry::None };
+    if game.mount.is_some_and(|m| usize::from(m.slot) == slot && m.pid == member.personality) {
+        return Entry::GetOff;
+    }
+    if may_ride(game, world, data, land_speed, member, slot).is_some() { Entry::Ride } else { Entry::None }
+}
+
+/// The answer to an ask, the one rule for the BAG and the card: nothing while a script runs or a line is up; the same use that got
+/// him on gets him off (GetOnOffBike: the card's own Pokemon, or the BICYCLE); else he gets on the Pokemon the ask names (the first of
+/// the party that may carry him for the BICYCLE), and where none may FireRed's refusal line is said.
+pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, asked: Ask, refusal: String) {
+    if game.script_locked || game.dialogue.is_some() || game.pending_script.is_some() {
         return;
     }
+    let on = |game: &Game, slot: usize| party.get(slot).and_then(|m| may_ride(game, world, data, land_speed, m, slot));
+    match (asked, game.mount) {
+        (Ask::Bicycle, Some(_)) => {
+            game.mount = None;
+            return;
+        }
+        (Ask::Slot(slot), Some(m)) if usize::from(m.slot) == slot => {
+            game.mount = None;
+            return;
+        }
+        _ => {}
+    }
     let mount = match asked {
-        Ask::Slot(slot) => mount_of(slot),
-        Ask::Bicycle => (0..slots).find_map(mount_of),
+        Ask::Slot(slot) => on(game, slot),
+        Ask::Bicycle => (0..party.len()).find_map(|slot| on(game, slot)),
     };
-    if !mount.is_some_and(|m| game.get_on(world, m)) {
-        game.dialogue = Some((String::new(), vec![refusal], 0));
+    match mount {
+        Some(m) => {
+            game.mount = Some(m);
+        }
+        None => game.dialogue = Some((String::new(), vec![refusal], 0)),
+    }
+}
+
+/// Every frame: he is on foot unless the Pokemon he rides is still the one in its slot and has not fainted (a reorder, a faint in the
+/// field by poison, a release, a deposit).
+pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>) {
+    let Some(mount) = sim.game.mount else { return };
+    let party: Vec<(u16, u32, u16)> = session.state.party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
+    if !mount.still_ridden(&party) {
+        sim.game.mount = None;
     }
 }
 
@@ -54,7 +105,7 @@ pub(super) fn handle(
     let Some(asked) = ask.0.take() else { return };
     menu.forget_back();
     let sim = &mut *sim;
-    answer(&mut sim.game, &sim.world, session.state.party.len(), &|slot| mount_of(&session, &catalog, slot), asked, bag_screen::cant_use_line(session.state.player_name()));
+    answer(&mut sim.game, &sim.world, &session.state.party, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), asked, bag_screen::cant_use_line(session.state.player_name()));
 }
 
 #[cfg(test)]
@@ -63,31 +114,40 @@ mod tests {
     use firered_native_prototype::{Cell, Input};
     use std::collections::HashMap;
 
-    /// R6, the whole way a player takes it on Route 1 with an ARCANINE in the party (its made-file numbers: rideable, a land rider, a
-    /// ride-walk speed of 8.0 m/s), against FireRed's own rules: indoors the BICYCLE's answer is FireRed's line and nothing changes;
-    /// on Route 1 it gets RED on ARCANINE, three steps take six ticks each (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot
-    /// they take sixteen; a ledge is jumped in 32 as on foot; a battle leaves him on it (drawn off only while it lasts); a warp into a
-    /// map that does not allow cycling puts him on foot; the same use gets him off.
+    fn member(data: &Data, species: &str, personality: u32, hp: u16) -> Pokemon {
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut m = Pokemon::create(data, &mut rng, data.ids[species], 20, 31, Some(personality), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        m.hp = hp;
+        m
+    }
+
+    /// The rules of getting on and off, against FireRed's and the design's: the BICYCLE and the card's entry go through one rule; indoors
+    /// FireRed's line; a water rider, a fainted Pokemon and a script's lock refuse; the mount is a party Pokemon (a reorder, a faint or a release ends
+    /// the ride); on Route 1 three steps take 3 x (6+1) ticks (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot 3 x (16+1); a
+    /// turn in place takes no wait on the bike; a ledge is a jump of 32. (The same path through real key events and the update is the
+    /// hidden ride smoke, `--ride-smoke`.)
     #[test]
     fn riding_follows_firered_s_bicycle_on_route_1() {
         let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
         let line = bag_screen::cant_use_line("RED");
-        let entry = |extra: &str| models::model_from_entry(&serde_json::from_str(&format!(r#"{{"key": "k", "file": "models/k/k.glb", "dex": 59, "rideable": true, "ride_speed": 8.0, "ride_scale": 1.0{extra}}}"#)).unwrap());
-        let mut catalog: HashMap<String, models::Model> = HashMap::new();
-        catalog.insert("arcanine".into(), entry(""));
-        catalog.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
-        // The files make GYARADOS a water rider: not on land.
-        catalog.insert("gyarados".into(), models::model_from_entry(&serde_json::json!({"key": "gyarados", "file": "x", "dex": 130, "rideable": true, "ride_medium": "water", "ride_speed": 6.0})));
-        let can = |slot: usize| (slot == 0).then(|| models::land_mount_in(&catalog, 59).map(|(_, m, ..)| m)).flatten();
-        assert!(models::land_mount_in(&catalog, 130).is_none() && models::land_mount_in(&catalog, 59).is_some());
+        let mut models: HashMap<String, models::Model> = HashMap::new();
+        let entry_of = |extra: &str| models::model_from_entry(&serde_json::from_str(&format!(r#"{{"key": "k", "file": "models/k/k.glb", "dex": 59, "rideable": true, "ride_speed": 8.0, "ride_scale": 1.0{extra}}}"#)).unwrap());
+        models.insert("arcanine".into(), entry_of(""));
+        models.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
+        models.insert("gyarados".into(), models::model_from_entry(&serde_json::json!({"key": "gyarados", "file": "x", "dex": 130, "rideable": true, "ride_medium": "water", "ride_speed": 6.0})));
+        let land = |dex: u16| models::land_mount_in(&models, dex).map(|r| r.speed);
+        assert!(land(130).is_none() && land(59).is_some(), "the files make GYARADOS a water rider");
+        let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20), member(&data, "SPECIES_ARCANINE", 0xBEEF, 30), member(&data, "SPECIES_GYARADOS", 9, 40)];
 
-        // Indoors: FireRed's refusal, no change.
+        // Indoors: FireRed's refusal, no change, and no RIDE on the card.
         let mut game = Game::new(&world, "viridian_center");
-        answer(&mut game, &world, 1, &can, Ask::Bicycle, line.clone());
+        assert_eq!(entry(&game, &world, &data, &land, &party, 1), Entry::None);
+        answer(&mut game, &world, &party, &data, &land, Ask::Bicycle, line.clone());
         assert!(game.mount.is_none());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1[0].as_str()), Some("OAK: RED! This isn't the time to use that!"));
 
-        // Route 1: on ARCANINE, which moves at the bicycle's speed.
+        // Route 1.
         let route = world.map("route1");
         let width = route.width() as i32;
         let height = (route.encounter_types.len() as i32) / width;
@@ -102,47 +162,81 @@ mod tests {
             }
             None
         };
-        // A cell with three open cells to its south that are no ledge, no grass and no wall: the first walk that goes through.
         let start = (0..height - 4).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| {
             let mut g = Game::new(&world, "route1");
             g.position = *c;
             g.facing = firered_native_prototype::SOUTH;
             walk(&mut g, 3).is_some() && g.position == Cell(c.0, c.1 + 3)
         }).expect("Route 1 has a straight walk south");
-        let fresh = |ride: bool| {
+        let fresh = |ask: Option<Ask>| {
             let mut g = Game::new(&world, "route1");
             g.position = start;
             g.facing = firered_native_prototype::SOUTH;
-            if ride {
-                answer(&mut g, &world, 1, &can, Ask::Bicycle, line.clone());
+            if let Some(ask) = ask {
+                answer(&mut g, &world, &party, &data, &land, ask, line.clone());
             }
             g
         };
-        let mut on_foot = fresh(false);
-        let mut riding = fresh(true);
-        assert!(riding.mount.is_some() && riding.dialogue.is_none(), "RED is on ARCANINE");
-        let (foot_ticks, ride_ticks) = (walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap());
-        assert_eq!(ride_ticks, 3 * (6 + 1), "three steps at the bicycle's six ticks a tile (and the tick each step starts on)");
-        assert_eq!(foot_ticks, 3 * (16 + 1), "the same steps on foot");
+        // The card: RIDE for the ARCANINE only (the PIDGEY has no riding motions here, the GYARADOS swims); the BICYCLE takes the first that may.
+        let g = fresh(None);
+        assert_eq!([entry(&g, &world, &data, &land, &party, 0), entry(&g, &world, &data, &land, &party, 1), entry(&g, &world, &data, &land, &party, 2)], [Entry::None, Entry::Ride, Entry::None]);
+        let mut riding = fresh(Some(Ask::Bicycle));
+        assert_eq!(riding.mount.map(|m| (m.slot, m.pid)), Some((1, 0xBEEF)), "the first that may: the ARCANINE, as that Pokemon");
+        assert_eq!(entry(&riding, &world, &data, &land, &party, 1), Entry::GetOff, "while he rides it the entry reads GET OFF");
+        let mut on_foot = fresh(None);
+        assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * (16 + 1), 3 * (6 + 1)));
+
+        // The mount is a party Pokemon: he is on foot when it is gone, fainted or no longer the one in the slot.
+        let still = |g: &Game, party: &[Pokemon]| {
+            let p: Vec<(u16, u32, u16)> = party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
+            g.mount.is_some_and(|m| m.still_ridden(&p))
+        };
+        assert!(still(&riding, &party));
+        let mut fainted = party.clone();
+        fainted[1].hp = 0;
+        let mut reordered = party.clone();
+        reordered.swap(0, 1);
+        let mut released = party.clone();
+        released.remove(1);
+        assert!(!still(&riding, &fainted) && !still(&riding, &reordered) && !still(&riding, &released));
+        // A refusal for a fainted one, and none while a script runs.
+        let mut g = fresh(None);
+        answer(&mut g, &world, &fainted, &data, &land, Ask::Slot(1), line.clone());
+        assert!(g.mount.is_none() && g.dialogue.is_some(), "a fainted Pokemon cannot be ridden");
+        let mut g = fresh(None);
+        g.script_locked = true;
+        answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
+        assert!(g.mount.is_none() && g.dialogue.is_none(), "nothing while a script runs");
+
+        // A turn in place takes no wait on the bike and seven ticks on foot.
+        let turn_wait = |g: &mut Game| {
+            g.facing = firered_native_prototype::SOUTH;
+            let mut n = 0;
+            g.tick(&world, Input { direction: Some(firered_native_prototype::EAST), ..Default::default() });
+            while g.motion.is_none() && n < 20 {
+                g.tick(&world, Input { direction: Some(firered_native_prototype::EAST), ..Default::default() });
+                n += 1;
+            }
+            n
+        };
+        let (mut a, mut b) = (fresh(Some(Ask::Bicycle)), fresh(None));
+        assert_eq!((turn_wait(&mut a), turn_wait(&mut b)), (0, 7), "a bike's turn is one frame; on foot seven ticks");
 
         // A ledge is jumped in 32 ticks as on foot.
         let ledge = (1..height - 1).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| route.behavior(*c) == 0x3b).expect("Route 1 has a south ledge");
-        let mut g = fresh(true);
+        let mut g = fresh(Some(Ask::Bicycle));
         g.position = Cell(ledge.0, ledge.1 - 1);
         g.facing = firered_native_prototype::SOUTH;
         g.tick(&world, Input { direction: Some(firered_native_prototype::SOUTH), ..Default::default() });
         assert_eq!(g.motion.as_ref().map(|m| (m.duration, m.jump)), Some((32, true)), "a ledge is a jump of 32 ticks");
 
-        // A battle does not change the mount: RED is not drawn on it while it lasts and is again after it.
-        assert!(!firered_native_prototype::riding::rider_shown(true, true) && firered_native_prototype::riding::rider_shown(true, false));
-        assert!(riding.mount.is_some(), "the mount is set through the battle");
-
-        // A warp into a map that does not allow cycling: on foot at once. The same use gets him off.
-        riding.map = "viridian_center".into();
-        riding.tick(&world, Input::default());
-        assert!(riding.mount.is_none());
-        let mut g = fresh(true);
-        answer(&mut g, &world, 1, &can, Ask::Bicycle, line);
-        assert!(g.mount.is_none() && g.dialogue.is_none(), "the same use gets him off");
+        // A map that does not allow cycling puts him on foot; the same use gets him off.
+        let mut g = fresh(Some(Ask::Bicycle));
+        g.map = "viridian_center".into();
+        g.tick(&world, Input::default());
+        assert!(g.mount.is_none());
+        let mut g = fresh(Some(Ask::Bicycle));
+        answer(&mut g, &world, &party, &data, &land, Ask::Slot(1), line);
+        assert!(g.mount.is_none() && g.dialogue.is_none(), "the same entry gets him off");
     }
 }

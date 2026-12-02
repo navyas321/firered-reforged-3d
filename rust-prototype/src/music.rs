@@ -145,8 +145,8 @@ pub(super) const BIKE_SONG: &str = "song-282";
 /// The song while riding (bike.c GetOnOffBike: the bike song replaces the map's where Overworld_MusicCanOverrideMapMusic allows):
 /// the bike's song, or silence when Setup has not made it (the music group does not render it yet); None when not riding or the
 /// map keeps its own.
-pub(super) fn cycling_theme(mounted: bool, map: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
-    if !mounted || !firered_native_prototype::riding::bike_song_allowed(map) {
+pub(super) fn cycling_theme(mounted: bool, region_section: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    if !mounted || !firered_native_prototype::riding::bike_song_allowed(region_section) {
         return None;
     }
     Some(if exists(BIKE_SONG) { BIKE_SONG } else { NO_SONG })
@@ -214,7 +214,7 @@ pub(super) fn update(
     }
     // Riding: the bike's song (a file Setup has not made is silence, said once in the log).
     if !battle.active {
-        if let Some(t) = cycling_theme(s.game.mount.is_some(), &s.game.map, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
+        if let Some(t) = cycling_theme(s.game.mount.is_some(), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
             if t == NO_SONG && !*told {
                 *told = true;
                 eprintln!("[music] riding: MUS_CYCLING ({BIKE_SONG}) is not in the installed music set: silent while riding");
