@@ -1979,7 +1979,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
         let repeat = (art.repeat && whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
             .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
-        let scale = if let Some((nw, nd)) = repeat {
+        let mut scale = if let Some((nw, nd)) = repeat {
             squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
@@ -2011,6 +2011,34 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             across.abs() > 0.01 && across.signum() != art.react.signum()
         };
         let scene = if mirror { art.mirror.clone().unwrap_or(scene) } else { scene };
+        // RC-27, RC-28: a piece stands on FireRed's own cells for it: its drawn outline never covers a cell FireRed leaves open nor
+        // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
+        // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
+        if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() {
+            let outline_of = |at: Vec3, scale: Vec3| {
+                let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
+                let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
+                Rect { lo: [at.x - hx * ox / 2., at.z - hz * oz / 2.], hi: [at.x + hx * ox / 2., at.z + hz * oz / 2.] }
+            };
+            let clear = |at: Vec3, scale: Vec3| {
+                let o = outline_of(at, scale);
+                firered_native_prototype::rooms::open_cover(m, o).is_empty()
+                    && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.rect.lo[0] < o.hi[0] - 0.02 && o.lo[0] + 0.02 < q.rect.hi[0] && q.rect.lo[1] < o.hi[1] - 0.02 && o.lo[1] + 0.02 < q.rect.hi[1])
+            };
+            if !clear(at, scale) {
+                let centred = Vec3::new(cx, at.y, cz);
+                if clear(centred, scale) {
+                    at = centred;
+                } else {
+                    at = centred;
+                    let o = outline_of(at, scale);
+                    let [ow, od] = o.size();
+                    let f = (w.max(0.1) / ow.max(0.01)).min(d.max(0.1) / od.max(0.01)).min(1.);
+                    scale.x *= f;
+                    scale.z *= f;
+                }
+            }
+        }
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
         // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
         if p.class == Class::Piece && !p.stand && whole.is_none() {

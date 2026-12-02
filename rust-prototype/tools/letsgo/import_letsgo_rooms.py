@@ -591,7 +591,7 @@ class Model:
             return []
         wmax, dmax = want[0] * UNIT * 1.25, want[1] * UNIT * 1.25
         need = 0.5 * want[0] * want[1] * UNIT * UNIT
-        found = []
+        found, spare = [], []
         boxes = [lump[0] for lump in lumps]
         for i, (box, tris) in enumerate(lumps):
             if box[1] - box[0] > wmax or box[3] - box[2] > dmax:
@@ -632,26 +632,24 @@ class Model:
                     # RC-26: a piece goes with what it stands on, and a support with what stands on it: lumps that touch the
                     # group's lumps from above or below (a monitor on its desk, a desk's legs under its top, books on a shelf)
                     # are one piece with them, for placing and for the footprint. A group that then no longer fits its cells
-                    # is not taken.
-                    ys = self.lump_ys(bone)
-                    grew = True
-                    while grew:
-                        grew = False
-                        for j, ob in enumerate(boxes):
-                            if j in joined:
-                                continue
-                            for m in members:
-                                mb, my, jy = boxes[m], ys[m], ys[j]
-                                if (mb[0] < ob[1] and ob[0] < mb[1] and mb[2] < ob[3] and ob[2] < mb[3] and my[0] != jy[0]
-                                        and (abs(my[0] - jy[1]) <= 15 or abs(jy[0] - my[1]) <= 15)):
-                                    members.append(j)
-                                    joined.add(j)
-                                    grew = True
-                                    break
+                    # is not taken (and when no group fits at all, the groups without the closure are).
+                    before, before_joined = list(members), set(joined)
+                    stack = list(members)
+                    while stack:
+                        m = stack.pop()
+                        for j in self.lump_stack(bone)[m]:
+                            if j not in joined:
+                                members.append(j)
+                                joined.add(j)
+                                stack.append(j)
                     b = [min(boxes[m][0] for m in members), max(boxes[m][1] for m in members), min(boxes[m][2] for m in members), max(boxes[m][3] for m in members)]
                     if b[1] - b[0] > wmax or b[3] - b[2] > dmax:
+                        # What stands on it does not fit the cells with it: this group is not taken (kept apart in case no group fits).
+                        spare.append((frozenset(before), [min(boxes[m][0] for m in before), max(boxes[m][1] for m in before), min(boxes[m][2] for m in before), max(boxes[m][3] for m in before)]))
                         continue
                 found.append((frozenset(members), b))
+        if not found:
+            found = spare   # no closed group fits (a Mart's whole counter set): the groups as they were before the closure
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
         tops = self.lump_tops(bone)
         top = lambda members: max(tops[j] for j in members)
@@ -667,6 +665,27 @@ class Model:
                 break
         self.splits[key] = ids
         return ids
+
+    def lump_stack(self, bone):
+        """For each of the part's lumps, the lumps that overlap it on the floor plan and touch it from above or below."""
+        key = ("stack", bone)
+        if key not in self.near_cache:
+            boxes = [lump[0] for lump in self.lumps(bone)]
+            ys = self.lump_ys(bone)
+            order = sorted(range(len(boxes)), key=lambda j: boxes[j][0])
+            out = [[] for _ in boxes]
+            for oi, i in enumerate(order):
+                bi = boxes[i]
+                for j in order[oi + 1:]:
+                    bj = boxes[j]
+                    if bj[0] >= bi[1]:
+                        break
+                    if (bi[2] < bj[3] and bj[2] < bi[3] and ys[i][0] != ys[j][0]
+                            and (abs(ys[i][0] - ys[j][1]) <= 15 or abs(ys[j][0] - ys[i][1]) <= 15)):
+                        out[i].append(j)
+                        out[j].append(i)
+            self.near_cache[key] = out
+        return self.near_cache[key]
 
     def lump_ys(self, bone):
         """The lowest and highest point of each of the part's lumps."""
