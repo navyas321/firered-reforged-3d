@@ -926,7 +926,7 @@ mod tests {
     fn the_stage_follows_the_table() {
         let l = look_at(WHITE_AT + 1.0);
         assert_eq!((l.old_white, l.old_size, l.new_size), (1., 1., 0.));
-        assert!(look_at(3.0).charge > look_at(2.0).charge && look_at(2.0).charge > 0. && look_at(1.0).charge == 0.);
+        assert!(look_at(CHARGE_AT + 2.0).charge > look_at(CHARGE_AT + 1.0).charge && look_at(CHARGE_AT + 1.0).charge > 0. && look_at(CHARGE_AT - 0.5).charge == 0.);
         assert!(look_at(BALL_AT + 1.0).old_size == 0. && look_at(BALL_AT + 1.0).ball > 0.);
         // Each pulse is larger and they come quicker: the peaks of the ball by time.
         let mut peaks = Vec::new();
