@@ -2542,6 +2542,18 @@ pub(crate) mod friendship_tests {
         assert_eq!([3, 5, 2, -5].map(|d| soothe_bell_delta(d, true)), [4, 7, 3, -5]);
     }
 
+    /// IsOtherTrainer (pokemon.c 5974-5990), the one test of "not the player's" (the experience rule, the Summary's OT, the Name Rater's
+    /// refusal IsMonOTIDNotPlayers / IsMonOTNameNotPlayers, obedience): another number is another trainer; the same number with another
+    /// name is too; a Pokemon with no name of its own carries the player's.
+    #[test]
+    fn not_the_players_is_the_c_s_test_of_number_and_name() {
+        assert!(!is_other_trainer(5, None, 5, "RED"), "one the player caught");
+        assert!(!is_other_trainer(5, Some("RED"), 5, "RED"), "same number, same name");
+        assert!(is_other_trainer(5, Some("BLUE"), 5, "RED"), "same number, another name");
+        assert!(is_other_trainer(6, None, 5, "RED"), "another number");
+        assert!(is_other_trainer(1985, Some("REYLEY"), 5, "RED"), "REYLEY's MIMIEN");
+    }
+
     /// No place outside the core rule writes a friendship number: every change goes through `adjust_friendship` (an event's
     /// numbers) or `add_friendship` (an item's own), which hold the SOOTHE BELL, the LUXURY BALL and the limits once.
     /// Searches the game's source, outside its tests, for an assignment to a `.friendship` field. (A `--check`'s starting value

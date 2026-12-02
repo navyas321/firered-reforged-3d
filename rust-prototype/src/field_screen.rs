@@ -4741,23 +4741,4 @@ mod chooser_tests {
         assert_eq!((session.data.species_label(f).as_str(), session.data.species_label(m).as_str()), ("NIDORAN\u{2640}", "NIDORAN\u{2642}"));
         assert_eq!(team_screen::species_name(&session.data, session.data.ids["SPECIES_MR_MIME"]), "MR. MIME", "the Summary reads the same table");
     }
-
-    /// The Name Rater of Lavender Town (LavenderTown_House2_EventScript_CheckCanRateMon) refuses a Pokemon from another trainer by
-    /// IsMonOTIDNotPlayers and IsMonOTNameNotPlayers, as the C does them: the traded MIMIEN gets "That is a truly impeccable name!",
-    /// the player's own CHARMANDER is asked whether it should have a nicer name.
-    #[test]
-    fn the_name_rater_refuses_a_pokemon_from_another_trainer_and_rates_the_players_own() {
-        let mut app = app_in("LavenderTown_House2", &[("CHARMANDER", 8)], &[], &[]);
-        {
-            let world = app.world_mut();
-            let mut session = world.resource_mut::<Session>();
-            let Session { data, state, .. } = &mut *session;
-            let mime = Pokemon::from_in_game_trade(data, &mut state.rng, 0, 8, state.trainer_id).unwrap();
-            state.party.push(mime);
-        }
-        let outsider = talk(&mut app, "LavenderTown_House2_EventScript_NameRater", &[1], Pick::Slot(1)).said;
-        assert!(outsider.iter().any(|l| l.contains("That is a truly impeccable name!")) && !outsider.iter().any(|l| l.contains("nicer name")), "{outsider:?}");
-        let own = talk(&mut app, "LavenderTown_House2_EventScript_NameRater", &[1, 0], Pick::Slot(0)).said;
-        assert!(own.iter().any(|l| l.contains("nicer name")) && !own.iter().any(|l| l.contains("impeccable")), "{own:?}");
-    }
 }
