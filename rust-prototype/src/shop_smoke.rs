@@ -39,6 +39,8 @@ pub(super) struct ShopSmoke {
     /// Frames in this stage, and since the shop opened (None before).
     t: u32,
     open_t: Option<u32>,
+    /// The frame the trainer's battle began (the Spot stage).
+    battle_from: Option<u32>,
     frames: u32,
     talked: bool,
     lines: Vec<String>,
@@ -75,7 +77,7 @@ pub(super) fn drive(
     mut p: ResMut<Preferences>,
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
-    (battle, music): (Res<super::battle_screen::Screen>, Res<super::music::Music>),
+    (mut battle, music): (ResMut<super::battle_screen::Screen>, Res<super::music::Music>),
     mut exit: MessageWriter<AppExit>,
     (screen, draw): (Res<ShopScreen>, Res<ShopDraw>),
 ) {
@@ -335,16 +337,16 @@ pub(super) fn drive(
             if sm.t > 60 {
                 if battle.active {
                     sm.talked = true;
-                    // The battle: the first move, and the pages after it.
-                    match sm.t % 16 {
-                        0 => keys.press(KeyCode::Digit1),
-                        8 => keys.press(KeyCode::Space),
-                        _ => {}
+                    // The battle runs for a while; then the player wins it, as the grass smoke's whiteout loses one: the result is set
+                    // and the field's script goes on (the battle's own turns are the battle smokes').
+                    let from = *sm.battle_from.get_or_insert(sm.t);
+                    if sm.t >= from + 120 {
+                        battle.battle.winner = Some(0);
+                        battle.active = false;
                     }
-                } else if sm.talked || sm.t % 12 == 0 {
-                    if !sm.talked {
-                        keys.press(KeyCode::Space);
-                    }
+                } else if !sm.talked && sm.t % 12 == 0 {
+                    // The trainer's first line, and the pages after it, until his battle begins.
+                    keys.press(KeyCode::Space);
                 }
                 let ended = sm.talked && !battle.active;
                 if ended && sm.open_t.is_none() {
