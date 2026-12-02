@@ -134,7 +134,8 @@ pub(super) fn update(
         // walking from or to is neither stepped on nor spawned on. The player is not blocked: touching
         // them is how a battle starts.
         let actors = &field.actors;
-        let blocked = |c: Cell| actors.map == map_id && actors.occupies(c);
+        let scripts = &field.actor_data;
+        let blocked = |c: Cell| actors.map == map_id && (actors.occupies(c) || watched(actors, scripts, &map_id, c));
         // A model is ready once its scene has loaded; a marker at once.
         let entities = &roamers.entities;
         let ready = |id: u32| entities.get(&id).is_some_and(|e| characters.get(*e).map_or(true, |ch| ch.ready));
@@ -264,4 +265,56 @@ fn grass_tuft() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_indices(bevy::mesh::Indices::U32(indices))
+}
+
+/// A cell a trainer looks along (the line it faces, as far as its sight) or a script's trigger stands on (D-460): a
+/// wild Pokemon is kept off it, so none can stand where it would start a trainer's sighting or a script.
+fn watched(actors: &firered_native_prototype::actors::Actors, data: &firered_native_prototype::actors::Data, map_id: &str, c: Cell) -> bool {
+    data.maps.get(map_id).is_some_and(|m| m.coords.iter().any(|k| k.at == c))
+        || actors.actors.iter().any(|a| {
+            a.present
+                && a.object.trainer_type != 0
+                && (1..=i32::from(a.object.trainer_sight)).any(|d| Cell(a.at.0 + a.facing.0 * d, a.at.1 + a.facing.1 * d) == c)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D-460 point 3, on the game's own data: Viridian Forest's trainers' lines and a script's trigger cell are kept
+    /// clear of wild Pokemon, and ordinary grass is not.
+    #[test]
+    fn a_trainer_s_line_and_a_script_trigger_are_kept_clear() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut field = field_screen::Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight) = field
+            .actors
+            .actors
+            .iter()
+            .filter(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, i32::from(a.object.trainer_sight)))
+            .next()
+            .expect("a trainer with sight 2 or more in the forest");
+        for d in 1..=sight {
+            let c = Cell(at.0 + facing.0 * d, at.1 + facing.1 * d);
+            assert!(watched(&field.actors, &field.actor_data, "viridian_forest", c), "its line, {d} away");
+        }
+        let beyond = Cell(at.0 + facing.0 * (sight + 1), at.1 + facing.1 * (sight + 1));
+        let others = field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0);
+        let on_other_line = others.clone().any(|a| (1..=i32::from(a.object.trainer_sight)).any(|d| Cell(a.at.0 + a.facing.0 * d, a.at.1 + a.facing.1 * d) == beyond));
+        let coord = field.actor_data.maps["viridian_forest"].coords.iter().any(|k| k.at == beyond);
+        assert!(on_other_line || coord || !watched(&field.actors, &field.actor_data, "viridian_forest", beyond), "past its sight");
+        // A script's trigger cell (any map with coord events: Route 22's rival, Pewter's, the forest's own).
+        let (map, coord) = field
+            .actor_data
+            .maps
+            .iter()
+            .find_map(|(m, d)| d.coords.first().map(|k| (m.clone(), k.at)))
+            .expect("some map has a coord event");
+        assert!(watched(&field.actors, &field.actor_data, &map, coord), "a script's trigger cell on {map}");
+    }
 }

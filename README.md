@@ -25,10 +25,11 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (MODERN BATTLES: today's battle rules, the type chart with FAIRY, today's numbers and Let's Go's newer moves; EXP. SHARE for the whole team; the PC's boxes from the menu; forgotten moves learned again; an autosave) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's own model of every person, each walking in step with the ground, and Let's Go's scenery where it has been fitted, made from your own copy of the game.
-- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, the houses of Viridian City, Pewter City and Route 2, Viridian City's school and Pokémon Center and the Route 22 gate. The rest are still being built; the table below says how many of each area's are done.
+- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, the houses of Viridian City, Pewter City and Route 2, Viridian City's school and Pokémon Center, the Marts of Viridian City and Pewter City, Pewter's Gym and the Route 22 gate. The rest are still being built; the table below says how many of each area's are done.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon with the ball you choose, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
+- **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; people you talk to stand still, face you and gesture as they speak. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
@@ -48,7 +49,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | | | |
 |---|---|---|
 | ![Your bedroom](docs/screenshots/reforged-bedroom.jpg) | ![Home](docs/screenshots/reforged-home.jpg) | ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) |
-| *Your bedroom, where a new game starts.* | *The ground floor of your house, with Mom.* | *Viridian City's Pokémon Center, with the nurse behind the counter.* |
+| *Your bedroom, where a new game starts.* | *The ground floor of your house, with Mom.* | *Viridian City's Pokémon Center: your team's balls on the machine while the nurse heals them.* |
 | ![Your rival's house](docs/screenshots/reforged-rivals-house.jpg) | ![Viridian City's school](docs/screenshots/reforged-school.jpg) | ![Route 22's gate](docs/screenshots/reforged-gate.jpg) |
 | *Your rival's house, next door.* | *Viridian City's school, with its blackboard.* | *The gate on Route 22.* |
 
@@ -67,7 +68,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | ![Choosing a ball](docs/screenshots/reforged-choose-ball.jpg) | ![The experience bar](docs/screenshots/reforged-exp-bar.jpg) |
 | *Choose which ball to throw right in the battle: left and right change it, and the count is shown.* | *After a win the experience bar fills at FireRed's pace, with its sound.* |
 | ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
-| *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's Rules: Modern, FireRed original, or each rule your own way.* |
+| *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's RULES: pick MODERN or FIRERED ORIGINAL, or change any rule and the preset reads CUSTOM.* |
 | ![In a tree's shade](docs/screenshots/reforged-shade.jpg) | ![A Pokémon evolving](docs/screenshots/reforged-evolve.jpg) |
 | *Step under a tree and your character is in its shade too: darker, with its colours kept.* | *An evolution: lights gather, the Pokémon turns white, and the new one comes out of the light.* |
 
@@ -90,11 +91,11 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 |---|---|---|---|---|---|
 | Pallet Town | Partly done | Oak's welcome, your first Pokémon and your rival | Yes | 3 of 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
-| Viridian City | Partly done | OAK's PARCEL | Not yet | 3 of 6 | No wild Pokémon |
+| Viridian City | Partly done | OAK's PARCEL | Not yet | 4 of 6 | No wild Pokémon |
 | Route 22 | Partly done | Your rival | Not yet | All 1 | Yes |
 | Route 2 | Partly done | Yes | Not yet | 1 of 4 | Yes |
 | Viridian Forest | Partly done | Its trainers | Not yet | No buildings | Yes |
-| Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 2 of 8 | No wild Pokémon |
+| Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 4 of 8 | No wild Pokémon |
 | Route 3 | Not done | Not yet | Not yet | No buildings | Yes |
 | Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
 | Route 4 | Not done | Not yet | Not yet | Not yet | Yes |

@@ -230,6 +230,10 @@ impl Pad {
     pub fn shows_pad(&self) -> bool {
         (self.active && self.connected) || prompts_forced().is_some()
     }
+    /// The controller's style whose names are shown (the forced one in a hidden run).
+    pub fn style_in_use(&self) -> Style {
+        prompts_forced().unwrap_or(self.style)
+    }
     /// On-screen name of a controller button for the controller in use.
     pub fn name(&self, b: GamepadButton) -> &'static str {
         button_name(prompts_forced().unwrap_or(self.style), b)
@@ -886,7 +890,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 60;
+const EXPECTED_CHECKS: usize = 82;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -970,12 +974,34 @@ fn same_button_twice(out: &[RawGamepadEvent]) -> Option<GamepadButton> {
     None
 }
 
+/// The controller's way through the summary (SU-1, SU-3): the button, the state of the screen after it, the check's name.
+const SUMMARY_WALK: [(GamepadButton, &str, &str); 18] = [
+    (GamepadButton::South, "Actions(0)", "A on a card opens its actions"),
+    (GamepadButton::South, "Summary(0)", "A on SUMMARY opens INFO"),
+    (GamepadButton::RightTrigger, "Summary(1)", "RB turns to the next tab: SKILLS"),
+    (GamepadButton::RightTrigger, "Summary(2)", "RB again: MOVES"),
+    (GamepadButton::LeftTrigger, "Summary(1)", "LB turns back to SKILLS"),
+    (GamepadButton::RightTrigger, "Summary(2)", "RB once more: MOVES"),
+    (GamepadButton::South, "MovesMenu(0)", "A on MOVES opens the small menu (MOVE MEMORY is on)"),
+    (GamepadButton::East, "Summary(2)", "B closes the small menu"),
+    (GamepadButton::DPadDown, "Summary(2)", "down on MOVES moves the highlighted move (its cursor moved), not the Pokemon"),
+    (GamepadButton::South, "MovesMenu(0)", "A opens the small menu again"),
+    (GamepadButton::DPadDown, "MovesMenu(1)", "down in the menu: FORGET A MOVE"),
+    (GamepadButton::South, "Forget(0)", "A on FORGET A MOVE asks which move"),
+    (GamepadButton::South, "ForgetAsk(0, true)", "A on the first move asks FireRed's question, YES highlighted"),
+    (GamepadButton::South, "Summary(2)", "A on YES forgets the move (one move fewer, on the forgotten list)"),
+    (GamepadButton::South, "Summary(2)", "A dismisses the line that says it is forgotten"),
+    (GamepadButton::South, "Summary(2)", "with MOVE MEMORY off, A does nothing on MOVES and shows no A prompt"),
+    (GamepadButton::East, "Actions(0)", "B leaves the summary"),
+    (GamepadButton::East, "List", "B leaves the actions"),
+];
+
 pub(super) fn pad_smoke(
     mut t: ResMut<PadSmoke>,
     pad: Res<Pad>,
     pads: Query<(), With<Gamepad>>,
     keys: Res<ButtonInput<KeyCode>>,
-    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>, Res<super::start_menu::StartMenu>),
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, ResMut<persistence::Session>, Res<super::start_menu::StartMenu>),
     texts: (
         Query<&Text, With<super::Hud>>,
         Query<&battle_screen::ButtonSpoken>,
@@ -984,7 +1010,8 @@ pub(super) fn pad_smoke(
     ),
     mut commands: Commands,
     mut w: Writers,
-    (time, option, field_hud, team): (Res<Time>, Res<super::option_screen::OptionScreen>, Res<super::field_hud::FieldHud>, Res<super::team_screen::Team>),
+    (time, option, field_hud): (Res<Time>, Res<super::option_screen::OptionScreen>, Res<super::field_hud::FieldHud>),
+    (team, team_shown): (Res<super::team_screen::Team>, Res<super::pokemon_screen::PokemonScreen>),
     shown_texts: Query<(&Text, &InheritedVisibility, &ComputedNode)>,
     cursor: Single<&bevy::window::CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -1017,7 +1044,7 @@ pub(super) fn pad_smoke(
         t.wait -= 1;
         return;
     }
-    let (p, s, battle, session, menu) = state;
+    let (p, s, battle, mut session, menu) = state;
     let hud = texts.0.iter().next().map(|x| x.0.clone()).unwrap_or_default();
     let labels: Vec<String> = texts.1.iter().map(|x| x.0.clone()).collect();
     // The field text box is the Hud text's parent node.
@@ -1693,7 +1720,126 @@ pub(super) fn pad_smoke(
             let enter = trail.lines().any(|l| l.contains("dropped key Enter"));
             t.check("the input trail records the dropped copies (D-47)", dropped >= 3 && enter, format!("{dropped} dropped lines, Enter among them: {enter}"));
         }
+        // SU-1, SU-3: the POKéMON screen's summary with the controller alone. Menu opens the start menu, up to POKéMON, A;
+        // A on a card, A on SUMMARY; then RB and LB turn the tabs, A on MOVES opens MOVE MEMORY's small menu, B walks back.
         58 => {
+            t.mark.clear();
+            t.mark_n = 0;
+            out.push(b(B::Start, 1.0));
+            t.wait = 3;
+        }
+        59 => {
+            out.push(b(B::Start, 0.0));
+            t.wait = 10;
+        }
+        60 if entry != Some(super::start_menu::Entry::Pokemon) && t.mark_n < 12 => {
+            t.mark_n += 1;
+            out.push(b(B::DPadUp, 1.0));
+            t.step = 61;
+            t.wait = 3;
+        }
+        60 => {
+            t.mark_n = 0;
+            out.push(b(B::South, 1.0));
+            t.step = 62;
+            t.wait = 3;
+        }
+        61 => {
+            out.push(b(B::DPadUp, 0.0));
+            t.step = 60;
+            t.wait = 3;
+        }
+        62 => {
+            out.push(b(B::South, 0.0));
+            t.wait = 20;
+        }
+        63 => {
+            t.check("A on POKéMON in the start menu opens the POKéMON screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
+        }
+        // One button at a time: pressed, released a few frames later, then the screen's state checked (BL-3139: never two
+        // changes of one button in a frame).
+        64 if t.mark_n < SUMMARY_WALK.len() => {
+            let (button, expect, name) = SUMMARY_WALK[t.mark_n];
+            t.step = 64;
+            match t.mark.as_str() {
+                "" => {
+                    // The rule goes off just before the A that must do nothing (the rows of RULES are checked above).
+                    if t.mark_n == 15 {
+                        let mut r = session.state.rules();
+                        r.remember_moves = false;
+                        session.state.rules = Some(r);
+                        t.wait = 12;
+                        t.mark = "off".into();
+                    } else {
+                        out.push(b(button, 1.0));
+                        t.mark = "held".into();
+                        t.wait = 3;
+                    }
+                }
+                "off" => {
+                    out.push(b(button, 1.0));
+                    t.mark = "held".into();
+                    t.wait = 3;
+                }
+                "held" => {
+                    out.push(b(button, 0.0));
+                    t.mark = "released".into();
+                    t.wait = 12;
+                }
+                _ => {
+                    let now = format!("{:?}", team.mode);
+                    let known = session.state.party.get(team.cursor).map_or(0, |m| m.moves.iter().filter(|x| **x != 0).count());
+                    let bar_has_a = team_shown.shown.prompts.iter().any(|(_, a)| a == "MOVE MEMORY");
+                    // What each step must also show: the highlight moved, the move is gone, no A prompt with the rule off.
+                    let more = match t.mark_n {
+                        8 => team.move_cursor == 1,
+                        12 => {
+                            t.mark_f = known as f32;
+                            known >= 2
+                        }
+                        13 => known as f32 + 1. == t.mark_f && session.state.party.get(team.cursor).is_some_and(|m| !m.forgotten.is_empty()),
+                        15 => !bar_has_a,
+                        _ => true,
+                    };
+                    t.check(name, now == expect && team.open && more, format!("{button:?}: expected {expect}, the screen is on {now}; {known} moves, highlight {}, A prompt shown {bar_has_a}", team.move_cursor));
+                    if t.mark_n == 15 {
+                        let mut r = session.state.rules();
+                        r.remember_moves = true;
+                        session.state.rules = Some(r);
+                    }
+                    if t.mark_n == 5 {
+                        let bar: Vec<String> = team_shown.shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect();
+                        t.check("the controller's summary bar names LB / RB and the A prompt, no keyboard key", bar.iter().any(|p| p.starts_with("LB / RB")) && bar.iter().any(|p| p.ends_with("MOVE MEMORY")) && !bar.iter().any(|p| !keyboard_keys_named(p).is_empty()), format!("{bar:?}"));
+                    }
+                    t.mark.clear();
+                    t.mark_n += 1;
+                    t.wait = 2;
+                }
+            }
+        }
+        64 => {}
+        65 => {
+            out.push(b(B::East, 1.0));
+            t.wait = 3;
+        }
+        66 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 10;
+        }
+        67 => {
+            t.check("B closes the POKéMON screen and the start menu comes back", !team.open && menu.open, format!("team {}, start menu {}", team.open, menu.open));
+            out.push(b(B::East, 1.0));
+            t.wait = 3;
+        }
+        68 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 10;
+        }
+        69 => {
+            t.check("B closes the start menu again", !menu.open, format!("start menu open = {}", menu.open));
+            t.wait = 5;
+        }
+        70 => {
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
@@ -1910,7 +2056,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("REMEMBER MOVES", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;
