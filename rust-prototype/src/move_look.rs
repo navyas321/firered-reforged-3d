@@ -317,7 +317,13 @@ pub(super) fn draw(
     // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
     // lands on the target by the target's.
     let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
-    let at = |p: Place| if p == Place::Start { start } else { end };
+    let over = end + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M);
+    let at = |p: Place| match p {
+        Place::Start => start,
+        Place::End => end,
+        Place::Over => over,
+        Place::Mid => (start + end) * 0.5,
+    };
     let secs = row.length_secs();
     for (lp, mut tr, mut global, mut vis, mut handle) in &mut parts {
         let Some(piece) = row.parts.get(lp.piece) else { continue };
@@ -335,7 +341,7 @@ pub(super) fn draw(
                 if u < s || u > e || e - s < 0.02 {
                     None
                 } else {
-                    draw_mesh(part, lp, (u - s) / (e - s), &row, (start, end), (user.feet, height_of(part.on)), &floor, tint, facing, (&kit, &mut mats, &mut assets))
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, height_of(part.on)), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
             }
         };
@@ -386,14 +392,13 @@ fn draw_mesh(
     lp: &LookPart,
     w: f32,
     row: &move_looks::Row,
-    (start, end): (Vec3, Vec3),
+    at: &dyn Fn(Place) -> Vec3,
     (user_feet, height): (Vec3, f32),
     floor: &dyn Fn(Vec3) -> f32,
     tint: [f32; 3],
     facing: Quat,
     (kit, mats, assets): (&Kit, &mut Materials, &mut Assets<StandardMaterial>),
 ) -> Option<(Transform, Handle<StandardMaterial>)> {
-    let at = |p: Place| if p == Place::Start { start } else { end };
     let (from, to) = (at(part.from), at(part.to));
     let reach = to - from;
     let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
@@ -410,7 +415,7 @@ fn draw_mesh(
         let a = lp.copy as f32 / part.count as f32 * std::f32::consts::TAU;
         p += Vec3::new(a.cos(), 0., a.sin()) * part.spread * height;
     }
-    p.y += part.lift * f32::from(row.dir) * height * w;
+    p.y += part.lift * f32::from(row.dir) * height * w + part.offy * height;
     if part.plane == Plane::Ground {
         p.y = user_feet.y + 0.04 + part.lift * f32::from(row.dir) * height * w;
     }
@@ -418,7 +423,7 @@ fn draw_mesh(
     let transform = match part.shape {
         Shape::Sphere => Transform::from_translation(p).with_scale(Vec3::splat(r)),
         Shape::Glow => Transform::from_translation(p).with_rotation(facing).with_scale(Vec3::splat(2. * r)),
-        Shape::Slash => Transform::from_translation(p).with_rotation(facing * Quat::from_rotation_z(0.6)).with_scale(Vec3::splat(2. * r)),
+        Shape::Slash => Transform::from_translation(p).with_rotation(facing * Quat::from_rotation_z(0.6 + part.roll)).with_scale(Vec3::splat(2. * r)),
         Shape::Ring => {
             let rot = match part.plane {
                 Plane::Ground => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),

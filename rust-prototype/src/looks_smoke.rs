@@ -79,6 +79,8 @@ pub(super) struct LooksSmoke {
     settle: u32,
     stills: usize,
     pictures: bool,
+    /// `--battle-looks-sheet`: every move once, ONE still at its hit, at the game's own pace (the per-type contact sheets).
+    sheet: bool,
     foe: String,
     /// The player's lead kind for a picture run (`--battle-looks-lead`): the pair of kinds is the lead and the foe.
     lead: Option<String>,
@@ -110,6 +112,7 @@ impl LooksSmoke {
         let args: Vec<String> = std::env::args().collect();
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
         let named = after("--battle-looks-pictures");
+        let sheet = args.iter().any(|a| a == "--battle-looks-sheet");
         let table = firered_native_prototype::battle::modern_table();
         let class_of = |id: &str| match table["moves"].get(id).or_else(|| table["added_moves"].get(id)).and_then(|m| m["category"].as_str()) {
             Some("Physical") => AttackClass::Physical,
@@ -117,7 +120,7 @@ impl LooksSmoke {
             _ => AttackClass::Status,
         };
         let looks = move_looks::looks();
-        let ids: Vec<String> = match &named {
+        let ids: Vec<String> = match named.as_ref().filter(|_| !sheet) {
             Some(list) => list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
             None => {
                 let mut v: Vec<String> = looks_ids();
@@ -137,7 +140,8 @@ impl LooksSmoke {
         Self {
             result: enabled.then_some(result),
             moves,
-            pictures: named.is_some(),
+            pictures: named.is_some() || sheet,
+            sheet,
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
@@ -305,7 +309,7 @@ pub(super) fn drive(
                 finish(sm, &session, &mut exit);
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
-                time.set_relative_speed(if sm.pictures { 0.15 } else { 6. });
+                time.set_relative_speed(if sm.sheet { 1. } else if sm.pictures { 0.15 } else { 6. });
                 sm.phase = Phase::Moves;
                 sm.phase_frames = 0;
             }
@@ -404,7 +408,8 @@ pub(super) fn drive(
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = row.hit as f32 / row.length as f32;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
-                    while sm.stills < STILLS.len() && u >= at(STILLS[sm.stills]) {
+                    let plan: &[f32] = if sm.sheet { &[0.0] } else { &STILLS };
+                    while sm.stills < plan.len() && u >= at(plan[sm.stills]) {
                         let name = format!("looks-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
