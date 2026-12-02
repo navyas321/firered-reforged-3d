@@ -27,7 +27,8 @@ enum Stage {
     Full,
     /// No balls and no money.
     Net,
-    /// B-14: a trainer of the Viridian Forest spots the player, a battle follows: the songs asked for.
+    /// B-14, with `--trainer-music` (the smokes' own row, `trainer-music-smoke`): only this stage runs. A trainer of the Viridian
+    /// Forest spots the player, a battle follows: the songs asked for.
     Spot,
     Done,
 }
@@ -125,6 +126,11 @@ pub(super) fn drive(
     match sm.stage {
         Stage::Start => {
             if sm.t < 30 {
+                return;
+            }
+            if std::env::args().any(|a| a == "--trainer-music") {
+                session.state.play = Some(Play::Story);
+                sm.next(Stage::Spot);
                 return;
             }
             // A Story game (the scripts are on by --field-scripts): the money to buy with, an empty bag, the clerk.
@@ -304,7 +310,7 @@ pub(super) fn drive(
                             }
                         } else if u > 100 {
                             sm.check("the shop closes after the net", !shop.open, String::new());
-                            sm.next(Stage::Spot);
+                            finish(sm, &path, &session, &mut exit);
                         }
                     }
                     _ => {}
@@ -339,6 +345,9 @@ pub(super) fn drive(
                     sm.talked = true;
                     // The battle runs for a while; then the player wins it, as the grass smoke's whiteout loses one: the result is set
                     // and the field's script goes on (the battle's own turns are the battle smokes').
+                    if sm.battle_from.is_none() {
+                        shot(sm, &mut c, "shop-trainer-spot");
+                    }
                     let from = *sm.battle_from.get_or_insert(sm.t);
                     if sm.t >= from + 120 {
                         battle.battle.winner = Some(0);
@@ -373,7 +382,8 @@ pub(super) fn drive(
 }
 
 fn finish(sm: &mut ShopSmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
-    let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 15;
+    let only_music = std::env::args().any(|a| a == "--trainer-music");
+    let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= if only_music { 1 } else { 15 };
     let json = serde_json::json!({
         "passed": passed,
         "checks": sm.checks,
@@ -382,7 +392,7 @@ fn finish(sm: &mut ShopSmoke, path: &std::path::Path, session: &persistence::Ses
         "error": (!session.error.is_empty()).then(|| session.error.clone()),
     });
     let _ = crate::smoke_report::write(path, serde_json::to_string_pretty(&json).unwrap_or_default());
-    println!("shop smoke: {}", if passed { "PASS" } else { "FAIL" });
+    println!("{}: {}", if only_music { "trainer music smoke" } else { "shop smoke" }, if passed { "PASS" } else { "FAIL" });
     sm.stage = Stage::Done;
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
 }
