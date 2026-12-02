@@ -136,7 +136,7 @@ pub(super) fn drive(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
     mut session: ResMut<persistence::Session>,
-    team: Res<team_screen::Team>,
+    mut team: ResMut<team_screen::Team>,
     (hud, screen, texts, nodes, children): (
         Query<(&Text, &TextLayoutInfo), With<Hud>>,
         Res<pokemon_screen::PokemonScreen>,
@@ -156,7 +156,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
         keys.release(k);
     }
     // Down is held on purpose in three steps; a tap everywhere else.
@@ -402,13 +402,19 @@ pub(super) fn drive(
         13 => {
             sm.check("Esc closes", !team.open, format!("open = {}", team.open));
             // Not during text.
-            s.game.dialogue = Some(("SIGN".into(), vec!["A test line.".into()], 0));
+            s.game.dialogue = Some(("SIGN".into(), vec!["You got \u{e000}3,608\nfor winning!".into()], 0));
             keys.press(KeyCode::KeyT);
             sm.step = 14;
             sm.wait = 6;
         }
         14 => {
             sm.check("does not open during text", !team.open, format!("open = {}", team.open));
+            // BL-3245: FireRed's money character in a running line of the field's box is drawn as the Poke Dollar.
+            shot(sm, &mut c, "money-field-box");
+            sm.step = 141;
+            sm.wait = 10;
+        }
+        141 => {
             s.game.dialogue = None;
             sm.position = Some((s.game.position, s.free.position));
             sm.step_frames = 0;
@@ -588,6 +594,10 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         38 => {
+            // SU-6: SKILLS' picture is taken with a nature that raises one stat and lowers another (MODEST: SP. ATK up,
+            // ATTACK down); the INFO picture above is already taken.
+            let m = &mut session.state.party[team.cursor];
+            m.personality = m.personality - m.personality % 25 + 15;
             keys.press(KeyCode::ArrowRight);
             sm.step = 42;
             sm.wait = 30;
@@ -610,10 +620,15 @@ pub(super) fn drive(
             sm.wait = 30;
         }
         43 => {
-            let numbers = shown.panel.iter().filter(|l| l.contains("  PP ") && l.contains("  POWER ") && l.contains("  ACCURACY ")).count();
-            let lines = shown.panel.iter().skip(2).filter(|l| !l.contains("  PP ") && l.ends_with('.')).count();
-            let ok = team.mode == team_screen::Mode::Summary(2) && numbers >= 1 && lines == numbers;
-            sm.check("right again: each move's PP, power, accuracy and FireRed's line", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            let known = session.state.party[team.cursor].moves.iter().filter(|m| **m != 0).count();
+            let pps = shown.panel.iter().filter(|l| l.contains("  PP ")).count();
+            let numbers = shown.panel.iter().any(|l| l.starts_with("POWER ") && l.contains("  ACCURACY "));
+            let line = shown.panel.last().is_some_and(|l| l.ends_with('.'));
+            let ok = team.mode == team_screen::Mode::Summary(2) && known >= 1 && pps == known && numbers && line;
+            sm.check("right again: each move's PP, and the highlighted one's power, accuracy and FireRed's line (SU-2)", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            let bar = shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect::<Vec<_>>().join(", ");
+            let a_prompt = shown.prompts.iter().any(|(_, a)| a == "MOVE MEMORY");
+            sm.check("the MOVES page's bar names LB / RB, up and down and A (SU-1, SU-3)", a_prompt && bar.contains("Q / E PAGE") && bar.contains("Up / Down MOVE"), bar);
             let wide = overflow(screen.root);
             sm.check("the summary: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-moves");
@@ -632,6 +647,23 @@ pub(super) fn drive(
             }
             m.forgotten = vec![pick];
             sm.step_frames = u32::from(pick);
+            keys.press(KeyCode::Space);
+            sm.step = 165;
+            sm.wait = 20;
+        }
+        // SU-3: A on the MOVES page opens MOVE MEMORY's small menu; its first row, REMEMBER A MOVE, is chosen with A.
+        165 => {
+            sm.check("A on the MOVES page opens the small menu", team.mode == team_screen::Mode::MovesMenu(0) && shown.help.starts_with("Do what with"), format!("{:?} {:?}", team.mode, shown.help));
+            let bar = shown.prompts.iter().map(|(g, a)| format!("{g} {a}")).collect::<Vec<_>>().join(", ");
+            sm.check("the small menu's bar: A OK, B BACK", shown.prompts.iter().any(|(_, a)| a == "OK") && shown.prompts.iter().any(|(_, a)| a == "BACK"), bar);
+            let wide = overflow(screen.root);
+            sm.check("the small menu: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            // The picture is taken at the end of a later frame: the next key waits for it.
+            shot(sm, &mut c, "team-summary-menu");
+            sm.step = 166;
+            sm.wait = 10;
+        }
+        166 => {
             keys.press(KeyCode::Space);
             sm.step = 151;
             sm.wait = 20;
@@ -661,7 +693,86 @@ pub(super) fn drive(
             sm.wait = 20;
         }
         154 => {
-            sm.check("B goes back to the MOVES page", team.mode == team_screen::Mode::Summary(2), format!("{:?}", team.mode));
+            sm.check("B leaves REMEMBER A MOVE for the small menu", team.mode == team_screen::Mode::MovesMenu(0), format!("{:?}", team.mode));
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 155;
+            sm.wait = 20;
+        }
+        // SU-4: FORGET A MOVE. A, down, A: which move; down, A: FireRed's question about the second move.
+        155 => {
+            sm.check("B again goes back to the MOVES page", team.mode == team_screen::Mode::Summary(2), format!("{:?}", team.mode));
+            keys.press(KeyCode::Space);
+            sm.step = 156;
+            sm.wait = 20;
+        }
+        156 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 157;
+            sm.wait = 8;
+        }
+        157 => {
+            keys.press(KeyCode::Space);
+            sm.step = 158;
+            sm.wait = 20;
+        }
+        158 => {
+            sm.check("FORGET A MOVE asks which move, in FireRed's words", team.mode == team_screen::Mode::Forget(0) && shown.help == "Which move should be forgotten?", format!("{:?} {:?}", team.mode, shown.help));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 159;
+            sm.wait = 8;
+        }
+        159 => {
+            let m = &session.state.party[team.cursor];
+            sm.step_frames = u32::from(m.moves[1]);
+            sm.cursor_moves = m.moves.iter().filter(|x| **x != 0).count() as u32;
+            keys.press(KeyCode::Space);
+            sm.step = 160;
+            sm.wait = 20;
+        }
+        160 => {
+            let ok = team.mode == team_screen::Mode::ForgetAsk(1, true) && shown.help.starts_with("Hm! ") && shown.help.ends_with("? That move should be forgotten?");
+            sm.check("the chosen move: FireRed's question with YES / NO", ok, format!("{:?} {:?}", team.mode, shown.help));
+            let wide = overflow(screen.root);
+            sm.check("FORGET A MOVE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "team-summary-forget");
+            sm.step = 167;
+            sm.wait = 10;
+        }
+        167 => {
+            keys.press(KeyCode::Space);
+            sm.step = 161;
+            sm.wait = 20;
+        }
+        161 => {
+            let gone = sm.step_frames as u16;
+            let m = &session.state.party[team.cursor];
+            let known = m.moves.iter().filter(|x| **x != 0).count() as u32;
+            let ok = !m.moves.contains(&gone) && m.forgotten.contains(&gone) && known + 1 == sm.cursor_moves && shown.help.contains(" has forgotten ") && team.mode == team_screen::Mode::Summary(2);
+            sm.check("YES forgets it: gone from the moves, on the forgotten list, FireRed's line", ok, format!("{:?} {:?} {known} of {}, {:?}", team.mode, shown.help, sm.cursor_moves, m.moves));
+            keys.press(KeyCode::Space);
+            sm.step = 162;
+            sm.wait = 8;
+        }
+        // SU-3: with the rule off the MOVES page has no A action and shows no A prompt.
+        162 => {
+            let mut r = session.state.rules();
+            r.remember_moves = false;
+            session.state.rules = Some(r);
+            keys.press(KeyCode::Space);
+            sm.step = 163;
+            sm.wait = 20;
+        }
+        163 => {
+            let off = !shown.prompts.iter().any(|(_, a)| a == "MOVE MEMORY");
+            sm.check("with MOVE MEMORY off, A does nothing on the MOVES page and no A is shown", team.mode == team_screen::Mode::Summary(2) && off, format!("{:?} {:?}", team.mode, shown.prompts));
+            shot(sm, &mut c, "team-summary-moves-off");
+            sm.step = 168;
+            sm.wait = 10;
+        }
+        168 => {
+            let mut r = session.state.rules();
+            r.remember_moves = true;
+            session.state.rules = Some(r);
             keys.press(KeyCode::ShiftLeft);
             sm.step = 44;
             sm.wait = 20;
@@ -671,7 +782,7 @@ pub(super) fn drive(
             if sm.step == 44 {
                 sm.check("B leaves the summary for the actions", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
             }
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step += 1;
             sm.wait = 8;
         }
@@ -770,7 +881,7 @@ pub(super) fn drive(
         62 => {
             let b = &bag_shown.shown;
             sm.check("A on an item: USE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;
         }
@@ -1181,7 +1292,7 @@ pub(super) fn drive(
         76 => {
             let rows = &card.shown.rows;
             let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
-            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with(firered_native_prototype::POKE_DOLLAR) && !label("TIME").is_empty() && card.shown.badges == [false; 8];
             sm.check("the player's name in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
@@ -1555,7 +1666,45 @@ pub(super) fn drive(
             let (old, new) = (session.data.ids["SPECIES_CATERPIE"], session.data.ids["SPECIES_METAPOD"]);
             let want = [Request::Cry { species: old, mode: CryMode::Normal, pan: 0 }, Request::Effect(song_number("MUS_EVOLUTION_INTRO").unwrap_or(0)), Request::Cry { species: new, mode: CryMode::Normal, pan: 0 }, Request::Fanfare(song_number("MUS_EVOLVED").unwrap_or(0))];
             sm.check("the evolution sounds come in FireRed's order", in_order(sound.sounds.requests(), &want), format!("{:?}", sound.sounds.requests()));
-            sm.step = if sm.strip { 400 } else { 99 };
+            sm.step = if sm.strip { 400 } else { 500 };
+            sm.wait = 5;
+        }
+        // A script's chooser (`special ChoosePartyMon`, as Daisy's grooming asks it): the screen opens as FireRed's chooser, "Choose a
+        // POKéMON.", no card menu; Down and A answer slot 2 in VAR_0x8004; opened again, B answers SLOT_CANCEL (7).
+        500 => {
+            team.open_for_choice();
+            sm.step = 501;
+            sm.wait = 20;
+        }
+        501 => {
+            let a_choose = shown.prompts.iter().any(|(_, a)| a == "CHOOSE");
+            sm.check("the script's chooser: the team opens with FireRed's line and no card menu", team.open && team.mode == team_screen::Mode::Choose && team.cursor == 0 && shown.help == "Choose a POKéMON." && a_choose, format!("{:?}, help {:?}, prompts {:?}", team.mode, shown.help, shown.prompts));
+            shot(sm, &mut c, "party-chooser");
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 502;
+            sm.wait = 6;
+        }
+        502 => {
+            keys.press(KeyCode::Space);
+            sm.step = 503;
+            sm.wait = 20;
+        }
+        503 => {
+            let answer = session.state.events.var_get(0x8004).unwrap_or(99);
+            sm.check("A on slot 2 answers it in VAR_0x8004 and closes the screen", !team.open && answer == 1, format!("open {}, VAR_0x8004 {answer}", team.open));
+            team.open_for_choice();
+            sm.step = 504;
+            sm.wait = 20;
+        }
+        504 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 505;
+            sm.wait = 20;
+        }
+        505 => {
+            let answer = session.state.events.var_get(0x8004).unwrap_or(99);
+            sm.check("B answers SLOT_CANCEL (7) and closes the screen", !team.open && answer == 7, format!("open {}, VAR_0x8004 {answer}", team.open));
+            sm.step = 99;
             sm.wait = 5;
         }
         // The evolution scene's pictures (--evolution-strip): each case puts its kind at the level it evolves at, then one

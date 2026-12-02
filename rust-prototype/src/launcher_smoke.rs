@@ -64,7 +64,9 @@ pub(super) struct LauncherSmoke {
     /// Frames to hold before the next press on Oak's welcome (a picture waits for the stage to be drawn).
     hold: u32,
     /// The welcome's pictures already waited for.
-    waited: Vec<&'static str>,
+    waited: Vec<String>,
+    /// The songs the opening asked for, in order (Music::asked), checked when OAK's first line is up.
+    songs_checked: bool,
     /// The welcome's own page with the longest line (Y-16's picture), found when the welcome opens.
     longest: String,
 }
@@ -112,7 +114,7 @@ fn longest_page(w: &super::welcome::Welcome) -> String {
 /// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes a picture of the
 /// controls page, of every page that shows a figure (OAK alone, OAK with NIDORAN F, the player, the rival: 0.10.1,
 /// Y-13) and of the name entry, each once its stage is drawn (`ready`: every figure the page shows is on the stage).
-fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path) {
+fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path, (drawn, installed): (usize, usize), asked: &[&'static str]) {
     use super::welcome::Figure;
     if sm.hold > 0 {
         sm.hold -= 1;
@@ -121,22 +123,32 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
     if sm.longest.is_empty() {
         sm.longest = longest_page(w);
     }
-    let moment = if w.on_controls() {
-        Some("welcome-controls")
+    // BL-3250: the songs FireRed asks for through the opening, in its order, by OAK's first line.
+    if w.figure() == Some(Figure::Oak) && !sm.songs_checked {
+        sm.songs_checked = true;
+        let want = ["new_game_instruct", "new_game_intro", "new_game_exit", "song-292"];
+        sm.check("the opening asks for FireRed's songs in its order: the controls guide's, the adventure pages', the exit, OAK's (never a map's)", asked == want, format!("{asked:?}"));
+    }
+    let moment: Option<String> = if let Some(n) = w.guide_page() {
+        Some(format!("welcome-guide-{n}"))
+    } else if let Some(n) = w.adventure_page() {
+        Some(format!("welcome-adventure-{n}"))
+    } else if w.exiting() {
+        Some("welcome-exit".into())
     } else if w.line == sm.longest {
-        Some("welcome-longest")
+        Some("welcome-longest".into())
     } else if w.nidoran_shown() {
-        Some("welcome-oak")
+        Some("welcome-oak".into())
     } else if w.entry.is_some() {
-        Some("welcome-name")
+        Some("welcome-name".into())
     } else if w.asking().is_some() && w.figure() != Some(Figure::Rival) {
         None
     } else if w.figure() == Some(Figure::Oak) {
-        Some("welcome-oak-alone")
+        Some("welcome-oak-alone".into())
     } else if w.figure() == Some(Figure::Player) {
-        Some("welcome-player")
+        Some("welcome-player".into())
     } else if w.figure() == Some(Figure::Rival) {
-        Some("welcome-rival")
+        Some("welcome-rival".into())
     } else {
         None
     };
@@ -150,6 +162,15 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
             sm.waited.push(name);
             sm.hold = 8;
             return;
+        }
+        // BL-3250: a page that should show a figure shows one on screen: counted from the drawn entities (the stage's
+        // figures), whichever the page: OAK, the player, the rival, NIDORAN F, PIKACHU.
+        // (The name entry is a page of its own: no stage under it.)
+        // Counted over the figures whose model is in the run's assets: such a figure passes only as its real model, never as a
+        // stand-in (a letter disc); the name entry is a page of its own.
+        let should = if w.entry.is_some() { 0 } else { installed };
+        if should > 0 {
+            sm.check(&format!("{name}: the page's {should} figure(s) are on screen"), drawn >= should, format!("{drawn} drawn"));
         }
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
         sm.shots.push(format!("{name}.png"));
@@ -180,6 +201,7 @@ pub(super) fn drive(
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
+    (figures, music, catalog): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>, Res<super::models::Catalog>),
     (scenery, server): (Res<super::models::Scenery>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -197,7 +219,7 @@ pub(super) fn drive(
             sm.fresh_wait += 1;
         }
     }
-    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
+    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
         keys.release(k);
     }
     let shot = |sm: &mut LauncherSmoke, c: &mut Commands, name: &str| {
@@ -243,7 +265,9 @@ pub(super) fn drive(
         // team yet; FireRed saves without one). SAVE proposes the first empty save, SAVE 1.
         1 | 6 => {
             if let Some(w) = &welcome.welcome {
-                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path);
+                let drawn = figures.iter().filter(|n| n.size().x > 1. && n.size().y > 1.).count();
+                let installed = welcome.shown_keys(Some(&catalog)).into_iter().filter(|k| catalog.has(k)).count();
+                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path, (drawn, installed), &music.asked);
                 return;
             }
             if sm.step == 1 && sm.t > 0 && !sm.checks.iter().any(|c| c["check"] == WELCOME_NAMES) {
@@ -336,7 +360,7 @@ pub(super) fn drive(
             if sm.t == 20 {
                 title.ask_return();
             } else if sm.t == 40 {
-                keys.press(KeyCode::ArrowDown);
+                keys.press(KeyCode::ArrowRight);
             } else if sm.t == 60 {
                 keys.press(KeyCode::Space);
             } else if sm.t > 60 && title.open {
@@ -366,7 +390,7 @@ pub(super) fn drive(
                 70 => {
                     let asking = title.asking();
                     sm.check("NEW GAME asks first when saves exist", asking, format!("{asking}"));
-                    keys.press(KeyCode::ArrowUp);
+                    keys.press(KeyCode::ArrowLeft);
                 }
                 90 => keys.press(KeyCode::Space),
                 t if t > 90 && !title.open => {
@@ -435,7 +459,7 @@ pub(super) fn drive(
                 }
                 24 => {
                     sm.check("TO THE TITLE SCREEN asks FireRed's save question", title.asking(), format!("{}", title.asking()));
-                    keys.press(KeyCode::ArrowDown);
+                    keys.press(KeyCode::ArrowRight);
                 }
                 25 => keys.press(KeyCode::Space),
                 _ if title.open => {
@@ -484,7 +508,7 @@ pub(super) fn drive(
                     sm.check("NO keeps the save", !title.asking() && file(2).exists(), format!("file {}", file(2).exists()));
                     keys.press(KeyCode::Delete);
                 }
-                11 => keys.press(KeyCode::ArrowUp),
+                11 => keys.press(KeyCode::ArrowLeft),
                 12 => keys.press(KeyCode::Space),
                 13 => {
                     // V3-2: YES deletes for good: no file of SAVE 2 is left beside the saves.

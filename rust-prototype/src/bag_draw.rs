@@ -56,7 +56,8 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
         _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Message(_) => vec![p(a, "OK")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
-        Mode::TossConfirm(..) => vec![p(a, "OK"), p(b, "NO")],
+        Mode::TossConfirm(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::Actions(_) => vec![p(bag_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
         _ => vec![p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
     }
 }
@@ -171,7 +172,7 @@ pub(super) fn draw(
                             });
                         });
                         p.spawn(Node { flex_grow: 1., ..default() }).with_child(kit.text(t::BODY, shown.description.clone(), t::INK));
-                        p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                        p.spawn(parts::choice_node(bag_screen::ACTIONS_SHAPE)).with_children(|r| {
                             for (i, a) in actions.iter().enumerate() {
                                 parts::panel_button(r, &kit, a.label(), bag.mode == Mode::Actions(i), accent);
                             }

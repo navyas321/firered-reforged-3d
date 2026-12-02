@@ -14,7 +14,7 @@ world. Each stands its usual lowest point in its standing clip on its origin, wh
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import char2glb, gfpak, anim_names, stride_speed
+import char2glb, gfpak, anim_names, stride_speed, ride_rule
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TABLE = os.path.join(ROOT, 'people-models.json')
@@ -29,6 +29,9 @@ def model_key(row, player):
             key = player['key'] if row['pack'] == player['pack'] else row['pack']
         # A size (PM-9) is a model of its own, as the kit's (Rust writes the f32 as Python's repr of it).
         return '%s@%s' % (key, repr(float(row['size']))) if row.get('size') is not None else key
+    if row.get('object'):
+        # A thing of Let's Go's field objects (import_letsgo_things.py makes it): the key of people_models.rs `object` rows.
+        return 'thing_%s' % row['object']
     if row.get('kit'):
         size = row.get('size')
         # Rust writes an f32 with its shortest form (0.7, 1.25): Python's repr of the same value matches.
@@ -105,6 +108,8 @@ def main(romfs):
     entries = {e['key']: e for e in manifest}
     made, failed = 0, []
     for key, row in wanted(table).items():
+        if row.get('object'):
+            continue  # made after the people by import_letsgo_things.py
         if row.get('kit'):
             glb = os.path.join(kit, row['kit'] + '.glb')
             if not os.path.exists(glb):
@@ -127,6 +132,16 @@ def main(romfs):
         tmp = dst + '.new'
         try:
             battle = {} if folder == 'ob' else battle_clips(src)
+            # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
+            # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
+            sea = None
+            if key == table['player']['key'] and table['player'].get('rider'):
+                try:
+                    rider_pack = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', table['player']['rider'] + '.gfpak')
+                    motions, sea = ride_rule.rider(rider_pack, src)
+                except Exception as e:
+                    raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (table['player']['rider'], str(e) or type(e).__name__))
+                battle.update(motions)
             try:
                 info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True, battle_clips=battle)
             except ValueError as e:
@@ -148,7 +163,7 @@ def main(romfs):
             if os.path.exists(dst) and not os.path.exists(keep):
                 shutil.copy2(dst, keep)
         os.replace(tmp, dst)
-        entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']),
+        entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']), clips=info['clips'], lift_m=info['lift_m'],
                      clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
         # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts, measured
@@ -166,6 +181,10 @@ def main(romfs):
         entry.pop('scale', None)
         if row.get('size') is not None:
             entry['scale'] = row['size']
+        # The kinds the files make water riders (a sea-jump state in the rider's config), for ride_rule.mark_rideable.
+        entry.pop('ride_sea', None)
+        if sea is not None:
+            entry['ride_sea'] = sorted(sea)
         if folder == 'ob':
             entry['moves'] = 'static'
         entries[key] = entry
@@ -174,6 +193,7 @@ def main(romfs):
     # People keys of the older import (before the table) are dropped: nothing looks them up any more.
     old = {'blue', 'brock', 'youngster', 'camper', 'woman', 'fat_man', 'scientist', 'clerk', 'girl', 'old_man'}
     manifest = [e for e in entries.values() if e['key'] not in old or e['key'] in wanted(table)]
+    ride_rule.mark_rideable(manifest, table['player']['key'])
     json.dump(manifest, open(manifest_path, 'w', encoding='utf8'), indent=2)
     for key, why in failed:
         print(key, 'not imported (drawn as the stand-in):', why)
@@ -181,6 +201,9 @@ def main(romfs):
     # The real Poke Ball (0.11.0 W-2): the people's step also makes the balls, as things of the same folder.
     import import_letsgo_balls
     import_letsgo_balls.main(romfs)
+    # The fossil and the amber (0.10.5, BL-3184): things of Let's Go's field objects, made in the same folder.
+    import import_letsgo_things
+    import_letsgo_things.main(romfs)
 
 
 if __name__ == '__main__':

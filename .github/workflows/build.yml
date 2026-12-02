@@ -404,7 +404,7 @@ jobs:
           python -I tools/import_modern.py
           if ($LASTEXITCODE) { throw 'import_modern failed' }
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
-          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists') {
+          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals') {
             python -I "tools/$t.py"
             if ($LASTEXITCODE) { throw "$t failed" }
           }
@@ -413,19 +413,32 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
-          # Every script of the first part's maps uses only commands and specials the runner has (or a gap listed with why).
+          # Every script of the covered maps (the first part, 0.12.0's stretch and the stretch to the THUNDERBADGE), started from every
+          # object, sign, trigger and map script whatever its label, uses only commands, specials and movement actions the runner
+          # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
           python -I tools/test_script_coverage.py
-          if ($LASTEXITCODE) { throw 'a first-part script uses a command or special the runner lacks (test_script_coverage.py)' }
+          if ($LASTEXITCODE) { throw 'a covered script uses a command, special or movement action the runner lacks (test_script_coverage.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
           # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
           python -I tools/test_walkable_unchanged.py
           if ($LASTEXITCODE) { throw 'the walkable tiles differ from tools/walkable-sets.json (test_walkable_unchanged.py)' }
+          # Riding (R5): the Let's Go importers' made-up-pack tests (the checks over the real packs say they are skipped without the files).
+          python -m pip install --disable-pip-version-check numpy lz4 texture2ddecoder
+          python -I tools/letsgo/test_ride_rule.py
+          if ($LASTEXITCODE) { throw 'ride_rule.py tests failed' }
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
           if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
+          # Setup's payload stages every file an importer imports or runs (the released scenery importer included).
+          python -I tools/test_payload_importers.py
+          if ($LASTEXITCODE) { throw 'an importer needs a file Setup does not stage (test_payload_importers.py)' }
+          # tools/letsgo's own tests: the ones that need no game files run, the ones that need Let's Go's files say they are skipped.
+          python -m pip install --quiet pytest numpy pillow lz4 texture2ddecoder
+          python -m pytest -q -rs tools/letsgo
+          if ($LASTEXITCODE) { throw 'tools/letsgo tests failed' }
           # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
           # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
           # A red check names its cause: the files that differ, then their differing lines (capped).

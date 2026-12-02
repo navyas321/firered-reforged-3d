@@ -19,6 +19,11 @@
 //!   `<key>_face_albedo.png` (colour texture alone), face on, the camera aimed at the kind's head centre
 //!   and a window `--face-window W` (default 0.7) times the kind's height tall, so an eye can be judged; `--face-size N` sets the
 //!   picture's side (default 640).
+//! - `--motion walk|run` (BL-3241) plays that field clip in the pictures that play (front_a/b/c, side, three), not the Idle.
+//! - `--ride` (R5, design 0.13.0 RD-6) draws, for each rideable kind (`--only a,b`), RED on the Pokemon in its riding motions:
+//!   `<key>_<pose>_<view>.png` for the poses ride_idle and ride_walk_0/1/2 (RideWalk at 0, a third and two thirds of its clip)
+//!   and the views side and three: RED at his own size, the Pokemon at the native size its motions were made for
+//!   (Catalog::rider_place); no scale pictures.
 //! The floor, grid and background are unlit flat colours, so tools/model_sheet.py can separate the
 //! Pokémon from them by colour. Pictures go to the given folder: never committed, never in CI.
 use super::*;
@@ -62,6 +67,10 @@ enum Step {
     Shots(u8),
     /// Picture n was requested: let it render before the camera moves or the model goes.
     After(u8),
+    /// `--ride`: the next kind and its rider are loading; picture n of the ride plan is on; picture n was requested.
+    RideLoad,
+    RideShots(u8),
+    RideAfter(u8),
     /// The field picture's model is loading (D-37).
     Field,
 }
@@ -86,6 +95,11 @@ pub(super) struct Sheet {
     aim: Option<Vec3>,
     /// `--face-window`: how tall the face picture's window is, in the kind's heights.
     window: f32,
+    /// `--motion walk|run`: the field clip the pictures play (1 Walk, 2 Run) instead of the Idle (BL-3241).
+    motion: Option<usize>,
+    /// `--ride`: RED on each rideable kind (R5); `rider` is the RED standing on the kind that `model` holds.
+    ride: bool,
+    rider: Option<Entity>,
 }
 
 impl Sheet {
@@ -99,7 +113,7 @@ impl Sheet {
             dir,
             keys: Vec::new(),
             index: 0,
-            step: Step::Plate,
+            step: if std::env::args().any(|a| a == "--ride") { Step::RideLoad } else { Step::Plate },
             since: 0.,
             image: Handle::default(),
             camera: None,
@@ -108,11 +122,23 @@ impl Sheet {
             red: None,
             log: Vec::new(),
             face: std::env::args().any(|a| a == "--face"),
+            motion: flag_value(&std::env::args().collect::<Vec<_>>(), "--motion").and_then(|v| match v.as_str() { "walk" => Some(1), "run" => Some(2), _ => None }),
             window: flag_value(&std::env::args().collect::<Vec<_>>(), "--face-window").and_then(|v| v.parse::<f32>().ok()).filter(|w| (0.1..=8.0).contains(w)).unwrap_or(0.7),
             aim: None,
+            ride: std::env::args().any(|a| a == "--ride"),
+            rider: None,
         }
     }
 }
+
+/// The pictures of `--ride` for each kind: the pose (the file's name), its clip, the moment of the clip it holds (a share of
+/// its length) and the view.
+const RIDE_PLAN: [(&str, bool, f32, &str); 8] = [
+    ("ride_idle_side", false, 0., "side"), ("ride_idle_three", false, 0., "three"),
+    ("ride_walk_0_side", true, 0., "side"), ("ride_walk_0_three", true, 0., "three"),
+    ("ride_walk_1_side", true, 1. / 3., "side"), ("ride_walk_1_three", true, 1. / 3., "three"),
+    ("ride_walk_2_side", true, 2. / 3., "side"), ("ride_walk_2_three", true, 2. / 3., "three"),
+];
 
 fn unlit(materials: &mut Assets<StandardMaterial>, rgb: [u8; 3]) -> Handle<StandardMaterial> {
     materials.add(StandardMaterial { base_color: Color::srgb_u8(rgb[0], rgb[1], rgb[2]), unlit: true, ..default() })
@@ -230,6 +256,10 @@ pub(super) fn run(
         return;
     }
     sheet.since += time.delta_secs();
+    if sheet.ride {
+        ride_step(&mut c, sheet, &catalog, &mut roots, &mut cameras, &mut exit);
+        return;
+    }
     let shot = |c: &mut Commands, sheet: &Sheet, name: &str| {
         let path = sheet.dir.as_ref().map(|d| d.join(format!("{name}.png"))).unwrap_or_default();
         c.spawn(Screenshot::image(sheet.image.clone())).observe(save_to_disk(path));
@@ -307,6 +337,9 @@ pub(super) fn run(
                 }
                 if let Ok((mut t, mut p)) = cameras.single_mut() {
                     (*t, *p) = view(first, catalog.height(&key) * sheet.window, sheet.aim.map_or(0., |a| a.y - ORIGIN.y));
+                }
+                if let (Some(motion), Some(model)) = (sheet.motion, sheet.model) {
+                    if let Ok(mut ch) = roots.get_mut(model) { ch.play_motion(motion); }
                 }
                 sheet.log.push(format!("{key}: loaded in {:.2} s", sheet.since - 0.6));
                 sheet.step = Step::Shots(0);
@@ -391,6 +424,7 @@ pub(super) fn run(
                 sheet.since = -0.3;
             }
         }
+        Step::RideLoad | Step::RideShots(_) | Step::RideAfter(_) => {}
         Step::Field => {
             // Ready and playing, then a moment of the idle, then the picture; then the next kind.
             if !(ready(&roots, sheet.model) && sheet.since > 0.6) && sheet.since < LOAD_TIMEOUT {
@@ -406,3 +440,101 @@ pub(super) fn run(
 
 #[derive(Component)]
 pub(super) struct SheetCamera;
+
+/// `--ride` (R5): for each kind, the Pokemon and RED stand together at the origin, RED at the Pokemon's own scale and raise,
+/// and the eight pictures of RIDE_PLAN are taken with both holding the same moment of the same motion.
+fn ride_step(
+    c: &mut Commands,
+    sheet: &mut Sheet,
+    catalog: &models::Catalog,
+    roots: &mut Query<&mut models::Character>,
+    cameras: &mut Query<(&mut Transform, &mut Projection), With<SheetCamera>>,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    let Some(dir) = sheet.dir.clone() else { return };
+    let ready = |roots: &Query<&mut models::Character>, e: Option<Entity>| e.and_then(|e| roots.get(e).ok()).is_some_and(|r| r.animated());
+    let drop_both = |c: &mut Commands, sheet: &mut Sheet| {
+        for e in [sheet.model.take(), sheet.rider.take()].into_iter().flatten() {
+            c.entity(e).despawn();
+        }
+    };
+    match sheet.step {
+        Step::RideLoad => {
+            if sheet.since < 0.5 {
+                return;
+            }
+            let Some(key) = sheet.keys.get(sheet.index).cloned() else {
+                let _ = std::fs::write(dir.join("_sheet-log.txt"), sheet.log.join("\n"));
+                println!("ride sheet: {} kinds", sheet.keys.len());
+                exit.write(AppExit::Success);
+                return;
+            };
+            if sheet.model.is_none() {
+                let place = catalog.rider_place(&key, "red").filter(|_| catalog.rideable(&key));
+                let Some((mount, lift)) = place else {
+                    sheet.log.push(format!("{key}: not rideable in this import"));
+                    sheet.index += 1;
+                    return;
+                };
+                let model = models::spawn(c, catalog, &key, models::Role::Sheet, ORIGIN);
+                c.entity(model).insert(Transform::from_translation(ORIGIN).with_scale(Vec3::splat(mount)));
+                sheet.model = Some(model);
+                let red = models::spawn(c, catalog, "red", models::Role::Sheet, ORIGIN);
+                c.entity(red).insert(Transform::from_translation(ORIGIN + Vec3::Y * lift));
+                sheet.rider = Some(red);
+                sheet.log.push(format!("{key}: mount at {mount:.3} of its drawn size, rider at 1, raised {lift:.3} m"));
+                sheet.since = 0.;
+                return;
+            }
+            if ready(roots, sheet.model) && ready(roots, sheet.rider) && sheet.since > 0.6 {
+                sheet.step = Step::RideShots(0);
+                sheet.since = 0.;
+            } else if sheet.since > LOAD_TIMEOUT {
+                sheet.log.push(format!("{key}: FAILED to load within {LOAD_TIMEOUT} s"));
+                drop_both(c, sheet);
+                sheet.index += 1;
+                sheet.since = 0.;
+            }
+        }
+        Step::RideShots(n) => {
+            let key = sheet.keys[sheet.index].clone();
+            let (name, walking, share, view_name) = RIDE_PLAN[n as usize];
+            let [idle_s, walk_s] = catalog.ride_seconds(&key);
+            let (clip, long, word) = if walking { ("RideWalk", walk_s, "Walk") } else { ("RideIdle", idle_s, "Idle") };
+            let rider_clip = format!("Ride{:04}{word}", catalog.dex(&key));
+            // The Pokemon's own height and the rider on top of it frame the picture.
+            let mount = catalog.rider_place(&key, "red").map_or(1., |(m, _)| m);
+            let h = catalog.height(&key) * mount + 0.9;
+            if let Ok((mut t, mut p)) = cameras.single_mut() {
+                (*t, *p) = view(view_name, h, catalog.float_height(&key) * mount);
+            }
+            for (e, which) in [(sheet.model, clip), (sheet.rider, rider_clip.as_str())] {
+                if let Some(ch) = e.and_then(|e| roots.get_mut(e).ok()) {
+                    ch.into_inner().ride(which, Some(share * long));
+                }
+            }
+            if sheet.since < 0.3 {
+                return;
+            }
+            let path = dir.join(format!("{key}_{name}.png"));
+            c.spawn(Screenshot::image(sheet.image.clone())).observe(save_to_disk(path));
+            sheet.step = Step::RideAfter(n);
+            sheet.since = 0.;
+        }
+        Step::RideAfter(n) => {
+            if sheet.since < AFTER {
+                return;
+            }
+            sheet.since = 0.;
+            if (n as usize) + 1 < RIDE_PLAN.len() {
+                sheet.step = Step::RideShots(n + 1);
+            } else {
+                drop_both(c, sheet);
+                sheet.index += 1;
+                sheet.step = Step::RideLoad;
+                sheet.since = -0.3;
+            }
+        }
+        _ => {}
+    }
+}

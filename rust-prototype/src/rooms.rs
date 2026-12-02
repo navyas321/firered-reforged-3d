@@ -109,8 +109,9 @@ pub struct Room {
     /// Empty for a built room; otherwise why it is not built yet ("candidates", or "left: <fixture and reason>"),
     /// named by RC-9's count.
     pub status: String,
-    /// RC-24: a room released as built (0.10.2) is never taken back by a new rule: RC-19's bound lists its squeeze as a
-    /// fault to fix and the room stays built.
+    /// RC-24: a room the newest release shipped as built is never taken back by a new rule: RC-19's bound lists its squeeze
+    /// as a fault to fix and the room stays built. The set is "the rooms the newest release shipped as built" and grows
+    /// with every release (0.10.3 shipped these ten).
     pub released: bool,
 }
 
@@ -321,6 +322,17 @@ const STAIRS: [&str; 5] = ["stairs", "stairs up", "stairs down", "escalator up",
 /// (FA-7; research/furniture-facts.md finding 4).
 const SOUTH_ONLY: [&str; 3] = ["TV", "wireless monitor", "records machine"];
 
+/// BL-3184: the height of a table's top in a room that is not built (a thing lying on a table there rests this high), in cells: a
+/// real table's, 0.75 m.
+pub const SURFACE_H: f32 = 0.75;
+/// The piece of furniture standing on cell `c` (a table, a counter, a machine), if any: what a thing placed there rests on.
+pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
+    plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
+}
+/// Whether a piece of `kind` covers cell `c` or a cell beside it (above, below, left or right).
+pub fn has_beside(plan: &Plan, kind: &str, c: Cell) -> bool {
+    plan.pieces.iter().any(|p| p.kind == kind && p.cells.iter().any(|q| (q.0 - c.0).abs() + (q.1 - c.1).abs() <= 1))
+}
 pub fn plan(map: &Map) -> Plan {
     let k = kinds();
     let w = map.width() as i32;
@@ -332,6 +344,7 @@ pub fn plan(map: &Map) -> Plan {
         _ => None,
     };
     let class = |c: Cell| name(c).and_then(|n| k.kinds.get(n)).map(|i| i.class);
+    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
     let mut out = Plan::default();
     for &c in &cells {
         match &kind_of[&c] {
@@ -517,6 +530,20 @@ pub fn plan(map: &Map) -> Plan {
             } else {
                 toward(&feet, entrance)
             };
+            // RC-11n, RC-19: a long thin piece faces across its run, never along it (a booth counter along a wall faces the
+            // room, not the wall's end): the side of its long edge that is room.
+            let (run_w, run_d) = (x1 - x0 + 1, z1 - z0 + 1);
+            let room_on = |d: Side| feet.iter().all(|&c| inside(c.offset(d.step())));
+            // (a room the newest release shipped keeps its plan as shipped, RC-24)
+            let front = if stairs || info.class != Class::Piece || info.stand || event.is_some() || whole.is_some() || released {
+                front
+            } else if run_w >= 2 * run_d && matches!(front, Side::East | Side::West) {
+                [Side::South, Side::North].into_iter().find(|&d| room_on(d)).unwrap_or(front)
+            } else if run_d >= 2 * run_w && matches!(front, Side::North | Side::South) {
+                [Side::East, Side::West].into_iter().find(|&d| room_on(d)).unwrap_or(front)
+            } else {
+                front
+            };
             let stairs = stairs.then(|| {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
                 let landing = group.iter().copied().find(|&c| !blocked(c));
@@ -674,7 +701,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
         let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
             .iter()
             .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
-            .and_then(|p| p.stairs);
+            .map(|p| (p.stairs.map_or(false, |(up, _)| up), ()));
         if let Some((up, _)) = beside {
             if !out.iter().any(|(c, _)| *c == w.at) {
                 out.push((w.at, up));
@@ -706,10 +733,10 @@ mod tests {
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 15;
+    const RELEASED_NOT_BUILT: usize = 12;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_882;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_686;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -722,16 +749,13 @@ mod tests {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        // RC-24: the four rooms of 0.10.2 are built whatever a later rule says.
-        // The flag is on exactly these four and on no other room, so it cannot be put on one to dodge the bound.
+        // RC-24: the rooms the newest release (0.10.3) shipped as built are built whatever a later rule says.
+        // The flag is on exactly these ten and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
-        assert_eq!(flagged, ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "ViridianCity_House", "ViridianCity_PokemonCenter_1F"]);
-        for m in &flagged {
-            assert!(rooms().rooms.iter().any(|r| r.map == *m && r.status.is_empty()), "{m} was released as built");
-        }
         assert_eq!(
-            built,
+            flagged,
             [
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
@@ -741,6 +765,27 @@ mod tests {
                 "Route22_NorthEntrance",
                 "Route2_House",
                 "ViridianCity_House",
+                "ViridianCity_PokemonCenter_1F",
+                "ViridianCity_School",
+            ]
+        );
+        for m in &flagged {
+            assert!(rooms().rooms.iter().any(|r| r.map == *m && r.status.is_empty()), "{m} was released as built");
+        }
+        assert_eq!(
+            built,
+            [
+                "PalletTown_PlayersHouse_1F",
+                "PalletTown_PlayersHouse_2F",
+                "PalletTown_RivalsHouse",
+                "PewterCity_Gym",
+                "PewterCity_House1",
+                "PewterCity_House2",
+                "PewterCity_Mart",
+                "Route22_NorthEntrance",
+                "Route2_House",
+                "ViridianCity_House",
+                "ViridianCity_Mart",
                 "ViridianCity_PokemonCenter_1F",
                 "ViridianCity_School",
             ]
@@ -906,6 +951,25 @@ mod tests {
         assert!(inside.is_empty(), "{inside:#?}");
     }
 
+    /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
+    /// file holds 0.10.3's ten rooms' plans; it is replaced when a release ships more).
+    #[test]
+    fn a_released_rooms_plan_is_the_one_that_shipped() {
+        let w = world();
+        let now: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
+        let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
+        let mut pinned: Vec<&str> = shipped["rooms"].as_object().unwrap().keys().map(String::as_str).collect();
+        let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        pinned.sort_unstable();
+        flagged.sort_unstable();
+        assert_eq!(pinned, flagged, "a room is in the pinned file exactly when rooms.json flags it released");
+        let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
+        for m in released {
+            assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
+        }
+    }
+
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
     #[test]
     fn room_plans_file_is_current() {
@@ -950,6 +1014,34 @@ mod tests {
         assert_eq!((m.source.as_str(), g.position, g.facing), ("PalletTown_PlayersHouse_2F", Cell(6, 6), crate::SOUTH));
         assert!(m.terrain_walkable(g.position));
         assert!(built(m), "the first room a player sees is a built room");
+    }
+
+    /// BL-3184: what the things FireRed places in rooms lie on: OAK's three balls and the town map of the rival's house, by the
+    /// room's own plan (the cells' pieces, printed for the record).
+    #[test]
+    fn things_in_rooms_rest_on_the_furniture_of_their_cell() {
+        let w = world();
+        let plan_of = |source: &str| {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            (m, plan(m))
+        };
+        let (lab, lab_plan) = plan_of("PalletTown_ProfessorOaksLab");
+        for x in 8..=10 {
+            let on = surface_at(&lab_plan, Cell(x, 4)).map(|q| (q.kind.as_str(), q.cells.len()));
+            println!("lab ball cell ({x},4): {on:?}");
+            assert_eq!(on.map(|o| o.0), Some("table"), "OAK's three balls lie on his table");
+        }
+        assert_eq!(lab.source, "PalletTown_ProfessorOaksLab");
+        let (rival, p) = plan_of("PalletTown_RivalsHouse");
+        let map = Some(Cell(6, 4)).filter(|_| rival.source == "PalletTown_RivalsHouse");
+        println!("rival's town map object at {map:?}: surface {:?}, a town map beside: {}", map.and_then(|c| surface_at(&p, c)).map(|q| &q.kind), map.is_some_and(|c| has_beside(&p, "town map", c)));
+        println!("rival's house pieces: {:?}", p.pieces.iter().map(|q| (&q.kind, q.cells.first())).collect::<Vec<_>>());
+        let (_, p) = plan_of("PewterCity_Museum_1F");
+        println!("museum amber cell (22,3): {:?}", surface_at(&p, Cell(22, 3)).map(|q| &q.kind));
+        // The rule itself: a piece of the kind on the cell or beside it, and not two cells away.
+        let piece = lab_plan.pieces.iter().find(|q| q.class == Class::Piece).unwrap();
+        let (cell, far) = (piece.cells[0], Cell(piece.cells[0].0 + 40, piece.cells[0].1));
+        assert!(has_beside(&lab_plan, &piece.kind, cell) && !has_beside(&lab_plan, &piece.kind, far) && surface_at(&lab_plan, cell).is_some());
     }
 
     /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).

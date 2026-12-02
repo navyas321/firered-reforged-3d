@@ -59,7 +59,8 @@ for sid, body in entries(cpp(species_raw)):
         growth=int(fields['growthRate']), friendship=int(fields['friendship']),
         abilities=[int(v) for v in fields['abilities'].strip('{} ').split(',')], fields=fields)
 
-learnsets = read('src/data/pokemon/level_up_learnsets.h')
+from choice_rows import firered_text
+learnsets = firered_text(read('src/data/pokemon/level_up_learnsets.h'))
 sets = {name: [[int(level), move] for level, move in
     re.findall(r'LEVEL_UP_MOVE\((\d+),\s*(\w+)\)', body)]
     for name, body in re.findall(r'(s\w+LevelUpLearnset)\[\].*?\{(.*?)\};', learnsets, re.S)}
@@ -180,7 +181,30 @@ for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read(
     trainers[str(trainer_ids[tname])] = dict(
         key=tname, pic=re.search(r'\.trainerPic\s*=\s*(TRAINER_PIC_\w+)', body)[1], cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
         double='doubleBattle = TRUE' in body, female='F_TRAINER_FEMALE' in body,
+        encounter=re.search(r'\.encounterMusic_gender\s*=\s*(TRAINER_ENCOUNTER_MUSIC_\w+)', body)[1],
         money=money.get(cls, money_default), party=parties[party[1]])
+# PlayTrainerEncounterMusic (battle_setup.c): which song each kind of encounter music plays, read from FireRed's own switch.
+encounter_song_ids = dict((n, int(v)) for n, v in re.findall(r'#define\s+(MUS_ENCOUNTER_\w+)\s+(\d+)', read('include/constants/songs.h')))
+encounter_switch = re.search(r'switch \(GetTrainerEncounterMusicId.*?\n        \}', re.search(r'void PlayTrainerEncounterMusic\(void\)\s*\{(.*?)\n\}', read('src/battle_setup.c'), re.S)[1], re.S)[0]
+encounter_kinds, encounter_default, pending, is_default = {}, None, [], False
+for line in encounter_switch.splitlines():
+    m = re.match(r'\s*case (TRAINER_ENCOUNTER_MUSIC_\w+):', line)
+    if m:
+        pending.append(m[1])
+        continue
+    if re.match(r'\s*default:', line):
+        is_default = True
+        continue
+    m = re.match(r'\s*music = (MUS_ENCOUNTER_\w+);', line)
+    if m:
+        song = encounter_song_ids[m[1]]
+        if is_default:
+            encounter_default = song
+        for kind in pending:
+            encounter_kinds[kind] = song
+        pending, is_default = [], False
+assert encounter_default is not None and len(encounter_kinds) == 11, (encounter_default, encounter_kinds)
+encounter_songs = dict(kinds=encounter_kinds, default=encounter_default)
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['party'] == [[ids['SPECIES_WEEDLE'], 6, 0, 0, []], [ids['SPECIES_CATERPIE'], 6, 0, 0, []]]
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['cls'] == 'BUG CATCHER'
 assert trainers[str(trainer_ids['TRAINER_YOUNGSTER_BEN'])]['party'] == [[ids['SPECIES_RATTATA'], 11, 0, 0, []], [ids['SPECIES_EKANS'], 11, 0, 0, []]]
@@ -299,6 +323,10 @@ for path in ['src/item.c', 'src/event_data.c', 'src/new_game.c', 'include/random
              'include/constants/flags.h', 'include/constants/vars.h']:
     read(path)
 assert len(species) == 411 and len(moves) == 356 and len(natures) == 25
+# DEOXYS's stats are the FireRed build's own (pokemon.c sDeoxysBaseStats, the ATTACK forme), not species_info.h's (BL-3254).
+from choice_rows import firered_deoxys_base
+_deoxys = firered_deoxys_base(read('src/pokemon.c'))
+species[str(ids['SPECIES_DEOXYS'])]['base'] = [_deoxys[k] for k in ['baseHP', 'baseAttack', 'baseDefense', 'baseSpeed', 'baseSpAttack', 'baseSpDefense']]
 assert all('learnset' in s for s in species.values())
 assert species[str(ids['SPECIES_CATERPIE'])]['evolutions'] == [['EVO_LEVEL', 7, ids['SPECIES_METAPOD']]]
 assert species[str(ids['SPECIES_GLOOM'])]['evolutions'][0][0] == 'EVO_ITEM'
@@ -351,7 +379,7 @@ assert [m['id'] for m in list_menu] == list(range(7)) and set(list_data) == set(
 choice_row_count = sum(len(m['rows']) for m in multichoice)
 assert len(multichoice) == 65 and choice_row_count == 210 and len(list_menu) == 7, (len(multichoice), choice_row_count, len(list_menu))
 choice_lists = dict(multichoice=multichoice, list_menu=list_menu)
-data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers,
+data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, encounter_songs=encounter_songs,
     natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,

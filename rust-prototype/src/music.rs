@@ -44,6 +44,19 @@ pub(super) struct Music {
     pub silent: bool,
     /// The theme the game wants now (kept even when silent, so tests can check it).
     pub wanted: Option<&'static str>,
+    /// The songs the opening (and the controls guide) asked for, in order, whether or not the files are there: the hidden
+    /// run checks them against FireRed's (oak_speech.c).
+    pub asked: Vec<&'static str>,
+    /// The opening is up now (true: a new game's, false: the guide read again from OPTION), as last seen.
+    opening: Option<bool>,
+    /// OAK's song after the opening ends, fading out as FireRed fades it (oak_speech.c FadeOutBGM(4)): sixtieths left.
+    tail: Option<f32>,
+    /// The last theme logged, and the trainer's song last logged as asked (the hidden runs read these lines).
+    logged: Option<&'static str>,
+    logged_encounter: Option<u16>,
+    /// What the music was asked for and when (seconds): the trainer's song when asked, and each theme as it changed. The hidden
+    /// run reads it.
+    pub timeline: Vec<(f64, String)>,
     pub base: PathBuf,
     current: Option<String>,
     /// A song being read from disk off the game's thread: its theme and where the result arrives.
@@ -54,6 +67,12 @@ impl Music {
         Self {
             silent,
             wanted: None,
+            asked: Vec::new(),
+            opening: None,
+            tail: None,
+            logged: None,
+            logged_encounter: None,
+            timeline: Vec::new(),
             base,
             current: None,
             reading: None,
@@ -89,6 +108,32 @@ pub(super) const MAP_SONGS: [(u16, &str); 21] = [
 /// A map's song's file name, or Pallet Town's for a song this game does not render.
 pub(super) fn map_song(song: u16) -> &'static str {
     MAP_SONGS.iter().find(|(n, _)| *n == song).map_or("pallet", |(_, f)| f)
+}
+
+/// FadeOutBGM(4) (oak_speech.c Task_OakSpeech_FadeOutBGM): the song falls by a sixty-fourth every four frames.
+pub(super) const OAK_FADE_FRAMES: f32 = 256.;
+
+/// What the opening and the guide make of the song: while one is up, its own (a file Setup has not made is silence, never the
+/// map's song); when a NEW GAME's has just ended, OAK's song as it fades out; otherwise the map's own, as before.
+pub(super) fn opening_theme(own: Option<&'static str>, fading: bool, map: &'static str, exists: &dyn Fn(&str) -> bool) -> &'static str {
+    let pick = |t: &'static str| if exists(t) { t } else { NO_SONG };
+    match (own, fading) {
+        (Some(t), _) => pick(t),
+        (None, true) => pick("song-292"),
+        (None, false) => map,
+    }
+}
+
+/// The files of the songs a trainer plays when he spots the player (PlayTrainerEncounterMusic's MUS_ENCOUNTER_ROCKET, GIRL and
+/// BOY: FireRed's numbers 283, 284 and 285), by number as every map song is. Which trainer plays which is FireRed's own table
+/// (the imported core data), not a list here.
+pub(super) fn encounter_file(song: u16) -> Option<&'static str> {
+    match song {
+        283 => Some("song-283"),
+        284 => Some("song-284"),
+        285 => Some("song-285"),
+        _ => None,
+    }
 }
 
 /// No song at all: the silence FireRed makes under the catch's fanfare.
@@ -136,6 +181,9 @@ pub(super) fn update(
     battle: Res<super::battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
     evolution: Res<super::evolution_screen::Evolution>,
+    welcome: Res<super::welcome_screen::WelcomeScreen>,
+    field: Res<super::field_screen::Field>,
+    time: Res<Time>,
 ) {
     let song = s.world.map(&s.game.map).music;
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
@@ -154,7 +202,65 @@ pub(super) fn update(
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
         theme = own;
     }
+    // The opening's own songs (FireRed's, by step: Welcome::theme), never the map's under it; a file Setup has not made is
+    // silence, not Pallet Town's song.
+    // A trainer who has spotted the player (or been talked to) plays his own song until the battle's takes over. An install whose
+    // music set is older than the songs is silent for it (one line in the log), never the map's song nor a failure.
+    if let (Some(n), false) = (field.encounter, battle.active) {
+        if let Some(file) = encounter_file(n) {
+            if music.logged_encounter != Some(n) {
+                music.logged_encounter = Some(n);
+                eprintln!("[music] {:.2}s a trainer spots the player: {file}", time.elapsed_secs_f64());
+                music.timeline.push((time.elapsed_secs_f64(), format!("encounter {file}")));
+            }
+            if music.base.join("music").join(format!("{file}.wav")).exists() {
+                theme = file;
+            } else {
+                if music.logged != Some(NO_SONG) {
+                    eprintln!("[music] {file}.wav is not in this install's music (Setup's music group is older): silence");
+                }
+                theme = NO_SONG;
+            }
+        }
+    } else {
+        music.logged_encounter = None;
+    }
+    let own = welcome.welcome.as_ref().map(|w| (w.theme(), w.guide_only));
+    match own {
+        Some((t, guide)) => {
+            if music.asked.last() != Some(&t) {
+                music.asked.push(t);
+            }
+            music.opening = Some(guide);
+            music.tail = None;
+        }
+        None => {
+            // A new game's opening has just ended: OAK's song goes on and fades out (the guide read again leaves no tail).
+            if music.opening == Some(false) {
+                music.tail = Some(OAK_FADE_FRAMES);
+            }
+            music.opening = None;
+        }
+    }
+    if let Some(left) = music.tail {
+        let left = left - time.delta_secs() * 60.;
+        music.tail = (left > 0.).then_some(left);
+    }
+    let fade = music.tail.map_or(1., |l| l / OAK_FADE_FRAMES);
+    sound.sounds.set_music_fade(fade);
+    {
+        let base = music.base.clone();
+        let exists = |t: &str| base.join("music").join(format!("{t}.wav")).exists();
+        if own.is_some() || music.tail.is_some() {
+            theme = opening_theme(own.map(|o| o.0), music.tail.is_some(), theme, &exists);
+        }
+    }
     music.wanted = Some(theme);
+    if music.logged != Some(theme) {
+        eprintln!("[music] {:.2}s the field's music is {}", time.elapsed_secs_f64(), if theme.is_empty() { "silence" } else { theme });
+        music.logged = Some(theme);
+        music.timeline.push((time.elapsed_secs_f64(), format!("theme {theme}")));
+    }
     if theme == NO_SONG {
         // Every song stops (the catch's fanfare plays over the silence; it is an effect, sound_hooks.rs).
         if music.current.is_some() || music.reading.is_some() {
@@ -332,3 +438,133 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod opening_tests {
+    use super::*;
+
+    const ALL: &dyn Fn(&str) -> bool = &|_| true;
+
+    /// The guide read again from OPTION gives the map's song back when it is closed, and takes none of its own from a file
+    /// Setup has not made.
+    #[test]
+    fn the_guide_from_option_gives_the_maps_song_back() {
+        assert_eq!(opening_theme(Some("new_game_instruct"), false, "song-300", ALL), "new_game_instruct");
+        assert_eq!(opening_theme(None, false, "song-300", ALL), "song-300");
+        assert_eq!(opening_theme(Some("new_game_instruct"), false, "song-300", &|t| t != "new_game_instruct"), NO_SONG);
+    }
+
+    /// OAK's song goes on and fades after the opening, and then the bedroom's own song plays: the map a NEW GAME starts in,
+    /// by its own number (never Pallet Town's for want of a file).
+    #[test]
+    fn the_opening_ends_in_the_bedrooms_song() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let (room, _) = intro.start_in(&world).unwrap();
+        let bedroom = map_song(world.map(&room).music);
+        assert_eq!(opening_theme(None, true, bedroom, ALL), "song-292", "OAK's song fades first");
+        assert_eq!(opening_theme(None, true, bedroom, &|_| false), NO_SONG, "a missing file is silence");
+        assert_eq!(opening_theme(None, false, bedroom, ALL), bedroom);
+        assert!(MAP_SONGS.iter().any(|(n, _)| *n == world.map(&room).music), "the bedroom's song is rendered by Setup");
+    }
+}
+
+/// The real update path (the system the game runs each frame) on a minimal world: what it asks the music player for.
+#[cfg(test)]
+mod real_path_tests {
+    use super::*;
+    use super::super::welcome::Key;
+    use super::super::name_entry::Press;
+
+    fn app(map: &str, dir: &std::path::Path) -> App {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, map);
+        let mut files: Vec<String> = MAP_SONGS.iter().map(|(_, f)| f.to_string()).collect();
+        files.extend(["new_game_instruct", "new_game_intro", "new_game_exit"].map(String::from));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        for f in files {
+            std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+        }
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(Preferences::load(Default::default()))
+        .insert_resource(Music::new(dir.to_path_buf(), true))
+        .insert_resource(SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .insert_resource(super::super::field_screen::Field::new(0))
+        .init_resource::<Time>()
+        .add_systems(Update, update);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app
+    }
+    fn wanted(app: &App) -> Option<&'static str> {
+        app.world().resource::<Music>().wanted
+    }
+    fn dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("fr3d-music-{name}-{}", std::process::id()))
+    }
+
+    /// A NEW GAME's opening asks for FireRed's songs in its order, keeps OAK's as it fades after the opening, and then the
+    /// bedroom's own song is asked for; the guide read again from HELP, on a route, gives that route's song back.
+    #[test]
+    fn the_opening_and_the_help_pages_ask_the_songs_they_should() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let (room, _) = intro.start_in(&world).unwrap();
+        // The opening, to its end and into the bedroom.
+        let d = dir("opening");
+        let mut a = app(&room, &d);
+        a.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().open(false, 0);
+        a.update();
+        assert_eq!(wanted(&a), Some("new_game_instruct"));
+        for _ in 0..600 {
+            let mut screen = a.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>();
+            let w = screen.welcome.as_mut().unwrap();
+            w.tick(200).unwrap();
+            if w.done() {
+                break;
+            }
+            let press = if w.entry.is_some() { Key::Name(Press::Finish) } else { Key::A };
+            w.press(press).unwrap();
+            a.update();
+        }
+        a.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().welcome = None;
+        a.update();
+        assert_eq!(wanted(&a), Some("song-292"), "OAK's song goes on, fading, as the bedroom begins");
+        a.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(5));
+        a.update();
+        assert_eq!(wanted(&a), Some(map_song(world.map(&room).music)), "then the bedroom's own song");
+        assert_eq!(a.world().resource::<Music>().asked, ["new_game_instruct", "new_game_intro", "new_game_exit", "song-292"]);
+        // The guide from HELP on Route 1 and closed.
+        let d2 = dir("help");
+        let mut b = app("route1", &d2);
+        b.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().open_guide();
+        b.update();
+        assert_eq!(wanted(&b), Some("new_game_instruct"));
+        b.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().welcome = None;
+        b.update();
+        assert_eq!(wanted(&b), Some(map_song(world.map("route1").music)), "the route's song is back");
+        assert_eq!(b.world().resource::<Music>().asked, ["new_game_instruct"]);
+        let _ = std::fs::remove_dir_all(d);
+        let _ = std::fs::remove_dir_all(d2);
+    }
+}
