@@ -66,6 +66,9 @@ pub(super) struct Character {
     /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
     throw_seen: u32,
     beaten_shown: bool,
+    /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
+    /// the usual clips while it is set.
+    ride: Option<(String, Option<f32>)>,
 }
 struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -105,6 +108,15 @@ struct Model {
     turn: Option<(f32, f32, f32)>,
     /// A person with a Throw clip: the moment of it (seconds) at which the hand lets the ball go, from the importer.
     throw_release: Option<f32>,
+    /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
+    /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
+    rideable: bool,
+    /// RD-6: the factor a rider is drawn at beside this kind (its model's own size over the people's: a Pokemon drawn smaller than
+    /// it was made carries its rider smaller), 1 where the import says none; and the length in seconds of its RideIdle and RideWalk.
+    ride_scale: f32,
+    ride_s: [f32; 2],
+    /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
+    lift_m: f32,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -194,6 +206,21 @@ impl Catalog {
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
         self.0.get(key).map_or(0, |m| m.dex)
+    }
+    /// RD-1: the kind can be ridden (the importer read it from the made files; nothing is listed here).
+    pub(super) fn rideable(&self, key: &str) -> bool {
+        self.0.get(key).is_some_and(|m| m.rideable)
+    }
+    /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
+    pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
+        self.0.get(key).map_or([0.; 2], |m| m.ride_s)
+    }
+    /// RD-6: where a rider's model stands beside a ridden kind: the factor to draw him at and how high his origin goes. Let's Go's
+    /// rider motions are made in the Pokemon's own root space, so he must have the Pokemon's own scale and raise (his own raise
+    /// at that scale taken off) to sit where they put him.
+    pub(super) fn rider_place(&self, kind: &str, rider: &str) -> Option<(f32, f32)> {
+        let (k, r) = (self.0.get(kind)?, self.0.get(rider)?);
+        Some((k.ride_scale, k.lift_m - k.ride_scale * r.lift_m))
     }
 }
 /// Models kept loaded beyond the ones on screen (decision D-14).
@@ -834,6 +861,9 @@ pub(super) struct Playback {
     /// trainer's Idle is its BattleIdle where the model has it.
     clips: [AnimationNodeIndex; 12],
     current: usize,
+    /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
+    named: Vec<(String, AnimationNodeIndex)>,
+    riding: Option<String>,
 }
 const MOTIONS: [&str; 12] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk"];
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
@@ -876,7 +906,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, ride: None },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -905,29 +935,7 @@ pub(super) fn setup(
     let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
     let mut catalog = Catalog(HashMap::new(), server.clone());
     for entry in manifest {
-        let key = entry["key"].as_str().unwrap();
-        let path = entry["file"].as_str().unwrap();
-        let mut speeds = [0.; 3];
-        for (i, v) in entry["clip_speed"].as_array().into_iter().flatten().take(3).enumerate() {
-            speeds[i] = v.as_f64().unwrap_or(0.) as f32;
-        }
-        catalog.0.insert(key.into(), Model {
-            path: path.to_owned(),
-            height: entry["height"].as_f64().unwrap_or(1.) as f32,
-            moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
-            roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
-            dex: entry["dex"].as_u64().unwrap_or(0) as u16,
-            stride: stride_speeds(&entry, speeds),
-            plant: triple(&entry["plant_start_s"]),
-            idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
-            float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
-            field_idle: entry["field_idle"].as_bool().unwrap_or(false),
-            field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
-            scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
-            portrait_s: portrait_moment(&entry),
-            turn: turn_envelope(&entry),
-            throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
-        });
+        catalog.0.insert(entry["key"].as_str().unwrap().into(), model_from_entry(&entry));
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
         catalog.0.remove(k);
@@ -971,6 +979,36 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+}
+/// A manifest entry of assets/models/slice-models.json as the catalog holds it: everything the importers wrote, with the
+/// defaults of an import from before it.
+fn model_from_entry(entry: &serde_json::Value) -> Model {
+    let mut speeds = [0.; 3];
+    for (i, v) in entry["clip_speed"].as_array().into_iter().flatten().take(3).enumerate() {
+        speeds[i] = v.as_f64().unwrap_or(0.) as f32;
+    }
+    let seconds = |name: &str| entry["ride_s"][name].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32;
+    Model {
+        path: entry["file"].as_str().unwrap().to_owned(),
+        height: entry["height"].as_f64().unwrap_or(1.) as f32,
+        moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
+        roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
+        dex: entry["dex"].as_u64().unwrap_or(0) as u16,
+        stride: stride_speeds(entry, speeds),
+        plant: triple(&entry["plant_start_s"]),
+        idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
+        float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
+        field_idle: entry["field_idle"].as_bool().unwrap_or(false),
+        field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
+        scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
+        portrait_s: portrait_moment(entry),
+        turn: turn_envelope(entry),
+        throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
+        rideable: entry["rideable"].as_bool().unwrap_or(false),
+        ride_scale: entry["ride_scale"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(1.) as f32,
+        ride_s: [seconds("RideIdle"), seconds("RideWalk")],
+        lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
+    }
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {
@@ -1045,7 +1083,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 12])>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 12], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1069,7 +1107,7 @@ fn attach_clips(
 ) -> bool {
     let Some(gltf) = gltfs.get(&catalog.gltf(key)) else { return false };
     let wanted = (key.to_owned(), mode);
-    let shared = match kinds.0.get(&wanted).filter(|(h, _)| graphs.contains(h.id())) {
+    let shared = match kinds.0.get(&wanted).filter(|(h, _, _)| graphs.contains(h.id())) {
         Some(found) => Some(found.clone()),
         None => gltf.named_animations.get("Idle").cloned().map(|battle_idle| {
             let idle = match mode {
@@ -1097,18 +1135,23 @@ fn attach_clips(
                 named("BattlePose").unwrap_or_else(|| base[0].clone()),
                 named("Talk").unwrap_or_else(|| base[0].clone()),
             ];
-            let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
-            let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
+            // The riding motions (RD-6) follow the twelve, each under its own name.
+            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
+            ride.sort();
+            let riding: Vec<_> = ride.iter().filter_map(|n| gltf.named_animations.get(n.as_str()).cloned()).collect();
+            let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra).chain(riding));
+            let named: Vec<(String, AnimationNodeIndex)> = ride.into_iter().enumerate().map(|(i, n)| (n, indices[12 + i])).collect();
+            let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]), named);
             kinds.0.insert(wanted.clone(), made.clone());
             made
         }),
     };
-    let Some((graph, clips)) = shared else { return true };
+    let Some((graph, clips, named)) = shared else { return true };
     for child in children.iter_descendants(owner) {
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0 }));
+            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None }));
         }
     }
     true
@@ -1409,6 +1452,22 @@ pub(super) fn update(
     let mut finished = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _, _)) = roots.get(playback.owner) else { continue };
+        // The ride sheet's motion (R5): a named riding clip, held at a moment or playing, instead of the usual clips.
+        if let Some((name, at)) = root.ride.clone() {
+            if let Some(&(_, node)) = playback.named.iter().find(|(n, _)| *n == name) {
+                if playback.riding.as_deref() != Some(name.as_str()) {
+                    transitions.play(&mut player, node, Duration::ZERO).repeat();
+                    playback.riding = Some(name);
+                }
+                if let Some(t) = at {
+                    if let Some(active) = player.animation_mut(node) { active.seek_to(t); }
+                    player.pause_all();
+                } else {
+                    player.resume_all();
+                }
+            }
+            continue;
+        }
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
@@ -1570,6 +1629,11 @@ impl Character {
     pub(super) fn hold(&mut self, t: Option<f32>) {
         self.hold = t;
     }
+    /// The ride sheet (R5): plays the model's riding clip `name` (RideIdle, RideWalk; Ride0059Walk on RED), held at `at` seconds
+    /// or playing when None.
+    pub(super) fn ride(&mut self, name: &str, at: Option<f32>) {
+        self.ride = Some((name.to_owned(), at));
+    }
     /// Ready and playing its clips.
     pub(super) fn animated(&self) -> bool {
         self.ready && self.animated
@@ -1677,6 +1741,21 @@ mod tests {
         for v in stride_speeds(&j(r#"{"stride_speed": [-0.0, 1e39, 3]}"#), [0.; 3]) {
             assert!(v.is_finite() && v >= 0.);
         }
+    }
+    /// RD-1: whether a kind can be ridden is what the importer wrote from the made files; an older import and a person have none.
+    /// A rider stands at the ridden kind's own scale, raised as it is less his own raise at that scale.
+    #[test]
+    fn a_kind_is_rideable_when_the_manifest_says_so() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let entry = |extra: &str| super::model_from_entry(&j(&format!(r#"{{"key": "k", "file": "models/k/k.glb", "dex": 95{extra}}}"#)));
+        assert!(entry(r#", "rideable": true"#).rideable);
+        assert!(!entry(r#", "rideable": false"#).rideable);
+        assert!(!entry("").rideable, "an import from before riding");
+        assert!(!entry(r#", "rideable": "yes""#).rideable, "only a true");
+        let onix = entry(r#", "rideable": true, "ride_scale": 0.528, "lift_m": 0.02, "ride_s": {"RideIdle": 4.0, "RideWalk": 2.0}"#);
+        assert_eq!((onix.ride_scale, onix.ride_s, onix.lift_m), (0.528, [4.0, 2.0], 0.02));
+        let none = entry(r#", "ride_scale": 0, "ride_s": {"RideIdle": -3}"#);
+        assert_eq!((none.ride_scale, none.ride_s), (1.0, [0.; 2]), "nothing a rider could be divided or scaled by");
     }
     /// FT-8: the portrait's moment is the importer's, kept inside the idle; an older import holds the first frame.
     #[test]
