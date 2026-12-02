@@ -67,7 +67,7 @@ impl Shape {
             }
             Wrap::Stops => {
                 if back {
-                    cursor.saturating_sub(by)
+                    if cursor >= by { cursor - by } else { cursor }
                 } else {
                     let to = cursor + by;
                     if to < len { to } else { cursor }
@@ -135,7 +135,7 @@ mod tests {
         // Two rows of three: left and right along a row, up and down by a row.
         let grid = Shape::Grid(3);
         assert_eq!((grid.step(1, 6, Dir::Right, Wrap::Stops), grid.step(1, 6, Dir::Down, Wrap::Stops), grid.step(4, 6, Dir::Up, Wrap::Stops)), (2, 4, 1));
-        assert_eq!((grid.step(4, 6, Dir::Down, Wrap::Stops), grid.step(0, 6, Dir::Up, Wrap::Stops)), (4, 0));
+        assert_eq!((grid.step(4, 6, Dir::Down, Wrap::Stops), grid.step(0, 6, Dir::Up, Wrap::Stops), grid.step(1, 6, Dir::Up, Wrap::Stops)), (4, 0, 1), "no row above or below");
     }
 
     /// FireRed's yes / no: YES on the left, NO on the right, neither wraps.
