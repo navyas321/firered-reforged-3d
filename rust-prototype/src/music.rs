@@ -510,6 +510,7 @@ mod real_path_tests {
         .init_resource::<super::super::battle_director::Director>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .insert_resource(super::super::field_screen::Field::new(0))
         .init_resource::<Time>()
         .add_systems(Update, update);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
