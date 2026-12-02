@@ -2520,6 +2520,8 @@ pub(super) fn animate(
             (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| Vec3::new(at[0], 1.15, at[1])),
             _ => None,
         };
+        // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
+        let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
         let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);

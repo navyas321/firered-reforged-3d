@@ -608,6 +608,8 @@ impl Actors {
     pub fn templates(&self) -> Vec<Template> {
         self.actors
             .iter()
+            // The camera object (SpawnCameraObject) is no map object of any template: it is not kept.
+            .filter(|a| a.object.local_id != crate::teleporter_scene::LOCALID_CAMERA)
             .map(|a| Template {
                 local_id: a.object.local_id,
                 at: a.object.at,
@@ -790,6 +792,17 @@ impl Actors {
             }
         }
         any
+    }
+    /// An object made by a special, not by the map's table (the camera object): it stands, invisible, until it is removed.
+    pub(crate) fn push_actor(&mut self, object: Object, present: bool, visible: bool) {
+        self.actors.push(Actor::new(object, present, visible));
+    }
+    /// Where an object is on screen, drawn or not (the camera object is never drawn).
+    pub(crate) fn displayed_even_hidden(&self, id: u16) -> Option<[f32; 2]> {
+        self.actors.iter().find(|a| a.object.local_id == id && a.present).map(|a| match &a.walk.step {
+            Some(s) if a.task.is_none() => between(s.from, s.to, s.remaining, s.duration),
+            _ => display(a.at, a.task.as_ref()),
+        })
     }
     pub fn displayed(&self, id: u16) -> Option<([f32; 2], Cell)> {
         self.actors
