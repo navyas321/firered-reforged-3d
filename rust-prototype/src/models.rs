@@ -889,12 +889,17 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 /// The keys the catalog holds, set once when it is made: an install whose models are an older import's draws its
 /// people by their older keys until Setup adds the files again (BL-3109 review N1).
 static HELD_KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
-/// The model of the foe's trainer the player has: of the person the battle is with (an object's picture, `OBJ_EVENT_GFX_...`)
-/// or of the trainer's own picture (`TRAINER_PIC_...`), through the people table; None when it has none (nobody stands there).
-pub(super) fn foe_trainer_key(catalog: &Catalog, spec: Option<&str>) -> Option<&'static str> {
-    let spec = spec?;
-    let key = if spec.starts_with("TRAINER_PIC_") { firered_native_prototype::people_models::pic_key(spec) } else { npc_key(spec) };
-    key.filter(|k| catalog.has(k))
+/// The model of the foe's trainer the player has: of the person the battle is with (an object's picture, `OBJ_EVENT_GFX_...`),
+/// else of the trainer's own picture (`TRAINER_PIC_...`), through the people table; a model that is not made counts as absent
+/// at each step, and None when neither has one (nobody stands there). `specs` are those pictures in that order.
+pub(super) fn foe_trainer_key(catalog: &Catalog, specs: &[&str]) -> Option<&'static str> {
+    foe_trainer_key_in(specs, |k| catalog.has(k))
+}
+fn foe_trainer_key_in(specs: &[&str], made: impl Fn(&str) -> bool) -> Option<&'static str> {
+    specs.iter().find_map(|spec| {
+        let key = if spec.starts_with("TRAINER_PIC_") { firered_native_prototype::people_models::pic_key(spec) } else { npc_key(spec) };
+        key.filter(|k| made(k))
+    })
 }
 /// A thing or a Pokemon placed as an object, not a person (the people table's kind, BL-3184): it never plays a talking move, rests
 /// this far above the ground (a ball on a table), and is drawn whether or not the people's models are on; a Pokemon's model
@@ -1216,7 +1221,7 @@ pub(super) fn update(
     let mut trainers = [false; 2];
     let mut previews = [false; 2];
     // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
-    let foe_trainer: Option<&str> = foe_trainer_key(&catalog, battle.trainer_graphics.as_deref());
+    let foe_trainer: Option<&str> = foe_trainer_key(&catalog, &battle.foe_specs());
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -1657,7 +1662,21 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds};
+    use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds, foe_trainer_key_in, npc_key};
+
+    /// The foe's trainer: the field person's model, else the picture's, else nobody; a model that is not made is absent at
+    /// each step (the person's missing model no longer hides the picture's).
+    #[test]
+    fn the_foe_trainer_s_model_is_the_person_s_else_the_picture_s_else_nobody() {
+        let pic = firered_native_prototype::people_models::pic_key("TRAINER_PIC_BUG_CATCHER").expect("the table's bug catcher");
+        let person = ["OBJ_EVENT_GFX_BOY", "OBJ_EVENT_GFX_BUG_CATCHER"].into_iter().find(|g| npc_key(g).is_some_and(|k| k != pic)).expect("a person with a model of its own");
+        let specs = [person, "TRAINER_PIC_BUG_CATCHER"];
+        assert_eq!(foe_trainer_key_in(&specs, |_| true), npc_key(person), "the person's model first");
+        assert_eq!(foe_trainer_key_in(&specs, |k| k == pic), Some(pic), "the person's not made: the picture's");
+        assert_eq!(foe_trainer_key_in(&specs, |_| false), None, "neither made: nobody");
+        assert_eq!(foe_trainer_key_in(&specs[1..], |k| k == pic), Some(pic), "no person: the picture's");
+        assert_eq!(foe_trainer_key_in(&[], |_| true), None);
+    }
 
     /// One key rule for a kind's model (the planner's ruling after #172): for all 151 kinds of the battle data, the
     /// key from the kind's name (battle::kind_key_of, what the battle, the show, the wild warming and the roaming
