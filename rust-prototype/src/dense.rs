@@ -164,8 +164,12 @@ fn key_of(spec: &DenseSpec) -> u64 {
 }
 
 /// Whether DENSE PARTICLES is on for a player who has no saved choice: decided by the frame-time counts (dense_smoke.rs,
-/// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC.
-pub const DENSE_DEFAULT: bool = true;
+/// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC. The counts (RTX 5070, five
+/// runs): the steady frames cost nothing (mean +0.14 and -0.03 ms, worst frames below the plain run's own), but the first
+/// second after a kind's first emitter holds one stall while the library builds its pipelines (20 ms, 94 ms and, before the
+/// assets were shared by spec, 146 ms), which is over the 8 ms: so OFF until the kit warms the four kinds behind a screen
+/// (battle start) and the rule holds in two runs in a row.
+pub const DENSE_DEFAULT: bool = false;
 
 /// The row's value from config.ini: the saved line, else [`DENSE_DEFAULT`].
 pub fn from_ini(ini: &str) -> bool {
