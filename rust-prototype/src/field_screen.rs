@@ -511,6 +511,32 @@ pub(super) fn note_device(mut field: ResMut<Field>, pad: Res<super::gamepad::Pad
     }
 }
 
+/// The controls of an original text that only choose how the letters look: {FONT_NORMAL}, {FONT_MALE}, {FONT_FEMALE}, {FONT_SMALL}
+/// (the JP games' way of marking who speaks), {COLOR x} and {SHADOW x} (the speaker's colours). The words are the same
+/// whichever they are, and the game shows its one font, so they are dropped (Daisy's "There you go! All done." says
+/// {FONT_NORMAL} and {FONT_FEMALE}); every other control stays "not ported".
+fn strip_look_controls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open..];
+        match after.find('}') {
+            Some(close) if is_look_control(&after[1..close]) => rest = &after[close + 1..],
+            _ => {
+                out.push('{');
+                rest = &after[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_look_control(inner: &str) -> bool {
+    inner.starts_with("FONT_") && !inner.contains(' ') || inner.starts_with("COLOR ") || inner.starts_with("SHADOW ")
+}
+
 /// An original text as the field shows it: split into pages, line breaks, the player's and rival's
 /// names and the script's string variables filled in. Err for a placeholder or control code that is
 /// not ported (the game does not show those).
@@ -519,6 +545,7 @@ pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -
     for (i, value) in strings.iter().enumerate() {
         text = text.replace(&format!("{{STR_VAR_{}}}", i + 1), value);
     }
+    let text = strip_look_controls(&text);
     if text.contains('{') || text.contains('}') {
         return Err("Unported original text placeholder/control".into());
     }
@@ -690,8 +717,8 @@ fn start_trainer_battle(
         .actors
         .iter()
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
-        .map(|a| a.object.graphics.clone())
-        .or_else(|| Some(t.pic.clone()).filter(|p| !p.is_empty()));
+        .map(|a| a.object.graphics.clone());
+    battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
     battle.learn.clear();
     Ok(())
 }
@@ -1380,6 +1407,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.trainer_graphics = None;
+    battle.trainer_pic = None;
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
@@ -2563,11 +2591,16 @@ pub(super) fn update(
                             session.state.events.var_set(0x8005, second as u16)?;
                         }
                         // S-2: the party specials of the first part (FireRed's src/field_specials.c, party_menu_specials.c).
-                        // ChoosePartyMon (party_menu_specials.c:14) opens the party screen and the script waits; the
-                        // field has no chooser yet, so the choice is FireRed's own "nothing chosen" (PARTY_SIZE), the
-                        // way every script that asks already handles (Daisy: "goto_if_ge VAR_0x8004, PARTY_SIZE").
+                        // ChoosePartyMon (party_menu_specials.c:14, PARTY_ACTION_CHOOSE_AND_CLOSE) opens the party screen as a
+                        // chooser and the script waits (`waitstate`): the team screen's Choose mode answers in VAR_0x8004
+                        // (the slot, or SLOT_CANCEL: team_screen::answer_choice) when it closes, and the script goes on.
                         "ChoosePartyMon" => {
-                            session.state.events.var_set(0x8004, 6)?;
+                            if session.state.party.is_empty() {
+                                session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
+                            } else {
+                                team.open_for_choice();
+                                return Ok(());
+                            }
                         }
                         // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.
                         "GetPartyMonSpecies" => {
@@ -3879,10 +3912,10 @@ mod trainer_battle_tests {
         // The script has ended: nobody is selected, and a battle with no person is the trainer's own picture.
         field.stop();
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
-        assert_eq!(screen.trainer_graphics.as_deref(), Some("TRAINER_PIC_BUG_CATCHER"));
+        assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_BUG_CATCHER")));
         // The rival of OAK's lab starts from a coordinate trigger (no one selected): his own picture too.
         start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
-        assert_eq!(screen.trainer_graphics.as_deref(), Some("TRAINER_PIC_RIVAL_EARLY"));
+        assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_RIVAL_EARLY")));
     }
 
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
@@ -4330,6 +4363,134 @@ mod button_wait_tests {
         assert!(button_wait(None) && button_wait(Some(&Host::WaitMessage)) && button_wait(Some(&Host::WaitButton)));
         assert!(!button_wait(Some(&Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL))));
         assert!(!button_wait(Some(&Host::WaitCry)));
+    }
+}
+
+/// `special ChoosePartyMon` through the real path (FireRed's party_menu_specials.c:14 with the team screen as its chooser):
+/// Daisy's grooming in Pallet Town (PalletTown_RivalsHouse_EventScript_GroomMon) with two Pokemon on the team. The script
+/// asks, the team screen opens as the chooser, the script waits; slot 2 chosen, FireRed's own script goes on with slot 2
+/// (the grooming raises ITS friendship and no other's); B gives FireRed's "nothing chosen" and her line for it.
+#[cfg(test)]
+mod chooser_tests {
+    use super::*;
+    use super::super::team_screen::{self, Effect, Mode, Press, Team};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
+
+    /// Runs the grooming script to its end, answering what it asks like a player; `pick` is the chooser's keys (Down count,
+    /// then A, or B when None). Returns (the lines it said, the friendship of both Pokemon before and after, VAR_0x8004).
+    fn groom(pick: Option<usize>) -> (Vec<String>, [u8; 2], [u8; 2], u16) {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        for _ in 0..2 {
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+        }
+        let before = [session.state.party[0].friendship, session.state.party[1].friendship];
+        // The massage's step counter has run up to 500 (VAR_MASSAGE_COOLDOWN_STEP_COUNTER): she offers.
+        session.state.events.var_set(0x4025, 500).unwrap();
+        game.pending_script = Some(("PalletTown_RivalsHouse_EventScript_GroomMon".into(), "DAISY".into()));
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<Team>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        let (mut said, mut opened, mut ended) = (Vec::new(), false, false);
+        for frame in 0..4000 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.reset_all();
+                if frame % 4 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+            }
+            // The sound player's clock runs the fanfare out (`waitfanfare`), as its own system does in the game.
+            app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
+            app.update();
+            if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
+                if let Some(line) = pages.get(*at) {
+                    if said.last() != Some(line) {
+                        said.push(line.clone());
+                    }
+                }
+            }
+            // Her YES / NO question (the list part, choice_screen.rs): YES, as the player answers it.
+            if app.world().resource::<Field>().wants_choice() {
+                app.world_mut().resource_mut::<Field>().answer_choice(1, true);
+            }
+            if app.world().resource::<Team>().open {
+                // The script waits while the chooser is open: the field does not run (waitstate).
+                assert!(app.world().resource::<Team>().mode == Mode::Choose && app.world().resource::<Field>().active());
+                opened = true;
+                let mut world_mut = app.world_mut();
+                let mut team = std::mem::take(&mut *world_mut.resource_mut::<Team>());
+                assert_eq!(team.cursor, 0, "InitPartyMenu leaves the cursor on the first card");
+                let effect = match pick {
+                    Some(down) => {
+                        for _ in 0..down {
+                            team.press(Press::Down, 2, "");
+                        }
+                        team.press(Press::Confirm, 2, "")
+                    }
+                    None => team.press(Press::Back, 2, ""),
+                };
+                assert!(!team.open, "A or B closes the chooser");
+                team_screen::answer_choice(&mut world_mut.resource_mut::<Session>().state, &effect);
+                *world_mut.resource_mut::<Team>() = team;
+                assert!(matches!(effect, Effect::Chosen(_) | Effect::Cancelled));
+            }
+            if opened && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_none() {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "the script ends: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
+        let session = app.world().resource::<Session>();
+        (said, before, [session.state.party[0].friendship, session.state.party[1].friendship], session.state.events.var_get(0x8004).unwrap())
+    }
+
+    #[test]
+    fn daisy_grooms_the_pokemon_the_chooser_gave_and_a_cancel_gets_her_line() {
+        // Slot 2 chosen: VAR_0x8004 is 1 (FireRed counts from 0), her "looking nice" lines are said, and the second
+        // Pokemon's friendship rises (DaisyMassageServices) while the first one's stays.
+        let (said, before, after, slot) = groom(Some(1));
+        assert_eq!(slot, 1);
+        assert!(said.iter().any(|l| l.contains("get it looking")) && said.iter().any(|l| l.contains("There you go! All done.")), "{said:?}");
+        assert!(after[1] > before[1] && after[0] == before[0], "{before:?} {after:?}");
+        // B: FireRed's SLOT_CANCEL (7) and the script's own cancel line; nobody is groomed.
+        let (said, before, after, slot) = groom(None);
+        assert_eq!(slot, team_screen::CHOOSE_CANCEL);
+        assert!(said.iter().any(|l| l.contains("You don't need any grooming done?")), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains("get it looking")) && after == before, "{said:?}");
     }
 }
 
