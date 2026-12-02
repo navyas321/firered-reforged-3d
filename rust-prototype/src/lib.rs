@@ -1233,6 +1233,29 @@ mod tests {
     }
     // BL-2861 T6 (D-41): services go by what the person is, and the person behind a counter is talked
     // to across it, with the story scripts off.
+    /// A on any person runs that person's own script: the one step from the press to the script's label, for every person of every map
+    /// that has a script and is no service (a nurse, Mom, a clerk have their own tests above). Nothing is named: the lesson of Viridian's old
+    /// man, a gym guide and every other person's script are started by this one rule (`Game::interact_at`).
+    #[test]
+    fn a_on_a_person_runs_that_person_s_own_script() {
+        let w = world();
+        let mut checked = 0;
+        for m in &w.maps {
+            for n in m.npcs.iter().filter(|n| !n.script.is_empty() && m.service(n).is_none() && n.graphics != "OBJ_EVENT_GFX_MOM") {
+                // The first person at a cell answers; two at one cell are not a case for this rule.
+                if m.npcs.iter().filter(|o| o.at == n.at).count() != 1 {
+                    continue;
+                }
+                let mut g = Game::new(&w, &m.name);
+                g.field_scripts = true;
+                g.interact_at(&w, n.at);
+                assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some(n.script.as_str()), "{} {}", m.name, n.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "{checked} people checked");
+    }
+
     #[test]
     fn nurses_mom_and_shop_clerks_serve_and_are_reached_across_counters() {
         let w = world();
