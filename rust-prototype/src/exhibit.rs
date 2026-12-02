@@ -73,8 +73,11 @@ fn corners(centre: Vec3, ahead: Vec3, dims: Vec3) -> [Vec3; 8] {
 /// with a margin, whatever its size and the screen's shape. The distance comes from the box (the nearest at which every corner is
 /// inside), and the camera is tilted so the box's middle is the middle of that part.
 pub(super) fn closeup(game: &Game, dims: Vec3, aspect: f32) -> Closeup {
-    let centre = stage(game, dims);
-    let ahead = ahead(game);
+    frame_box(stage(game, dims), ahead(game), dims, aspect)
+}
+/// The same framing for a box anywhere: `centre`, its width across the view and its depth along `ahead` (the way the camera looks,
+/// flat); the healing machine's balls are framed by it (heal_screen.rs).
+pub(super) fn frame_box(centre: Vec3, ahead: Vec3, dims: Vec3, aspect: f32) -> Closeup {
     let (low, high) = (-1. + 2. * text_top() + MARGIN, 1. - MARGIN);
     let wanted = (low + high) / 2.;
     // The tilt that puts the middle at `wanted` on screen: that far above the axis.
@@ -107,6 +110,9 @@ pub(super) struct ExhibitPart;
 #[derive(Resource, Default)]
 pub(super) struct View {
     pub closeup: Option<Closeup>,
+    /// A close view a system frames while it works (the healing machine's balls while the effect plays), set by it and given back by
+    /// it; the camera takes it when no thing is shown.
+    pub framed: Option<Closeup>,
     /// The model key shown and its box.
     pub shown: Option<(String, Vec3)>,
     change: Option<Change>,

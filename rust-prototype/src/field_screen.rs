@@ -100,9 +100,6 @@ pub(super) struct Field {
     selected: u16,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
-    /// How many times the nurse's bow (FireRed's Movement_Bow) has been asked for: heal_screen.rs draws it (with MAP SCENES
-    /// off her movement is left out, the bow is still seen).
-    pub(super) bows: u32,
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
@@ -162,6 +159,10 @@ pub(super) struct Field {
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
 }
 impl Field {
+    /// A script applies the movement at `address` to the person `id`: the bows in it are counted for them (actors.rs).
+    fn count_bows(&mut self, id: u16, address: u32) {
+        self.actors.count_bows(&self.data, id, address);
+    }
     /// Whether the line in the box waits for a button press: a script's own wait for one (waitmessage, waitbutton, a list)
     /// or no wait at all (a line of the game's own). A line held up by anything else a script waits for (an effect, a
     /// movement, a sound) waits for no button: the wait mark and the Continue prompt are not shown (FireRed's waitmessage
@@ -212,7 +213,6 @@ impl Field {
             coord_cell: None,
             selected: 0,
             hold: Default::default(),
-            bows: 0,
             before_game: None,
             before_actors: None,
             actor_time: 0.,
@@ -2287,9 +2287,7 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
-                        if field.data.label("Movement_Bow").is_ok_and(|bow| bow == address) {
-                            field.bows += 1;
-                        }
+                        field.count_bows(id, address);
                         if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns

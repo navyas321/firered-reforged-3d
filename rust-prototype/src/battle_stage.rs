@@ -204,7 +204,7 @@ pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1"
 /// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m), the size Let's Go draws it at. The stage
 /// draws every ball at that size, in the metres the people and the Pokemon stand in (1): the catch is read from the close shot
 /// below (`CATCH_EYE`). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
-const BALL_SCALE: f32 = 1.0;
+pub(super) const BALL_SCALE: f32 = 1.0;
 /// Where the catch's close camera stands from the ball, by a rule (metres): this far towards the side the player's camera is on,
 /// this far to the side of that line, this far above the ball's centre; and its lens.
 const CATCH_BACK: f32 = 0.40;
@@ -222,7 +222,7 @@ pub(super) fn catch_view(ball: Vec3, camera_at: Vec3) -> (Vec3, Vec3) {
     (ball + toward * CATCH_BACK + side * CATCH_SIDE + Vec3::Y * CATCH_UP, ball + Vec3::Y * BALL_RADIUS * 0.3)
 }
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
-const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
+pub(super) const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
 /// A line of a hidden close-up run's ball log (`--battle-flow-ball-close`): the file `ball-clip.log` in the run's folder.
 fn ball_log(line: &str) {
@@ -1027,7 +1027,7 @@ mod tests {
             assert!(to_ball.dot((aim - eye).normalize()) > 0.99, "looks at the ball");
             assert!(eye.y > ball.y - BALL_RADIUS, "above the ground");
             let away = Vec3::new(eye.x - ball.x, 0., eye.z - ball.z);
-            assert!((away.length() - (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt()).abs() < 1e-4, "the shot's distance");
+            assert!((away.length() - (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt()).abs() < 2e-3, "the shot's distance (f32 at the stage, 4000 m from the origin, steps by 0.00024)");
             assert!(away.dot(Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z)) > 0., "on the player's camera's side");
         }
     }
