@@ -418,6 +418,19 @@ class Rules(unittest.TestCase):
                 self.assertIn(":", piece["source"], (name, kind))
                 self.assertTrue("size" in piece or "joined_into" in piece, (name, kind))
 
+    def test_bl3260_a_released_pc_is_a_computer_never_the_rooms_scene_set(self):
+        # BL-3260: 0.10.9 and 0.10.10 shipped the Centers' ground-floor PC as com_pc_obj (a blue crate or a white seat: no
+        # computer), and the pin kept it. A pinned PC names a real computer part (pc01...), never com_pc_obj.
+        pinned = load("room-plans-released.json")["rooms"]
+        seen = 0
+        for name, entry in pinned.items():
+            piece = entry["pieces"].get("PC")
+            if piece:
+                seen += 1
+                self.assertNotIn("com_pc_obj", piece["source"], name)
+                self.assertIn("pc01", piece["source"], name)
+        self.assertGreaterEqual(seen, 3)
+
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))

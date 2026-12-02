@@ -3508,11 +3508,11 @@
    ],
    "pieces": {
     "PC": {
-     "source": "t010champ/t010champ01_00:com_pc_obj#4",
+     "source": "r025r01/r025r0101_00:pc_light_alpha,pc01_1#0,pc01_1#1,pc01_1#2,pc01_1#3+bm_desk02_1",
      "size": [
-      0.716,
-      0.4,
-      0.716
+      1.514,
+      1.362,
+      0.929
      ]
     },
     "bookshelf": {
@@ -4462,11 +4462,11 @@
    ],
    "pieces": {
     "PC": {
-     "source": "t010champ/t010champ01_00:com_pc_obj#4",
+     "source": "r025r01/r025r0101_00:pc_light_alpha,pc01_1#0,pc01_1#1,pc01_1#2,pc01_1#3+bm_desk02_1",
      "size": [
-      0.716,
-      0.4,
-      0.716
+      1.514,
+      1.362,
+      0.929
      ]
     },
     "bookshelf": {
@@ -5475,11 +5475,11 @@
    ],
    "pieces": {
     "PC": {
-     "source": "t002pc01/t002pc01_00:com_pc_obj#lumps0",
+     "source": "r025r01/r025r0101_00:pc_light_alpha,pc01_1#0,pc01_1#1,pc01_1#2,pc01_1#3+bm_desk02_1",
      "size": [
-      0.992,
-      0.903,
-      0.887
+      1.514,
+      1.362,
+      0.929
      ]
     },
     "bookshelf": {
