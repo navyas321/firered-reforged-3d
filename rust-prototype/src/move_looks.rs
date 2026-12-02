@@ -482,7 +482,7 @@ mod tests {
         let fly = looks().row("MOVE_FLY").unwrap();
         assert!(fly.two_turn);
         let (first, second) = (looks().row_for("MOVE_FLY", true).unwrap(), looks().row_for("MOVE_FLY", false).unwrap());
-        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("aura", "spot", "user.center"));
+        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("charge", "spot", "user.center"));
         assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
         assert_eq!(second.length, fly.length);
         assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());
