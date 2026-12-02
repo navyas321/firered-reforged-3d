@@ -136,7 +136,7 @@ pub(super) fn drive(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
     mut session: ResMut<persistence::Session>,
-    team: Res<team_screen::Team>,
+    mut team: ResMut<team_screen::Team>,
     (hud, screen, texts, nodes, children): (
         Query<(&Text, &TextLayoutInfo), With<Hud>>,
         Res<pokemon_screen::PokemonScreen>,
@@ -1666,7 +1666,45 @@ pub(super) fn drive(
             let (old, new) = (session.data.ids["SPECIES_CATERPIE"], session.data.ids["SPECIES_METAPOD"]);
             let want = [Request::Cry { species: old, mode: CryMode::Normal, pan: 0 }, Request::Effect(song_number("MUS_EVOLUTION_INTRO").unwrap_or(0)), Request::Cry { species: new, mode: CryMode::Normal, pan: 0 }, Request::Fanfare(song_number("MUS_EVOLVED").unwrap_or(0))];
             sm.check("the evolution sounds come in FireRed's order", in_order(sound.sounds.requests(), &want), format!("{:?}", sound.sounds.requests()));
-            sm.step = if sm.strip { 400 } else { 99 };
+            sm.step = if sm.strip { 400 } else { 500 };
+            sm.wait = 5;
+        }
+        // A script's chooser (`special ChoosePartyMon`, as Daisy's grooming asks it): the screen opens as FireRed's chooser, "Choose a
+        // POKéMON.", no card menu; Down and A answer slot 2 in VAR_0x8004; opened again, B answers SLOT_CANCEL (7).
+        500 => {
+            team.open_for_choice();
+            sm.step = 501;
+            sm.wait = 20;
+        }
+        501 => {
+            let a_choose = shown.prompts.iter().any(|(_, a)| a == "CHOOSE");
+            sm.check("the script's chooser: the team opens with FireRed's line and no card menu", team.open && team.mode == team_screen::Mode::Choose && team.cursor == 0 && shown.help == "Choose a POKéMON." && a_choose, format!("{:?}, help {:?}, prompts {:?}", team.mode, shown.help, shown.prompts));
+            shot(sm, &mut c, "party-chooser");
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 502;
+            sm.wait = 6;
+        }
+        502 => {
+            keys.press(KeyCode::Space);
+            sm.step = 503;
+            sm.wait = 20;
+        }
+        503 => {
+            let answer = session.state.events.var_get(0x8004).unwrap_or(99);
+            sm.check("A on slot 2 answers it in VAR_0x8004 and closes the screen", !team.open && answer == 1, format!("open {}, VAR_0x8004 {answer}", team.open));
+            team.open_for_choice();
+            sm.step = 504;
+            sm.wait = 20;
+        }
+        504 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 505;
+            sm.wait = 20;
+        }
+        505 => {
+            let answer = session.state.events.var_get(0x8004).unwrap_or(99);
+            sm.check("B answers SLOT_CANCEL (7) and closes the screen", !team.open && answer == 7, format!("open {}, VAR_0x8004 {answer}", team.open));
+            sm.step = 99;
             sm.wait = 5;
         }
         // The evolution scene's pictures (--evolution-strip): each case puts its kind at the level it evolves at, then one

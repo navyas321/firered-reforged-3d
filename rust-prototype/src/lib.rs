@@ -34,6 +34,7 @@ pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;
 pub mod heal_scene;
+pub mod teleporter_scene;
 pub mod rooms;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
@@ -728,6 +729,10 @@ pub struct Motion {
     pub ticks: u8,
     pub duration: u8,
     pub jump: bool,
+}
+/// How high a jump lifts the player `progress` (0 to 1) of the way through it (a ledge jump); 0 when it is no jump.
+pub fn jump_rise(jump: bool, progress: f32) -> f32 {
+    if jump { (progress.clamp(0., 1.) * std::f32::consts::PI).sin() * 0.6 } else { 0. }
 }
 impl Motion {
     pub fn progress(&self) -> f32 {
