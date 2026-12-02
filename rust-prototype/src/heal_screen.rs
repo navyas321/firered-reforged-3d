@@ -81,6 +81,9 @@ struct Show {
     /// The way she faces while the machine works.
     face: Cell,
     machine: Machine,
+    /// The machine is drawn as a thing (a room built from Let's Go's): only then the close view. In a Center of plain blocks the
+    /// machine is a picture on its block and the camera would end inside the next one; the counter's view stays.
+    close: bool,
     top: f32,
     spots: Vec<[f32; 2]>,
     balls: Vec<Ball>,
@@ -177,7 +180,8 @@ pub(super) fn update(
         if let Some(nurse) = nurse_of(map, field.selected_person()).filter(|_| map.indoor) {
             if let Some(machine) = heal_scene::machine(map, nurse.at) {
                 let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
-                let top = built.and_then(|(look, _)| look.pieces.get("healing machine").map(|a| a.size.y)).unwrap_or(FLAT_TOP);
+                let drawn = built.and_then(|(look, _)| look.pieces.get("healing machine").map(|a| a.size.y));
+                let top = drawn.unwrap_or(FLAT_TOP);
                 let keys = ball_models(&team, &|k| catalog.has(k));
                 heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let timeline = Timeline::new(team.len());
@@ -209,7 +213,7 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, close: drawn.is_some(), top, spots, balls, pad, pad_material, light });
             }
         }
     }
@@ -217,7 +221,7 @@ pub(super) fn update(
     // (exhibit.rs `frame_box`) of the balls' own box (at the counter's view six true-size balls are dots), and the counter's view again
     // when the effect ends or is cut (the sound player's own clock says which: no frame, no close view).
     match (frame, heal.scene.as_ref()) {
-        (Some(_), Some(sc)) => {
+        (Some(_), Some(sc)) if sc.close => {
             let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
             exhibit.framed = Some(balls_view(&sc.machine, sc.top, aspect));
             heal.framed = true;

@@ -2463,7 +2463,7 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it and no outdoor sun colour (the map's own
     // indoor mark decides, FireRed's MAP_TYPE_INDOOR).
     let built = m.indoor;
-    clear.0 = if built { Color::BLACK } else { Color::srgb_u8(137, 201, 225) };
+    clear.0 = super::letsgo_material::outside(built, false);
     for mut sun in &mut sun {
         sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };
     }
