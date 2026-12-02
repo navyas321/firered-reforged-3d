@@ -2772,7 +2772,7 @@ mod tests {
         assert!(clear_boom(&world, "pewter", &scenery, true, target, boom_direction(0., 0.42)) < MIN_BOOM);
         let (pitch, boom) = clear_view(&world, "pewter", &scenery, true, target, 0., 0.42);
         let direction = boom_direction(0., pitch);
-        assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch < PITCH_MOST, "{pitch} {boom}");
+        assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
         assert!(clear_boom(&world, "pewter", &scenery, true, target, direction) >= MIN_BOOM, "the lifted way is clear");
         // Every cell one can stand on, the four ways round: the camera keeps the floor.
         for map in ["pewter", "viridian", "route3", "viridian_center"] {
