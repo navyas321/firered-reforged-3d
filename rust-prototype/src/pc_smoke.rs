@@ -124,13 +124,13 @@ pub(super) fn drive(
                 sm.rows = field.choice().map(|l| l.rows.iter().map(|r| r.left.clone()).collect()).unwrap_or_default();
                 let me = session.state.player_name().to_string();
                 sm.check("the PC menu is SOMEONE'S PC, the player's PC and LOG OFF", sm.rows == ["SOMEONE'S PC".to_string(), format!("{me}'s PC"), "LOG OFF".to_string()], format!("{:?}", sm.rows));
-                sm.check("the screen is lit as the menu comes", field.pc.lit(), String::new());
                 sm.next(Stage::Menu);
             }
         }
         // The menu stands a moment for its picture, then the first row.
         Stage::Menu => {
             if sm.t == 60 {
+                sm.check("the screen is lit once it has flickered on", field.pc.lit(), String::new());
                 shot(sm, &mut c, 0);
             }
             if sm.t > 120 && ready && (field.wants_choice() || reading) {
@@ -145,8 +145,9 @@ pub(super) fn drive(
             if sm.t == 80 {
                 shot(sm, &mut c, 1);
             }
+            // B closes the boxes; the script then says "Which PC" again and waits for A.
             if sm.t > 160 && ready {
-                press(sm, &mut keys, KeyCode::Escape);
+                press(sm, &mut keys, if boxes.blocks_field() { KeyCode::Escape } else { KeyCode::Space });
             }
             if sm.t > 160 && !boxes.blocks_field() && field.wants_choice() {
                 sm.check("the menu comes back after the storage", true, String::new());
