@@ -604,8 +604,11 @@ pub const BATTLE_STAGE_GAP: f32 = 26.;
 pub const BATTLE_STAGE_BOTTOM: f32 = 14.;
 /// A battle button's height (the row of moves and actions).
 pub const BATTLE_BUTTON_HEIGHT: f32 = 62.;
-/// A command-bar button of the two rows: the widest it grows (the row's buttons share the width equally up to this and shrink together below it).
-pub const BATTLE_BUTTON_MAX_W: f32 = 300.;
+/// The command bar's two rows (D-467): the gap between them, its whole height, and a button's own padding and the gap inside it.
+pub const BATTLE_BAR_GAP: f32 = 8.;
+pub const BATTLE_BAR_H: f32 = 2. * BATTLE_BUTTON_HEIGHT + BATTLE_BAR_GAP;
+pub const BATTLE_BUTTON_PAD: f32 = 14.;
+pub const BATTLE_BUTTON_GAP: f32 = 10.;
 pub const BATTLE_BAR_RADIUS: f32 = 6.;
 
 /// Every text and background pair the parts draw: (what, text, background, style).
