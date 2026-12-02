@@ -5045,6 +5045,12 @@ mod no_save_tests {
                 if rig.app.world().resource::<Field>().wants_choice() {
                     rig.app.world_mut().resource_mut::<Field>().answer_choice(1, true);
                 }
+                // A line left up after the script (a sign's) is closed the way the player does: A through Game::tick.
+                if !rig.app.world().resource::<Field>().active() && rig.app.world().resource::<Simulation>().game.dialogue.is_some() {
+                    let mut sim = rig.app.world_mut().resource_mut::<Simulation>();
+                    let sim = &mut *sim;
+                    sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+                }
                 tick(&mut rig.app, n % 4 == 0);
                 if rig.recovery.exists() {
                     break;
