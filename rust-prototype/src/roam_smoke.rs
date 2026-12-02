@@ -295,8 +295,11 @@ pub(super) fn drive(
                             for d in [Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(0, 1)] {
                                 let at = Cell(x, y);
                                 // Open ground behind him for the camera: no tree or house within three cells, the cells behind walkable.
+                                let trees = m.tree_metatiles.as_deref().unwrap_or(&[]);
+                                let tree_near = (-4..=4).any(|dx| (-4..=4).any(|dy| trees.contains(&(m.cell(Cell(at.0 + dx, at.1 + dy)) & 0x3ff))));
                                 let open = m.props.iter().all(|p| (p.at.0 - at.0).abs().max((p.at.1 - at.1).abs()) > 3)
-                                    && (1..=3).all(|n| m.walkable(Cell(at.0 - d.0 * n, at.1 - d.1 * n)));
+                                    && !tree_near
+                                    && (1..=4).all(|n| m.walkable(Cell(at.0 - d.0 * n, at.1 - d.1 * n)));
                                 if found.is_none() && open && m.walkable(at) && !roam::eligible(m, at) && m.elevation(at) == 3
                                     && firered_native_prototype::fishing::can_fish(&s.world, map, at, d, 3)
                                 {
