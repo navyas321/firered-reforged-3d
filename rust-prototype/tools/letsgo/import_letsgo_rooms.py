@@ -34,12 +34,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbmdl  # noqa: E402
+import piece_tops  # noqa: E402
 import gfpak  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 7
+RECIPE = 8
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
@@ -1719,6 +1720,14 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 hw, hd = (max(xs) - min(xs)) * 0.2, (max(zs) - min(zs)) * 0.2
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
+            if info["class"] == "piece" and not stairs:
+                # BL-3269, BL-3277: the piece's own surface (piece_tops.py), so what lies on it rests where it lies: the level most of its top
+                # is at (`rest`: a desk's top, not its lamp) and its top over its box (`tops`: a machine's tray falls away from its back panel).
+                surface = [tuple((p[0] / UNIT, (p[1] - floor) / UNIT, p[2] / UNIT) for p in (t[2][0][v] for v in t[1])) for t in tris]
+                level = piece_tops.rest(surface)
+                if level is not None:
+                    item["rest"] = level
+                    item["tops"] = piece_tops.tops(surface)
             item["side"] = sides.get(kind, "south")
             if (name, kind) in unbound:
                 item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the room holding it is not built
