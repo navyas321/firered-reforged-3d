@@ -63,9 +63,14 @@ struct LgParams {
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
     white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
-    fade_a: vec4<f32>, // xyz the camera's eye, w the fade's strength (S-12)
-    fade_b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
 }
+
+// S-12: ONE buffer shared by every field material (letsgo_material::fade writes it once a frame, no material changes).
+struct FadeData {
+    a: vec4<f32>, // xyz the camera's eye, w the fade's strength
+    b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
 // Characters: t1 = shadow-colour texture (ColSdw0Tex), t3 = light table (LightTblTex).
@@ -260,16 +265,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         discard;
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
-    if (lg.fade_a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
-        let eye = lg.fade_a.xyz;
-        let head = lg.fade_b.xyz;
+    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
+        let eye = fade_data.a.xyz;
+        let head = fade_data.b.xyz;
         let line = head - eye;
         let t = dot(in.world_position.xyz - eye, line) / max(dot(line, line), 1e-4);
         let off = length(in.world_position.xyz - (eye + line * clamp(t, 0.0, 1.0)));
         let above = smoothstep(head.y - 1.2, head.y - 0.6, in.world_position.y);
-        let near = 1.0 - smoothstep(0.6 * lg.fade_b.w, lg.fade_b.w, off);
+        let near = 1.0 - smoothstep(0.6 * fade_data.b.w, fade_data.b.w, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
-        let amount = lg.fade_a.w * above * near * between * 0.85;
+        let amount = fade_data.a.w * above * near * between * 0.85;
         let noise = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
         if (noise < amount) {
             discard;

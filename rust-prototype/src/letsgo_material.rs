@@ -135,10 +135,24 @@ pub(super) struct LgParams {
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
     white: Vec4,
-    /// S-12: x y z the camera's eye, w how much of what stands between it and the player fades (0 none, 1 full).
-    fade_a: Vec4,
-    /// x y z the player's head, w the radius round the line from the eye to it within which scenery fades.
-    fade_b: Vec4,
+}
+
+/// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
+/// writes it once a frame; no material asset changes, so nothing is prepared again.
+#[derive(Clone, Copy, ShaderType, Debug, Default)]
+pub(super) struct FadeParams {
+    a: Vec4,
+    b: Vec4,
+}
+
+#[derive(Resource)]
+pub(super) struct FadeBuffer(pub Handle<bevy::render::storage::ShaderStorageBuffer>);
+
+impl FromWorld for FadeBuffer {
+    fn from_world(world: &mut bevy::ecs::world::World) -> Self {
+        let mut buffers = world.resource_mut::<Assets<bevy::render::storage::ShaderStorageBuffer>>();
+        FadeBuffer(buffers.add(bevy::render::storage::ShaderStorageBuffer::from(FadeParams::default())))
+    }
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -166,6 +180,8 @@ pub(super) struct LgExt {
     #[texture(113)]
     #[sampler(114)]
     cloud: Option<Handle<Image>>,
+    #[storage(115, read_only)]
+    fade: Handle<bevy::render::storage::ShaderStorageBuffer>,
 }
 
 impl MaterialExtension for LgExt {
@@ -201,6 +217,7 @@ pub(super) fn swap(
     server: Res<AssetServer>,
     p: Res<Preferences>,
     mut lg_images: ResMut<LgImages>,
+    fade_buffer: Res<FadeBuffer>,
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
 ) {
@@ -300,8 +317,6 @@ pub(super) fn swap(
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::ZERO,
-                    fade_a: Vec4::ZERO,
-                    fade_b: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -310,6 +325,7 @@ pub(super) fn swap(
                 t4: tex[4].clone(),
                 t5: tex[5].clone(),
                 cloud,
+                fade: fade_buffer.0.clone(),
             },
         });
         if kind == KIND_CHAR {
@@ -344,30 +360,30 @@ pub(super) fn fade(
     s: Res<Simulation>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     battle: Res<battle_screen::Screen>,
-    mut field: ResMut<Assets<FieldMaterial>>,
+    buffer: Res<FadeBuffer>,
+    mut buffers: ResMut<Assets<bevy::render::storage::ShaderStorageBuffer>>,
     mut strength: Local<f32>,
-    mut last: Local<Option<(Vec4, Vec4)>>,
+    mut last: Local<Option<FadeParams>>,
 ) {
     let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor;
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
-    let step = time.delta_secs() / FADE_SECONDS;
     let before = *strength;
+    let step = time.delta_secs() / FADE_SECONDS;
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
-    // Idle: nothing to fade now and nothing was faded the frame before (indoors, in a battle, off): no work at all.
-    if *strength == 0. && before == 0. && last.is_none_or(|l| l.0.w == 0.) {
+    // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
+    if *strength == 0. && before == 0. && last.is_none_or(|l| l.a.w == 0.) {
         return;
     }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
     let head = s.displayed + Vec3::Y * 1.15;
-    let want = (eye.extend(*strength), head.extend(FADE_RADIUS));
-    if *last == Some(want) {
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS) };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b) {
         return;
     }
     *last = Some(want);
-    for (_, m) in field.iter_mut() {
-        m.extension.p.fade_a = want.0;
-        m.extension.p.fade_b = want.1;
+    if let Some(buf) = buffers.get_mut(&buffer.0) {
+        buf.set_data(want);
     }
 }
 
