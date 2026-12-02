@@ -404,11 +404,11 @@ mod tests {
         }
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions".into()]));
-        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening, the songs trainers play when they spot you and the songs the scenes play: the rival's themes, OAK's song and the others the story asks for (your game's music is made again, about twenty seconds)".into()]));
+        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into()]));
+        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
-        assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one".into()]));
+        assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into()]));
         // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
         // recipe 0, so an update makes them; one with no Let's Go import has none to add.
         std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();
@@ -440,11 +440,11 @@ mod tests {
         let update = Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() };
         let both = vec![game.clone(), update.clone()];
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
-        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon"];
+        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects"];
         // Nothing added yet: everything from that source, and nothing from the other.
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), all);
         assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music"]);
-        // All four made by the current recipe from these files: nothing, also when the files are renamed or
+        // All five made by the current recipe from these files: nothing, also when the files are renamed or
         // handed in the other order.
         write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
@@ -514,6 +514,11 @@ mod tests {
         }
         let rooms: Vec<Recipe> = table.iter().filter(|r| r.group == "letsgo_rooms").cloned().collect();
         assert_eq!(stages_of(&rooms, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_rooms.py"]);
+        // The move effects (ML-14) read only the RomFS: their group is made alone, and nothing else is made for it.
+        let effects: Vec<Recipe> = table.iter().filter(|r| r.group == "letsgo_effects").cloned().collect();
+        assert_eq!(stages_of(&effects, &crate::install::LETSGO_SCRIPTS), ["import_letsgo_effects.py"]);
+        assert_eq!(effects[0].folder, "assets/letsgo_effects");
+        assert!(effects[0].needs.is_empty());
     }
 
     fn of_after(dir: &Path, g: &str) -> State {

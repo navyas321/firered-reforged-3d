@@ -27,6 +27,11 @@ pub const LAST_FLASH: u64 = 3 * STEP;
 pub const HELD: u64 = 30;
 /// The machine takes the team's six.
 pub const PLACES: usize = 6;
+/// How far apart the centres of two neighbouring balls stand on the machine, in metres: a true-size ball (8.5 cm across, the one size
+/// a ball is in the game) and a hand's width of cup around it. The Let's Go machine model of a Center (one mesh, 2.1 by 0.95 m, with
+/// no named cup or tray node) gives no cup places to read, so this one number places them, from the machine's centre, in two rows
+/// of three; it is kept inside the machine's own rectangle (the `min`s in `places`) for a machine drawn smaller.
+pub const CUP_PITCH: f32 = 0.14;
 /// The glow of a step of a wave: sPokeballGlowReds {16, 12, 8, 0}, a glow of (16 - level) / 16.
 const GLOW: [f32; 4] = [0., 0.25, 0.5, 1.];
 /// The step each ball starts its wave at: FireRed's palette entries lag one another by one step (sCounter + 3, + 2, + 1, + 0).
@@ -176,7 +181,7 @@ pub fn places(m: &Machine, n: usize) -> Vec<[f32; 2]> {
     (0..n.min(PLACES))
         .map(|k| {
             let (row, col) = ((k / 3) as f32, (k % 3) as f32);
-            let (a, b) = ((col - 1.) * across * 0.27, (row - 0.5) * deep * 0.4);
+            let (a, b) = ((col - 1.) * CUP_PITCH.min(across * 0.3), (row - 0.5) * CUP_PITCH.min(deep * 0.45));
             [cx + right[0] * a + front[0] * b, cz + right[1] * a + front[1] * b]
         })
         .collect()
@@ -244,6 +249,12 @@ mod tests {
         assert!(p.iter().all(|a| a[0] > m.rect.lo[0] + 0.15 && a[0] < m.rect.hi[0] - 0.15 && a[1] > m.rect.lo[1] + 0.1 && a[1] < m.rect.hi[1] - 0.1));
         // A team of three fills the first row; the machine turned to face east lays the same places across its depth.
         assert_eq!(places(&m, 3), p[..3].to_vec());
+        // One to six: that many places, in the same order, a cup's pitch apart (more than a true-size ball is wide).
+        for n in 1..=6 {
+            assert_eq!(places(&m, n), p[..n].to_vec());
+        }
+        assert!((p[1][0] - p[0][0] - CUP_PITCH).abs() < 1e-5 && (p[3][1] - p[0][1] - CUP_PITCH).abs() < 1e-5);
+        assert!(CUP_PITCH > 2. * 0.0423, "neighbouring balls do not touch");
         let east = Machine { rect: Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }, front: Side::East };
         let q = places(&east, 6);
         // Facing east the player's right hand is north, so left to right runs from south to north.

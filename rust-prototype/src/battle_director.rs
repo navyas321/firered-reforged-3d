@@ -33,7 +33,7 @@ use std::collections::VecDeque;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Act {
     /// The attacker plays its own clip.
-    Attack { side: usize, class: AttackClass, at_self: bool },
+    Attack { side: usize, class: AttackClass, at_self: bool, move_id: String },
     /// The target plays its hurt clip (and the camera shakes).
     Hit { side: usize },
     /// The Pokemon plays its faint clip and stays down.
@@ -75,6 +75,10 @@ pub(super) enum Beat {
     Click,
     /// Starts something on the stage (no time of its own).
     Act(Act),
+    /// A move's look (ML-5): the attacker's clip plays and the move's parts are drawn for the length of the move's row
+    /// (move_looks.rs); `plays` false (a move with no effect) shows nothing but its line. The target's hurt, the camera's
+    /// shake and the bar stay the engine's own HitAnimation and HealthBarUpdate that follow it.
+    MoveLook { side: usize, target: usize, move_id: String, class: AttackClass, at_self: bool, plays: bool, charging: bool, turn: u8 },
     /// Waits for what the stage started (waitanimation, waitstate).
     WaitAct,
     /// The health bar of a side runs from `from` to `to` (FireRed's pace); the number follows.
@@ -148,6 +152,10 @@ pub(super) enum Ask {
     Effect(String),
     /// m4aSongNumStop of a hook's effect (the low-HP beep).
     Stop(&'static str),
+    /// One of a move's own sounds (ML-6, move_sounds.rs): an effect by its number at a pan.
+    EffectAt(u16, i32),
+    /// A move's sound already sounding slides to a pan (SE12PanpotControl).
+    PanOf(u16, i32),
 }
 
 /// GetHPBarLevel's HP_BAR_RED (battle_interface.c): not full, and 1 to 9 of the bar's 48 pixels.
@@ -289,12 +297,26 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::MoveLook { plays: false, .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
 /// Frames of Special_LevelUp's healthbox flash (AnimTask_FlashHealthboxOnLevelUp: 8 up and 8 down in steps of 2), the bar full.
 const LEVEL_UP_FRAMES: u32 = 16;
+
+/// The look playing: which move, who and at whom, and how far in (seconds at 1x, whatever the game's speed) of how long.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Look {
+    pub serial: u32,
+    pub side: usize,
+    pub target: usize,
+    pub move_id: String,
+    pub at_self: bool,
+    /// The first turn of a two-turn move: the look is a charge on the user.
+    pub charging: bool,
+    pub t: f32,
+    pub length: f32,
+}
 
 /// What a side's battle box shows (the director's own copy, so a switch or a bar can be shown in its time).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -505,6 +527,11 @@ pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
 /// After a choice: the turn's events as beats, then the buttons again, or (the battle over) the return. `foe` and
 /// `to_team` say where a caught Pokemon went (the line after "Gotcha!").
 pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: bool) -> Vec<Beat> {
+    beats_of(events, over, foe, Some(to_team))
+}
+
+/// `turn_beats`, where `to_team` None says the caught Pokemon goes nowhere (a scripted battle's): no line follows "Gotcha!".
+fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) -> Vec<Beat> {
     let mut beats: Vec<Beat> = Vec::new();
     let mut clicked = false;
     for e in events {
@@ -522,16 +549,24 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
                 beats.push(if waits { Beat::Page(text.clone()) } else { Beat::Line(text.clone()) });
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
-                if std::mem::take(&mut clicked) {
+                if let (true, Some(to_team)) = (std::mem::take(&mut clicked), to_team) {
                     let name = foe.to_uppercase();
                     beats.push(Beat::Line(if to_team { format!("{name} was added to your team.") } else { format!("{name} was sent to the PC.") }));
                 }
             }
             // attackanimation: a move with NO_EFFECT shows nothing (Cmd_attackanimation skips it).
-            ShowEvent::AttackAnimation { side, class, at_self, plays: true, .. } => {
-                beats.push(Beat::Act(Act::Attack { side: usize::from(*side), class: *class, at_self: *at_self }));
+            ShowEvent::AttackAnimation { side, target, move_id, class, at_self, plays, charging, turn } => {
+                beats.push(Beat::MoveLook {
+                    side: usize::from(*side),
+                    target: usize::from(*target),
+                    move_id: move_id.clone(),
+                    class: *class,
+                    at_self: *at_self,
+                    plays: *plays,
+                    charging: *charging,
+                    turn: *turn,
+                });
             }
-            ShowEvent::AttackAnimation { .. } => {}
             ShowEvent::WaitAnimation | ShowEvent::WaitState => beats.push(Beat::WaitAct),
             ShowEvent::HitAnimation { side, plays: true } => beats.push(Beat::Act(Act::Hit { side: usize::from(*side) })),
             ShowEvent::HitAnimation { .. } => {}
@@ -669,6 +704,17 @@ pub(super) struct Player {
     pub act: Option<Act>,
     pub act_serial: u32,
     pub acting: bool,
+    /// The move's look being played now (None between looks): the stage draws it from these, every frame (move_look.rs).
+    pub look: Option<Look>,
+    /// Counts up with each look begun.
+    look_serial: u32,
+    /// How many sounds the last look asked for (the hidden run "every move plays" fails a look that asked none).
+    pub look_cues: usize,
+    /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
+    /// every frame and exactly zero outside a look; the models add it to the spot.
+    pub body: [Vec3; 2],
+    /// The view the battle had when the look began: one rule gives it back whatever ends the look (its end, a cut, the battle's end).
+    look_view: Option<Option<View>>,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -694,6 +740,8 @@ pub(super) struct Player {
     pub speed: f32,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
+    /// A scripted battle (scripted_battle.rs): the battle takes no choice of the player's, though its buttons are drawn.
+    pub demo: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
     pub exp_bar: Option<(u32, u32)>,
 }
@@ -902,6 +950,32 @@ impl Player {
             _ => {}
         }
     }
+    /// ML-6: the move's own sounds, FireRed's, from the frame its look begins (60 a second of the look's own clock, which is the
+    /// game's: the game-speed setting scales it): the first at once, the others waiting in `later`, which counts the same game
+    /// seconds a look does. They are asked as their time comes even after the look has ended (a cue later than the look's length
+    /// is not cut). The turn is the engine's own (the animation's sB_ANIM_TURN, carried by its event): the charge turn is 0, a
+    /// two-turn move's release 1, a multi-hit move's hits 0, 1, 2.
+    fn start_cues(&mut self, move_id: &str, turn: u8, side: usize, target: usize) {
+        use firered_native_prototype::move_sounds::{self, Sound};
+        let turn = move_sounds::turn_index(move_id, turn);
+        let line = move_sounds::timeline(move_id, turn, side, target);
+        self.look_cues = line.len();
+        for t in line {
+            let ask = match t.sound {
+                Sound::Effect { number, pan } => Ask::EffectAt(number, pan),
+                Sound::Pan { number, pan } => Ask::PanOf(number, pan),
+                Sound::Cry { side, mode, pan } => match self.boxes[side].as_ref() {
+                    Some(b) => Ask::Cry { species: b.species.clone(), mode, pan },
+                    None => continue,
+                },
+            };
+            if t.frame == 0 {
+                self.sounds.push(ask);
+            } else {
+                self.later.push((t.frame as f32 / firered_native_prototype::move_sounds::FRAMES_PER_SEC, ask));
+            }
+        }
+    }
     /// A sound at a moment inside a beat: asked once, when the beat's clock reaches `at` seconds (a moment equal to
     /// the beat's own length is asked as the beat ends there).
     fn at(&mut self, before: f32, at: f32, ask: Ask) {
@@ -930,7 +1004,9 @@ impl Player {
         // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
         let _ = held;
         for (left, ask) in std::mem::take(&mut self.later) {
-            if left - dt <= 0. {
+            // A sound due within a thousandth of a second of this step is due in it: sixtieths added up one step at a time
+            // must not land a frame late (a move's cues are counted in frames, ML-6).
+            if left - dt <= 1e-3 {
                 self.sounds.push(ask);
             } else {
                 self.later.push((left - dt, ask));
@@ -976,12 +1052,16 @@ impl Player {
             }
         }
         let Some(beat) = self.current.clone() else {
+            if let Some(v) = self.look_view.take() {
+                self.view = v;
+            }
             self.black = 0.;
             self.white = 0.;
             self.fx = None;
             return None;
         };
         self.fx = None;
+        let was_looking = self.look.take().is_some();
         let speedup = 1.;
         let before = self.t;
         self.last_step = (dt, speedup);
@@ -994,6 +1074,28 @@ impl Player {
                 self.t >= fx.secs()
             }
             Beat::View(_) => true,
+            // ML-5: the attacker's clip starts as the look does (what Act::Attack asks of the stage), and the look is
+            // drawn for the row's length; the look is gone the frame the beat ends.
+            Beat::MoveLook { side, target, move_id, class, at_self, charging, turn, .. } => {
+                if !was_looking {
+                    self.look_view = Some(self.view);
+                    self.apply(Beat::Act(Act::Attack { side: *side, class: *class, at_self: *at_self, move_id: move_id.clone() }));
+                    // The camera is the row's (ML-5): a look on the user alone keeps the view the attack had on its side (set by the
+                    // apply above); one that travels to or lands on the target uses the view that holds both. The view the battle had
+                    // comes back when the beat ends (WaitAct) or is cut (the queue is reset).
+                    if firered_native_prototype::move_looks::looks().row_for(move_id, *charging).is_none_or(|r| r.view == "both") {
+                        self.view = Some(View::Main);
+                    }
+                    self.look_serial = self.look_serial.wrapping_add(1);
+                    self.start_cues(move_id, *turn, *side, if *at_self { *side } else { *target });
+                }
+                let length = firered_native_prototype::move_looks::length_secs(move_id, *charging);
+                let done = self.t >= length;
+                if !done {
+                    self.look = Some(Look { serial: self.look_serial, side: *side, target: *target, move_id: move_id.clone(), at_self: *at_self, charging: *charging, t: self.t, length });
+                }
+                done
+            }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
                 let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
@@ -1219,6 +1321,12 @@ impl Player {
                 }
             }
         };
+        // Whatever ends a look (its end, a cut by another beat) gives back the view the battle had before it.
+        if self.look.is_none() {
+            if let Some(v) = self.look_view.take() {
+                self.view = v;
+            }
+        }
         // The close shot never has a Pokemon in front of it: while it is up, the foe's Pokemon is inside its ball.
         if self.view == Some(View::Ball) {
             self.inside[1] = 1.;
@@ -1359,13 +1467,24 @@ pub(super) fn run(
             Vec::new()
         };
         let trainer = opening.len() > 1;
-        let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs());
-        d.player.begin(start_beats_staged(&opening, &own, &after, on[0] && on[1]));
-        d.player.release = release_times(&catalog, &screen.foe_specs(), on);
+        // The person who stands in a scripted battle: the row's first picture the models have, else the next (never RED).
+        if let Some(scene) = screen.demo.as_mut() {
+            scene.man = super::scripted_battle::stands(scene.row, &catalog);
+        }
+        let lesson = screen.demo.as_ref();
+        let man = lesson.and_then(|l| l.man);
+        let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs(), lesson.map(|_| man));
+        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { start_beats_staged(&opening, &own, &after, on[0] && on[1]) });
+        d.player.release = release_times(&catalog, &screen.foe_specs(), on, man);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         d.player.inside = [1., if trainer { 1. } else { 0. }];
+        // The lesson has no Pokemon of the player's on the stage (the old man stands there) and takes no choice.
+        if lesson.is_some() {
+            d.player.demo = true;
+            d.player.gone[0] = true;
+        }
     } else if !screen.active && d.directing && !d.player.fading_in {
         // The battle ended some other way (a whiteout test, a reset): stop directing.
         d.directing = false;
@@ -1383,13 +1502,16 @@ pub(super) fn run(
             // A caught Pokemon joins the team if there is room (the field adds it after the battle).
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();
-            d.player.chosen(turn_beats(&new, over, &foe, to_team));
+            // A scripted battle's Pokemon is not kept (no givecaughtmon): the line saying where it went is never made.
+            let beats = beats_of(&new, over, &foe, (screen.demo.is_none()).then_some(to_team));
+            d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {
             // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
-        d.player.release = release_times(&catalog, &screen.foe_specs(), trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs()));
+        let lesson = screen.demo.as_ref().map(|l| l.man);
+        d.player.release = release_times(&catalog, &screen.foe_specs(), trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs(), lesson), lesson.flatten());
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
@@ -1420,16 +1542,22 @@ pub(super) fn run(
 /// the battle is with for the foe's); a model with no Throw clip, or none at all, takes RED's, and with none of that the
 /// ball leaves at once.
 /// A side whose trainer is not on the stage with a model (`on`) has no hand to wait for: its ball leaves at once.
-pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str], on: [bool; 2]) -> [f32; 2] {
-    let red = catalog.throw_release("red");
+pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str], on: [bool; 2], own: Option<&str>) -> [f32; 2] {
+    let red = catalog.throw_release(own.unwrap_or("red"));
     let foe = super::models::foe_trainer_key(catalog, foe_spec).and_then(|k| catalog.throw_release(k));
     [if on[0] { red.unwrap_or(0.) } else { 0. }, if on[1] { foe.or(red).unwrap_or(0.) } else { 0. }]
 }
 /// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
 /// battle has a model, both only on the 3D stage.
-fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str]) -> [bool; 2] {
+/// The lesson (`lesson`: Some, with the old man's model key if he has one) puts the old man where RED stands.
+fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str], lesson: Option<Option<&str>>) -> [bool; 2] {
     let stage = super::battle_stage::enabled(p, stages);
-    [stage && p.red_model && catalog.has("red"), stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
+    let own = match lesson {
+        // FireRed draws the old man's back picture whatever the people's models setting says: so does this.
+        Some(man) => man.is_some_and(|k| catalog.has(k)),
+        None => p.red_model && catalog.has("red"),
+    };
+    [stage && own, stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
 }
 
 /// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.
@@ -1450,6 +1578,8 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
             }
         }
         Ask::Cry { species, mode, pan } => sounds.cry(cry_species(data, &species)?, mode, pan),
+        Ask::EffectAt(number, pan) => sounds.effect_number_at(number, pan),
+        Ask::PanOf(number, pan) => sounds.set_effect_pan(number, pan),
     }
     Ok(())
 }
@@ -1674,6 +1804,178 @@ mod tests {
         play(&mut sounds, &data, Ask::Stop("hp.low")).unwrap();
         let low = song_number("SE_LOW_HEALTH").unwrap();
         assert_eq!(sounds.requests(), [Request::Effect(song_number("SE_FLEE").unwrap()), Request::Effect(low), Request::Stop(low)]);
+    }
+
+    /// A player that has the two boxes shown, so a cry has a species to ask for.
+    fn player_with_boxes() -> Player {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.step(0.01, false, false);
+        p.boxes = [mon(0, "charmander", 20, 20, 0), mon(1, "pidgey", 20, 20, 0)];
+        p
+    }
+
+    /// One move's look played in steps of `speed` sixtieths of a second (the game's speed 1x, 2x, 4x) for the engine's turn
+    /// number `turn`: (the look's clock in frames when the step ran, ask) for every sound the director asked for.
+    fn play_look_at(p: &mut Player, side: usize, move_id: &str, turn: u8, speed: u32, frames: u32) -> Vec<(u32, Ask)> {
+        let event = ShowEvent::AttackAnimation { side: side as u8, target: (1 - side) as u8, move_id: move_id.into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn };
+        let beats = turn_beats(&[event], false, "", true);
+        for _ in 0..3000 {
+            if p.choosing() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        p.sounds.clear();
+        p.later.clear();
+        p.chosen(beats);
+        let mut asked = Vec::new();
+        for f in 0..frames / speed {
+            p.step(speed as f32 / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds).into_iter().map(|a| (f * speed, a)));
+        }
+        asked
+    }
+    fn play_look(p: &mut Player, side: usize, move_id: &str, frames: u32) -> Vec<(u32, Ask)> {
+        play_look_at(p, side, move_id, 0, 1, frames)
+    }
+
+    /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: loadspritegfx's 3 frames, its loop at 3 and 8, the flame at 33), panned by who
+    /// uses it (the player's side the left, the foe's the right).
+    #[test]
+    fn a_looks_sounds_are_asked_at_their_frames_panned_by_side() {
+        let ember = |asked: &[(u32, Ask)]| -> Vec<(u32, u16, i32)> {
+            asked.iter().filter_map(|(f, a)| if let Ask::EffectAt(n, pan) = a { Some((*f, *n, *pan)) } else { None }).collect()
+        };
+        let mut p = player_with_boxes();
+        let asked = play_look(&mut p, 0, "MOVE_EMBER", 60);
+        assert_eq!(ember(&asked), [(3, 144, -64), (8, 144, -64), (33, 137, 63)]);
+        assert_eq!(p.look_cues, 3);
+        let mut p = player_with_boxes();
+        assert_eq!(ember(&play_look(&mut p, 1, "MOVE_EMBER", 60)), [(3, 144, 63), (8, 144, 63), (33, 137, -63)]);
+    }
+
+    /// The game's speed (2x, 4x) runs the look's clock faster and the cues with it: the same cues, each once, none skipped, each on
+    /// the first step at or after its frame (a step is 2 or 4 frames long there).
+    #[test]
+    fn the_games_speed_gives_the_same_cues_each_once_on_the_looks_clock() {
+        for id in ["MOVE_EMBER", "MOVE_THUNDERBOLT", "MOVE_SURF", "MOVE_TAIL_WHIP", "MOVE_HYPER_BEAM"] {
+            let mut p = player_with_boxes();
+            let one = play_look_at(&mut p, 0, id, 0, 1, 400);
+            for speed in [2u32, 4] {
+                let mut p = player_with_boxes();
+                let fast = play_look_at(&mut p, 0, id, 0, speed, 400);
+                let asks = |v: &[(u32, Ask)]| v.iter().map(|(_, a)| a.clone()).collect::<Vec<_>>();
+                // The same asks, in the same order: none twice, none skipped.
+                assert_eq!(asks(&fast), asks(&one), "{id} at {speed}x");
+                for ((f1, _), (fs, _)) in one.iter().zip(&fast) {
+                    assert!(*fs >= *f1 && *fs < *f1 + speed, "{id} at {speed}x: a cue of frame {f1} asked on the look's frame {fs}");
+                }
+            }
+        }
+    }
+
+    /// A cue later than its look is still asked, at its frame; a move whose look is over long before its last sound loses none.
+    #[test]
+    fn a_sound_later_than_the_look_is_not_cut() {
+        let mut p = player_with_boxes();
+        let asked = play_look(&mut p, 0, "MOVE_FIRE_BLAST", 200);
+        let last = asked.iter().filter(|(_, a)| matches!(a, Ask::EffectAt(..))).map(|(f, _)| *f).max().unwrap();
+        let data_last = firered_native_prototype::move_sounds::timeline("MOVE_FIRE_BLAST", 0, 0, 1).iter().map(|t| t.frame).max().unwrap();
+        assert!(last + 1 >= data_last, "FIRE BLAST's last sound is on frame {data_last} of its animation: {last}");
+        assert_eq!(asked.iter().filter(|(_, a)| matches!(a, Ask::EffectAt(..))).count(), 12);
+    }
+
+    /// A cry cue asks the cry of the Pokemon on its side.
+    #[test]
+    fn a_cry_cue_asks_the_cry_of_the_pokemon_on_its_side() {
+        let mut p = player_with_boxes();
+        let asked = play_look(&mut p, 0, "MOVE_GROWL", 120);
+        assert!(asked.iter().any(|(_, a)| matches!(a, Ask::Cry { species, mode: CryMode::Growl1, .. } if species == "charmander")));
+    }
+
+    /// The cues' turn is the ENGINE's own: its event's turn number (FireRed's sB_ANIM_TURN), never a count of uses. A charge turn is
+    /// 0 and plays turn 0's cues; the release is 1 and plays turn 1's whatever happened to an earlier charge (a charge a sleep
+    /// or a flinch cut short leaves nothing behind); TRIPLE KICK's hits are 0, 1, 2.
+    #[test]
+    fn the_cue_turn_is_the_engines_own() {
+        use firered_native_prototype::move_sounds::{self, Sound};
+        let asks_of = |id: &str, turn: u8| -> Vec<Ask> {
+            move_sounds::timeline(id, move_sounds::turn_index(id, turn), 0, 1)
+                .into_iter()
+                .filter_map(|t| match t.sound { Sound::Effect { number, pan } => Some(Ask::EffectAt(number, pan)), _ => None })
+                .collect()
+        };
+        let played = |p: &mut Player, id: &str, turn: u8| -> Vec<Ask> {
+            play_look_at(p, 0, id, turn, 1, 200).into_iter().map(|(_, a)| a).filter(|a| matches!(a, Ask::EffectAt(..))).collect()
+        };
+        // FLY: the charge (turn 0) and the release (turn 1) are not the same sounds.
+        assert_ne!(asks_of("MOVE_FLY", 0), asks_of("MOVE_FLY", 1));
+        let mut p = player_with_boxes();
+        let charge = played(&mut p, "MOVE_FLY", 0);
+        assert_eq!(charge, asks_of("MOVE_FLY", 0));
+        // The release after a charge, and the release with no charge before it (the charge was cut short), are the same.
+        let after_charge = played(&mut p, "MOVE_FLY", 1);
+        let mut fresh = player_with_boxes();
+        let alone = played(&mut fresh, "MOVE_FLY", 1);
+        assert_eq!(after_charge, asks_of("MOVE_FLY", 1));
+        assert_eq!(alone, after_charge);
+        // Another move in between changes nothing: no count of uses is kept.
+        let mut p = player_with_boxes();
+        played(&mut p, "MOVE_EMBER", 0);
+        assert_eq!(played(&mut p, "MOVE_FLY", 1), asks_of("MOVE_FLY", 1));
+        // TRIPLE KICK's three hits carry 0, 1, 2; a two-handed move's third hit is its first hand again.
+        for (id, turns) in [("MOVE_TRIPLE_KICK", [0u8, 1, 2]), ("MOVE_ARM_THRUST", [0, 1, 2]), ("MOVE_SPIT_UP", [1, 2, 3])] {
+            let mut p = player_with_boxes();
+            for t in turns {
+                assert_eq!(played(&mut p, id, t), asks_of(id, t), "{id} turn {t}");
+            }
+        }
+    }
+
+    /// ML-6 end to end to the sound player: the asks reach it with their pans, a slide's steps change the pan of its sound, and a
+    /// sound with no file is silence (no device, no files here: nothing sounds and nothing panics).
+    #[test]
+    fn the_sound_player_gets_each_ask_with_its_pan_and_a_missing_file_is_silence() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut sounds = firered_native_prototype::sound::Sounds::new(None);
+        let mut p = player_with_boxes();
+        for (_, ask) in play_look(&mut p, 0, "MOVE_SURF", 100) {
+            play(&mut sounds, &data, ask).unwrap();
+        }
+        let pans = sounds.effect_pans();
+        assert_eq!(pans.len(), 65);
+        assert_eq!((pans[0], pans[1], pans[64]), ((156, -64), (156, -62), (156, 63)));
+        assert_eq!(sounds.requests().len(), 1, "the steps are pan changes of the one sound, not new sounds");
+    }
+
+    /// The log of a move's sound requests at the director's own frames, for the proof (printed with --nocapture): twenty
+    /// well-known moves used by the player on the foe, then by the foe, each sound as number@frame/pan.
+    #[test]
+    fn print_the_request_log_of_twenty_moves() {
+        let moves = [
+            "EMBER", "SURF", "THUNDERBOLT", "FLAMETHROWER", "SCRATCH", "TACKLE", "WATER_GUN", "HYDRO_PUMP", "FIRE_BLAST", "QUICK_ATTACK",
+            "GROWL", "TAIL_WHIP", "SWORDS_DANCE", "VINE_WHIP", "THUNDER_WAVE", "PSYCHIC", "HYPER_BEAM", "BITE", "EARTHQUAKE", "FLY",
+        ];
+        let names = firered_native_prototype::sound::song_name;
+        for m in moves {
+            for side in [0usize, 1] {
+                let mut p = player_with_boxes();
+                let asked = play_look(&mut p, side, &format!("MOVE_{m}"), 400);
+                let mut cells = Vec::new();
+                let mut slid = 0;
+                for (f, a) in asked {
+                    match a {
+                        Ask::EffectAt(n, pan) => cells.push(format!("{}@{f}/{pan}", names(n).unwrap_or("?").trim_start_matches("SE_M_"))),
+                        Ask::PanOf(..) => slid += 1,
+                        Ask::Cry { mode, pan, .. } => cells.push(format!("cry {mode:?}@{f}/{pan}")),
+                        _ => {}
+                    }
+                }
+                let shown: Vec<_> = cells.iter().take(6).cloned().collect();
+                println!("LOG {m} {}: {}{}{}", if side == 0 { "player" } else { "foe" }, shown.join(", "), if cells.len() > 6 { format!(" (+{})", cells.len() - 6) } else { String::new() }, if slid > 0 { format!(" [slide: {slid} pan steps]") } else { String::new() });
+            }
+        }
     }
 
     fn hooks(asked: &[Ask]) -> Vec<&'static str> {
@@ -2304,7 +2606,7 @@ mod tests {
     /// for long, and one that never finishes is not waited on for ever.
     #[test]
     fn an_act_waits_for_the_stage_but_not_for_ever() {
-        let attack = Act::Attack { side: 0, class: AttackClass::Physical, at_self: false };
+        let attack = Act::Attack { side: 0, class: AttackClass::Physical, at_self: false, move_id: "MOVE_TACKLE".into() };
         let run = |answer: &dyn Fn(&mut Player, f32) -> ()| {
             let mut p = Player::default();
             p.begin(vec![Beat::Act(attack.clone()), Beat::WaitAct, Beat::Line("after".into()), Beat::Choose]);
@@ -2374,17 +2676,47 @@ mod tests {
         assert!(p.choosing());
     }
 
+    /// The camera is the row's (ML-5) and what ends a look gives back the view the battle had: a look on the user alone keeps the attack's
+    /// side view while it plays and, cut by another beat (a switch, here) or ended, the view returns; a look that lands on the target
+    /// holds both Pokemon and the view returns the same way.
+    #[test]
+    fn a_look_gives_back_the_view_when_it_ends_or_is_cut() {
+        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0 };
+        // HARDEN is on the user alone: the side view while it plays; a switch cuts it; the view is back.
+        let mut p = Player::default();
+        p.begin(vec![look("MOVE_HARDEN"), Beat::Line("after".into()), Beat::Choose]);
+        p.view = Some(View::Main);
+        p.step(0.05, false, false);
+        assert!(p.look.is_some() && p.view == Some(View::Side(0)), "{:?}", p.view);
+        p.current = Some(Beat::Recall(0, 4));
+        p.step(0.05, false, false);
+        assert_eq!(p.view, Some(View::Main), "the cut gave the view back");
+        // The same look played to its end gives it back too.
+        let mut p = Player::default();
+        p.begin(vec![look("MOVE_HARDEN"), Beat::Line("after".into()), Beat::Choose]);
+        p.view = Some(View::Main);
+        for _ in 0..300 {
+            p.step(0.02, false, false);
+        }
+        assert!(p.look.is_none() && p.view == Some(View::Main), "{:?}", p.view);
+        // A look that lands on the target holds both Pokemon (the main view) while it plays.
+        let mut p = Player::default();
+        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 }, Beat::Choose]);
+        p.step(0.05, false, false);
+        assert_eq!(p.view, Some(View::Main));
+    }
+
     /// WS-3: each kind of event becomes the beat its rule names; a miss or a move with no effect shows no clip.
     #[test]
     fn each_event_becomes_its_beat() {
         let ev = vec![
-            ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true },
+            ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 },
             ShowEvent::WaitAnimation,
             ShowEvent::HitAnimation { side: 1, plays: true },
             ShowEvent::WaitState,
             ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 12, max: 20, plays: true },
             ShowEvent::DataHpUpdate { side: 1, from: 20, to: 12, max: 20, substitute: false },
-            ShowEvent::AttackAnimation { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false },
+            ShowEvent::AttackAnimation { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false, charging: false, turn: 0 },
             ShowEvent::HitAnimation { side: 0, plays: false },
             ShowEvent::HealthBarUpdate { side: 0, from: 20, to: 20, max: 20, plays: false },
         ];
@@ -2392,12 +2724,13 @@ mod tests {
         assert_eq!(
             beats,
             vec![
-                Beat::Act(Act::Attack { side: 0, class: AttackClass::Physical, at_self: false }),
+                Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 },
                 Beat::WaitAct,
                 Beat::Act(Act::Hit { side: 1 }),
                 Beat::WaitAct,
                 Beat::Bar { side: 1, from: 20, to: 12, max: 20 },
                 Beat::Hp { side: 1, to: 12, max: 20 },
+                Beat::MoveLook { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false, charging: false, turn: 0 },
                 Beat::Choose,
             ]
         );

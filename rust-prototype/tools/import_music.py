@@ -71,7 +71,7 @@ SONGS+=[(283,'song-283',None,3),(284,'song-284',None,3),(285,'song-285',None,3)]
 # U1: every song today's maps play, by its number in the song table (never by FireRed's name for it), as
 # music.rs MAP_SONGS names them; Pallet Town's and Route 1's are the two above.
 MAP_SONGS=[264,273,274,275,280,287,288,289,292,293,294,301,303,304,306,308,309,313,314]
-# Recipe 7 (with the trainers' songs above): the songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm):
+# Recipe 8: the songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm):
 # MUS_FOLLOW_ME, MUS_JIGGLYPUFF, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER (music.rs MAP_SONGS names
 # them; MUS_ENCOUNTER_ROCKET, 283, is rendered with the trainers' songs).
 MAP_SONGS+=[272,276,302,305,315,316,342]
