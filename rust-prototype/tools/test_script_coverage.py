@@ -154,10 +154,6 @@ STUB_GROUPS = {
     "Viridian's old man (the catching lesson)": {
         'StartOldManTutorialBattle': "the lesson battle (the old man catching a WEEDLE) does not play: the player is told he will be shown and then just gets the TEACHY TV",
     },
-    "the Pewter Museum's fossil picture": {
-        'OpenMuseumFossilPic': 'the picture of the fossil the guide describes is not shown',
-        'CloseMuseumFossilPic': 'the picture is not shown, so there is none to close',
-    },
     'the PCs in the field': {
         'BedroomPC': "the player's bedroom PC: the arm is empty, so no PC menu opens after \"booted up the PC\"",
         'AnimatePcTurnOn': "the PC's screen coming on is not drawn",

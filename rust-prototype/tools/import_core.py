@@ -181,7 +181,30 @@ for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read(
     trainers[str(trainer_ids[tname])] = dict(
         key=tname, pic=re.search(r'\.trainerPic\s*=\s*(TRAINER_PIC_\w+)', body)[1], cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
         double='doubleBattle = TRUE' in body, female='F_TRAINER_FEMALE' in body,
+        encounter=re.search(r'\.encounterMusic_gender\s*=\s*(TRAINER_ENCOUNTER_MUSIC_\w+)', body)[1],
         money=money.get(cls, money_default), party=parties[party[1]])
+# PlayTrainerEncounterMusic (battle_setup.c): which song each kind of encounter music plays, read from FireRed's own switch.
+encounter_song_ids = dict((n, int(v)) for n, v in re.findall(r'#define\s+(MUS_ENCOUNTER_\w+)\s+(\d+)', read('include/constants/songs.h')))
+encounter_switch = re.search(r'switch \(GetTrainerEncounterMusicId.*?\n        \}', re.search(r'void PlayTrainerEncounterMusic\(void\)\s*\{(.*?)\n\}', read('src/battle_setup.c'), re.S)[1], re.S)[0]
+encounter_kinds, encounter_default, pending, is_default = {}, None, [], False
+for line in encounter_switch.splitlines():
+    m = re.match(r'\s*case (TRAINER_ENCOUNTER_MUSIC_\w+):', line)
+    if m:
+        pending.append(m[1])
+        continue
+    if re.match(r'\s*default:', line):
+        is_default = True
+        continue
+    m = re.match(r'\s*music = (MUS_ENCOUNTER_\w+);', line)
+    if m:
+        song = encounter_song_ids[m[1]]
+        if is_default:
+            encounter_default = song
+        for kind in pending:
+            encounter_kinds[kind] = song
+        pending, is_default = [], False
+assert encounter_default is not None and len(encounter_kinds) == 11, (encounter_default, encounter_kinds)
+encounter_songs = dict(kinds=encounter_kinds, default=encounter_default)
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['party'] == [[ids['SPECIES_WEEDLE'], 6, 0, 0, []], [ids['SPECIES_CATERPIE'], 6, 0, 0, []]]
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['cls'] == 'BUG CATCHER'
 assert trainers[str(trainer_ids['TRAINER_YOUNGSTER_BEN'])]['party'] == [[ids['SPECIES_RATTATA'], 11, 0, 0, []], [ids['SPECIES_EKANS'], 11, 0, 0, []]]
@@ -388,7 +411,7 @@ assert (by_key['INGAME_TRADE_NIDORAN']['nickname'], by_key['INGAME_TRADE_NIDORAN
 assert (by_key['INGAME_TRADE_NIDORINOA']['nickname'], by_key['INGAME_TRADE_NIDORINOA']['species']) == ('NINA', ids['SPECIES_NIDORINA'])
 assert by_key['INGAME_TRADE_LICKITUNG']['requested_species'] == ids['SPECIES_GOLDUCK']
 assert by_key['INGAME_TRADE_MR_MIME']['requested_species'] == ids['SPECIES_ABRA'] and by_key['INGAME_TRADE_MR_MIME']['personality'] == 0x9cae
-data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers,
+data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, encounter_songs=encounter_songs,
     natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, in_game_trades=in_game_trades, species_labels=species_labels)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,

@@ -105,6 +105,11 @@ struct Model {
     turn: Option<(f32, f32, f32)>,
     /// A person with a Throw clip: the moment of it (seconds) at which the hand lets the ball go, from the importer.
     throw_release: Option<f32>,
+    /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
+    /// scales it by (exhibit.rs).
+    extent: f32,
+    /// The thing's own width, height and depth in metres, from the importer (zero when unknown).
+    size: Vec3,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -154,6 +159,14 @@ impl Catalog {
     /// Roaming, it idles with Let's Go's field idle (not the battle one), and how high it floats in it.
     pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
         self.0.get(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
+    }
+    /// A thing's longest side in metres at its own size (0 when the import did not say).
+    pub(super) fn extent(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(0., |m| m.extent)
+    }
+    /// A thing's own width, height and depth in metres (zero when the import did not say).
+    pub(super) fn size(&self, key: &str) -> Vec3 {
+        self.0.get(key).map_or(Vec3::ZERO, |m| m.size)
     }
     pub(super) fn scene(&self, key: &str) -> Handle<Scene> {
         self.1.load(GltfAssetLabel::Scene(0).from_asset(self.path(key)))
@@ -440,7 +453,7 @@ pub(super) fn warm(
     }
     if w.current.is_none() && !animating {
         // In a battle only its calm moments count; there the half-second walking rule never applies.
-        let hidden = if battle.active { true } else { w.started < 3. || w.since_cut < 0.6 || super::text_box_needed(&p, &s, &session, &field) };
+        let hidden = if battle.active { true } else { w.started < 3. || w.since_cut < 0.6 || !super::field_free(&p, &s, &session, &field) };
         if hidden || w.cooldown <= 0. {
             let next = cache.wanted.iter().find(|k| {
                 !w.warm.contains(k.as_str()) && catalog.has(k) && cache.is_held(k) && server.is_loaded_with_dependencies(&catalog.gltf(k))
@@ -932,6 +945,8 @@ pub(super) fn setup(
             portrait_s: portrait_moment(&entry),
             turn: turn_envelope(&entry),
             throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
+            extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
+            size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
@@ -1171,7 +1186,7 @@ pub(super) fn update(
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
     // The person a script is speaking for, while the page they say is printing (talk.rs).
     let speaking = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|page| (field.spoken_to(), page.as_str()));
-    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking);
+    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking, firered_native_prototype::talk::MID);
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }

@@ -72,6 +72,11 @@
     "TRAINER_PIC_YOUNGSTER": {"kind": "person", "pack": "tr0027_00_shortpants"},
     "TRAINER_PIC_YOUNG_COUPLE": {"kind": "person", "pack": "tr0028_00_miniskirt"}
   },
+  "exhibits": {
+    "SPECIES_AERODACTYL": {"name": "museum_aerodactyl", "room": "t003r01/t003r0101_00", "part": "objpm01_t003r01"},
+    "SPECIES_KABUTOPS": {"name": "museum_kabutops", "room": "t003r01/t003r0101_00", "part": "objpm02_t003r01"}
+  },
+  "exhibits_about": "What a close look shows (exhibit.rs, 0.10.5): the fossil exhibits of the Pewter Museum, by the species FireRed's script names (script_menu.c OpenMuseumFossilPic, VAR_0x8004). Each is a part of Let's Go's own Museum room (t003r0101_00: objpm01, objpm02), made as a model of its own by import_letsgo_things.py under thing_<name>.",
   "kinds": {
     "MOM": {"kind": "person", "pack": "tr0005_00_mother"},
     "PROF_OAK": {"kind": "person", "pack": "tr0004_00_doctor"},
