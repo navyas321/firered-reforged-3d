@@ -2452,7 +2452,7 @@ mod tests {
             screen.battle.first_battle = first;
             screen.battle.flags = if first { 0 } else { 3 };
             screen.battle.mons[0].hp = 1;
-            let potion = id(&s, "ITEM_POTION");
+            let potion = s.data.ids["ITEM_POTION"];
             let said = oak(&s);
             screen.use_item_now(potion, 0, 0, &mut s);
             let at = screen.battle.log.iter().position(|l| *l == said);

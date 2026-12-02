@@ -1826,16 +1826,16 @@ pub(super) fn update(
                                 box_id,
                                 ..
                             }) => {
-                                if let Err(e) =
-                                    state.pokedex.set_caught(caught_species, caught_personality)
-                                {
-                                    session.error = format!("Pokédex update unavailable: {e}");
-                                }
                                 // Where it went is said in FireRed's words while the battle is still on screen (the director,
                                 // from the same rule); the once-per-box flag that message sets is set here, as FireRed's does.
                                 let name = super::team_screen::species_name(core_data, caught_species);
                                 let strings = firered_native_prototype::engine::active();
                                 let _ = state.sent_to_pc_pages(box_id, &name, &|id| strings.and_then(|b| b.strings.get(id).cloned()));
+                                if let Err(e) =
+                                    state.pokedex.set_caught(caught_species, caught_personality)
+                                {
+                                    session.error = format!("Pokédex update unavailable: {e}");
+                                }
                             }
                             Ok(firered_native_prototype::core::GiveMonResult::Full) => {
                                 session.error =
