@@ -854,6 +854,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.2,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -1939,6 +1961,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -4598,6 +4642,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -10255,6 +10321,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -14218,6 +14306,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -15068,6 +15178,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.28,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -16158,6 +16290,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -19748,6 +19902,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -19922,6 +20098,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -20094,6 +20292,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -20771,6 +20991,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.28,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -28261,6 +28503,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -39773,6 +40037,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -44808,6 +45094,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -44980,6 +45288,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.28,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -47734,6 +48064,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.28,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -51360,6 +51712,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -52535,6 +52909,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -53971,6 +54367,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.28,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -54752,6 +55170,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -55216,6 +55656,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.28,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -56266,6 +56728,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.28,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -61836,6 +62320,28 @@
      "white": 0.5
     },
     {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
+    },
+    {
      "kind": "emitter",
      "from": "end",
      "to": "end",
@@ -62671,6 +63177,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",
@@ -63714,6 +64242,28 @@
       0.0
      ],
      "white": 0.5
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "end",
+     "t0": 0.1,
+     "t1": 0.85,
+     "r": 0.4,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      0.9,
+      0.2
+     ],
+     "plane": "path",
+     "count": 4,
+     "lag": 0.07,
+     "white": 0.1
     },
     {
      "kind": "emitter",

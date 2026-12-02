@@ -495,9 +495,9 @@ mod tests {
         }
         let row = |set: u8, i: usize| lists.set(set).unwrap().rows[i].clone();
         assert_eq!(row(0, 0), Row { left: "YES".into(), right: String::new() });
-        assert_eq!(row(13, 0), Row { left: "BICYCLE".into(), right: "\u{a5}1,000,000".into() });
+        assert_eq!(row(13, 0), Row { left: "BICYCLE".into(), right: "\u{e000}1,000,000".into() });
         assert_eq!(row(14, 4), Row { left: "PORYGON".into(), right: "9,999 COINS".into() });
-        assert_eq!(row(27, 0), Row { left: "50 COINS".into(), right: "\u{a5}1,000".into() });
+        assert_eq!(row(27, 0), Row { left: "50 COINS".into(), right: "\u{e000}1,000".into() });
         assert_eq!(lists.menu(5).unwrap().rows[0], Row { left: "ENERGYPOWDER".into(), right: "50".into() });
         for text in lists.multichoice.iter().flat_map(|s| &s.rows).chain(lists.list_menu.iter().flat_map(|m| &m.rows)) {
             for part in [&text.left, &text.right] {
