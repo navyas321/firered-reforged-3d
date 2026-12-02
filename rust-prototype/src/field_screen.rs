@@ -5694,6 +5694,9 @@ mod songs_reach_the_music_tests {
     fn play(app: &mut App, limit: u32, done: impl Fn(&App) -> bool) -> Vec<(&'static str, u32, f32)> {
         let mut seen: Vec<(&'static str, u32, f32)> = Vec::new();
         let mut ended: Option<u32> = None;
+        // The script is over only once it has run, and not while a battle holds the field: the field is not active during one, and
+        // the entry of a map can take longer than the first frames (the player's A is not taken before it).
+        let mut ran = false;
         for n in 0..limit {
             // A every fourth frame, as a player taps: it starts the talk (once the map's entry is over) and reads the lines on.
             frame(app, n % 4 == 0 && ended.is_none());
@@ -5702,7 +5705,8 @@ mod songs_reach_the_music_tests {
                 Some(last) if last.0 == song => last.2 = last.2.min(vol),
                 _ => seen.push((song, n, vol)),
             }
-            if ended.is_none() && n > 20 && done(app) {
+            ran |= app.world().resource::<Field>().active();
+            if ended.is_none() && ran && n > 20 && !app.world().resource::<crate::battle_screen::Screen>().active && done(app) {
                 ended = Some(n);
             }
             // After the script, long enough for a fade it started to finish (fadedefaultbgm: 128 frames).
