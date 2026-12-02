@@ -90,6 +90,7 @@ pub(super) struct LooksSmoke {
     /// Every frame over 50 ms while a look played: the move, the frame's number in its look, how long it took.
     slow: Vec<String>,
     look_frame: u32,
+    made_seen: u32,
     move_worst: f32,
     real_look: Option<String>,
     failures: Vec<String>,
@@ -172,6 +173,7 @@ pub(super) fn drive(
     real: Res<Time<Real>>,
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
+    mats: Res<super::move_kit::Materials>,
     characters: Query<(&models::Character, &Transform)>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -381,8 +383,10 @@ pub(super) fn drive(
                 let ms = real.delta_secs() * 1000.;
                 sm.move_worst = sm.move_worst.max(ms);
                 sm.look_frame += 1;
+                let made = mats.made - sm.made_seen;
+                sm.made_seen = mats.made;
                 if ms > SLOW_FRAME_MS && !sm.pictures {
-                    sm.slow.push(format!("{id} frame {} of its look: {ms:.0} ms", sm.look_frame));
+                    sm.slow.push(format!("{id} frame {} of its look: {ms:.0} ms ({made} shared materials made this frame, {} parts)", sm.look_frame, parts.iter().count()));
                 }
             }
             if let Some(l) = &director.player.look {

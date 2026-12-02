@@ -31,6 +31,8 @@ use std::collections::HashMap;
 /// size as a part of the frame's height.
 const FRAME_PER_DISTANCE: f32 = 0.7679;
 const FLOOR_OF_FRAME: f32 = 0.015;
+/// The frames the warm pieces stay (the graphics card makes what they need in that time).
+const WARM_FRAMES: u32 = 90;
 /// A model counts as at least this tall (metres) when a piece is measured on it.
 const MIN_HEIGHT_M: f32 = 0.3;
 /// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
@@ -65,22 +67,25 @@ pub(super) fn warm(
     if !state.0 {
         state.0 = true;
         state.1 = 0;
-        let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
+        let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.02));
         let shapes = [kit.sphere.clone(), kit.cone.clone(), kit.ring.clone(), kit.cylinder.clone(), kit.slash.clone(), kit.quad.clone()];
-        let mut pictures: Vec<Option<&str>> = vec![None];
-        pictures.extend(move_kit::PICTURES.iter().map(|(name, _)| Some(*name)));
+        // Every picture with every frame of its sheet, in both blends, on every shape that wears a picture; the plain ones too.
+        let mut pictures: Vec<(Option<&str>, u32)> = vec![(None, 0)];
+        for (name, frames) in move_kit::PICTURES {
+            pictures.extend((0..frames).map(|f| (Some(name), f)));
+        }
         for mesh in shapes {
-            for picture in &pictures {
+            for (picture, frame) in &pictures {
                 for add in [true, false] {
                     // A step of opacity that is drawn (not clear), so the pipeline is made.
-                    let Some(material) = mats.get(&mut assets, &kit, *picture, 0, add, [1., 1., 1.], 0.1) else { continue };
+                    let Some(material) = mats.get(&mut assets, &kit, *picture, *frame, add, [1., 1., 1.], 0.2) else { continue };
                     c.spawn((Warm, Mesh3d(mesh.clone()), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
                 }
             }
         }
     }
     state.1 += 1;
-    if state.1 == 12 {
+    if state.1 == WARM_FRAMES {
         for e in &warm {
             c.entity(e).despawn();
         }

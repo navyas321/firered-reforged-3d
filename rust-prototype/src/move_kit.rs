@@ -69,12 +69,14 @@ pub(super) struct Materials {
     cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
+    /// How many shared materials have been made (the hidden run logs it beside a slow frame).
+    pub made: u32,
 }
 
 impl Materials {
     pub fn new(assets: &mut Assets<StandardMaterial>) -> Materials {
         let clear = assets.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
-        Materials { cache: HashMap::new(), clear }
+        Materials { cache: HashMap::new(), clear, made: 0 }
     }
     /// The shared material for a picture (None: plain), its sheet `frame`, additive light or alpha (`add`), a colour and an opacity
     /// (None when the opacity steps to nothing: it is not drawn).
@@ -102,6 +104,7 @@ impl Materials {
             fog_enabled: false,
             ..default()
         });
+        self.made += 1;
         self.cache.insert(key, handle.clone());
         Some(handle)
     }
