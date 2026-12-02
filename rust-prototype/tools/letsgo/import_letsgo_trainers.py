@@ -29,6 +29,9 @@ def model_key(row, player):
             key = player['key'] if row['pack'] == player['pack'] else row['pack']
         # A size (PM-9) is a model of its own, as the kit's (Rust writes the f32 as Python's repr of it).
         return '%s@%s' % (key, repr(float(row['size']))) if row.get('size') is not None else key
+    if row.get('object'):
+        # A thing of Let's Go's field objects (import_letsgo_things.py makes it): the key of people_models.rs `object` rows.
+        return 'thing_%s' % row['object']
     if row.get('kit'):
         size = row.get('size')
         # Rust writes an f32 with its shortest form (0.7, 1.25): Python's repr of the same value matches.
@@ -105,6 +108,8 @@ def main(romfs):
     entries = {e['key']: e for e in manifest}
     made, failed = 0, []
     for key, row in wanted(table).items():
+        if row.get('object'):
+            continue  # made after the people by import_letsgo_things.py
         if row.get('kit'):
             glb = os.path.join(kit, row['kit'] + '.glb')
             if not os.path.exists(glb):
@@ -181,6 +186,9 @@ def main(romfs):
     # The real Poke Ball (0.11.0 W-2): the people's step also makes the balls, as things of the same folder.
     import import_letsgo_balls
     import_letsgo_balls.main(romfs)
+    # The fossil and the amber (0.10.5, BL-3184): things of Let's Go's field objects, made in the same folder.
+    import import_letsgo_things
+    import_letsgo_things.main(romfs)
 
 
 if __name__ == '__main__':
