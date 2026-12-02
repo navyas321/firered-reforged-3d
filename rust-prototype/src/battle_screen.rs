@@ -848,7 +848,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                             Cell::Ball => {
                                 row.spawn((BallCell, Node { column_gap: px(10), min_width: px(0), ..default() })).with_children(|group| {
                                     battle_button(group, Action::BallPrev, "<");
-                                    group.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), ..default() }).with_children(|middle| battle_button(middle, Action::Catch, cell_label(Action::Catch)));
+                                    // A column, so the ball's own button takes the whole width the cell leaves it between the arrows.
+                                    group.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1., flex_basis: px(0), min_width: px(0), ..default() }).with_children(|middle| battle_button(middle, Action::Catch, cell_label(Action::Catch)));
                                     battle_button(group, Action::BallNext, ">");
                                 });
                             }
