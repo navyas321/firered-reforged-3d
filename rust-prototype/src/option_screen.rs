@@ -583,22 +583,23 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 11, AUTOSAVE the last: BL-3218): up from its first row wraps to its last; PRESET shows the
+        // RULES (rows 3 to 12, AUTOSAVE the last: BL-3218, NICKNAME AFTER A CATCH CT-3): up from its first row wraps to its last; PRESET shows the
         // preset's name.
-        assert_eq!(step(3, -1), 11);
-        assert_eq!(step(11, 1), 3);
+        assert_eq!(step(3, -1), 12);
+        assert_eq!(step(12, 1), 3);
         assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("AUTOSAVE"));
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
-        let modern = || shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
-        assert_eq!(find(&modern(), "ABILITIES"), ("ABILITIES".to_string(), "MODERN".to_string(), false));
+        let modern = |at: usize| shown(at, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
+        assert_eq!(find(&modern(10), "ABILITIES"), ("ABILITIES".to_string(), "MODERN".to_string(), false));
         // POISON IN THE FIELD shows ON or OFF: OFF in Modern, ON in FireRed original (BL-3217).
-        assert_eq!(find(&modern(), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
+        assert_eq!(find(&modern(11), "POISON IN THE FIELD"), ("POISON IN THE FIELD".to_string(), "OFF".to_string(), true));
         let pfirst = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(pfirst.rows[0], ("PRESET".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(pfirst.rows[1].1, "OFF");
-        let plast = shown(11, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
-        assert_eq!(find(&plast, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), false));
+        let plast = shown(12, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let catching = shown(7, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(find(&catching, "CATCH FORMULA"), ("CATCH FORMULA".to_string(), "FIRERED".to_string(), true));
         assert_eq!(find(&plast, "AUTOSAVE"), ("AUTOSAVE".to_string(), "OFF".to_string(), true));
         // PRESET stays on top while the rules scroll under it.
         assert_eq!(plast.rows[0].0, "PRESET");
