@@ -173,15 +173,31 @@ def letsgo_files():
     return sorted(files)
 
 
+TOP_IMPORTERS = ('import_battle_art.py', 'import_music.py', 'import_sound.py')   # the importers that sit beside tools/letsgo
+
+
+def letsgo_released_files():
+    """The importer as released (tools/letsgo_released), which tools/letsgo/import_letsgo_field.py runs for the maps
+    already released: git's list of its files. Without it Setup's scenery import fails on every player's PC."""
+    out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo_released'], capture_output=True, text=True, check=True).stdout
+    files = [PROTO / line for line in out.splitlines() if line]
+    if not any(f.name == 'import_letsgo_field.py' for f in files):
+        raise SystemExit('make_payload: git lists no tools/letsgo_released/import_letsgo_field.py: run from the repository')
+    return sorted(files)
+
+
 def stage_import_tools():
     repo = STAGE / 'importer' / 'repo'
     tools = repo / 'rust-prototype' / 'tools'
     (tools / 'letsgo').mkdir(parents=True)
-    for name in ('import_battle_art.py', 'import_music.py', 'import_sound.py'):
+    for name in TOP_IMPORTERS:
         shutil.copy2(PROTO / 'tools' / name, tools / name)
     wanted = letsgo_files()
     for f in wanted:
         shutil.copy2(f, tools / 'letsgo' / f.name)
+    (tools / 'letsgo_released').mkdir(parents=True)
+    for f in letsgo_released_files():
+        shutil.copy2(f, tools / 'letsgo_released' / f.name)
     # The staged folder holds every one of them (BL-3135): a Setup whose import lacks a file it reads is not made.
     staged = {f.name for f in (tools / 'letsgo').iterdir() if f.is_file()}
     lost = sorted(f.name for f in wanted if f.name not in staged)

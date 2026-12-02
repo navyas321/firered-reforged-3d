@@ -153,6 +153,8 @@ pub(super) struct Field {
     /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
     /// until the player has switched or kept theirs.
     shift_pending: bool,
+    /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
+    pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
@@ -237,6 +239,7 @@ impl Field {
             trainer_fainted: Vec::new(),
             trainer_label: String::new(),
             shift_pending: false,
+            pc: Default::default(),
             teleporter: Default::default(),
         }
     }
@@ -318,6 +321,9 @@ impl Field {
         self.actors.clear_tasks();
         // RemoveCameraObject: the camera is the player's again, whatever ended the script.
         self.actors.remove_camera();
+        // What a script lit or opened ends with it, in this one place (an end, an early end, "I'm stuck"): the PC's screen goes dark.
+        // (The choice list above, the held message and the camera object are the same rule.)
+        self.pc.clear();
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
     /// script waits can act again after the move.
@@ -1634,6 +1640,13 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
         game.inventory.remove("ITEM_POTION");
     }
 }
+/// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
+fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
+    simulation.game.dialogue = Some((field.name.clone(), vec![line.into()], 0));
+    field.message_ack = false;
+    field.waiting = Some(Host::WaitButton);
+}
+
 /// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
 
@@ -1650,6 +1663,7 @@ pub(super) fn update(
     mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
+    mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     scenery: Option<Res<super::models::Scenery>>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
@@ -1767,6 +1781,7 @@ pub(super) fn update(
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
+            field.pc.tick();
             field.teleporter.tick();
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
@@ -1869,6 +1884,7 @@ pub(super) fn update(
         let map_changed = previous.as_ref().is_none_or(|(map, _)| map != &cur_cell.0);
         if map_changed {
             field.encounters.reset_modifiers();
+            field.pc.clear();
             field.teleporter.clear();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
             if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
@@ -2179,6 +2195,16 @@ pub(super) fn update(
                     }
                 }
                 // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
+                // The PC's storage (the boxes) is open: the script waits for it to close (`waitstate`).
+                Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" => {
+                    if boxes.blocks_field() {
+                        return Ok(());
+                    }
+                    // The boxes closed: what the player moved in them is his work, kept if the script is abandoned (core.rs).
+                    if let Some(before) = field.before.as_mut() {
+                        before.keep_players_work(&session.state, firered_native_prototype::core::PlayersScreen::Boxes);
+                    }
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -2501,6 +2527,37 @@ pub(super) fn update(
                     }
                     Host::WildBattle => return Ok(()),
                     Host::Special { name, destination } => match name.as_str() {
+                        // The PC (pc.inc, B-17): the list of PCs the flags give, the storage (the boxes, the script waits for them),
+                        // and the screen coming on and going off.
+                        "CreatePCMenu" => {
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+                            if simulation.game.dialogue.is_none() && !field.last_page.is_empty() {
+                                simulation.game.dialogue = Some((field.name.clone(), vec![field.last_page.clone()], 0));
+                            }
+                            field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
+                            field.choice_answer = None;
+                            field.waiting = Some(Host::Choice(Request::PcMenu));
+                            return Ok(());
+                        }
+                        "ShowPokemonStorageSystemPC" => {
+                            boxes.open_keeping(session.state.rules().boxes_from_menu);
+                            field.waiting = Some(Host::Special { name, destination });
+                            return Ok(());
+                        }
+                        // Rows of the PC's list that are not built: one honest line, then FireRed's own way on (the script goes back to
+                        // the menu from the player's PC; the HALL OF FAME's own exit answers 4, LOG OFF). tools/test_script_coverage.py
+                        // lists them in STUBS while they stand in.
+                        "PlayerPC" => {
+                            stand_in(&mut field, &mut simulation, &format!("{}'s PC is not in the game yet.", session.state.player_name()));
+                            return Ok(());
+                        }
+                        "HallOfFamePCBeginFade" => {
+                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
+                            stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
+                            return Ok(());
+                        }
+                        "AnimatePcTurnOn" => field.pc.turn_on(simulation.game.position, simulation.game.facing),
+                        "AnimatePcTurnOff" => field.pc.turn_off(),
                         // Bill's teleporter scene (teleporter_scene.rs): the machines' lights, the cable's ball, the camera object.
                         "AnimateTeleporterHousing" | "AnimateTeleporterCable" | "SpawnCameraObject" | "RemoveCameraObject" => {
                             let which = session.state.events.var_get(0x8004)?;
@@ -2704,8 +2761,6 @@ pub(super) fn update(
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
                         | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "AnimatePcTurnOn"
-                        | "AnimatePcTurnOff"
                         | "BedroomPC"
                         | "ChangeBoxPokemonNickname" => {}
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
@@ -2967,6 +3022,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+    .init_resource::<super::boxes_screen::BoxesScreen>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -4129,6 +4185,19 @@ mod trainer_battle_tests {
         massage(&session.data, &mut mon);
         assert_eq!(mon.friendship, 255);
     }
+    /// What a script lit ends with it, in the one place every end goes through (`Field::stop`: the script's end, an early end, "I'm stuck"):
+    /// the PC's screen is dark again.
+    #[test]
+    fn what_a_script_lit_goes_dark_with_it_in_one_place() {
+        let mut field = Field::new(0);
+        field.pc.turn_on(firered_native_prototype::Cell(11, 2), firered_native_prototype::NORTH);
+        for _ in 0..60 {
+            field.pc.tick();
+        }
+        assert!(field.pc.lit());
+        field.stop();
+        assert!(!field.pc.lit() && field.pc.cell.is_none());
+    }
     /// Y-11: a script the runner cannot finish ends safely: what it did stays done, the player is free, one plain
     /// line is shown and the script is not started again on this map.
     #[test]
@@ -4460,6 +4529,7 @@ mod chooser_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<Team>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -4586,6 +4656,7 @@ mod scripted_walk_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -4756,6 +4827,7 @@ mod trainer_music_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .insert_resource(super::super::music::Music::new(dir.clone(), true))

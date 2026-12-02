@@ -60,7 +60,7 @@ LOOK_DEFAULT = 'muk,grimer,pikachu,charizard,bulbasaur,squirtle,gengar,snorlax,j
 LOOK_CODE = ['src/letsgo_material.rs', 'src/models.rs', 'src/look_sheet.rs', 'shaders/*']
 # What the importer is made of; a change here is looked at through the manifests, kind by kind.
 IMPORTER = ['tools/letsgo/*.py', 'tools/letsgo/model_tuning.json', 'tools/import_*.py', 'people-models.json']
-IMPORTER_NOT = ['tools/letsgo/test_*', 'tools/letsgo/render_*', 'tools/letsgo/import_diff.py', 'tools/letsgo/fit_check.py', 'tools/letsgo/floor_check.py']
+IMPORTER_NOT = ['tools/letsgo/test_*', 'tools/letsgo/render_*', 'tools/letsgo/import_diff.py', 'tools/letsgo/floor_check.py']
 
 
 def norm(path):

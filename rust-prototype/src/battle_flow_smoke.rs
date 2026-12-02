@@ -354,6 +354,8 @@ pub(super) fn drive(
     // The step is a held key (a tap only turns the player), released once the step is judged.
     if sm.stage != Stage::Step {
         keys.release(KeyCode::ArrowDown);
+        // The row of moves in "Forget which move?" is stepped by right (BL-3244).
+        keys.release(KeyCode::ArrowRight);
     }
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
@@ -901,7 +903,7 @@ pub(super) fn drive(
                     return;
                 }
                 let key = match (case, sm.sub) {
-                    (Case::Forget, 0..=2) => KeyCode::ArrowDown,
+                    (Case::Forget, 0..=2) => KeyCode::ArrowRight,
                     (Case::Forget, _) => KeyCode::Space,
                     (Case::Jump, 0) => super::gamepad::FORGET_JUMP[3],
                     (Case::Jump, _) => super::gamepad::FORGET_JUMP[1],

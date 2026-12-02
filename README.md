@@ -92,13 +92,13 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Pallet Town | Partly done | Oak's welcome, your first Pokémon and your rival | Yes | 3 of 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
 | Viridian City | Partly done | OAK's PARCEL | Not yet | 4 of 6 | No wild Pokémon |
-| Route 22 | Partly done | Your rival | Not yet | All 1 | Yes |
+| Route 22 | Done | Your rival | Yes | All 1 | Yes |
 | Route 2 | Partly done | Yes | Not yet | 1 of 4 | Yes |
 | Viridian Forest | Partly done | Its trainers | Not yet | No buildings | Yes |
 | Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 4 of 8 | No wild Pokémon |
 | Route 3 | Not done | Not yet | Not yet | No buildings | Yes |
 | Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
-| Route 4 | Not done | Not yet | Not yet | Not yet | Yes |
+| Route 4 | Partly done | Not yet | Yes | Not yet | Yes |
 | The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.

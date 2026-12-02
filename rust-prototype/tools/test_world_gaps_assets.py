@@ -105,6 +105,12 @@ def main(argv):
     if not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')) or not os.path.exists(os.path.join(ROOT, 'data', 'world.json')):
         print('skipped: no imported world here (needs your own game files)')
         return 0
+    sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+    import scenery_kinds
+    old = scenery_kinds.older_import(os.path.join(assets, 'letsgo'))
+    if old:
+        print('skipped:', old)
+        return 0
     known = json.load(open(os.path.join(HERE, 'world_gaps_known.json'), encoding='utf-8'))['maps']
     scenery = json.load(open(os.path.join(assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
     bad = check(report(assets), known, scenery, assets)
