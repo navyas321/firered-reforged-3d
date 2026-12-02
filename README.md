@@ -2,9 +2,7 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-![Four views of the game: wild Pidgey on Route 1, a trainer's battle, the gate house on Route 22 and Pewter City's Gym](docs/screenshots/reforged-hero.jpg)
-
-*Wild Pokémon out in the grass, FireRed's battles, and Let's Go's scenery and rooms.*
+<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Wild Pidgey fly over the tall grass of Route 1 in front of the player">
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -25,9 +23,9 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (MODERN BATTLES: today's battle rules, the type chart with FAIRY, today's numbers and Let's Go's newer moves; EXP. SHARE for the whole team; the PC's boxes from the menu; forgotten moves learned again; an autosave) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's own model of every person, each walking in step with the ground, and Let's Go's scenery where it has been fitted, made from your own copy of the game.
-- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, the houses of Viridian City, Pewter City and Route 2, Viridian City's school and Pokémon Center, the Marts of Viridian City and Pewter City, Pewter's Gym and the Route 22 gate. The rest are still being built; the table below says how many of each area's are done.
+- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, the houses of Viridian City, Pewter City and Route 2, Viridian City's school and Pokémon Center, the Marts of Viridian City and Pewter City, Pewter's Gym, the Pewter Museum's upper floor, the Route 22 gate, Route 2's three gates and the Pokémon Centers' upper floors. The rest are still being built; the table below says how many of each area's are done.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
-- **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
+- **A camera you control.** Play in third person and turn the camera with the mouse or the right stick. It stays back: with a wall or a tree behind you it rises over it.
 - **A team that grows.** Catch Pokémon with the ball you choose, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
 - **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; Viridian City's old man catches his WEEDLE to show you how; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
@@ -76,7 +74,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 ## What's coming
 
-- **A real world:** the other rooms built like the first thirteen, and Let's Go's scenery in Viridian City, Pewter City and the routes between them.
+- **A real world:** the other rooms built like the first twenty, and Let's Go's scenery in Viridian City, Pewter City and the routes between them.
 - **The story goes on** after the BOULDERBADGE.
 - **Battles worth watching:** move animations and each move's own sound, Mega Evolution and Alolan forms.
 
