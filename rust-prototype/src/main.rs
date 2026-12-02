@@ -1390,7 +1390,7 @@ fn input(
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
-        if save {
+        if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
         }
@@ -1401,7 +1401,7 @@ fn input(
     // A save that fails keeps the game open, with the reason shown.
     if let Some(launcher::Act::Leave { save }) = title_screen.pending {
         title_screen.pending = None;
-        match if save { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
+        match if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
@@ -1521,7 +1521,7 @@ fn input(
     if p.speed_hint.left > 0. {
         p.speed_hint.left -= time.delta_secs();
     }
-    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
+    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active && field_screen::field_takes_keys(&field, &s.game) {
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
@@ -1546,7 +1546,7 @@ fn input(
     };
     // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
-    if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
+    if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
@@ -1726,7 +1726,7 @@ fn input(
         }
         if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
             p.menu = false;
-            title_screen.ask_return();
+            title_screen.ask_return(field_screen::may_save(&field, &s.game, battle.active, director.returning()));
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s, &mut session.state);
