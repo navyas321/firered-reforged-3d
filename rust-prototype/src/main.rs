@@ -1254,7 +1254,7 @@ fn main() {
         .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
         .add_systems(Update, talk_stills::capture.after(models::update))
         .init_resource::<exhibit::View>()
-        .add_systems(Update, (exhibit::track, exhibit::drive).chain().after(field_screen::update).before(presentation::animate))
+        .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))

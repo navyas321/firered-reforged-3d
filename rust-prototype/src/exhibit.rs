@@ -21,6 +21,10 @@ const DIM: f32 = 0.12;
 pub(super) const FOV: f32 = 0.785_398_2;
 /// The margin kept round the thing inside the free part of the picture, in half-screens (0 to 1).
 const MARGIN: f32 = 0.08;
+/// How far the camera looks down on the thing (radians): its base is seen on what it stands on.
+const LOOK_DOWN: f32 = 0.2;
+/// How wide a tube round the line from the camera to the thing's near face is cleared of whatever stands in it (metres).
+const CLEAR: f32 = 0.15;
 /// The height of the screen the interface is laid out for (ui_tokens: the text box's size and place are in these units).
 const SCREEN_H: f32 = 720.;
 
@@ -77,8 +81,9 @@ pub(super) fn closeup(game: &Game, dims: Vec3, aspect: f32) -> Closeup {
     let tilt = (wanted * (FOV / 2.).tan()).atan();
     let right = ahead.cross(Vec3::Y).normalize_or_zero();
     let camera = |distance: f32| {
-        let eye = centre - ahead * distance;
-        let forward = Quat::from_axis_angle(right, -tilt) * ahead;
+        // Slightly above the thing, looking down on it.
+        let eye = centre - ahead * (distance * LOOK_DOWN.cos()) + Vec3::Y * (distance * LOOK_DOWN.sin());
+        let forward = Quat::from_axis_angle(right, -tilt) * (centre - eye).normalize();
         (eye, eye + forward * distance)
     };
     let fits = |distance: f32| {
@@ -106,7 +111,7 @@ pub(super) struct View {
     pub shown: Option<(String, Vec3)>,
     change: Option<Change>,
     /// The entities on the stage, and the room's light as it was (restored at the end).
-    stage: Option<(Vec<Entity>, f32, f32)>,
+    pub(super) stage: Option<(Vec<Entity>, f32, f32)>,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Change {
@@ -132,6 +137,85 @@ pub(super) fn follow(view: &mut View, wanted: Option<&str>, game: &Game, held: O
     if view.shown.is_none() {
         view.closeup = None;
     }
+}
+/// Whether a box (world `min`, `max`) meets the tube of radius `radius` round the segment `from` to `to` (the slab test on the box grown by
+/// the radius).
+pub(super) fn meets_tube(min: Vec3, max: Vec3, from: Vec3, to: Vec3, radius: f32) -> bool {
+    let (min, max) = (min - Vec3::splat(radius), max + Vec3::splat(radius));
+    let (mut t0, mut t1) = (0f32, 1f32);
+    let d = to - from;
+    for axis in 0..3 {
+        if d[axis].abs() < 1e-6 {
+            if from[axis] < min[axis] || from[axis] > max[axis] {
+                return false;
+            }
+        } else {
+            let (a, b) = ((min[axis] - from[axis]) / d[axis], (max[axis] - from[axis]) / d[axis]);
+            t0 = t0.max(a.min(b));
+            t1 = t1.min(a.max(b));
+            if t0 > t1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+/// Nothing stands between the camera and the thing in the close view: whatever furniture or wall of the room lies in the tube from the
+/// camera to the thing's near face is not drawn while the view is up (the floor stays), and is drawn again
+/// with it. What this hid is kept in `hidden`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn see_through(
+    view: Res<View>,
+    s: Res<Simulation>,
+    meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb), With<Mesh3d>>,
+    mut visible: Query<&mut Visibility>,
+    parents: Query<&ChildOf>,
+    mut hidden: Local<Vec<Entity>>,
+) {
+    let mut now = Vec::new();
+    if let (Some(look), Some((_, dims)), Some((stage_parts, _, _))) = (view.closeup, view.shown.as_ref(), view.stage.as_ref()) {
+        let centre = stage(&s.game, *dims);
+        let ahead = ahead(&s.game);
+        let near_face = centre - ahead * (dims.z * 0.5);
+        for (e, g, aabb) in &meshes {
+            // The thing's own model is never cleared; the people's models are not the room's.
+            let mut root = e;
+            while let Ok(p) = parents.get(root) {
+                root = p.parent();
+            }
+            if stage_parts.contains(&root) {
+                continue;
+            }
+            // The box in the world.
+            let (c, h) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+            let m = g.to_matrix();
+            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for i in 0..8 {
+                let corner = c + h * Vec3::new(if i & 1 == 1 { 1. } else { -1. }, if i & 2 == 2 { 1. } else { -1. }, if i & 4 == 4 { 1. } else { -1. });
+                let w = m.transform_point3(corner);
+                lo = lo.min(w);
+                hi = hi.max(w);
+            }
+            // The floor stays.
+            if hi.y <= 0.2 {
+                continue;
+            }
+            if meets_tube(lo, hi, look.eye, near_face, CLEAR) {
+                now.push(e);
+            }
+        }
+    }
+    for e in hidden.iter().filter(|e| !now.contains(e)) {
+        if let Ok(mut v) = visible.get_mut(*e) {
+            *v = Visibility::Inherited;
+        }
+    }
+    for e in now.iter().filter(|e| !hidden.contains(e)) {
+        if let Ok(mut v) = visible.get_mut(*e) {
+            *v = Visibility::Hidden;
+        }
+    }
+    *hidden = now;
 }
 /// The system that keeps the view with the field (every frame, before the camera is placed).
 pub(super) fn track(field: Res<Field>, s: Res<Simulation>, catalog: Option<Res<models::Catalog>>, mut view: ResMut<View>, windows: Query<&Window, With<bevy::window::PrimaryWindow>>) {
@@ -235,6 +319,20 @@ mod tests {
                 assert!(bigger.eye.distance(stage(&game, dims * 1.5)) > view.eye.distance(centre), "a bigger box stands further off");
             }
         }
+    }
+
+    /// A box in the way of the line from the camera to the thing meets the tube; one beside it or behind the thing does not; the camera
+    /// looks down on the thing.
+    #[test]
+    fn what_stands_between_the_camera_and_the_thing_is_found() {
+        let (from, to) = (Vec3::new(0., 2., 5.), Vec3::new(0., 1., 0.));
+        assert!(meets_tube(Vec3::new(-1., 0., 2.), Vec3::new(1., 0.7, 3.), from, to, CLEAR), "a case across the line");
+        assert!(!meets_tube(Vec3::new(3., 0., 2.), Vec3::new(4., 0.7, 3.), from, to, CLEAR), "a case to the side");
+        assert!(!meets_tube(Vec3::new(-1., 0., -3.), Vec3::new(1., 3., -2.), from, to, CLEAR), "a wall behind the thing");
+        let game = game_facing(Cell(10, 8), Cell(0, -1));
+        let dims = drawn_size(Vec3::new(1.06, 1.28, 1.19));
+        let view = closeup(&game, dims, 1.7);
+        assert!(view.eye.y > stage(&game, dims).y, "the camera is above the middle of the thing, looking down on it");
     }
 
     /// `follow` opens the view for a model held, keeps it while the field shows it, and closes it when the field stops; a model the player
