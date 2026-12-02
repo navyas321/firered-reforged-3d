@@ -526,6 +526,19 @@ fn build_mips(data: &[u8], w: usize, h: usize) -> (Vec<u8>, u32) {
     (out, levels)
 }
 
+/// What is drawn where the map has nothing: black round a room and a cave, the sky everywhere else.
+pub(super) fn outside(indoor: bool, cave: bool) -> Color {
+    if indoor || cave { Color::BLACK } else { super::FIELD_SKY }
+}
+#[cfg(test)]
+mod outside_tests {
+    #[test]
+    fn no_sky_round_a_room_or_a_cave() {
+        use super::*;
+        assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+}
+
 /// Let's Go cloud sky dome around the field camera (outdoors, Let's Go scenery on).
 #[derive(Component)]
 pub(super) struct FieldSky;
@@ -543,10 +556,13 @@ pub(super) fn sky(
     scenery: Res<super::models::Scenery>,
     mut clear: ResMut<ClearColor>,
 ) {
-    // SF-10: no sky in a cave (as in a room, RC-14): outside its walls is black, and the dome is hidden.
+    // What is outside the map, decided here only, every frame: no sky in a room (RC-14, every indoor map, built or not) nor in
+    // a cave (SF-10): black, and the dome is hidden.
     let cave = p.letsgo_scenery && scenery.caves.contains(s.game.map.as_str());
+    let indoor = s.world.map(&s.game.map).indoor;
     if !shots.probe() {
-        let want = if cave { Color::BLACK } else { super::FIELD_SKY };
+        // A battle has its own stage and sky.
+        let want = outside(indoor && !battle.active, cave);
         if clear.0 != want {
             clear.0 = want;
         }
@@ -561,7 +577,6 @@ pub(super) fn sky(
         }
         return;
     }
-    let indoor = s.world.map(&s.game.map).indoor;
     let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !battle.active && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {

@@ -799,6 +799,8 @@ impl Default for PokemonStorage {
 /// sent to, and whether "the box was full" has been said for it.
 pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
 pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
+/// FLAG_SYS_NOT_SOMEONES_PC (flags.h 1386: SYS_FLAGS + 0x34): set once Bill's PC is the one the player uses.
+pub const FLAG_SYS_NOT_SOMEONES_PC: u16 = 0x834;
 
 /// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
 /// and its number, BOX1 to BOX14.
@@ -1183,6 +1185,10 @@ pub struct State {
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
     pub selected_ball: u16,
+    /// gSaveBlock1.savedMusic (overworld.c): the song a script saved (savebgm, playbgm with save) that every map load plays instead
+    /// of the map's own. 0: none. Absent in an older save, which reads as none.
+    #[serde(default)]
+    pub saved_music: u16,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1234,6 +1240,11 @@ pub struct Rules {
     /// (fill_poison_field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poison_field: Option<bool>,
+    /// NICKNAME AFTER A CATCH (CT-3): ON is FireRed's (BattleScript_SuccessBallThrow: "Give a nickname to the captured X?" with YES / NO and the
+    /// naming screen, after every catch), OFF is today's games' (a nickname can be given from the Summary at any time). On in FireRed
+    /// original, off in Modern. Missing from a save made before it: it follows CATCH FORMULA's row the other way (MODERN's catch, no question).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname_catch: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1250,10 +1261,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true) }
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
@@ -1269,7 +1280,11 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), ..self }
+    }
+    /// NICKNAME AFTER A CATCH's value: the row's own, else the other way from CATCH FORMULA (a save from before the row).
+    pub fn nickname_after_catch(self) -> bool {
+        self.nickname_catch.unwrap_or(!self.catch_formula())
     }
     /// POISON IN THE FIELD's value: true is FireRed's (on until a save says otherwise: walking hurt before the row).
     pub fn poison_in_field(self) -> bool {
@@ -1281,7 +1296,7 @@ impl Rules {
         if self.poison_field.is_some() {
             return false;
         }
-        let modern = Self { poison_field: None, ..self.settled() } == Self { poison_field: None, ..Self::modern() };
+        let modern = Self { poison_field: None, nickname_catch: None, ..self.settled() } == Self { poison_field: None, nickname_catch: None, ..Self::modern() };
         self.poison_field = Some(!modern);
         modern
     }
@@ -1295,7 +1310,7 @@ impl Rules {
         if self.catch_formula.is_some() {
             return false;
         }
-        let modern = Self { catch_formula: None, poison_field: None, ..self.settled() } == Self { catch_formula: None, poison_field: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, poison_field: None, nickname_catch: None, ..self.settled() } == Self { catch_formula: None, poison_field: None, nickname_catch: None, ..Self::modern() };
         self.catch_formula = Some(modern);
         modern
     }
@@ -1306,7 +1321,7 @@ impl Rules {
         if self.exp_share.is_some() {
             return false;
         }
-        let modern = Self { catch_formula: None, poison_field: None, ..self.settled() } == Self { exp_share: None, catch_formula: None, poison_field: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, poison_field: None, nickname_catch: None, ..self.settled() } == Self { exp_share: None, catch_formula: None, poison_field: None, nickname_catch: None, ..Self::modern() };
         self.exp_share = Some(modern);
         modern
     }
@@ -1615,6 +1630,7 @@ impl State {
             rival_name: None,
             pp_modern: data.modern_numbers,
             selected_ball: default_poke_ball(),
+            saved_music: 0,
             pc_box_to_send_mon: 0,
         }
     }
@@ -1743,6 +1759,30 @@ impl State {
             }
         }
         Ok(GiveMonResult::Full)
+    }
+    /// FireRed's words for a Pokemon `give_mon` sent to a PC box (Cmd_givecaughtmon, battle_script_commands.c 9617-9638, and the naming
+    /// screen's DisplaySentToPCMessage): "{name} was transferred to Someone's PC." (BILL'S PC once Bill is met: FLAG_SYS_NOT_SOMEONES_PC,
+    /// 0x834) and "It was placed in BOX "{box}."", or, when it went to another box than the one open and this box's message has not been
+    /// shown yet (ShouldShowBoxWasFullMessage: FLAG_SHOWN_BOX_WAS_FULL_MESSAGE, set here, once per destination box), "BOX "{old}" on Someone's
+    /// PC was full." and where it went. `strings` is FireRed's battle string table. One page a `\p`.
+    pub fn sent_to_pc_pages(&mut self, box_id: u8, name: &str, strings: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+        let show_full = !self.events.flag_get(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE) && self.storage.current_box != box_id;
+        if show_full {
+            self.events.flag_set(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
+        }
+        let bill = self.events.flag_get(FLAG_SYS_NOT_SOMEONES_PC);
+        let id = match (show_full, bill) {
+            (false, false) => "STRINGID_PKMNTRANSFERREDSOMEONESPC",
+            (false, true) => "STRINGID_PKMNTRANSFERREDBILLSPC",
+            (true, false) => "STRINGID_PKMNBOXSOMEONESPCFULL",
+            (true, true) => "STRINGID_PKMNBOXBILLSPCFULL",
+        };
+        let Some(text) = strings(id) else { return Vec::new() };
+        let text = text
+            .replace("{STR_VAR_1}", self.storage.name(usize::from(box_id)))
+            .replace("{STR_VAR_2}", name)
+            .replace("{STR_VAR_3}", self.storage.name(usize::from(self.pc_box_to_send_mon)));
+        text.split("\\p").map(|page| page.replace("\\n", "\n")).collect()
     }
     pub fn player_and_storage_full(&self) -> bool {
         self.party.len() >= 6
@@ -2155,6 +2195,46 @@ mod repel_tests {
 
         state.money = 100;
         assert_eq!(state.whiteout_money_loss(), 100);
+    }
+}
+
+#[cfg(test)]
+mod pc_line_tests {
+    use super::{Data, FLAG_SHOWN_BOX_WAS_FULL_MESSAGE, FLAG_SYS_NOT_SOMEONES_PC, State};
+
+    /// CT-4 (Cmd_givecaughtmon, naming_screen.c DisplaySentToPCMessage): a Pokemon sent to a PC box is said in FireRed's words: Someone's PC
+    /// before Bill is met and BILL'S after (FLAG_SYS_NOT_SOMEONES_PC), the box it was placed in; when it went to another box than the open
+    /// one the full box is named too, once for that box.
+    #[test]
+    fn a_pokemon_sent_to_a_box_is_said_in_firered_s_words() {
+        let strings = |id: &str| -> Option<String> {
+            Some(
+                match id {
+                    "STRINGID_PKMNTRANSFERREDSOMEONESPC" => "{STR_VAR_2} was transferred to\\nSomeone's PC.\\pIt was placed in\\nBOX {STR_VAR_1}.",
+                    "STRINGID_PKMNTRANSFERREDBILLSPC" => "{STR_VAR_2} was transferred to\\nBILL'S PC.\\pIt was placed in\\nBOX {STR_VAR_1}.",
+                    "STRINGID_PKMNBOXSOMEONESPCFULL" => "BOX {STR_VAR_3} on\\nSomeone's PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.", // box-name-source: FireRed's string with a placeholder
+                    "STRINGID_PKMNBOXBILLSPCFULL" => "BOX {STR_VAR_3} on\\nBILL'S PC was full.\\p{STR_VAR_2} was transferred to\\nBOX {STR_VAR_1}.", // box-name-source: FireRed's string with a placeholder
+                    _ => return None,
+                }
+                .to_string(),
+            )
+        };
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.storage.names[0] = "B1".into();
+        state.storage.names[1] = "B2".into();
+        // The box it went to is the open one: no "full" line; Someone's PC before Bill, BILL'S after.
+        let pages = state.sent_to_pc_pages(0, "PIDGEY", &strings);
+        assert_eq!(pages, ["PIDGEY was transferred to\nSomeone's PC.", "It was placed in\nBOX B1."]);
+        state.events.flag_set(FLAG_SYS_NOT_SOMEONES_PC);
+        assert!(state.sent_to_pc_pages(0, "PIDGEY", &strings)[0].contains("BILL'S PC"));
+        // Another box than the open one, the first time for it: the box that was full is said, and the flag is set; the second time it is not.
+        state.events.flag_clear(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
+        state.pc_box_to_send_mon = 0;
+        let full = state.sent_to_pc_pages(1, "PIDGEY", &strings);
+        assert!(full[0].contains("BOX B1 on") && full[0].contains("BILL'S PC was full."), "{full:?}");
+        assert!(state.events.flag_get(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE));
+        assert!(state.sent_to_pc_pages(1, "PIDGEY", &strings)[0].starts_with("PIDGEY was transferred"), "once for the box");
     }
 }
 

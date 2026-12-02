@@ -29,6 +29,15 @@ const COUNT_SETTLE_S: f32 = 4.;
 const COUNT_S: f32 = 60.;
 /// A run that has not counted its minute after this many frames ends with what it has (a minute is about 14000).
 const COUNT_FRAME_CAP: u32 = 24_000;
+/// `--roam-smoke fish <dir>`: where the strip's pictures go.
+fn fish_args() -> &'static Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        // The pictures go where the run was told, else beside the game (the smoke set's run folder).
+        a.iter().position(|x| x == "--roam-smoke").and_then(|i| a.get(i + 2)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("fish-stills"))))
+    })
+}
 static COUNT_ARGS: std::sync::OnceLock<(String, bool, Option<PathBuf>)> = std::sync::OnceLock::new();
 fn count_args() -> &'static (String, bool, Option<PathBuf>) {
     COUNT_ARGS.get_or_init(|| {
@@ -37,6 +46,27 @@ fn count_args() -> &'static (String, bool, Option<PathBuf>) {
         let at = |n: usize| a.get(i + n).cloned();
         (at(2).unwrap_or_else(|| "route1".into()), at(3).as_deref() != Some("small"), at(4).map(PathBuf::from))
     })
+}
+
+/// The strip's six pictures, in order, and how long the cast has stood in its phase.
+const FISH_STILLS: [&str; 6] = ["cast", "dots-a", "dots-b", "bite", "hook", "battle"];
+#[derive(Default)]
+struct FishStats {
+    /// The rod is in the bag; the player has turned to land once; FireRed's refusal was shown, and the line shown.
+    gave: bool,
+    turned: bool,
+    refused: bool,
+    refusal: String,
+    /// The cell and the direction of the water the player stands at, and the BAG keys' step and wait (frames).
+    spot: Option<(Cell, Cell)>,
+    step: u8,
+    wait: u32,
+    /// The fished battle's kind and level are in the old rod's slots.
+    catch_ok: Option<bool>,
+    taken: usize,
+    phase: super::fishing_scene::Phase,
+    since: f32,
+    pressed_at: Option<f32>,
 }
 
 #[derive(Default)]
@@ -119,6 +149,9 @@ pub(super) enum Mode {
     /// The ESCAPE ROPE through the player's own keys (BL-3258): walks from Route 4 into Mt. Moon, opens the BAG, uses the rope
     /// (the line, the spin, the warp to the cave's door), then tries it in the POKeMON CENTER (FireRed's refusal).
     Escape,
+    /// The strip of fishing (BL-3256): `--roam-smoke fish <dir>` casts the OLD ROD at Viridian City's pond until it has six
+    /// pictures (the cast, two moments of the dots, the bite, the line, the battle); `<dir>/fish-NN-<name>.png`.
+    Fish,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -138,6 +171,7 @@ impl Mode {
             Some("stills") => Self::Stills,
             Some("script-walk") => Self::ScriptWalk,
             Some("count") => Self::Count,
+            Some("fish") => Self::Fish,
             Some("talk") => Self::Talk,
             Some("escape") => Self::Escape,
             _ => Self::Route1,
@@ -149,6 +183,7 @@ impl Mode {
             Self::MtMoon | Self::MtMoonBaseline => "mt_moon_1f",
             Self::Count => count_args().0.as_str(),
             Self::Escape => "route4",
+            Self::Fish => "viridian",
             _ => "route1",
         }
     }
@@ -169,6 +204,7 @@ enum Stage {
     Walk,
     Count,
     Escape,
+    Fish,
 }
 
 #[derive(Resource, Default)]
@@ -218,6 +254,7 @@ pub(super) struct RoamSmoke {
     was_battle: bool,
     count: CountStats,
     esc: EscStats,
+    fish: FishStats,
 }
 
 /// Two grass tiles one above the other on the map, for walking up and down.
@@ -255,6 +292,7 @@ pub(super) fn drive(
     director: Res<super::battle_director::Director>,
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
+    mut fishing: ResMut<super::fishing_scene::FishingScene>,
     (bag, menu): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>),
 ) {
     if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
@@ -301,6 +339,38 @@ pub(super) fn drive(
                 sm.esc.phase = 2;
                 sm.esc.wait = 40;
                 set_stage(&mut sm, Stage::Escape);
+                return;
+            }
+            if sm.mode == Mode::Fish {
+                // Stand on land where FireRed's CanFish accepts the cell in front (Viridian City's pond), facing the water.
+                let found = {
+                    let m = s.world.map(map);
+                    let mut found = None;
+                    for y in 0..m.height() as i32 {
+                        for x in 0..m.width() as i32 {
+                            for d in [Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(0, 1)] {
+                                let at = Cell(x, y);
+                                // Open ground behind him for the camera: no tree within three cells, the three cells behind walkable.
+                                let trees = m.tree_metatiles.as_deref().unwrap_or(&[]);
+                                let tree_near = (-3..=3).any(|dx| (-3..=3).any(|dy| trees.contains(&(m.cell(Cell(at.0 + dx, at.1 + dy)) & 0x3ff))));
+                                let open = m.props.iter().all(|p| (p.at.0 - at.0).abs().max((p.at.1 - at.1).abs()) > 3)
+                                    && !tree_near
+                                    && (1..=3).all(|n| m.walkable(Cell(at.0 - d.0 * n, at.1 - d.1 * n)));
+                                if found.is_none() && open && m.walkable(at) && !roam::eligible(m, at) && m.elevation(at) == 3
+                                    && firered_native_prototype::fishing::can_fish(&s.world, map, at, d, 3)
+                                {
+                                    found = Some((at, d));
+                                }
+                            }
+                        }
+                    }
+                    found
+                };
+                let Some((at, facing)) = found else { return };
+                s.place(map, at, Some(facing));
+                s.game.elevation = 3;
+                sm.fish.spot = Some((at, facing));
+                set_stage(&mut sm, Stage::Fish);
                 return;
             }
             if sm.mode == Mode::Count {
@@ -539,6 +609,119 @@ pub(super) fn drive(
                 _ => {}
             }
         }
+        Stage::Fish => {
+            // The strip goes through the player's own keys: the START MENU, the BAG's KEY ITEMS, the OLD ROD, USE. First
+            // facing land (FireRed's refusal), then facing the water (the cast), again after a cast that did not bite.
+            use super::fishing_scene::Phase;
+            let now = sm.seconds + time.delta_secs();
+            sm.seconds = now;
+            let rod = session.data.ids["ITEM_OLD_ROD"];
+            if !sm.fish.gave {
+                // The rod is in the bag, as the fishing guru's script puts it there.
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.bag.add(data, &mut state.events, rod, 1);
+                sm.fish.gave = true;
+            }
+            let mut tap = |k: KeyCode| {
+                keys.release(k);
+                keys.press(k);
+            };
+            if fishing.busy() || fishing.phase != Phase::Idle {
+                // A cast is out: the line waits for a press, given a moment after it is shown.
+                if matches!(fishing.phase, Phase::OnHook | Phase::NoBite) {
+                    let since = sm.fish.since;
+                    if since > 0.9 && sm.fish.pressed_at.is_none_or(|t| now - t > 1.) && sm.fish.taken >= if fishing.phase == Phase::OnHook { 5 } else { 0 } {
+                        tap(KeyCode::Space);
+                        sm.fish.pressed_at = Some(now);
+                    }
+                }
+                sm.fish.step = 0;
+            } else if now > 3. && sm.fish.taken < FISH_STILLS.len() && fishing.casts < 14 {
+                sm.fish.wait = sm.fish.wait.saturating_sub(1);
+                if sm.fish.wait == 0 {
+                    let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+                    match sm.fish.step {
+                        0 => {
+                            if !sm.fish.refused && !sm.fish.turned {
+                                if let Some((_, facing)) = sm.fish.spot {
+                                    s.game.facing = Cell(-facing.0, -facing.1);
+                                }
+                                sm.fish.turned = true;
+                            }
+                            tap(KeyCode::Enter);
+                            sm.fish.step = 1;
+                            sm.fish.wait = 20;
+                        }
+                        1 => {
+                            if !menu.open {
+                                sm.fish.step = 0;
+                            } else if menu.current(true, has_dex) == Some(super::start_menu::Entry::Bag) {
+                                tap(KeyCode::Space);
+                                sm.fish.step = 2;
+                                sm.fish.wait = 20;
+                            } else {
+                                tap(KeyCode::ArrowDown);
+                                sm.fish.wait = 8;
+                            }
+                        }
+                        2 => {
+                            if bag.open && bag.pocket != 1 {
+                                tap(KeyCode::KeyE);
+                                sm.fish.wait = 8;
+                            } else if bag.open {
+                                sm.fish.step = 3;
+                            }
+                        }
+                        3 => {
+                            let want = super::bag_screen::items(&session, 1).iter().position(|(id, _)| *id == rod).unwrap_or(0);
+                            let at = bag.cursors[1];
+                            if at < want {
+                                tap(KeyCode::ArrowDown);
+                                sm.fish.wait = 6;
+                            } else if at > want {
+                                tap(KeyCode::ArrowUp);
+                                sm.fish.wait = 6;
+                            } else {
+                                tap(KeyCode::Space);
+                                sm.fish.step = 4;
+                                sm.fish.wait = 10;
+                            }
+                        }
+                        4 => {
+                            // USE.
+                            tap(KeyCode::Space);
+                            sm.fish.step = 5;
+                            sm.fish.wait = 15;
+                        }
+                        5 => {
+                            if let super::bag_screen::Mode::Message(m) = &bag.mode {
+                                // FireRed's refusal facing land, as the BAG says it.
+                                sm.fish.refused |= m.contains("isn't the time to use that");
+                                sm.fish.refusal = m.clone();
+                                tap(KeyCode::ShiftLeft);
+                                sm.fish.step = 6;
+                                sm.fish.wait = 10;
+                            } else if !bag.open {
+                                sm.fish.step = 0;
+                            }
+                        }
+                        _ => {
+                            // Out of the BAG and the menu again, then facing the water.
+                            if bag.open || menu.open {
+                                tap(KeyCode::ShiftLeft);
+                                sm.fish.wait = 12;
+                            } else {
+                                if let Some((_, facing)) = sm.fish.spot {
+                                    s.game.facing = facing;
+                                }
+                                sm.fish.step = 0;
+                                sm.fish.wait = 20;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Stage::Battle | Stage::After => {}
     }
 }
@@ -559,6 +742,7 @@ pub(super) fn check(
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
     escape: Res<super::escape_scene::EscapeScene>,
+    (fishing, field): (Res<super::fishing_scene::FishingScene>, Res<super::field_screen::Field>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
@@ -736,6 +920,54 @@ pub(super) fn check(
                 );
                 sm.notes.push(note);
                 finish = Some(error.is_none() && ok);
+            }
+        }
+        Mode::Fish => {
+            // The pictures of the strip, in order, each at its moment of the cast.
+            use super::fishing_scene::Phase;
+            let dt = time.delta_secs();
+            if fishing.phase == sm.fish.phase {
+                sm.fish.since += dt;
+            } else {
+                sm.fish.phase = fishing.phase;
+                sm.fish.since = 0.;
+            }
+            let (phase, since, dots) = (fishing.phase, sm.fish.since, fishing.dots);
+            let due = match sm.fish.taken {
+                0 => phase == Phase::Cast && since > 0.8,
+                1 => phase == Phase::Dots && dots >= 2 && since > 0.05,
+                2 => phase == Phase::Dots && dots >= 4 && since > 0.05,
+                // The bite and the line come within three frames of each other (Fishing6, 7, 10): the float is under at both.
+                3 => phase == Phase::OnHook && since > 0.05,
+                4 => phase == Phase::OnHook && since > 0.5,
+                5 => phase == Phase::Battle && since > 1.0,
+                _ => false,
+            };
+            if phase == Phase::Battle && sm.fish.catch_ok.is_none() {
+                // The kind and level are drawn from this map's old-rod slots.
+                let key = firered_native_prototype::fishing::table_key(&s.world, &s.game.map);
+                let ok = fishing.last_catch.as_ref().is_some_and(|(species, level)| {
+                    field.encounter_data.encounters.get(&key).and_then(|e| e.fishing.as_ref()).is_some_and(|t| {
+                        t.rods["old_rod"].slots.iter().map(|&i| &t.slots[i]).any(|sl| &sl.species == species && (sl.min_level..=sl.max_level).contains(level))
+                    })
+                });
+                sm.fish.catch_ok = Some(ok);
+            }
+            if due {
+                if let Some(dir) = fish_args().clone() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let file = format!("fish-{:02}-{}.png", sm.fish.taken + 1, FISH_STILLS[sm.fish.taken]);
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
+                }
+                sm.fish.taken += 1;
+            }
+            if sm.fish.taken >= FISH_STILLS.len() && since > 1.6 || sm.frame > 60_000 || error.is_some() {
+                let note = format!(
+                    "fishing: {} pictures, {} casts, {} battles; refusal facing land {:?} ({}); the fished battle {:?} in the old rod's slots: {:?}",
+                    sm.fish.taken, fishing.casts, fishing.battles, sm.fish.refused, sm.fish.refusal, fishing.last_catch, sm.fish.catch_ok
+                );
+                sm.notes.push(note);
+                finish = Some(error.is_none() && sm.fish.taken == FISH_STILLS.len() && sm.fish.refused && sm.fish.catch_ok == Some(true));
             }
         }
         Mode::Count => {

@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn what_stands_between_the_camera_and_the_thing_is_found() {
         let (from, to) = (Vec3::new(0., 2., 5.), Vec3::new(0., 1., 0.));
-        assert!(meets_tube(Vec3::new(-1., 0., 2.), Vec3::new(1., 0.7, 3.), from, to, CLEAR), "a case across the line");
+        assert!(meets_tube(Vec3::new(-1., 0., 2.), Vec3::new(1., 1.7, 3.), from, to, CLEAR), "a case across the line");
         assert!(!meets_tube(Vec3::new(3., 0., 2.), Vec3::new(4., 0.7, 3.), from, to, CLEAR), "a case to the side");
         assert!(!meets_tube(Vec3::new(-1., 0., -3.), Vec3::new(1., 3., -2.), from, to, CLEAR), "a wall behind the thing");
         let game = game_facing(Cell(10, 8), Cell(0, -1));

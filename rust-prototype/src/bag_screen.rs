@@ -170,12 +170,33 @@ pub(super) fn cant_use_line(player: &str) -> String {
 /// One field use of an item, beyond the chooser: what USE does with it where FireRed has a use function of its own. A row is the
 /// use function's name in the item data and the function that does it; `true` ends the BAG (the effect has begun), `false` is
 /// FireRed's refusal ("not the time"). A new field use is a new row here (the fishing rods' is one: FieldUseFunc_Rod).
-type FieldUse = fn(&mut persistence::Session, &super::Simulation, &mut super::escape_scene::EscapeScene, u16) -> bool;
-const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope)];
+type FieldUse = fn(&mut persistence::Session, &super::Simulation, &mut FieldScenes, u16) -> bool;
+const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope), ("FieldUseFunc_Rod", use_rod)];
+
+/// What a field use can start: the scenes it hands the effect to, and whether a roaming touch has begun.
+struct FieldScenes<'a> {
+    escape: &'a mut super::escape_scene::EscapeScene,
+    fishing: &'a mut super::fishing_scene::FishingScene,
+    roaming_touched: bool,
+}
+
+/// FieldUseFunc_Rod (item_use.c 286-295): used facing water it starts fishing (all three rods are this one part, fishing_scene.rs);
+/// anywhere else FireRed's own refusal.
+fn use_rod(session: &mut persistence::Session, sim: &super::Simulation, scenes: &mut FieldScenes, id: u16) -> bool {
+    let busy = scenes.fishing.busy() || scenes.roaming_touched;
+    match super::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, busy) {
+        Some(super::fishing_scene::RodUse::Cast(rod)) => {
+            scenes.fishing.start = Some(rod);
+            true
+        }
+        _ => false,
+    }
+}
 
 /// ItemUseOutOfBattle_EscapeRope (item_use.c 622-632): used where the map allows it and there is an escape warp to go to, the rope
 /// is used up and the effect begins (escape_scene.rs); anywhere else FireRed's refusal and the rope is kept.
-fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, escape: &mut super::escape_scene::EscapeScene, id: u16) -> bool {
+fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, scenes: &mut FieldScenes, id: u16) -> bool {
+    let escape = &mut *scenes.escape;
     if escape.busy() {
         return false;
     }
@@ -315,7 +336,7 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    (sim, mut escape): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>),
+    (sim, mut escape, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
     mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
     bag.just_closed = false;
@@ -359,7 +380,8 @@ pub(super) fn controls(
                 FIELD_USES.iter().find(|(n, _)| *n == name).map(|(_, f)| (id, *f))
             });
             if let Some((id, field_use)) = row {
-                if field_use(&mut session, &sim, &mut escape, id) {
+                let mut scenes = FieldScenes { escape: &mut escape, fishing: &mut fishing, roaming_touched: roamers.touched() };
+                if field_use(&mut session, &sim, &mut scenes, id) {
                     menu.leave_for_field();
                     bag.open = false;
                     bag.just_closed = true;
