@@ -65,6 +65,8 @@ pub(super) struct DenseSmoke {
     dense: (f32, f32),
     /// The same for the first second after the emitters started.
     warm_m: (f32, f32),
+    warm_worst_at_ms: f32,
+    warm_worst_frame: usize,
     menu_up: bool,
 }
 
@@ -221,6 +223,10 @@ pub(super) fn drive(
             smoke.ms.push(dt * 1000.);
             if smoke.since >= WARM {
                 let (j, m) = stats(&smoke.ms);
+                // Where in the first second the worst frame fell (a stall at the first frames is the emitters' own making; later, the library's).
+                let worst_at = smoke.ms.iter().position(|v| *v == m.1).unwrap_or(0);
+                smoke.warm_worst_at_ms = smoke.ms[..worst_at].iter().sum::<f32>();
+                smoke.warm_worst_frame = worst_at;
                 smoke.warm = Some(j);
                 smoke.warm_m = m;
                 smoke.next(Stage::On);
@@ -332,6 +338,8 @@ fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>
         "first_second_over_plain_worst_ms": first_over,
         "steady_over_plain_worst_ms": steady_over,
         "rule_holds": rule_holds,
+        "first_second_worst_frame_number": smoke.warm_worst_frame,
+        "first_second_worst_frame_at_ms": smoke.warm_worst_at_ms,
         "default_in_code": dense::DENSE_DEFAULT,
         "first_second_of_a_new_spec_worst_ms": smoke.still_worst,
         "pictures": smoke.pictures,

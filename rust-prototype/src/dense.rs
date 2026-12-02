@@ -64,8 +64,11 @@ pub struct DenseSpec {
     pub offset: Vec3,
 }
 
+/// Probes drawn of each of the four descriptions by the warm-up.
+const PROBES_PER_DESCRIPTION: usize = 4;
+
 /// Room for live particles in each emitter: a spec whose rate times life is more is slowed down to fit.
-pub const MOST_LIVE: f32 = 1500.;
+pub const MOST_LIVE: f32 = 512.;
 
 impl DenseSpec {
     /// A starting point for a kind: sensible numbers the kit changes where a move needs it.
@@ -504,17 +507,20 @@ pub fn warm_up(commands: &mut Commands, warm: &mut WarmUp) {
     let at = eye.translation() + eye.forward().as_vec3() * 3.;
     let now = warm.time.elapsed_secs();
     // The four descriptions: a cone or a burst, each added or laid over the picture.
-    for (burst, additive) in [(false, true), (false, false), (true, true), (true, false)] {
-        let mut spec = DenseSpec::of(if burst { DenseKind::Sparks } else { DenseKind::Fire });
-        spec.additive = additive;
-        spec.size = (0.002, 0.002);
-        spec.colors = vec![(0., Vec4::new(1., 1., 1., 0.02))];
-        spec.rate = 8.;
-        spec.life = 0.5;
-        spec.speed = 0.1;
-        spec.gravity = 0.;
-        let e = spawn_emitter(commands, &mut warm.effects, &mut warm.kit, &spec, None, at);
-        warm.state.probes.push((e, now + 1.5));
+    // Four of each, so the library's buffers for a look's worth of emitters are made here too, not at the look's first frame.
+    for _ in 0..PROBES_PER_DESCRIPTION {
+        for (burst, additive) in [(false, true), (false, false), (true, true), (true, false)] {
+            let mut spec = DenseSpec::of(if burst { DenseKind::Sparks } else { DenseKind::Fire });
+            spec.additive = additive;
+            spec.size = (0.002, 0.002);
+            spec.colors = vec![(0., Vec4::new(1., 1., 1., 0.02))];
+            spec.rate = 8.;
+            spec.life = 0.5;
+            spec.speed = 0.1;
+            spec.gravity = 0.;
+            let e = spawn_emitter(commands, &mut warm.effects, &mut warm.kit, &spec, None, at);
+            warm.state.probes.push((e, now + 1.5));
+        }
     }
     warm.state.done = true;
 }
