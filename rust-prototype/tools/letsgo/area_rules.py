@@ -502,7 +502,7 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
                 if kind == 'rock':
                     pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
                 else:
-                    pools[kind] = sources(things_by_model, kind)
+                    pools[kind] = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
             pool = pools[kind]
             if not pool:
                 out.append(dict(cell=[x, z], kind=kind, source=None))
@@ -541,6 +541,18 @@ def has_a_body(p):
     ys = [v[1] for _, tri in p['tris'] for v in tri]
     sides = (p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2], max(ys) - min(ys))
     return max(sides) > 0 and min(sides) >= 0.25 * max(sides)
+
+
+TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree is
+
+
+def is_tree_sized(t):
+    """S-29: a tree FireRed blocks a cell with is drawn by a thing as wide as a tree. A low shrub or a hedge piece (a fifth of a cell
+    across) stood on every cell of a tree row drew it as one long dark streak of undergrowth (Route 2)."""
+    if 'bbox' not in t:
+        return True
+    x0, x1, z0, z1 = t['bbox']
+    return max(x1 - x0, z1 - z0) >= TREE_MIN
 
 
 def boulders(parts):
