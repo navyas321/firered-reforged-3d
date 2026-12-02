@@ -83,8 +83,8 @@ pub(super) fn drive(
             let bobber = c.spawn((Bobber, Transform::from_translation(base), Visibility::Inherited, GlobalTransform::default())).with_children(|b| {
                 let red = materials.add(StandardMaterial { base_color: Color::srgb(0.86, 0.12, 0.1), perceptual_roughness: 0.6, ..default() });
                 let white = materials.add(StandardMaterial { base_color: Color::srgb(0.95, 0.95, 0.92), perceptual_roughness: 0.6, ..default() });
-                b.spawn((Mesh3d(meshes.add(Sphere::new(0.1).mesh().uv(16, 10))), MeshMaterial3d(red), Transform::from_xyz(0., 0.04, 0.)));
-                b.spawn((Mesh3d(meshes.add(Sphere::new(0.08).mesh().uv(16, 10))), MeshMaterial3d(white), Transform::from_xyz(0., -0.05, 0.)));
+                b.spawn((Mesh3d(meshes.add(Sphere::new(0.16).mesh().uv(16, 10))), MeshMaterial3d(red), Transform::from_xyz(0., 0.06, 0.)));
+                b.spawn((Mesh3d(meshes.add(Sphere::new(0.12).mesh().uv(16, 10))), MeshMaterial3d(white), Transform::from_xyz(0., -0.08, 0.)));
             }).id();
             let key = fishing::table_key(&s.world, &s.game.map);
             let has_table = field.encounter_data.encounters.get(&key).is_some_and(|e| e.fishing.is_some());

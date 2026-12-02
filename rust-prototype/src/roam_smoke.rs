@@ -572,8 +572,9 @@ pub(super) fn check(
                 0 => phase == Phase::Cast && since > 0.8,
                 1 => phase == Phase::Dots && dots >= 2 && since > 0.05,
                 2 => phase == Phase::Dots && dots >= 4 && since > 0.05,
-                3 => phase == Phase::Bite && since > 0.2,
-                4 => phase == Phase::OnHook && since > 0.4,
+                // The bite and the line come within three frames of each other (Fishing6, 7, 10): the float is under at both.
+                3 => phase == Phase::OnHook && since > 0.05,
+                4 => phase == Phase::OnHook && since > 0.5,
                 5 => phase == Phase::Battle && since > 1.0,
                 _ => false,
             };
