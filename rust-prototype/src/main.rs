@@ -12,6 +12,7 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod bag_screen;
+mod fishing_scene;
 mod choice_screen;
 mod choice_smoke;
 mod bill_smoke;
@@ -31,6 +32,7 @@ mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod after_catch;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
@@ -41,6 +43,7 @@ mod gamepad;
 mod input_gate;
 mod menu_sounds;
 mod music;
+mod script_music;
 mod sound_device;
 mod models;
 mod files;
@@ -48,6 +51,7 @@ mod imports;
 mod launcher;
 mod launcher_smoke;
 mod story_smoke;
+mod story_smoke_cascade;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -806,7 +810,8 @@ fn main() {
             prefs.pokemon_models = false;
         }
         prefs.quick_start = true;
-        prefs.third_person = false;
+        // The strip of fishing is taken from the game's own field camera, behind RED.
+        prefs.third_person = roam_mode == roam_smoke::Mode::Fish;
         prefs.free_move = false;
         prefs.menu = false;
     }
@@ -1215,6 +1220,7 @@ fn main() {
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
+        .init_resource::<fishing_scene::FishingScene>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
         .init_resource::<pokedex_screen::PokedexScreen>()
@@ -1222,6 +1228,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<evolution_screen::Evolution>()
+        .add_systems(Update, after_catch::draw)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
@@ -1230,6 +1237,7 @@ fn main() {
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -1260,7 +1268,7 @@ fn main() {
                 (at(3).unwrap_or_default(), Cell(num(4), num(5)), Cell(num(6), num(7)))
             });
             let dir = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| at(2).map_or_else(|| base.join("script-walk"), PathBuf::from));
-            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), base.join("roam-smoke-result.json"))
+            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), at(8).as_deref() == Some("stand"), base.join("roam-smoke-result.json"))
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))
@@ -1331,6 +1339,7 @@ fn main() {
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))
@@ -1352,9 +1361,9 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, fishing_scene::drive, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1665,6 +1674,12 @@ fn input(
         if pick == Some(KeyCode::F28) {
             let mut r = session.state.rules();
             r.poison_field = Some(!r.poison_in_field());
+            session.state.rules = Some(r);
+        }
+        // NICKNAME AFTER A CATCH (CT-3): FireRed's question after every catch, or none.
+        if pick == Some(KeyCode::F30) {
+            let mut r = session.state.rules();
+            r.nickname_catch = Some(!r.nickname_after_catch());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.

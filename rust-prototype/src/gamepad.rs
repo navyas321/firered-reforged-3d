@@ -2059,7 +2059,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;

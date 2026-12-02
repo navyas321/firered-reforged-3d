@@ -29,7 +29,7 @@ $root = Split-Path $PSScriptRoot -Parent
 # The battle-flow smoke plays 24 battles; it is split into four parts that
 # run side by side. A part plays its cases in order; each case sets up the team it needs.
 $flow = @(
-    'win,twoturns,catch,failcatch,run,failrun',
+    'win,twoturns,catch,catchfull,failcatch,run,failrun',
     'sendin,switch,refused,choose,loseafterswitch,trainer,teamshare,teamsharetrainer',
     'levelup,forget,jump,keep,owed,lose',
     # WS-11c: the low-HP beep in and out of the red, and a status and a stat.
@@ -48,6 +48,9 @@ $smokes = @(
     @{ Label = 'pad-smoke'; Mode = 'pad-smoke' },
     @{ Label = 'grass-smoke'; Mode = 'grass-smoke' },
     @{ Label = 'roam-smoke'; Mode = 'roam-smoke' },
+    # Fishing through the player's own keys (BL-3256): the START MENU, the BAG, the OLD ROD, USE facing land (FireRed's refusal) and facing the
+    # water (the cast, the dots, the bite, the line, the battle from Viridian City's old rod slots); six pictures in the run's folder.
+    @{ Label = 'fish-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'fish') },
     @{ Label = 'battle-flow-smoke 1'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[0]) },
     @{ Label = 'battle-flow-smoke 2'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[1]) },
     @{ Label = 'battle-flow-smoke 3'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[2]) },

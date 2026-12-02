@@ -63,6 +63,8 @@ pub(super) enum Beat {
     Wait(f32),
     /// The buttons: the queue waits here for the player's choice.
     Choose,
+    /// A screen of the after-catch flow (after_catch.rs) is open: the queue waits here until the player has answered it.
+    Flow(FlowStage),
     /// The battle is over: fade out, back to the field, fade in.
     Return,
     /// The ball (its item number) flies in an arc to the Pokemon, which shrinks into it, and the ball falls (W3).
@@ -100,6 +102,14 @@ pub(super) enum Beat {
     Cry(usize, CryMode),
     /// The Pokemon that fainted is gone from the stage.
     Gone(usize),
+}
+
+/// The screens of what follows a catch, FireRed's order (battle scripts BattleScript_SuccessBallThrow): the Pokedex page of a kind caught
+/// for the first time (displaydexinfo), and the nickname question with its naming screen (trygivecaughtmonnick).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum FlowStage {
+    Dex,
+    Ask,
 }
 
 /// The pieces of a battle's opening, in the order a battle from the field plays them (BL-3233, Let's Go's own start).
@@ -630,6 +640,50 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     beats
 }
 
+/// FireRed's order after "Gotcha!" (BattleScript_SuccessBallThrow): `first` (trysetcaughtmondexflags found a new kind) "{mon}'s data was added to
+/// the POKeDEX." and its page, then, with the nickname question on (`ask`), the question; FireRed says nothing of where a Pokemon that
+/// joined the team went, so with the question on that line of this game's is left out.
+fn catch_beats(mut beats: Vec<Beat>, foe: &str, first: bool, ask: bool) -> Vec<Beat> {
+    let Some(at) = beats.iter().position(|b| matches!(b, Beat::Page(l) | Beat::Line(l) if l.starts_with("Gotcha!"))) else { return beats };
+    let mut extra = Vec::new();
+    if first {
+        extra.push(Beat::Page(format!("{}'s data was
+added to the POKéDEX.", foe.to_uppercase())));
+        extra.push(Beat::Flow(FlowStage::Dex));
+    }
+    if ask {
+        extra.push(Beat::Flow(FlowStage::Ask));
+        beats.retain(|b| !matches!(b, Beat::Line(l) if l.ends_with("was added to your team.")));
+    }
+    beats.splice(at + 1..at + 1, extra);
+    beats
+}
+
+/// FireRed's pages for a caught Pokemon that goes to a PC box (`State::sent_to_pc_pages`), worked out on a copy of the save.
+fn pc_pages(state: &firered_native_prototype::core::State, data: &firered_native_prototype::core::Data, foe: &str) -> Vec<String> {
+    let mut copy = state.clone();
+    let Some(mon) = copy.party.first().cloned() else { return Vec::new() };
+    let strings = firered_native_prototype::engine::active();
+    match copy.give_mon(data, mon) {
+        Ok(firered_native_prototype::core::GiveMonResult::Pc { box_id, .. }) => copy.sent_to_pc_pages(box_id, &foe.to_uppercase(), &|id| strings.and_then(|b| b.strings.get(id).cloned())),
+        _ => Vec::new(),
+    }
+}
+
+/// The line "... was sent to the PC." is replaced by FireRed's pages (all but the last wait for the button, as its \p says); with none
+/// (no string table) this game's own line stays.
+fn with_pc_pages(beats: Vec<Beat>, pages: Vec<String>) -> Vec<Beat> {
+    let Some(at) = beats.iter().position(|b| matches!(b, Beat::Line(l) if l.ends_with("was sent to the PC."))) else { return beats };
+    if pages.is_empty() {
+        return beats;
+    }
+    let last = pages.len() - 1;
+    let mut out = beats;
+    let new: Vec<Beat> = pages.into_iter().enumerate().map(|(i, p)| if i < last { Beat::Page(p) } else { Beat::Line(p) }).collect();
+    out.splice(at..=at, new);
+    out
+}
+
 /// What a choice added (BL-2944). The rules clear their log and events at the start of every move turn (`log_starts`
 /// goes up) and append to them otherwise (a catch, a run, the foe's turn after them, a send-in): after a clear the
 /// whole list is new, else what follows what was already seen.
@@ -740,6 +794,9 @@ pub(super) struct Player {
     pub speed: f32,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
+    /// The after-catch screen the queue waits at, and its answer (set by after_catch.rs).
+    pub flow: Option<FlowStage>,
+    pub flow_done: bool,
     /// A scripted battle (scripted_battle.rs): the battle takes no choice of the player's, though its buttons are drawn.
     pub demo: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
@@ -1028,6 +1085,10 @@ impl Player {
                 self.shown.push(l.to_owned());
             }
             match self.current.clone() {
+                Some(Beat::Flow(stage)) => {
+                    self.flow = Some(stage);
+                    self.flow_done = false;
+                }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
                     self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
@@ -1119,6 +1180,8 @@ impl Player {
             // A timed wait runs its own time: a beat that carries an animation or a pause is not passed by a press (D-462).
             Beat::Wait(secs) => self.t >= *secs,
             Beat::Choose => false,
+            // The after-catch screens answer for themselves (after_catch.rs sets `flow_done`).
+            Beat::Flow(_) => std::mem::take(&mut self.flow_done),
             Beat::Throw(item) => {
                 // AnimTask_ThrowBallSpecial_PlaySfx: SE_BALL_THROW; SpriteCB_ThrowBall_ShrinkMon: SE_BALL_TRADE as the
                 // Pokemon is pulled in; SpriteCB_ThrowBall_Bounce: SE_BALL_BOUNCE_1 as the ball first lands.
@@ -1503,7 +1566,19 @@ pub(super) fn run(
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();
             // A scripted battle's Pokemon is not kept (no givecaughtmon): the line saying where it went is never made.
-            let beats = beats_of(&new, over, &foe, (screen.demo.is_none()).then_some(to_team));
+            let kept = screen.demo.is_none();
+            let mut beats = beats_of(&new, over, &foe, kept.then_some(to_team));
+            // CT-4: where a caught Pokemon went, in FireRed's own words (Someone's PC or BILL'S, the box it was placed in, and the
+            // box that was full), predicted on a copy of the save by the one rule the field then applies for real.
+            if kept && !to_team && screen.battle.caught {
+                beats = with_pc_pages(beats, pc_pages(&session.state, &session.data, &foe));
+            }
+            // CT-2, CT-3: after "Gotcha!", FireRed's order: a first catch's data line and Pokedex page, then the nickname question.
+            if kept && screen.battle.caught {
+                let first = cry_species(&session.data, &screen.battle.mons[1].species).is_ok_and(|id| !session.state.pokedex.caught(id));
+                let ask = session.state.rules().nickname_after_catch();
+                beats = catch_beats(beats, &foe, first, ask);
+            }
             d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {
             // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
@@ -3018,5 +3093,21 @@ mod tests {
         assert!(p.choosing() && p.shown.len() == 2, "the question passed by itself to the buttons");
         // A person's words from the field's script wait, every page.
         assert!(waits_for_button(firered_native_prototype::engine::SPEECH_ID));
+    }
+
+    /// CT-2, CT-3 (BattleScript_SuccessBallThrow): after "Gotcha!" come, for a kind never caught, its data line and its Pokedex page, then the
+    /// nickname question; with the question on, the line of this game's own for a Pokemon that joined the team is left out.
+    #[test]
+    fn what_follows_gotcha_is_firered_s_order() {
+        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
+        let all = catch_beats(base(), "Pidgey", true, true);
+        assert_eq!(all, vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Page("PIDGEY's data was
+added to the POKéDEX.".into()), Beat::Flow(FlowStage::Dex), Beat::Flow(FlowStage::Ask), Beat::Return]);
+        // Not a first catch, no question (Modern): nothing is added and the line stays.
+        assert_eq!(catch_beats(base(), "Pidgey", false, false), base());
+        // A first catch without the question keeps the line, after the page.
+        let page_only = catch_beats(base(), "Pidgey", true, false);
+        assert_eq!(page_only[2], Beat::Flow(FlowStage::Dex));
+        assert!(page_only.contains(&Beat::Line("Pidgey was added to your team.".into())));
     }
 }

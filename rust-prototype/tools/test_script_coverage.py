@@ -157,15 +157,6 @@ STUB_GROUPS = {
         'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row (only after the game is cleared, which the game has no end for yet): one line, then LOG OFF',
         'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
-    "the scripts' music and fades": {
-        'playbgm': "a script's music change is read and not played",
-        'savebgm': "a script's saved music is read and not kept",
-        'fadenewbgm': "a script's music fade is read and not played",
-        'fadeoutbgm': "a script's music fade-out is read and not played",
-        'fadeinbgm': "a script's music fade-in is read and not played",
-        'fadedefaultbgm': "a script's return to the map's music is not played",
-        'fadescreen': "a script's fade of the screen to or from black or white is read and not drawn: the screen cuts (Daisy's grooming, the intro scenes)",
-    },
 }
 STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for name, why in names.items()}
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player

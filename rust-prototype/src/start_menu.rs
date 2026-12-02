@@ -71,6 +71,13 @@ impl StartMenu {
     pub fn selection(&self) -> String {
         format!("{}/{:?}/{:?}", self.cursor, self.picking, self.asking)
     }
+    /// An item used from the BAG that goes back to the field (a rod, the ESCAPE ROPE): every menu is left, none comes back when
+    /// the BAG closes (FireRed exits the whole menu to the field for these).
+    pub(super) fn leave_for_field(&mut self) {
+        self.open = false;
+        self.back_to = None;
+        self.just_changed = true;
+    }
     /// The highlighted row (for the smokes).
     pub(super) fn highlighted(&self) -> usize {
         self.cursor
