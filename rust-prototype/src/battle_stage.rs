@@ -201,10 +201,13 @@ pub(super) fn ball_key(ball: u16) -> &'static str {
 }
 /// The clips the importer gives every ball model, by name (tools/letsgo/import_letsgo_balls.py BALL_CLIPS).
 pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1", "Rock2", "Rock3", "Close", "Click", "Wait"];
-/// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m). The stage draws it this many times
-/// larger so the catch can be read from the battle's main view (3, as released; Let's Go's own size, 1, comes with a close shot of
-/// the catch, in the next release). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
-const BALL_SCALE: f32 = 3.0;
+/// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m), the size Let's Go draws it at. The stage
+/// draws every ball at that size, in the metres the people and the Pokemon stand in (1): the catch is read from the close shot
+/// below (`CATCH_EYE`). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
+const BALL_SCALE: f32 = 1.0;
+/// Where the catch's close camera stands from the ball (metres, from the ball's centre: to the side, above, in front), and its lens.
+const CATCH_EYE: Vec3 = Vec3::new(0.16, 0.11, 0.40);
+const CATCH_FOV_DEGREES: f32 = 30.;
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
 const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
@@ -680,15 +683,6 @@ pub(super) fn camera(
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
     ball: Query<&Transform, (With<BallPart>, Without<SceneCamera>)>,
 ) {
-    // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
-    if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
-        if let Ok(b) = ball.single() {
-            let eye = b.translation + Vec3::new(0.35, 0.2, 0.7) * (BALL_RADIUS / 0.127);
-            *camera.0 = Transform::from_translation(eye).looking_at(b.translation, Vec3::Y);
-            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 30_f32.to_radians(), near: 0.02, far: 600., ..default() });
-            return;
-        }
-    }
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on stage.
@@ -702,6 +696,16 @@ pub(super) fn camera(
     }
     if !on || p.menu {
         return;
+    }
+    // A catch cuts to a close shot of the ball on the ground, from its landing through the rocks and the click or the break-out
+    // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
+    if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
+        if let Ok(b) = ball.single() {
+            let aim = b.translation + Vec3::Y * BALL_RADIUS * 0.3;
+            *camera.0 = Transform::from_translation(b.translation + CATCH_EYE).looking_at(aim, Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
+            return;
+        }
     }
     // A trainer's opening cuts to its shots (BL-3233): placed from the trainers' spots and heights, no easing, no drift.
     if let Some(view) = director.player.view.filter(|v| v.is_cut()) {
