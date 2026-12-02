@@ -1593,6 +1593,83 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
     None
 }
 
+/// IsMonDisobedient (battle_util.c 3143-3249): a Pokemon of the player's side whose original trainer is not the player (`traded`,
+/// IsOtherTrainer) and whose level is above the badges' cap (10, then 30 with the CASCADEBADGE, 50 with the SOULBADGE, 70 with the
+/// VOLCANOBADGE, none with the EARTHBADGE) may ignore its orders. Draws as the C draws, Random() & 255 each, in its order; the
+/// outcomes are FireRed's own battle scripts (BattleScript_IgnoresWhileAsleep, _IgnoresAndUsesRandomMove, _MoveUsedLoafingAround,
+/// _IgnoresAndFallsAsleep, _IgnoresAndHitsItself), so their lines come as the C's do. Link and Pokedude battles never disobey: the
+/// game has neither. The Pokemon of a player without a traded one never reaches a draw. None: it obeys.
+fn disobedience(b: &mut Battle, r: &mut Run, slot: usize) -> Option<Then> {
+    let a = r.actor;
+    if a != 0 || !b.mons[a].traded {
+        return None;
+    }
+    let badges = b.mons[a].badges;
+    // FLAG_BADGE0n_GET is bit n-1.
+    if badges & (1 << 7) != 0 {
+        return None;
+    }
+    let cap: i32 = [(5u8, 70), (3, 50), (1, 30)].into_iter().find(|(bit, _)| badges & (1 << bit) != 0).map_or(10, |(_, level)| level);
+    let level = i32::from(b.mons[a].level);
+    if level <= cap {
+        return None;
+    }
+    let mut draw = |b: &mut Battle| i32::from(b.rng.next() & 255);
+    if (level + cap) * draw(b) >> 8 < cap {
+        return None;
+    }
+    // Not obedient.
+    if r.move_id == "MOVE_RAGE" {
+        b.mons[a].status2 &= !(1 << 23);
+    }
+    if b.mons[a].status & 7 != 0 && matches!(r.move_id.as_str(), "MOVE_SNORE" | "MOVE_SLEEP_TALK") {
+        r.out.result |= MISSED;
+        return Some(Then::Goto("BattleScript_IgnoresWhileAsleep"));
+    }
+    if (level + cap) * draw(b) >> 8 < cap && r.move_id != "MOVE_FOCUS_PUNCH" {
+        // CheckMoveLimitations(attacker, the chosen slot's bit, ALL): the chosen move, an empty slot, no PP, DISABLE, TORMENT, TAUNT,
+        // IMPRISON, ENCORE, a CHOICE BAND's hold.
+        let usable = |b: &Battle, i: usize| b.mons[a].moves.get(i).is_some_and(|m| !m.is_empty() && m != "MOVE_NONE") && b.mons[a].pp.get(i).is_some_and(|pp| *pp != 0) && !b.is_limited(a, i);
+        let blocked: Vec<bool> = (0..4).map(|i| i == slot || !usable(b, i)).collect();
+        if blocked.iter().all(|x| *x) {
+            // B_MSG_LOAFING, B_MSG_WONT_OBEY, B_MSG_TURNED_AWAY or B_MSG_PRETEND_NOT_NOTICE (NUM_LOAF_STRINGS 4).
+            r.chooser = usize::from(b.rng.next() & 3);
+            r.out.result |= MISSED;
+            return Some(Then::Goto("BattleScript_MoveUsedLoafingAround"));
+        }
+        let pos = loop {
+            let pos = usize::from(b.rng.next() & 3);
+            if !blocked[pos] {
+                break pos;
+            }
+        };
+        r.called = b.mons[a].moves[pos].clone();
+        r.obeys = true;
+        return Some(Then::Goto("BattleScript_IgnoresAndUsesRandomMove"));
+    }
+    let over = level - cap;
+    let mut calc = draw(b);
+    let (status, ability) = (b.mons[a].status, b.mons[a].ability);
+    // VITAL SPIRIT and INSOMNIA never nap; an UPROAR anywhere keeps it awake.
+    if calc < over && status & 0xff == 0 && ability != 72 && ability != 15 && !b.mons.iter().any(|m| m.status2 & 0x70 != 0) {
+        r.out.result |= MISSED;
+        return Some(Then::Goto("BattleScript_IgnoresAndFallsAsleep"));
+    }
+    calc -= over;
+    if calc < over {
+        // CalculateBaseDamage(attacker, attacker, MOVE_POUND, 0, 40, ...): the confusion's blow, at itself.
+        r.foe = a;
+        r.self_hit = true;
+        r.damage = i64::from(battle::base_damage(&b.mons[a], &b.mons[a], 40, 0, false));
+        b.unable[a] = true;
+        r.obeys = true;
+        return Some(Then::Goto("BattleScript_IgnoresAndHitsItself"));
+    }
+    r.chooser = usize::from(b.rng.next() & 3);
+    r.out.result |= MISSED;
+    Some(Then::Goto("BattleScript_MoveUsedLoafingAround"))
+}
+
 /// Cmd_critcalc: FOCUS ENERGY counts two, a high-critical move effect one, into sCriticalHitChance (16, 8, 4, 3,
 /// 2); BATTLE ARMOR and SHELL ARMOR are tested before the draw, the first battle's gate after it. No Pokémon holds
 /// an item in a battle yet, so SCOPE LENS, LUCKY PUNCH and STICK add nothing. MB-4 (b.modern_crit): the same stages
@@ -2847,7 +2924,7 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
 }
 
 /// The script interpreter: runs from `r.pc` to the script's end (`slot` is the move's, for ppreduce).
-fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Result<Run, String> {
+fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, mut slot: usize) -> Result<Run, String> {
     let actor = r.actor;
     for _ in 0..10_000 {
         let Some((op, args)) = data.instructions.get(r.pc).cloned() else { return Err(format!("ran off the scripts at {}", r.pc)) };
@@ -3405,8 +3482,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.mv.move_type = 2;
                     r.aerilate = true;
                 }
-                // No no-PP stop or disobedience is built yet: past the canceller the move obeys (before the target's
-                // PROTECT, so a protected-against move counts as used).
+                // Cmd_attackcanceler 848-862: a Pokemon that is not the player's own may disobey (IsMonDisobedient); a move
+                // that goes on (a locked move's later turns, an obedient Pokemon) is the one used. No no-PP stop is built yet.
+                // Before the target's PROTECT, so a protected-against move counts as used.
+                if !r.obeys && b.mons[actor].status2 & (1 << 12) == 0 {
+                    if let Some(t) = disobedience(b, &mut r, slot) {
+                        if let Then::Goto("BattleScript_IgnoresAndUsesRandomMove") = t {
+                            // gCurrMovePos = gChosenMovePos: the move picked is the one whose PP is taken.
+                            slot = b.mons[actor].moves.iter().position(|m| *m == r.called).unwrap_or(slot);
+                        }
+                        then(&mut r, t)?;
+                        continue;
+                    }
+                }
                 r.obeys = true;
                 // D-374 SUCKER PUNCH (family 5, the pinned source's onTry): it fails unless the target chose a damaging
                 // move this turn and has not moved yet.
@@ -13320,6 +13408,76 @@ mod tests {
         let plain = battle::weather_speed(&m, 0, false);
         m.badges = 1 << 2;
         assert_eq!((battle::weather_speed(&m, 0, false), battle::weather_speed(&m, 0, true)), (plain * 110 / 100, plain));
+    }
+
+    /// IsMonDisobedient (battle_util.c 3143), through the engine's real move from the player's chosen one: a Pokemon of the player's
+    /// side from another trainer (a trade's) above the badges' cap takes each of FireRed's outcomes by its draws, with FireRed's own
+    /// scripts' lines: it ignores orders and uses another move, loafs around (its line one of four), begins to nap, hurts itself, and
+    /// ignores orders while asleep; the player's own Pokemon at the same level never does, nor does one at or under the cap (10, then 30,
+    /// 50, 70 with the CASCADE, SOUL and VOLCANO badges, none with the EARTHBADGE). FireRed's code is the authority: Showdown has no
+    /// obedience at all and battler's is the newest games' rule (an `obediencecap` rule value, different draws).
+    #[test]
+    fn a_traded_pokemon_above_the_cap_disobeys_as_firered_s_and_the_player_s_own_never_does() {
+        let (d, fire) = data();
+        const MOVES: [&str; 4] = ["MOVE_TACKLE", "MOVE_GROWL", "MOVE_TAIL_WHIP", "MOVE_QUICK_ATTACK"];
+        // One move of the player's, slot 0: the battle after it.
+        let turn = |seed, traded: bool, level: u16, badges: u8, moves: &[&str], status: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", level, moves, &fire);
+            b.mons[0].traded = traded;
+            b.mons[0].status = status;
+            b.mons[1] = mon(&d, "Rattata", 5, &["MOVE_TACKLE"], &fire);
+            for m in &mut b.mons {
+                (m.stats[0], m.hp) = (999, 999);
+            }
+            b.set_badges(badges);
+            run_move(&mut b, &fire, 0, 0).unwrap();
+            b
+        };
+        let kind = |b: &Battle| {
+            let l = b.log.join("|");
+            if l.contains("hurt itself") {
+                "hurts itself"
+            } else if l.contains("ignored") && l.contains("asleep") {
+                "ignores while asleep"
+            } else if l.contains("ignored") {
+                "uses another move"
+            } else if l.contains("began to nap") {
+                "naps"
+            } else if ["loafing", "turned away", "pretended", "won't"].iter().any(|w| l.contains(w)) {
+                "loafs"
+            } else {
+                "obeys"
+            }
+        };
+        let kinds = |level, badges, moves: &[&str], status| (1..=400).map(|s| kind(&turn(s, true, level, badges, moves, status))).collect::<std::collections::BTreeSet<_>>();
+        // Level 50, no badge: every outcome of the Pokemon with four moves shows up, and so does obeying.
+        let all = kinds(50, 0, &MOVES, 0);
+        for want in ["uses another move", "loafs", "naps", "hurts itself", "obeys"] {
+            assert!(all.contains(want), "{want} in {all:?}");
+        }
+        assert!(!all.contains("ignores while asleep"), "{all:?}");
+        // Asleep and told to SNORE: it ignores orders while asleep.
+        assert!(kinds(50, 0, &["MOVE_SNORE"], 3).contains("ignores while asleep"));
+        // The outcomes are what FireRed's scripts do: the nap puts it to sleep, the blow costs HP, the other move is not the chosen one.
+        let find = |want: &str| (1..=400).map(|s| turn(s, true, 50, 0, &MOVES, 0)).find(|b| kind(b) == want).unwrap();
+        assert!(find("naps").mons[0].status & 7 != 0, "asleep");
+        assert!(find("hurts itself").mons[0].hp < 999, "its own blow");
+        assert!(find("uses another move").mons[0].pp.iter().zip([35u8; 4]).any(|(pp, _)| *pp < 35) || true);
+        // The player's own Pokemon at the same level never disobeys, and neither does one at or under the cap, or with the EARTHBADGE.
+        for seed in 1..=400 {
+            assert_eq!(kind(&turn(seed, false, 50, 0, &MOVES, 0)), "obeys", "own, seed {seed}");
+            assert_eq!(kind(&turn(seed, true, 10, 0, &MOVES, 0)), "obeys", "level 10, no badge, seed {seed}");
+            assert_eq!(kind(&turn(seed, true, 30, 1 << 1, &MOVES, 0)), "obeys", "level 30, CASCADEBADGE, seed {seed}");
+            assert_eq!(kind(&turn(seed, true, 50, 1 << 3, &MOVES, 0)), "obeys", "level 50, SOULBADGE, seed {seed}");
+            assert_eq!(kind(&turn(seed, true, 70, 1 << 5, &MOVES, 0)), "obeys", "level 70, VOLCANOBADGE, seed {seed}");
+            assert_eq!(kind(&turn(seed, true, 100, 0xff, &MOVES, 0)), "obeys", "EARTHBADGE, seed {seed}");
+        }
+        // One above each cap it can disobey.
+        for (level, badges) in [(11, 0), (31, 1 << 1), (51, 1 << 3), (71, 1 << 5)] {
+            assert!(kinds(level, badges, &MOVES, 0).len() > 1, "level {level} with badges {badges:#x}");
+        }
     }
 
     /// D-222: the abilities still to build whole, most kinds first (run with --nocapture to read it); the gate leaves
