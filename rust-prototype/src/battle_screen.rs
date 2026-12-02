@@ -1261,7 +1261,7 @@ pub(super) fn draw(
             let arrows = !matches!(action, Action::BallPrev | Action::BallNext) || several;
             // The old man's menu: FIGHT, BAG, POKeMON and RUN as FireRed draws them; his moves are not the player's.
             let exists = match &screen.demo {
-                Some(_) => matches!(action, Action::Bag | Action::Team | Action::Run),
+                Some(_) => matches!(action, Action::Bag | Action::Team | Action::Run) || (bagging.is_some() && matches!(action, Action::BagItem(_) | Action::BagBack)),
                 None => button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()),
             };
             let want = if arrows && exists { Display::Flex } else { Display::None };
