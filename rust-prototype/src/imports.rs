@@ -93,7 +93,7 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions and riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
         // Older music: recipe 4 gains the repeat without a gap (BL-3051), recipe 5 FireRed's sounds and cries (W-3),
@@ -131,7 +131,7 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions and riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
         // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4; from recipe 4, nothing.
