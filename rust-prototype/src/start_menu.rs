@@ -471,7 +471,7 @@ pub(super) fn controls(
                     menu.leaving = None;
                     menu.open = false;
                     menu.just_changed = true;
-                    if leave == Leave::Title { title.ask_return() } else { title.ask_quit() }
+                    if leave == Leave::Title { title.ask_return(true) } else { title.ask_quit() }
                 }
                 None => {}
             }

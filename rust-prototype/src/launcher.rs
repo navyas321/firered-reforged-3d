@@ -148,6 +148,9 @@ pub(super) enum Ask {
     Title,
     /// In the game: FireRed's save question before QUIT THE GAME (BL-3060).
     Quit,
+    /// In the game, while a script runs (OPTION stays open then): the game cannot be saved in the middle of a script
+    /// (field_screen::may_save), so the title asks plainly, with NO first, and the last good save stays.
+    TitleUnsaved,
 }
 
 impl Ask {
@@ -163,6 +166,7 @@ impl Ask {
             }
             Ask::OldSaves(_) => OLD_SAVES_LINE.into(),
             Ask::Title | Ask::Quit => super::start_menu::SAVE_QUESTION.into(),
+            Ask::TitleUnsaved => "Go back to the title? Progress since the last save in this scene is not kept.".into(),
         }
     }
 }
@@ -287,15 +291,16 @@ impl Launcher {
         self.root
     }
     pub fn blocks_field(&self) -> bool {
-        self.open || self.just_changed || self.question.as_ref().is_some_and(|(a, _)| matches!(a, Ask::Title | Ask::Quit))
+        self.open || self.just_changed || self.question.as_ref().is_some_and(|(a, _)| matches!(a, Ask::Title | Ask::Quit | Ask::TitleUnsaved))
     }
     /// A YES / NO question is up (the controller answers it as SAVE's).
     pub fn asking(&self) -> bool {
         self.question.is_some()
     }
     /// RETURN TO TITLE from OPTION, in the game: FireRed's save question first.
-    pub fn ask_return(&mut self) {
-        self.question = Some((Ask::Title, true));
+    /// `may_save`: false while a script runs, when the game cannot be saved (field_screen::may_save).
+    pub fn ask_return(&mut self, may_save: bool) {
+        self.question = Some(if may_save { (Ask::Title, true) } else { (Ask::TitleUnsaved, false) });
         self.just_changed = true;
     }
     /// QUIT THE GAME from EXIT (BL-3060): FireRed's save question first, then the game closes.
@@ -396,9 +401,17 @@ pub(super) fn controls(
             match (what, answer) {
                 // FireRed's save question: YES saves, NO does not, B stays in the game.
                 // The B that closes it must not also reach the field (where Esc with nothing open quits).
-                (Ask::Title | Ask::Quit, Some(_)) if back => {
+                (Ask::Title | Ask::Quit | Ask::TitleUnsaved, Some(_)) if back => {
                     l.question = None;
                     l.just_changed = true;
+                }
+                (Ask::TitleUnsaved, Some(go)) => {
+                    l.question = None;
+                    if go {
+                        l.pending = Some(Act::Title { save: false });
+                    } else {
+                        l.just_changed = true;
+                    }
                 }
                 (Ask::Title, Some(save)) => {
                     l.question = None;
