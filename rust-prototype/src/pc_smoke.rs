@@ -129,14 +129,15 @@ pub(super) fn drive(
         }
         // The menu stands a moment for its picture, then the first row.
         Stage::Menu => {
-            if sm.t == 60 {
+            // (The flicker is 42 frames of the game's sixty a second: about 170 of the run's.)
+            if sm.t == 260 {
                 sm.check("the screen is lit once it has flickered on", field.pc.lit(), String::new());
                 shot(sm, &mut c, 0);
             }
-            if sm.t > 120 && ready && (field.wants_choice() || reading) {
+            if sm.t > 300 && ready && (field.wants_choice() || reading) {
                 press(sm, &mut keys, KeyCode::Space);
             }
-            if sm.t > 120 && boxes.open {
+            if sm.t > 300 && boxes.open {
                 sm.next(Stage::Storage);
             }
         }
@@ -167,7 +168,7 @@ pub(super) fn drive(
             }
         }
         Stage::LogOff => {
-            if idle && sm.t > 100 {
+            if idle && sm.t > 100 && !sm.taken[2] {
                 sm.check("the screen is dark after LOG OFF", !field.pc.lit(), String::new());
                 shot(sm, &mut c, 2);
             }
