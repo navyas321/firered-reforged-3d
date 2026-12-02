@@ -62,6 +62,9 @@ pub(super) enum Mode {
     Remember(usize),
     /// "Forget which move?" for the move chosen there, with the highlighted slot.
     RememberForget(u16, usize),
+    /// A script's `special ChoosePartyMon` (party_menu_specials.c 14, PARTY_ACTION_CHOOSE_AND_CLOSE): "Choose a POKéMON."; A on a
+    /// card answers at once with no card menu, B cancels (`Effect::Chosen`, `Effect::Cancelled`).
+    Choose,
     /// An item from the BAG waits for a Pokemon: "Use on which POKéMON?" (item_flow.rs, 0.10.0 S-7).
     UseItem,
     /// The same item asks which move ("Restore which move?", "Boost PP of which?"), with the highlighted slot.
@@ -131,6 +134,25 @@ pub(super) enum Effect {
     Swap(usize, usize),
     /// A new nickname for the slot: None gives the kind's own name back.
     Rename(usize, Option<String>),
+    /// The script's chooser: A on this card (the screen has closed).
+    Chosen(usize),
+    /// The script's chooser: B or Esc (the screen has closed).
+    Cancelled,
+}
+
+/// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
+/// HandleChooseMonCancel (1252) puts in gSpecialVar_0x8004; the scripts test it with `goto_if_ge VAR_0x8004, PARTY_SIZE`.
+pub(super) const CHOOSE_CANCEL: u16 = 7;
+
+/// The script's chooser has ended: FireRed's answer in VAR_0x8004 (HandleChooseMonSelection 1200: the slot;
+/// HandleChooseMonCancel 1252: SLOT_CANCEL), for the script that waits.
+pub(super) fn answer_choice(state: &mut firered_native_prototype::core::State, effect: &Effect) {
+    let slot = match effect {
+        Effect::Chosen(slot) => *slot as u16,
+        Effect::Cancelled => CHOOSE_CANCEL,
+        _ => return,
+    };
+    let _ = state.events.var_set(0x8004, slot);
 }
 
 impl Team {
@@ -151,6 +173,11 @@ impl Team {
         self.mode = Mode::Name(Entry::new("", name_entry::POKEMON_NAME_MAX));
         self.script_name = true;
     }
+    /// A script's chooser (`special ChoosePartyMon`): the cursor on the first card, as InitPartyMenu leaves it.
+    pub fn open_for_choice(&mut self) {
+        self.open_at(false);
+        self.mode = Mode::Choose;
+    }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
         self.open_at(false);
@@ -169,6 +196,24 @@ impl Team {
     pub fn press(&mut self, press: Press, len: usize, name: &str) -> Effect {
         let len = len.max(1);
         let step = |cursor: usize, back: bool| if back { (cursor + len - 1) % len } else { (cursor + 1) % len };
+        // A script waits on the chooser: whatever closes it (B, Esc) answers "nothing chosen"; A answers the highlighted card.
+        if matches!(self.mode, Mode::Choose) {
+            match press {
+                Press::Up | Press::Prev => self.cursor = step(self.cursor, true),
+                Press::Down | Press::Next => self.cursor = step(self.cursor, false),
+                Press::Confirm => {
+                    let slot = self.cursor.min(len - 1);
+                    self.close();
+                    return Effect::Chosen(slot);
+                }
+                Press::Back | Press::Close => {
+                    self.close();
+                    return Effect::Cancelled;
+                }
+                Press::Left | Press::Right => {}
+            }
+            return Effect::None;
+        }
         if press == Press::Close && !matches!(self.mode, Mode::Name(_)) {
             self.close();
             return Effect::None;
@@ -226,7 +271,7 @@ impl Team {
             // The keys of the small menu, REMEMBER A MOVE and FORGET A MOVE need the Pokemon's moves: `menu_press`, `remember_press`.
             (Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..), _) => {}
             // An item's chooser has its own keys (item_flow::press).
-            (Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_), _) => {}
+            (Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
@@ -381,6 +426,10 @@ pub(super) fn controls(
         return;
     }
     if battle.active || session.state.party.is_empty() {
+        // A script that waits on the chooser still gets its answer ("nothing chosen"), never waits for ever.
+        if matches!(team.mode, Mode::Choose) {
+            answer_choice(&mut session.state, &Effect::Cancelled);
+        }
         team.close();
         team.just_closed = true;
         return;
@@ -484,8 +533,10 @@ pub(super) fn controls(
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
-        if let Effect::Swap(a, b) = team.press(press, len, &name) {
-            session.state.party.swap(a, b);
+        match team.press(press, len, &name) {
+            Effect::Swap(a, b) => session.state.party.swap(a, b),
+            effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
+            _ => {}
         }
         // One press a frame: a key that opened the name entry must not also type in it.
         break;

@@ -230,6 +230,9 @@ pub(super) struct BattleFlowSmoke {
     /// Keys pressed while "Forget which move?" was open, this case.
     forget_keys: u32,
     max_hp_before: u16,
+    /// LevelUp: the battle box's (level, HP, maximum HP) and the battle's own (HP, maximum HP) as each "grew to" line
+    /// first shows (BL-3232: the box takes the level with its HP numbers as the full bar empties).
+    box_at_grew: Vec<(u16, u16, u16, u16, u16)>,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
     step_secs: f32,
@@ -240,6 +243,8 @@ pub(super) struct BattleFlowSmoke {
     /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
     ball_key: String,
     ball_shots: u32,
+    /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
+    ball_rest_from: usize,
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
@@ -362,7 +367,12 @@ pub(super) fn drive(
             Some(Ball::Held) => Some("hand".to_string()),
             Some(Ball::Flying(k)) => Some(format!("flight{}", (k * 4.) as u32)),
             Some(Ball::Opening(k)) => Some(format!("opening{}", (k * 4.) as u32)),
-            Some(Ball::Resting(_)) => Some("rest".to_string()),
+            Some(Ball::Resting(_)) => {
+                if !sm.ball_key.contains("rest") {
+                    sm.ball_rest_from = sm.frames as usize;
+                }
+                Some(format!("rest{}", (sm.frames as usize).saturating_sub(sm.ball_rest_from) / 18))
+            }
             Some(Ball::Returning(k)) => Some(format!("return{}", (k * 2.) as u32)),
         };
         if let Some(phase) = phase {
@@ -424,6 +434,14 @@ pub(super) fn drive(
     }
     // A page FireRed's text waits on is passed by a press (one every eight frames), as a player does. OAK's first
     // waiting page is held up first for a picture of it with its prompt (the box shows it).
+    if case == Case::LevelUp && director.player.waiting_for_button() {
+        let grew = director.player.shown.last().and_then(|l| l.replace('\n', " ").strip_prefix("BULBASAUR grew to LV. ").and_then(|n| n.trim_end_matches('!').parse::<u16>().ok()));
+        if let (Some(level), Some(b)) = (grew, director.player.box_of(0)) {
+            if !sm.box_at_grew.iter().any(|(l, ..)| *l == level) {
+                sm.box_at_grew.push((level, b.hp, b.max, battle.battle.mons[0].hp, battle.battle.mons[0].stats[0]));
+            }
+        }
+    }
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
         let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
@@ -1282,6 +1300,14 @@ pub(super) fn drive(
                         up(sm.level_before + 1)
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
+                            // BL-3232: at each "grew to" line the box already shows that level's maximum HP and the current
+                            // HP raised by the same amount (the HP lost stays the same); the last one is the battle's own numbers.
+                            && {
+                                let at = |n: u16| sm.box_at_grew.iter().find(|(l, ..)| *l == n).copied();
+                                let (first, last) = (at(u16::from(sm.level_before) + 1), at(u16::from(sm.level_before) + 2));
+                                first.is_some_and(|(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max - hp == now_max - now_hp)
+                                    && last.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp && first.is_some_and(|(_, _, m1, ..)| max > m1))
+                            }
                             && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
                             && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("BULBASAUR learned LEECH SEED!"))
