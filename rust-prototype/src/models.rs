@@ -29,6 +29,9 @@ pub(super) enum Role {
     Shown,
     /// A team member drawn once into a card portrait (portraits.rs), on its own render layer.
     Portrait(usize),
+    /// The Pokemon the player rides (R6): follows the player's model (ride_mount), drawn at the native size its rider motions
+    /// were made for.
+    Mount,
 }
 /// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
 /// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
@@ -69,8 +72,12 @@ pub(super) struct Character {
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
+    /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
+    ride_rate: f32,
+    /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
+    rider_lift: f32,
 }
-struct Model {
+pub(super) struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
     /// few hundred MB in memory if all were loaded at start), and dropped when nothing shows it.
     path: String,
@@ -115,6 +122,10 @@ struct Model {
     /// of it, the rider at 1), and the length in seconds of its RideIdle and RideWalk.
     ride_scale: f32,
     ride_s: [f32; 2],
+    /// RD-1: the files make the kind a water rider (the importer's `ride_medium`): not ridden on land. And the ride-walk speed,
+    /// metres a second at the size drawn.
+    ride_water: bool,
+    ride_speed: f32,
     /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
     lift_m: f32,
 }
@@ -210,6 +221,13 @@ impl Catalog {
     /// RD-1: the kind can be ridden (the importer read it from the made files; nothing is listed here).
     pub(super) fn rideable(&self, key: &str) -> bool {
         self.0.get(key).is_some_and(|m| m.rideable)
+    }
+    /// RD-1: the Pokemon of Pokedex number `dex` as a mount for the land, if its made model carries the riding motions and the
+    /// files do not make it a water rider (the manifest's `rideable` and `ride_medium`): the model's key, the Mount (its speed from the
+    /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
+    /// ride-walk speed in metres a second at that size.
+    pub(super) fn land_mount(&self, dex: u16) -> Option<(String, firered_native_prototype::riding::Mount, f32, f32, f32)> {
+        land_mount_in(&self.0, dex)
     }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
@@ -913,7 +931,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, ride: None },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, ride: None, ride_rate: 1., rider_lift: 0. },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -987,9 +1005,21 @@ pub(super) fn setup(
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
 }
+/// land_mount over the catalog's models.
+pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<(String, firered_native_prototype::riding::Mount, f32, f32, f32)> {
+    let (key, m) = models.iter().find(|(_, m)| m.dex == dex && dex != 0)?;
+    if !m.rideable || m.ride_water {
+        return None;
+    }
+    let red = models.get("red")?;
+    let mount = 1. / m.ride_scale;
+    let (scale, lift) = (mount, mount * m.lift_m - red.lift_m);
+    let native = m.ride_speed / m.ride_scale;
+    Some((key.clone(), firered_native_prototype::riding::Mount::new(dex, native), scale, lift, native))
+}
 /// A manifest entry of assets/models/slice-models.json as the catalog holds it: everything the importers wrote, with the
 /// defaults of an import from before it.
-fn model_from_entry(entry: &serde_json::Value) -> Model {
+pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
     let mut speeds = [0.; 3];
     for (i, v) in entry["clip_speed"].as_array().into_iter().flatten().take(3).enumerate() {
         speeds[i] = v.as_f64().unwrap_or(0.) as f32;
@@ -1014,6 +1044,8 @@ fn model_from_entry(entry: &serde_json::Value) -> Model {
         rideable: entry["rideable"].as_bool().unwrap_or(false),
         ride_scale: entry["ride_scale"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(1.) as f32,
         ride_s: [seconds("RideIdle"), seconds("RideWalk")],
+        ride_water: entry["ride_medium"].as_str() == Some("water"),
+        ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
     }
 }
@@ -1340,7 +1372,7 @@ pub(super) fn update(
                 battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting)
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
-            Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => true,
+            Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => true,
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
                 // opening to its end (a wild battle has none: no key).
@@ -1417,7 +1449,7 @@ pub(super) fn update(
                 },
                 _ => (false, None),
             },
-            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => (false, None),
+            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !battle.active;
         let stride = catalog.0.get(&root.key).map_or([0.; 3], |m| m.stride);
@@ -1426,6 +1458,22 @@ pub(super) fn update(
         root.motion = mover.clip;
         root.rate = mover.rate;
         root.mover = mover;
+        // Riding (R6): RED plays his rider motion for the mount, raised to sit on it (the mount follows him, ride_mount).
+        if matches!(root.role, Role::Player) {
+            match s.game.mount.filter(|_| firered_native_prototype::riding::rider_shown(true, battle.active)).and_then(|m| catalog.land_mount(m.species).map(|r| (m, r))) {
+                Some((mount, (_, _, _, lift, native))) => {
+                    let walking = root.motion != 0;
+                    root.ride = Some((format!("Ride{:04}{}", mount.species, if walking { "Walk" } else { "Idle" }), None));
+                    root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
+                    root.rider_lift = lift;
+                    transform.translation.y += lift;
+                }
+                None => {
+                    root.ride = None;
+                    root.rider_lift = 0.;
+                }
+            }
+        }
         // A person standing while their line prints plays their talking move (a pack with none stands, attach_clips).
         // (Only a person: a thing or a Pokemon placed as an object never gestures, whatever clips its model has.)
         if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
@@ -1470,7 +1518,13 @@ pub(super) fn update(
                     if let Some(active) = player.animation_mut(node) { active.seek_to(t); }
                     player.pause_all();
                 } else {
-                    player.resume_all();
+                    // Riding in the field: at the pace of the move, and still where the world stands still.
+                    if let Some(active) = player.animation_mut(node) { active.set_speed(root.ride_rate); }
+                    if !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_))) {
+                        player.pause_all();
+                    } else {
+                        player.resume_all();
+                    }
                 }
             }
             continue;
@@ -1535,6 +1589,46 @@ pub(super) fn update(
                 root.action = Some((LOSE, f32::MAX));
             }
         }
+    }
+}
+/// Riding (R6): the Pokemon the player rides stands under RED, at the size its rider motions were made for, turned as he is and
+/// playing the ride motion that matches his (RideIdle, RideWalk at his pace); gone when he is not riding, drawn in the field only
+/// (a battle starts with the mount away; FireRed's avatar flags, so the mount is still set after it, riding.rs).
+pub(super) fn ride_mount(
+    mut c: Commands,
+    s: Res<Simulation>,
+    catalog: Res<Catalog>,
+    battle: Res<battle_screen::Screen>,
+    mut roots: Query<(Entity, &mut Character, &mut Transform, &mut Visibility)>,
+) {
+    let wanted = s.game.mount.and_then(|m| catalog.land_mount(m.species));
+    let mut player = None;
+    for (_, root, transform, visibility) in &roots {
+        if matches!(root.role, Role::Player) {
+            player = Some((*transform, *visibility, root.ride.as_ref().map(|(n, _)| n.ends_with("Walk")), root.ride_rate, root.rider_lift));
+        }
+    }
+    let mut found = false;
+    for (entity, mut root, mut transform, mut visibility) in &mut roots {
+        if !matches!(root.role, Role::Mount) {
+            continue;
+        }
+        match (&wanted, &player) {
+            (Some((key, _, scale, _, _)), Some((at, shown, walking, rate, lift))) if *key == root.key && !found => {
+                found = true;
+                transform.translation = at.translation - Vec3::Y * *lift;
+                transform.rotation = at.rotation;
+                transform.scale = Vec3::splat(*scale);
+                *visibility = if !firered_native_prototype::riding::rider_shown(true, battle.active) || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited };
+                root.ride = Some((if walking.unwrap_or(false) { "RideWalk" } else { "RideIdle" }.to_owned(), None));
+                root.ride_rate = *rate;
+            }
+            _ => c.entity(entity).despawn(),
+        }
+    }
+    if let (false, Some((key, _, scale, _, _)), Some((at, _, _, _, lift))) = (found, wanted, player) {
+        let e = spawn(&mut c, &catalog, &key, Role::Mount, at.translation - Vec3::Y * lift);
+        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(scale)));
     }
 }
 /// A model's head joint by its name, whatever its case or prefix: ends with "head", not an effect locator (loc_eff_head). The

@@ -581,7 +581,7 @@ impl Controller {
         let m = world.map(&game.map);
         let running =
             run && game.running_shoes && m.allow_running && m.behavior(game.position) != 0x0a;
-        let stride = 1. / if running { 8. } else { 16. };
+        let stride = 1. / game.mount.map_or(if running { 8. } else { 16. }, |m| f32::from(m.ticks_per_tile()));
         let steps = (stride / 0.035_f32).ceil() as usize;
         for _ in 0..steps {
             let before = self.position;

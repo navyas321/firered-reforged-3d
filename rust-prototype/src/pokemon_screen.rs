@@ -4,7 +4,7 @@
 //! experience and what the next level needs, its four moves with PP, and SUMMARY, SWITCH, NICKNAME, CANCEL.
 //! Summary replaces the lower half of the panel with its three pages as tabs. NICKNAME shows the name entry.
 //! What was drawn is kept in `Shown`, so the Team smoke can check it without reading pixels.
-use super::team_screen::{self, ACTIONS, Mode, PAGES, Team};
+use super::team_screen::{self, Mode, PAGES, Team};
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
@@ -585,7 +585,7 @@ pub(super) fn draw(
                             });
                         } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
-                                for (i, a) in ACTIONS.iter().enumerate() {
+                                for (i, a) in team_screen::actions(team.rideable).iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
                                 }
                             });

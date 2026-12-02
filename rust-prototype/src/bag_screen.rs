@@ -155,6 +155,10 @@ pub(super) const NOT_YET: &str = "This can't be used yet.";
 /// What USE says for an item (D-98): FireRed's own refusal where FireRed refuses it in the field (no field
 /// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
+    // The BICYCLE (FieldUseFunc_Bike) is used on the field itself: no line here, the riding answers (ride_field.rs).
+    if data.ids.get("ITEM_BICYCLE") == Some(&id) {
+        return String::new();
+    }
     // An item for a Pokemon (medicine, PP, RARE CANDY, stones, SACRED ASH) opens the chooser: no line (item_flow.rs).
     if matches!(firered_native_prototype::item_use::field_use(data, id), firered_native_prototype::item_use::FieldUse::Party | firered_native_prototype::item_use::FieldUse::Pouch(_)) {
         return String::new();
@@ -266,6 +270,7 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    mut ride: ResMut<super::ride_field::RideAsk>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -307,8 +312,14 @@ pub(super) fn controls(
             state.bag.remove(data, id, n);
         }
         if let (Effect::Choose, Some((id, _))) = (effect, current) {
+            // The BICYCLE leaves the menus and asks the field to get RED on or off (FieldUseFunc_Bike, ride_field.rs).
+            if session.data.ids.get("ITEM_BICYCLE") == Some(&id) {
+                ride.0 = Some(super::ride_field::Ask::Bicycle);
+                bag.open = false;
+                bag.just_closed = true;
+                bag.mode = Mode::List;
             // The POKéMON screen opens as the chooser; the BAG waits behind it (item_flow.rs).
-            if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
+            } else if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
                 // The TM CASE and the BERRY POUCH open their own list (FieldUseFunc_TmCase, _BerryPouch).
                 bag.pocket = pouch;
                 bag.mode = Mode::List;

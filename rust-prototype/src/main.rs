@@ -11,6 +11,7 @@ macro_rules! eprintln {
 }
 mod bag_draw;
 mod boxes_screen;
+mod ride_field;
 mod bag_screen;
 mod choice_screen;
 mod choice_smoke;
@@ -1202,6 +1203,7 @@ fn main() {
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
+        .init_resource::<ride_field::RideAsk>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
@@ -1294,6 +1296,7 @@ fn main() {
         .add_systems(Update, models::cache.after(models::update))
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
+        .add_systems(Update, models::ride_mount.after(models::update))
         .add_systems(Update, models::fill_bases)
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
@@ -1310,7 +1313,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, ride_field::handle, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),

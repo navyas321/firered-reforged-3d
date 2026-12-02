@@ -8,6 +8,9 @@
 //! - `look`: the compass direction the camera looks in, in degrees: 0 north, 90 east, 180 south, 270 west;
 //! - `pitch`: radians above the horizon (the game's own is 0.42; the player can reach 0.05 to 1.2);
 //! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6);
+//! - `ride`: optional, a Pokedex number: the player rides that kind in the picture (R6; it must be one the made files let carry
+//!   him on land, and the map must allow cycling or he is off at once);
+//! - `ask`: optional, true: the BICYCLE is used at the place, as from the BAG (the answer is FireRed's line where it is refused);
 //! - `wait`: optional, seconds before the picture of a shot on the same map as the one before (people walking:
 //!   pictures about a second apart, 0.9.0 C-3); otherwise the camera's settling time.
 //!
@@ -37,6 +40,8 @@ pub(super) struct Shot {
     pub pitch: f32,
     pub boom: Option<f32>,
     pub wait: Option<f32>,
+    pub ride: Option<u16>,
+    pub ask: bool,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -80,6 +85,8 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 pitch: num("pitch")?,
                 boom: s["boom"].as_f64().map(|v| v as f32),
                 wait: s["wait"].as_f64().map(|v| v as f32),
+                ride: s["ride"].as_u64().map(|v| v as u16),
+                ask: s["ask"].as_bool().unwrap_or(false),
             })
         })
         .collect()
@@ -123,6 +130,7 @@ pub(super) fn drive(
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
     mut clear: ResMut<ClearColor>,
+    (catalog, mut ride): (Res<super::models::Catalog>, ResMut<super::ride_field::RideAsk>),
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
@@ -146,6 +154,10 @@ pub(super) fn drive(
         }
         s.free.position = [shot.x, shot.z];
         s.game.position = Cell(shot.x.round() as i32, shot.z.round() as i32);
+        s.game.mount = shot.ride.and_then(|dex| catalog.land_mount(dex)).map(|(_, mount, ..)| mount);
+        if shot.ask {
+            ride.0 = Some(super::ride_field::Ask::Bicycle);
+        }
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
         // The player faces the way the camera looks, as when walking away from it.

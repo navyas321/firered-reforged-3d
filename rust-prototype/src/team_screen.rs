@@ -20,15 +20,24 @@ pub(super) enum Action {
     Summary,
     Switch,
     Nickname,
+    /// RIDE (R6): in a rideable Pokemon's list only, before CANCEL.
+    Ride,
     Cancel,
 }
 pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
+/// The same with RIDE, for a Pokemon the made files let carry RED on land.
+pub(super) const ACTIONS_RIDE: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Ride, Action::Cancel];
+/// The actions of the highlighted Pokemon's panel.
+pub(super) fn actions(rideable: bool) -> &'static [Action] {
+    if rideable { &ACTIONS_RIDE } else { &ACTIONS }
+}
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Summary => "SUMMARY",
             Action::Switch => "SWITCH",
             Action::Nickname => "NICKNAME",
+            Action::Ride => "RIDE",
             Action::Cancel => "CANCEL",
         }
     }
@@ -107,6 +116,8 @@ pub(super) struct Team {
     /// A script's `special ChangePokemonNickname` opened the screen on the name entry of one Pokemon (FireRed's
     /// naming screen over the field): finishing or leaving closes the screen and the script goes on.
     pub script_name: bool,
+    /// The highlighted Pokemon can be ridden (R6): its list has RIDE. Set by the controls before each press.
+    pub rideable: bool,
 }
 
 /// One press on the open screen.
@@ -138,6 +149,8 @@ pub(super) enum Effect {
     Chosen(usize),
     /// The script's chooser: B or Esc (the screen has closed).
     Cancelled,
+    /// RIDE on this card (the screen has closed).
+    Ride(usize),
 }
 
 /// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
@@ -218,6 +231,7 @@ impl Team {
             self.close();
             return Effect::None;
         }
+        let list = actions(self.rideable);
         match (&mut self.mode, press) {
             (Mode::Name(_), _) => {}
             (Mode::List, Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
@@ -234,11 +248,11 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            (Mode::Actions(i), Press::Up) => *i = (*i + ACTIONS.len() - 1) % ACTIONS.len(),
-            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % ACTIONS.len(),
+            (Mode::Actions(i), Press::Up) => *i = (*i + list.len() - 1) % list.len(),
+            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % list.len(),
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
-            (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
+            (Mode::Actions(i), Press::Confirm) => match list[(*i).min(list.len() - 1)] {
                 Action::Summary => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
@@ -248,6 +262,11 @@ impl Team {
                     self.mode = Mode::List;
                 }
                 Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
+                Action::Ride => {
+                    let slot = self.cursor;
+                    self.close();
+                    return Effect::Ride(slot);
+                }
                 Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
@@ -412,6 +431,7 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    (catalog, mut ride): (Res<super::models::Catalog>, ResMut<super::ride_field::RideAsk>),
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
@@ -533,8 +553,11 @@ pub(super) fn controls(
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
+        // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
+        team.rideable = session.state.party.get(team.cursor).is_some_and(|m| catalog.land_mount(session.data.species.get(&m.species).map_or(0, |s| s.dex)).is_some());
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
+            Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
             _ => {}
         }

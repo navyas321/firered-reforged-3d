@@ -1951,10 +1951,11 @@ pub(super) fn update(
                 if roamers.applies {
                     return Ok(());
                 }
-                let modifiers = firered_native_prototype::encounter::RateModifiers::from_party(
-                    &session.data,
-                    &session.state,
-                );
+                // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
+                let modifiers = firered_native_prototype::encounter::RateModifiers {
+                    cycling: simulation.game.mount.is_some(),
+                    ..firered_native_prototype::encounter::RateModifiers::from_party(&session.data, &session.state)
+                };
                 let step = firered_native_prototype::encounter::LandStep {
                     behavior,
                     eligible_terrain: terrain == 1,

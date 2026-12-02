@@ -290,6 +290,13 @@ enum Back {
     Settings,
 }
 
+impl StartMenu {
+    /// A use that ends in the field (the BICYCLE, RIDE) leaves every menu: nothing is handed back to this one.
+    pub(super) fn forget_back(&mut self) {
+        self.back_to = None;
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct StartMenu {
     pub open: bool,

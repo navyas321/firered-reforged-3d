@@ -118,6 +118,19 @@ pub(super) fn opening_theme(own: Option<&'static str>, fading: bool, map: &'stat
 /// No song at all: the silence FireRed makes under the catch's fanfare.
 pub(super) const NO_SONG: &str = "";
 
+/// MUS_CYCLING (282, songs.h), by the name the music files carry (`song-<number>`).
+pub(super) const BIKE_SONG: &str = "song-282";
+
+/// The song while riding (bike.c GetOnOffBike: the bike song replaces the map's where Overworld_MusicCanOverrideMapMusic allows):
+/// the bike's song, or silence when Setup has not made it (the music group does not render it yet); None when not riding or the
+/// map keeps its own.
+pub(super) fn cycling_theme(mounted: bool, map: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    if !mounted || !firered_native_prototype::riding::bike_song_allowed(map) {
+        return None;
+    }
+    Some(if exists(BIKE_SONG) { BIKE_SONG } else { NO_SONG })
+}
+
 /// The theme for what is on screen: the map's own song on the field; in battle the wild or trainer battle
 /// theme, then the matching victory theme once you win, until you return. `ball_in_play`: a ball
 /// is still flying or rocking, so a catch the battle already knows about has not been seen yet and the
@@ -162,6 +175,7 @@ pub(super) fn update(
     evolution: Res<super::evolution_screen::Evolution>,
     welcome: Res<super::welcome_screen::WelcomeScreen>,
     time: Res<Time>,
+    mut told: Local<bool>,
 ) {
     let song = s.world.map(&s.game.map).music;
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
@@ -175,6 +189,16 @@ pub(super) fn update(
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
     if !battle.active && !music.base.join("music").join(format!("{theme}.wav")).exists() {
         theme = if song == 291 { "route1" } else { "pallet" };
+    }
+    // Riding: the bike's song (a file Setup has not made is silence, said once in the log).
+    if !battle.active {
+        if let Some(t) = cycling_theme(s.game.mount.is_some(), &s.game.map, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
+            if t == NO_SONG && !*told {
+                *told = true;
+                eprintln!("[music] riding: MUS_CYCLING ({BIKE_SONG}) is not in the installed music set: silent while riding");
+            }
+            theme = t;
+        }
     }
     // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
