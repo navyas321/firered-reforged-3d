@@ -200,6 +200,10 @@ pub(super) struct LgImages {
     clamp: HashSet<AssetId<Image>>,
     clamped: HashSet<AssetId<Image>>,
     done: HashSet<AssetId<Image>>,
+    /// Textures a field material holds (their clamp, if any, is registered): nothing reads them on the CPU again.
+    seen: HashSet<AssetId<Image>>,
+    /// Textures already made GPU-only (BL-3287).
+    gpu: HashSet<AssetId<Image>>,
 }
 
 fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
@@ -220,7 +224,14 @@ pub(super) fn swap(
     fade_buffer: Res<FadeBuffer>,
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
+    mut tick: Local<u32>,
 ) {
+    // A scene let go (BL-3287) takes its glTF materials with it; the field material made from one is let go with it, or
+    // its textures would stay.
+    *tick += 1;
+    if *tick % 120 == 0 {
+        cache.retain(|id, _| standard.get(*id).is_some());
+    }
     for (entity, material, extras, material_name) in &meshes {
         if let Some((handle, kind)) = cache.get(&material.0.id()) {
             c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
@@ -259,6 +270,7 @@ pub(super) fn swap(
         };
         let tex: Vec<Option<Handle<Image>>> = (0..6).map(|i| load(*slots.get(i).unwrap_or(&-1))).collect();
         let cloud = load(lg["cloud"].as_i64().unwrap_or(-1));
+        lg_images.seen.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
         if kind == KIND_TREE || kind == KIND_CHAR {
             for t in [&tex[1], &tex[3], &tex[4]].into_iter().flatten().filter(|_| kind == KIND_TREE).chain(tex[3].iter().filter(|_| kind == KIND_CHAR)) {
                 lg_images.clamp.insert(t.id());
@@ -437,6 +449,17 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
         d.address_mode_v = ImageAddressMode::ClampToEdge;
         image.sampler = ImageSampler::Descriptor(d);
         lg_images.clamped.insert(id);
+    }
+    // A texture mipped and clamped, held by a material: its pixels are on the GPU, so the copy in memory goes (BL-3287).
+    // The pixels are never read again (a scene spawned again reads meshes, not textures).
+    let ready: Vec<AssetId<Image>> = lg_images.seen.iter()
+        .filter(|id| lg_images.done.contains(id) && !lg_images.gpu.contains(id) && (!lg_images.clamp.contains(id) || lg_images.clamped.contains(id)))
+        .copied().collect();
+    for id in ready {
+        if let Some(image) = images.get_mut(id) {
+            image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            lg_images.gpu.insert(id);
+        }
     }
     let ids: Vec<AssetId<Image>> = events.read().filter_map(|e| match e {
         AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => Some(*id),
