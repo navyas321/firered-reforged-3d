@@ -340,11 +340,11 @@ mod tests {
         assert!(r.missing.is_empty(), "{:?}", r.missing);
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle and people who talk with Let's Go's own talking move in their true shape."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, and things drawn as what they are."]);
         let mut people = notes::note("letsgo_people", vec![], "");
         people.recipe = 2;
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), people]).unwrap();
-        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle and people who talk with Let's Go's own talking move in their true shape."]);
+        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, and things drawn as what they are."]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_rooms", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());

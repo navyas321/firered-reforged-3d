@@ -82,8 +82,9 @@ pub enum ShowEvent {
     BallThrow { ball: u16 },
     /// The experience bar's fill (WS-7; Cmd_getexp's EmitExpUpdate, Task_GiveExpWithExpBar): whose bar, the experience
     /// before and after within the level, the level's span (`max`); `level_up` when the fill ends at the full bar and a
-    /// level is gained (the next fill starts from empty).
-    ExpBar { side: u8, from: u32, to: u32, max: u32, level_up: bool },
+    /// level is gained (the next fill starts from empty). `stats`: with a level gained, the current and maximum HP at the
+    /// new level (Task_UpdateLvlInHealthbox redraws the whole box).
+    ExpBar { side: u8, from: u32, to: u32, max: u32, level_up: bool, stats: Option<(u16, u16)> },
     /// fanfare: a fanfare by FireRed's name (BattleScript_LevelUp's MUS_LEVEL_UP before "grew to LV.").
     Fanfare { song: String },
     BallRock,

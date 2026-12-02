@@ -1645,6 +1645,57 @@ mod tests {
         assert!(not.is_empty(), "{not:?}");
     }
 
+    /// BL-3254: the wild-table fix takes nothing from roaming: wherever a map could have roaming Pokemon under the old tables (the
+    /// last header of each map, LeafGreen's where the versions differ), it still can under FireRed's (new kinds stand on
+    /// Routes 4, 24, 25 and in Viridian Forest: EKANS, ODDISH, PSYDUCK and the swapped cocoons), on every map of the game.
+    #[test]
+    fn the_wild_table_fix_loses_no_roaming_map() {
+        let text = std::fs::read_to_string("reference/pokefirered/src/data/wild_encounters.json").expect("the decomp's wild table file");
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let name = |s: &str| {
+            let mut out = String::new();
+            let mut start = true;
+            for c in s.trim_start_matches("SPECIES_").chars() {
+                out.extend(if start { c.to_uppercase().collect::<Vec<_>>() } else { c.to_lowercase().collect() });
+                start = !c.is_alphabetic();
+            }
+            out
+        };
+        let land = |e: &serde_json::Value| -> Option<WildGroup> {
+            let g = e.get("land_mons").filter(|v| !v.is_null())?;
+            Some(WildGroup {
+                rate: g["encounter_rate"].as_u64().unwrap() as u8,
+                slots: g["mons"].as_array().unwrap().iter().map(|m| crate::encounter::WildSlot {
+                    species: name(m["species"].as_str().unwrap()),
+                    min_level: m["min_level"].as_u64().unwrap() as u8,
+                    max_level: m["max_level"].as_u64().unwrap() as u8,
+                }).collect(),
+            })
+        };
+        let mut old: HashMap<String, WildGroup> = HashMap::new(); // the old importer: the last header of a map
+        for e in file["wild_encounter_groups"][0]["encounters"].as_array().unwrap() {
+            let map = e["map"].as_str().unwrap().trim_start_matches("MAP_").to_lowercase();
+            match land(e) {
+                Some(g) => { old.insert(map, g); }
+                None => { old.remove(&map); }
+            }
+        }
+        let enc = Data::source();
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        let has = |k: &str, lo: u8, hi: u8| battle_ready(&core, &battle, k, lo, hi);
+        let (mut was, mut still) = (0, 0);
+        for (map, table) in &old {
+            if roamable(map, Some(table), has) {
+                was += 1;
+                let now = enc.encounters.get(map).and_then(|e| e.land.as_ref());
+                assert!(roamable(map, now, has), "{map} could have roaming Pokemon before the fix and cannot now");
+                still += 1;
+            }
+        }
+        assert!(was > 0 && was == still, "{was} maps could roam before, {still} still can");
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {

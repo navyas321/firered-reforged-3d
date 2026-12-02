@@ -93,7 +93,7 @@ pub(super) enum Beat {
     /// ball (the ball's item number).
     SendOut(BoxMon, u16),
     /// The experience bar fills (WS-7): FireRed's 13 frames' wait, then its pace; `level_up` ends it full.
-    ExpFill { side: usize, from: u32, to: u32, max: u32, level_up: bool },
+    ExpFill { side: usize, from: u32, to: u32, max: u32, level_up: bool, stats: Option<(u16, u16)> },
     /// A sound, `after` seconds from now (W-3): FireRed's own at the event's moment.
     Sound(Ask, f32),
     /// The cry of the Pokemon on a side, in an occasion (W-3): the faint's low cry.
@@ -366,11 +366,16 @@ pub(super) enum View {
     Close,
     /// The foe's trainer whole, as the ball leaves its hand.
     Mid,
+    /// A catch, close: the ball on the ground from its landing through the rocks and the click or the lid's opening (Let's Go
+    /// shows its catch from near the ball); the throw's flight and a send-out or a return keep the wide view. ONE rule keeps a
+    /// Pokemon out of the lens: a Pokemon's `inside` value changes only while the view is the wide one (the break-out returns to
+    /// the wide view as the Pokemon starts to come out, as a send-out does), so the close camera never has a Pokemon in front of it.
+    Ball,
 }
 impl View {
     /// One of the shots of a trainer's opening, which the camera cuts to (the main and the side views ease).
     pub(super) fn is_cut(self) -> bool {
-        matches!(self, View::Pose | View::Versus | View::Close | View::Mid)
+        matches!(self, View::Pose | View::Versus | View::Close | View::Mid | View::Ball)
     }
 }
 
@@ -594,8 +599,8 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
-            ShowEvent::ExpBar { side, from, to, max, level_up } => {
-                beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up });
+            ShowEvent::ExpBar { side, from, to, max, level_up, stats } => {
+                beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up, stats: *stats });
             }
             ShowEvent::BallRock => beats.push(Beat::Rock),
             ShowEvent::BallClick => {
@@ -1134,7 +1139,8 @@ impl Player {
                     self.ball_clip = (flown > THROW_SECS - ABSORB_SECS).then(|| (BallClip::Absorb, flown - (THROW_SECS - ABSORB_SECS)));
                     self.inside[1] = ((k - 0.66) / 0.34).clamp(0., 1.);
                 } else {
-                    // The ball falls to the ground and settles (its own clip).
+                    // The ball falls to the ground and settles (its own clip), seen from near it.
+                    self.view = Some(View::Ball);
                     self.ball = Some(Ball::Resting(0.));
                     self.ball_clip = Some((BallClip::Fall, (flown - THROW_SECS).min(FALL_SECS)));
                     self.inside[1] = 1.;
@@ -1146,6 +1152,7 @@ impl Player {
                 self.at(before, 0., Ask::Hook("ball.rock"));
                 // One shake of the ball: the first, second and third clips in turn (round again past three).
                 let n = self.rocks % 3;
+                self.view = Some(View::Ball);
                 let secs = ROCK_SECS[usize::from(n)];
                 let k = (self.t / secs).min(1.);
                 // The drawn ball (no model): tip one way and back, then a short rest.
@@ -1163,11 +1170,20 @@ impl Player {
             Beat::BreakOut => {
                 // The ball bursts open: LoadBallParticleGfx's SE_BALL_OPEN.
                 self.at(before, 0., Ask::Hook("ball.open"));
-                let k = (self.t / OPEN_SECS).min(1.);
-                self.ball = Some(Ball::Opening(k));
-                self.ball_clip = Some((BallClip::Open, self.t.min(OPEN_SECS)));
-                self.inside[1] = 1. - k;
-                if self.t >= OPEN_SECS {
+                // The lid opens in the close shot, the Pokemon inside; then, in the wide view, it comes out over as long again.
+                let out = self.t - OPEN_SECS;
+                if out < 0. {
+                    self.view = Some(View::Ball);
+                    self.ball = Some(Ball::Opening(self.t / OPEN_SECS));
+                    self.ball_clip = Some((BallClip::Open, self.t));
+                    self.inside[1] = 1.;
+                } else {
+                    self.view = Some(View::Main);
+                    self.ball = Some(Ball::Opening(1.));
+                    self.ball_clip = Some((BallClip::Open, OPEN_SECS));
+                    self.inside[1] = 1. - (out / OPEN_SECS).min(1.);
+                }
+                if out >= OPEN_SECS {
                     self.ball = None;
                     self.ball_clip = None;
                     self.inside[1] = 0.;
@@ -1190,6 +1206,7 @@ impl Player {
                         self.sounds.push(Ask::Stop("hp.low"));
                     }
                 }
+                self.view = Some(View::Ball);
                 self.ball = Some(Ball::Resting(0.));
                 self.ball_clip = Some((BallClip::Click, self.t.min(CLICK_SECS)));
                 self.inside[1] = 1.;
@@ -1214,7 +1231,7 @@ impl Player {
             // Task_LaunchLvlUpAnim's Special_LevelUp (SE_EXP_MAX, the healthbox's flash: 16 frames) and is redrawn for the new
             // level where Task_UpdateLvlInHealthbox redraws the box (UpdateHealthboxAttribute HEALTHBOX_ALL), before
             // BattleScript_LevelUp's fanfare and line (battle_scripts_1.s 3113-3115).
-            Beat::ExpFill { side, from, to, max, level_up } => {
+            Beat::ExpFill { side, from, to, max, level_up, stats } => {
                 self.at(before, 0., Ask::Hook("exp"));
                 let now = (self.t * 60.) as u32;
                 let value = show::exp_bar_value(*max, *from, *to, now.saturating_sub(13));
@@ -1229,10 +1246,14 @@ impl Player {
                 let ended = now >= fill_end + if *level_up { LEVEL_UP_FRAMES } else { 0 };
                 if ended && *level_up {
                     self.exp_bar = Some((0, *max));
-                    // The box shows the new level as the full bar empties (BL-3232: it kept the old one until the
-                    // buttons came back).
+                    // The box takes the new level, maximum HP and current HP together as the full bar empties
+                    // (BL-3232: it kept the old ones until the buttons came back).
                     if let Some(b) = self.boxes[*side].as_mut() {
                         b.level = b.level.saturating_add(1);
+                        if let Some((hp, max_hp)) = stats {
+                            b.hp = *hp;
+                            b.max = *max_hp;
+                        }
                     }
                 }
                 ended
@@ -1299,6 +1320,10 @@ impl Player {
                 self.view = v;
             }
         }
+        // The close shot never has a Pokemon in front of it: while it is up, the foe's Pokemon is inside its ball.
+        if self.view == Some(View::Ball) {
+            self.inside[1] = 1.;
+        }
         if done {
             match &beat {
                 Beat::LineOut(_, side) => {
@@ -1308,6 +1333,8 @@ impl Player {
                     }
                 }
                 Beat::SendOut(b, _) => self.finish_send_out(b.side),
+                // The catch is over (the ball clicked shut or broke open): the wide view again for the next line.
+                Beat::Click | Beat::BreakOut => self.view = Some(View::Main),
                 _ => {}
             }
             // HandleLowHpMusicChange (battle_gfx_sfx_util.c 810-830) for the player's Pokemon: after its bar
@@ -1433,9 +1460,9 @@ pub(super) fn run(
             Vec::new()
         };
         let trainer = opening.len() > 1;
-        let on = trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref());
+        let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs());
         d.player.begin(start_beats_staged(&opening, &own, &after, on[0] && on[1]));
-        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), on);
+        d.player.release = release_times(&catalog, &screen.foe_specs(), on);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
@@ -1463,7 +1490,7 @@ pub(super) fn run(
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
-        d.player.release = release_times(&catalog, screen.trainer_graphics.as_deref(), trainers_on_stage(&p, &stages, &catalog, screen.trainer_graphics.as_deref()));
+        d.player.release = release_times(&catalog, &screen.foe_specs(), trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs()));
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
@@ -1494,14 +1521,14 @@ pub(super) fn run(
 /// the battle is with for the foe's); a model with no Throw clip, or none at all, takes RED's, and with none of that the
 /// ball leaves at once.
 /// A side whose trainer is not on the stage with a model (`on`) has no hand to wait for: its ball leaves at once.
-pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: Option<&str>, on: [bool; 2]) -> [f32; 2] {
+pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str], on: [bool; 2]) -> [f32; 2] {
     let red = catalog.throw_release("red");
     let foe = super::models::foe_trainer_key(catalog, foe_spec).and_then(|k| catalog.throw_release(k));
     [if on[0] { red.unwrap_or(0.) } else { 0. }, if on[1] { foe.or(red).unwrap_or(0.) } else { 0. }]
 }
 /// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
 /// battle has a model, both only on the 3D stage.
-fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: Option<&str>) -> [bool; 2] {
+fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str]) -> [bool; 2] {
     let stage = super::battle_stage::enabled(p, stages);
     [stage && p.red_model && catalog.has("red"), stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
 }
@@ -1538,7 +1565,7 @@ mod tests {
     /// SE_EXP_MAX; the bar the box shows ends where the fill goes.
     #[test]
     fn the_experience_bar_fills_with_firered_s_sounds() {
-        let fill = |level_up| ShowEvent::ExpBar { side: 0, from: 10, to: if level_up { 100 } else { 40 }, max: 100, level_up };
+        let fill = |level_up| ShowEvent::ExpBar { side: 0, from: 10, to: if level_up { 100 } else { 40 }, max: 100, level_up, stats: None };
         let mut p = Player::default();
         p.queue.extend(turn_beats(&[fill(false)], false, "PIDGEY", true));
         let mut asked = Vec::new();
@@ -2275,7 +2302,7 @@ mod tests {
     fn a_held_button_changes_no_beat_s_length_in_a_whole_wild_turn() {
         let beats = || vec![
             Beat::Line("Wild PIDGEY fainted!".into()),
-            Beat::ExpFill { side: 0, from: 10, to: 60, max: 100, level_up: false },
+            Beat::ExpFill { side: 0, from: 10, to: 60, max: 100, level_up: false, stats: None },
             Beat::Wait(1.),
             Beat::Choose,
         ];
@@ -2719,6 +2746,62 @@ mod tests {
     }
 
     /// The ball counts as in play from the throw to the click or the break-out, and not after.
+    /// BL-3237: a catch is seen close from the ball's landing to its click or break-out, then the wide view again; the flight
+    /// and a send-out keep the wide view.
+    #[test]
+    fn a_catch_is_seen_close_and_a_send_out_is_not() {
+        let views = |beats: Vec<Beat>| {
+            let mut p = Player::default();
+            p.begin(beats);
+            p.release = [0.5, 0.5];
+            let (mut seen, mut flying_close) = (Vec::new(), false);
+            for _ in 0..4000 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                if p.view == Some(View::Ball) {
+                    flying_close |= matches!(p.ball, Some(Ball::Flying(_)));
+                }
+                if seen.last() != Some(&p.view) {
+                    seen.push(p.view);
+                }
+                if p.choosing() {
+                    break;
+                }
+            }
+            (seen, flying_close)
+        };
+        let (caught, flying_close) = views(vec![Beat::Throw(4), Beat::Rock, Beat::Rock, Beat::Click, Beat::Line("Gotcha!".into()), Beat::Choose]);
+        assert!(caught.contains(&Some(View::Ball)) && !flying_close, "close after the landing only: {caught:?}");
+        assert_eq!(caught.last(), Some(&Some(View::Main)), "the wide view for the next line: {caught:?}");
+        let (broke, _) = views(vec![Beat::Throw(4), Beat::Rock, Beat::BreakOut, Beat::Line("Aargh!".into()), Beat::Choose]);
+        assert!(broke.contains(&Some(View::Ball)) && broke.last() == Some(&Some(View::Main)), "{broke:?}");
+        // The rule: the Pokemon comes out only in the wide view, after 0, 1, 2 and 3 rocks.
+        for rocks in 0..4 {
+            let mut p = Player::default();
+            let mut beats = vec![Beat::Throw(4)];
+            beats.extend(std::iter::repeat_n(Beat::Rock, rocks));
+            beats.extend([Beat::BreakOut, Beat::Line("Aargh!".into()), Beat::Choose]);
+            p.begin(beats);
+            p.release = [0.5, 0.5];
+            p.inside = [1., 0.];
+            let (mut out_in_close, mut came_out) = (false, false);
+            for _ in 0..4000 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                if p.inside[1] < 1. && p.view == Some(View::Ball) {
+                    out_in_close = true;
+                }
+                came_out |= p.inside[1] == 0. && p.ball.is_none() && p.view == Some(View::Main);
+                if p.choosing() {
+                    break;
+                }
+            }
+            assert!(!out_in_close, "after {rocks} rocks the Pokemon came out in the close shot");
+            assert!(came_out, "after {rocks} rocks the Pokemon came out, in the wide view");
+        }
+        let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
+        let (sent, _) = views(vec![Beat::SendOut(mon, 4), Beat::Choose]);
+        assert!(!sent.contains(&Some(View::Ball)), "a send-out keeps the wide view: {sent:?}");
+    }
+
     #[test]
     fn the_ball_is_in_play_until_it_clicks_or_breaks() {
         let mut p = Player::default();
@@ -2837,7 +2920,7 @@ mod tests {
     #[test]
     fn a_level_gained_shows_in_the_box_as_the_full_bar_empties() {
         let mut p = Player::default();
-        p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
+        p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true, stats: Some((14, 16)) }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
         p.boxes[0] = Some(BoxMon { side: 0, name: "Pidgey".into(), species: "pidgey".into(), level: 5, hp: 10, max: 10, status: Default::default() });
         let level = |p: &Player| p.boxes[0].as_ref().map(|b| b.level);
         let (mut steps, mut filling) = (0, 0);
@@ -2851,6 +2934,8 @@ mod tests {
         }
         assert!(filling > 0 && p.showing_line());
         assert_eq!(level(&p), Some(6), "the new level once the bar has emptied, before its line");
+        let hp = |p: &Player| p.boxes[0].as_ref().map(|b| (b.hp, b.max));
+        assert_eq!(hp(&p), Some((14, 16)), "the new current and maximum HP arrive with the level");
     }
 
     #[test]

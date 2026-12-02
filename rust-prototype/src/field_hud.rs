@@ -120,7 +120,7 @@ pub(super) fn draw(
     }
     let screen_over = p.menu || p.title || menu.open || team.open || bag.open || card.open || dex.open || battle.active || boxes.open || shop.shop.open;
     let visible = !screen_over && !p.hud_hidden;
-    let box_up = super::text_box_needed(&p, &s, &session, &field);
+    let free = super::field_free(&p, &s, &session, &field);
     let pad_ui = pad.shows_pad();
     // While someone speaks the bar carries Continue or the answers, under the box, even with F1.
     let speaking = s
@@ -136,11 +136,11 @@ pub(super) fn draw(
         place: super::start_menu::place(&s),
         prompts: match speaking {
             Some(items) => items,
-            None if visible && !box_up => prompts(pad_ui, &pad, p.third_person),
+            None if visible && free => prompts(pad_ui, &pad, p.third_person),
             None => Vec::new(),
         },
         hint: hint(&s)
-            .filter(|_| visible && !box_up && !p.field_scripts && time.elapsed_secs() - hud.entered < HINT_SECS)
+            .filter(|_| visible && free && !p.field_scripts && time.elapsed_secs() - hud.entered < HINT_SECS)
             .map(str::to_string),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
