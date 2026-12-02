@@ -1760,6 +1760,8 @@ pub(super) fn drive(
                 let (a, b) = (serde_json::to_value(&expected).unwrap_or_default(), serde_json::to_value(&*state).unwrap_or_default());
                 let mut diffs = Vec::new();
                 json_diff("state", &a, &b, &mut diffs);
+                // The play clock runs on while the lesson plays: it is time, not the player's state.
+                diffs.retain(|d| !d.starts_with("state.play_seconds"));
                 sm.check("nothing of the player's changed but what the script sets (party, bag, POKeDEX, money, counters)", diffs.is_empty(), format!("{diffs:?}"));
                 sm.check("the TEACHY TV was given and the scene is over", state.events.var_get(scene).is_ok_and(|v| v == 2) && state.bag.has(data, tv, 1), String::new());
             }
