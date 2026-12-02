@@ -42,7 +42,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | ![Viridian City](docs/screenshots/reforged-viridian-city.jpg) | ![Pewter City](docs/screenshots/reforged-pewter-city.jpg) |
 | *Viridian City in Let's Go's scenery.* | *Pewter City, on the way to Brock's Gym.* |
 | ![The Pewter Museum](docs/screenshots/reforged-pewter-museum.jpg) | ![The Pewter Museum from above](docs/screenshots/reforged-pewter-museum-top.jpg) |
-| *The Museum's ground floor, with its reception counter and exhibits.* | *The Museum's ground floor plan, seen from above.* |
+| *The Museum's ground floor: Let's Go's reception counter, bookcases and glass cases.* | *The Museum's ground floor plan, seen from above.* |
 | ![Route 2](docs/screenshots/reforged-route2.jpg) | ![Viridian Forest](docs/screenshots/reforged-viridian-forest.jpg) |
 | *Route 2, between Viridian City and the forest.* | *Viridian Forest, with its trees and grass.* |
 | ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) | ![A catch](docs/screenshots/reforged-ball.jpg) |

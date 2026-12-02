@@ -20,6 +20,8 @@ pub(super) struct Fade {
     dark: f32,
     lift: Option<f32>,
     calm: u32,
+    /// The way through comes from a screen a script held white: the new place lifts from white.
+    white: bool,
     /// Ways through seen so far (for the smokes).
     pub count: u32,
 }
@@ -37,18 +39,19 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
         fade.dark = 0.;
         fade.lift = None;
         fade.calm = 0;
+        fade.white = field.fade.take_white();
         if fade.root.is_none() {
             let root = c
                 .spawn((
                     Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
-                    BackgroundColor(Color::BLACK),
+                    BackgroundColor(if fade.white { Color::WHITE } else { Color::BLACK }),
                     // Over the scene and the field's HUD, under the menus and the text box's question.
                     GlobalZIndex(super::ui_tokens::MENU_Z - 1),
                 ))
@@ -80,7 +83,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
     }
     let a = fade.alpha();
     if let Ok(mut fill) = fills.get_mut(root) {
-        fill.0 = Color::BLACK.with_alpha(a);
+        fill.0 = (if fade.white { Color::WHITE } else { Color::BLACK }).with_alpha(a);
     }
 }
 

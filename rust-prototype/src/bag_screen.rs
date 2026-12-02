@@ -292,6 +292,8 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    (sim, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
+    mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -327,6 +329,27 @@ pub(super) fn controls(
         let current = list.get(cursor).copied();
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
+        // A rod (FieldUseFunc_Rod, item_use.c 286-295): used facing water it starts fishing and the BAG closes; anywhere else
+        // FireRed's own refusal (Oak's line). All three rods are this one part (fishing_scene.rs).
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions(bag.pocket)[*i] == Action::Use) {
+            if let Some(rod_use) = current.and_then(|(id, _)| super::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, fishing.busy() || roamers.touched())) {
+                match rod_use {
+                    super::fishing_scene::RodUse::Cast(rod) => {
+                        fishing.start = Some(rod);
+                        menu.leave_for_field();
+                        bag.open = false;
+                        bag.just_closed = true;
+                        bag.mode = Mode::List;
+                        hand.by_key();
+                    }
+                    super::fishing_scene::RodUse::Refuse => {
+                        super::sound_device::ask("menu.refuse");
+                        bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
+                    }
+                }
+                break;
+            }
+        }
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
