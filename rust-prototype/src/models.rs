@@ -440,7 +440,7 @@ pub(super) fn warm(
     }
     if w.current.is_none() && !animating {
         // In a battle only its calm moments count; there the half-second walking rule never applies.
-        let hidden = if battle.active { true } else { w.started < 3. || w.since_cut < 0.6 || super::text_box_needed(&p, &s, &session, &field) };
+        let hidden = if battle.active { true } else { w.started < 3. || w.since_cut < 0.6 || !super::field_free(&p, &s, &session, &field) };
         if hidden || w.cooldown <= 0. {
             let next = cache.wanted.iter().find(|k| {
                 !w.warm.contains(k.as_str()) && catalog.has(k) && cache.is_held(k) && server.is_loaded_with_dependencies(&catalog.gltf(k))
@@ -1171,7 +1171,7 @@ pub(super) fn update(
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
     // The person a script is speaking for, while the page they say is printing (talk.rs).
     let speaking = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|page| (field.spoken_to(), page.as_str()));
-    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking);
+    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking, firered_native_prototype::talk::MID);
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
