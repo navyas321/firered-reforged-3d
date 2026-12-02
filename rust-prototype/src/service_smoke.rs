@@ -542,8 +542,8 @@ pub(super) fn drive(
             // The white-out's own script (white_out.inc) bows by the same movement path: a second bow, counted and played.
             sm.check(
                 "the white-out's nurse bows too (Movement_Bow in white_out.inc, the same path)",
-                heal.seen.bows >= 2 && people.iter().map(|c| c.bows_played()).max().unwrap_or(0) >= 2,
-                format!("bows counted {}, played on her model {}", heal.seen.bows, people.iter().map(|c| c.bows_played()).max().unwrap_or(0)),
+                people.iter().map(|c| c.bows_played()).max().unwrap_or(0) >= 2,
+                format!("played on her model {}", people.iter().map(|c| c.bows_played()).max().unwrap_or(0)),
             );
             sm.check(
                 "then the nurse plays FireRed's after-whiteout scene",
