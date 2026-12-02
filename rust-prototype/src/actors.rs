@@ -424,6 +424,9 @@ pub struct Actor {
     pub present: bool,
     pub original: Cell,
     pub emote: u16,
+    /// How many times a script's movement has made this person bow (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN, 0x5b): the model plays
+    /// its Bow clip once for each, for anyone whose movement FireRed's scripts end in that action.
+    pub bows: u32,
     task: Option<Task>,
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
@@ -432,7 +435,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -457,6 +460,12 @@ impl Actor {
             || self.walk.step.as_ref().is_some_and(|s| s.from == c || s.to == c)
     }
 }
+/// MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN: the one bowing action of FireRed's movement scripts (`nurse_joy_bow`, used by
+/// Movement_Bow: the Pokemon Center's nurse and the white-out's).
+pub const BOW_ACTION: u8 = 0x5b;
+/// How long the bow lasts: sAnim_NurseBow is ANIMCMD_FRAME(0, 8), (9, 32), (0, 8) (object_event_anims.h): 48 frames, which the
+/// script's `waitmovement` waits for (and its `delay_4` after).
+pub const BOW_FRAMES: u16 = 48;
 #[derive(Clone)]
 struct Task {
     pc: u32,
@@ -467,6 +476,8 @@ struct Task {
     /// A walk the game itself makes, not a script's movement: this many more steps the way the person faces, at
     /// walking pace (a trainer walking up to the player, trainer_see.c). None for a script's movement.
     native: Option<u8>,
+    /// The step is a jump (MOVEMENT_ACTION_JUMP_2_*): the person is lifted over it (`crate::jump_rise`).
+    jump: bool,
 }
 #[derive(Clone, Default)]
 pub struct Actors {
@@ -588,11 +599,14 @@ impl Actors {
     pub fn face_talker(&mut self, game: &Game, counter: bool) {
         let ahead = game.position.offset(game.facing);
         let across = ahead.offset(game.facing);
+        // Only a person turns to the player: a ball, a tree, a fossil or a Pokemon placed as an object stands as it is (the people
+        // table's kind, BL-3184).
+        let person = |a: &Actor| crate::people_models::table().is_person(&a.object.graphics);
         let found = self
             .actors
             .iter()
-            .position(|a| a.present && a.at == ahead)
-            .or_else(|| self.actors.iter().position(|a| counter && a.present && a.at == across));
+            .position(|a| a.present && a.at == ahead && person(a))
+            .or_else(|| self.actors.iter().position(|a| counter && a.present && a.at == across && person(a)));
         if let Some(i) = found {
             self.actors[i].facing = Cell(-game.facing.0, -game.facing.1);
         }
@@ -605,12 +619,34 @@ impl Actors {
     pub fn templates(&self) -> Vec<Template> {
         self.actors
             .iter()
+            // The camera object (SpawnCameraObject) is no map object of any template: it is not kept.
+            .filter(|a| a.object.local_id != crate::teleporter_scene::LOCALID_CAMERA)
             .map(|a| Template {
                 local_id: a.object.local_id,
                 at: a.object.at,
                 movement: a.object.movement,
             })
             .collect()
+    }
+    /// How many bows a script's movement has made this person take (0 for nobody).
+    pub fn bows_of(&self, id: u16) -> u32 {
+        self.actors.iter().find(|a| a.object.local_id == id).map_or(0, |a| a.bows)
+    }
+    /// A script applies the movement at `pc` to the person `id` (`applymovement`): each bow in its list is counted for them, here and
+    /// nowhere else, whether or not the movement itself is carried out (MAP SCENES off leaves it out; the bow is still seen).
+    pub fn count_bows(&mut self, data: &Scripts, id: u16, pc: u32) {
+        let id = id as u8 as u16;
+        let mut bows = 0;
+        for at in pc..pc.saturating_add(256) {
+            match byte(data, at) {
+                Ok(0xfe) | Err(_) => break,
+                Ok(BOW_ACTION) => bows += 1,
+                Ok(_) => {}
+            }
+        }
+        if let Some(a) = self.actors.iter_mut().find(|a| a.object.local_id == id) {
+            a.bows += bows;
+        }
     }
     pub fn object(&mut self, id: u16) -> Option<&mut Actor> {
         self.actors.iter_mut().find(|a| a.object.local_id == id)
@@ -634,6 +670,7 @@ impl Actors {
                 from: at,
                 to: at,
                 native: None,
+                jump: false,
             });
             if id == 0xff {
                 if self.player.is_none() {
@@ -650,7 +687,7 @@ impl Actors {
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps) });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), jump: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -788,6 +825,17 @@ impl Actors {
         }
         any
     }
+    /// An object made by a special, not by the map's table (the camera object): it stands, invisible, until it is removed.
+    pub(crate) fn push_actor(&mut self, object: Object, present: bool, visible: bool) {
+        self.actors.push(Actor::new(object, present, visible));
+    }
+    /// Where an object is on screen, drawn or not (the camera object is never drawn).
+    pub(crate) fn displayed_even_hidden(&self, id: u16) -> Option<[f32; 2]> {
+        self.actors.iter().find(|a| a.object.local_id == id && a.present).map(|a| match &a.walk.step {
+            Some(s) if a.task.is_none() => between(s.from, s.to, s.remaining, s.duration),
+            _ => display(a.at, a.task.as_ref()),
+        })
+    }
     pub fn displayed(&self, id: u16) -> Option<([f32; 2], Cell)> {
         self.actors
             .iter()
@@ -811,6 +859,10 @@ impl Actors {
     /// The same for the player while a script walks him.
     pub fn player_pace(&self) -> Option<f32> {
         self.player.as_ref().filter(|t| t.remaining > 0).and_then(|t| step_pace(t.from, t.to, t.duration))
+    }
+    /// How high the script's own movement lifts the player now (a jump over a ledge), 0 on the ground.
+    pub fn player_rise(&self) -> f32 {
+        self.player.as_ref().filter(|t| t.duration > 0 && t.remaining > 0).map_or(0., |t| crate::jump_rise(t.jump, 1. - f32::from(t.remaining) / f32::from(t.duration)))
     }
     pub fn player_display(&self, game: &Game) -> Option<[f32; 2]> {
         self.player
@@ -947,6 +999,7 @@ fn step(
             return Ok(true);
         }
         t.native = Some(n - 1);
+        t.jump = false;
         t.from = *at;
         t.to = at.offset(*face);
         // The frame that starts the step is its first: 16 frames a tile, as WALK_NORMAL's.
@@ -994,7 +1047,9 @@ fn step(
             *face = original;
             (None, 1, false)
         }
-        0x5b => (Some(0), 16, false),
+        // BOW_ACTION: MovementAction_NurseJoyBowDown starts the sprite's sAnim_NurseBow and waits for it (WaitSpriteAnim): 8 + 32 + 8
+        // frames. (The coverage test reads this table by its numbers.)
+        0x5b => (Some(0), BOW_FRAMES, false),
         0x60 | 0x61 | 0x67 => (None, 1, false),
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
@@ -1007,6 +1062,7 @@ fn step(
             }
         }
     }
+    t.jump = (0x14..=0x17).contains(&action);
     t.duration = frames;
     t.remaining = frames;
     Ok(false)
@@ -1283,6 +1339,55 @@ mod tests {
         assert!(moved, "she never moved again after release");
     }
 
+    /// A script's own movement of a person is not what `lock` freezes (event_object_lock.c freezes the person's movement
+    /// type; ScriptMovement runs on): a trainer walking up to the player under lockall, and the locked person a script
+    /// moves, both still walk.
+    #[test]
+    fn a_script_moves_a_locked_person_and_a_trainer_walks_up_under_lockall() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        for hold in [Hold { all: true, released: false }, Hold { all: false, released: false }] {
+            let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+            let mut actors = Actors::default();
+            actors.load_fixture(&data, "pallet", &mut world);
+            let mut game = Game::new(&world, "pallet");
+            let lady = actors.actors.iter().position(|a| a.object.script == "PalletTown_EventScript_SignLady").unwrap();
+            let id = actors.actors[lady].object.local_id;
+            let from = actors.actors[lady].at;
+            game.position = from.offset(Cell(0, 3));
+            actors.approach(id, 2);
+            for _ in 0..120 {
+                actors.tick(&scripts, &mut game, &hold.around(&world, true, id)).unwrap();
+            }
+            assert_ne!(actors.actors[lady].at, from, "hold {hold:?}: the person a script moves stood still");
+        }
+    }
+
+    /// FireRed's Movement_Bow (`nurse_joy_bow`, then `delay_4`) applied to a person counts ONE bow for them (whoever they are), the
+    /// movement lasts FireRed's 48 frames of the bow plus the delay, and nothing else counts it again.
+    #[test]
+    fn a_movement_with_a_bow_counts_one_bow_and_lasts_the_frames_of_the_bow() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let lady = actors.actors.iter().find(|a| a.object.script == "PalletTown_EventScript_SignLady").unwrap().object.local_id;
+        let bow = scripts.labels["Movement_Bow"];
+        assert_eq!(actors.bows_of(lady), 0);
+        actors.count_bows(&scripts, lady, bow);
+        actors.apply(lady, bow, &game);
+        let around = Around { world: &world, frozen: true, selected: lady };
+        let mut frames = 0;
+        while !actors.finished(lady) && frames < 400 {
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            frames += 1;
+        }
+        assert_eq!(actors.bows_of(lady), 1, "one bow for one Movement_Bow");
+        assert!((i32::from(BOW_FRAMES)..=i32::from(BOW_FRAMES) + 8).contains(&frames), "the movement waits {frames} frames: the bow's 48 and the delay");
+    }
+
     /// S-4 (Oak at the grass, PalletTown_EventScript_OakTrigger): a script's emote_exclamation_mark on the player
     /// (Common_Movement_ExclamationMark) shows the "!" over the player for trainer_see.c's 60 frames, and the movement
     /// ends at once, as the source completes the held action (so `waitmovement` goes on).
@@ -1315,7 +1420,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, jump: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {

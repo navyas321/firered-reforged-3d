@@ -88,6 +88,9 @@ effect_names = [n for n, _ in defines(read('include/constants/battle_move_effect
 labels, instructions, tables = script(['data/battle_scripts_1.s', 'data/battle_scripts_2.s'])
 effect_scripts = tables['gBattleScriptsForMoveEffects']
 species = entries(read('src/data/pokemon/species_info.h'), 'SPECIES_')
+# DEOXYS's stats are the FireRed build's own (pokemon.c sDeoxysBaseStats, the ATTACK forme), not species_info.h's (BL-3254).
+from choice_rows import firered_deoxys_base
+species['SPECIES_DEOXYS'].update(firered_deoxys_base(read('src/pokemon.c')))
 # Each kind's Pokédex weight in tenths of a kilogram (LOW KICK, Cmd_weightdamagecalculation through
 # GetPokedexHeightWeight): gPokedexEntries is by NATIONAL_DEX_*, and sSpeciesToNationalPokedexNum maps SPECIES_X to
 # NATIONAL_DEX_X by the same name for every kind.
@@ -96,7 +99,8 @@ dex_weight = {n: int(w) for n, w in re.findall(r'\[NATIONAL_DEX_(\w+)\]\s*=\s*\{
 for name, kind in species.items():
     kind['weight'] = dex_weight[name[len('SPECIES_'):]]
 assert species['SPECIES_BULBASAUR']['weight'] == 69 and species['SPECIES_SNORLAX']['weight'] == 4600
-learnset_text = read('src/data/pokemon/level_up_learnsets.h')
+from choice_rows import firered_text
+learnset_text = firered_text(read('src/data/pokemon/level_up_learnsets.h'))
 learnsets = {}
 for name, body in re.findall(r's(\w+)LevelUpLearnset\[\]\s*=\s*\{(.*?)\};', learnset_text, re.S):
     learnsets[name] = [[int(l), m] for l, m in re.findall(r'LEVEL_UP_MOVE\(\s*(\d+),\s*(MOVE_\w+)\)', body)]

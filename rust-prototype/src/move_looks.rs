@@ -12,10 +12,91 @@ const FILE: &str = include_str!("../move-looks.json");
 pub const MAX_LOOK_SECS: f32 = 6.0;
 /// What a move with no row (a bug, never a shipped move) takes: a short plain beat, so no battle waits on it.
 pub const FALLBACK_SECS: f32 = 0.4;
+/// An emitter never makes more particles than this (the generator caps the same).
+pub const MAX_PARTICLES: u32 = 40;
 /// Rows are in frames at 60 a second, FireRed's own.
 const FRAMES_PER_SEC: f32 = 60.;
 
-/// One part of a recipe: a shape that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the
+/// A piece of a look (step L3, the kit): a mesh part or an emitter of billboards. Data only: a row is a list
+/// of these.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Piece {
+    Mesh(Part),
+    Emitter(Emitter),
+}
+
+/// Billboards born one after the other from `t0` to `t1` at a point that travels from `from` to `to`, each living `life` (a part
+/// of the look), thrown at `speed` (heights a second) within `spread` degrees of its `aim`, pulled down by `gravity` (heights a
+/// second squared, negative lifts), growing from `size[0]` to `size[1]` (fractions of the height of `ref`'s model) and fading from
+/// `alpha[0]` to `alpha[1]`, coloured along the type's ramp, wearing a kit picture.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Emitter {
+    #[serde(rename = "from")]
+    pub from: Place,
+    pub to: Place,
+    pub t0: f32,
+    pub t1: f32,
+    pub count: u32,
+    pub life: f32,
+    pub speed: f32,
+    pub spread: f32,
+    pub size: [f32; 2],
+    pub alpha: [f32; 2],
+    #[serde(rename = "ref")]
+    pub on: Side,
+    pub aim: Aim,
+    pub gravity: f32,
+    /// A kit picture's name, or "type": the type's own.
+    pub picture: String,
+    /// Frames of the picture's sheet (the frame follows the particle's age).
+    pub frames: u32,
+    /// The particles stay where the point was when they were born (a ribbon).
+    pub trail: bool,
+    pub white: f32,
+    /// Its upward throw follows the row's direction (stat arrows that fall).
+    pub rises: bool,
+    /// The particles gather in to the point instead of leaving it (light drawn into a charging user).
+    #[serde(default)]
+    pub inward: bool,
+    /// The particles are born over a circle this wide (heights) round the point (weather over the field).
+    #[serde(default)]
+    pub area: f32,
+    /// How the emitter's point gets from `from` to `to` (a ribbon follows a thrown thing's arc).
+    #[serde(default)]
+    pub path: PathKind,
+    #[serde(default)]
+    pub bend: f32,
+    /// The least a particle's width is on screen, as a part of the frame's height.
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
+    /// The seam for step L7's particle library: an emitter marked dense is asked of `move_kit::dense_or_own`, which today always
+    /// answers the kit's own emitter. `dense_kind` (fire, smoke, spray, sparks) and `blend` are what a library asks for; the rest of
+    /// what it needs (a ramp over life, sizes, rate from count and life, speed, spread, gravity, a picture) is above.
+    pub dense: bool,
+    #[serde(default)]
+    pub dense_kind: String,
+    /// "add" (light) or "alpha" (smoke).
+    #[serde(default = "add")]
+    pub blend: String,
+    /// The type's colour ramp (hot, the type's own, dark), written into the row by the generator.
+    #[serde(default)]
+    pub ramp: Option<[[u8; 3]; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Aim {
+    /// Along the way from the start to the end.
+    Path,
+    Up,
+    /// Every way.
+    Out,
+    /// Falling.
+    Down,
+}
+
+/// One mesh part of a recipe: a shape that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the
 /// row's "start" and "end" places), and changes in size and opacity over that life.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Part {
@@ -53,9 +134,40 @@ pub struct Part {
     /// A streak's length behind its head, as a part of its path (1 is all of it).
     #[serde(default)]
     pub tail: f32,
+    /// A standing offset up (fraction of the height; negative down) and a turn (radians) for a slash.
+    #[serde(default)]
+    pub offy: f32,
+    #[serde(default)]
+    pub roll: f32,
+    /// The least this piece's width is on screen, as a part of the frame's height (the readability rule: the generator's).
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
+    /// How it gets from `from` to `to`.
+    #[serde(default)]
+    pub path: PathKind,
+    /// An arc's height or a homing swing's width, as a part of the distance.
+    #[serde(default)]
+    pub bend: f32,
 }
+
+/// The projectile mover: straight, in an arc, or homing (a swing that closes on the joint, which is read every frame).
 fn one() -> u32 {
     1
+}
+fn floor_default() -> f32 {
+    0.015
+}
+fn add() -> String {
+    "add".into()
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PathKind {
+    #[default]
+    Straight,
+    Arc,
+    Homing,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -65,6 +177,9 @@ pub enum Shape {
     Cone,
     Ring,
     Streak,
+    Cylinder,
+    /// A crescent that cuts across (a claw's mark).
+    Slash,
     /// A soft round picture that faces the camera.
     Glow,
 }
@@ -73,6 +188,10 @@ pub enum Shape {
 pub enum Place {
     Start,
     End,
+    /// Over the target: two of its heights above its place at the end.
+    Over,
+    /// Halfway between the start and the end.
+    Mid,
 }
 /// Whose height a size is measured on.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -95,7 +214,14 @@ pub enum Plane {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Recipe {
-    pub parts: Vec<Part>,
+    pub parts: Vec<Piece>,
+}
+
+/// A type's material: a colour ramp (hot, the type's own, dark) and the kit picture its emitters wear.
+#[derive(Clone, Debug, Deserialize)]
+pub struct TypeMaterial {
+    pub ramp: [[u8; 3]; 3],
+    pub picture: String,
 }
 
 /// A move's row. `start` and `end` are "user.mouth", "target.center": whose model, which joint word of `Looks::joints`.
@@ -126,6 +252,12 @@ pub struct Row {
     #[serde(default)]
     pub sound: Vec<serde_json::Value>,
     pub why: String,
+    /// The row's parts: its recipe's, made for its size.
+    pub parts: Vec<Piece>,
+    /// The camera while the look plays: "user" keeps the view the attack had on that side, "both" holds the two Pokemon.
+    pub view: String,
+    /// How far the target is pushed back at the hit, as a part of its height (0 for a move that does no damage).
+    pub push: f32,
 }
 
 /// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
@@ -138,6 +270,9 @@ pub struct ChargeTurn {
     pub hit: u32,
     pub length: u32,
     pub fast: bool,
+    pub parts: Vec<Piece>,
+    pub view: String,
+    pub push: f32,
 }
 
 impl Row {
@@ -175,6 +310,8 @@ pub struct Looks {
     pub motions: HashMap<String, Vec<String>>,
     /// What the first turn of a two-turn move shows (step L1, until L4 builds leaving the field): laid over the move's row.
     pub charge_turn: ChargeTurn,
+    /// ML-10: the eighteen type materials, the ONE table.
+    pub types: HashMap<String, TypeMaterial>,
     pub recipes: HashMap<String, Recipe>,
     pub moves: HashMap<String, Row>,
 }
@@ -194,6 +331,7 @@ impl Looks {
             if !self.sizes.contains_key(&r.size) {
                 return Err(format!("{id}: no size {}", r.size));
             }
+            check_pieces("the charge turn", &self.charge_turn.parts)?;
             if !self.recipes.contains_key(&self.charge_turn.recipe) || anchor(&self.charge_turn.start).is_none() || self.charge_turn.hit == 0 || self.charge_turn.hit > self.charge_turn.length {
                 return Err("move-looks.json: the charge turn is not a recipe, a joint and a length".into());
             }
@@ -206,6 +344,7 @@ impl Looks {
                     return Err(format!("{id}: no joint {a}"));
                 }
             }
+            check_pieces(id, &r.parts)?;
             if r.hit == 0 || r.hit > r.length || r.length_secs() > MAX_LOOK_SECS {
                 return Err(format!("{id}: hit {} length {}", r.hit, r.length));
             }
@@ -221,10 +360,29 @@ impl Looks {
         let mut row = self.moves.get(move_id)?.clone();
         if charging {
             let c = &self.charge_turn;
-            (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast);
+            (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast, row.parts, row.view, row.push) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast, c.parts.clone(), c.view.clone(), c.push);
         }
         Some(row)
     }
+}
+
+/// Every piece's times are inside the look, in order, and an emitter makes a sensible number of particles.
+fn check_pieces(id: &str, parts: &[Piece]) -> Result<(), String> {
+    for p in parts {
+        let (t0, t1, what) = match p {
+            Piece::Mesh(m) => (m.t0, m.t1, "mesh"),
+            Piece::Emitter(e) => {
+                if e.count == 0 || e.count > MAX_PARTICLES || e.life <= 0. || e.frames == 0 {
+                    return Err(format!("{id}: an emitter of {} particles, life {}, {} frames", e.count, e.life, e.frames));
+                }
+                (e.t0, e.t1, "emitter")
+            }
+        };
+        if !(0. ..=1.).contains(&t0) || !(0. ..=1.).contains(&t1) || t1 < t0 {
+            return Err(format!("{id}: a {what} lives from {t0} to {t1}"));
+        }
+    }
+    Ok(())
 }
 
 /// The checked-in rows, read once.
@@ -247,31 +405,19 @@ pub fn length_secs(move_id: &str, charging: bool) -> f32 {
     looks().row_for(move_id, charging).map_or(FALLBACK_SECS, |r| r.length_secs())
 }
 
-/// ML-10: the ONE table of the eighteen types' colours (sRGB 0 to 1), each the type's own well-known hue. A type with no
-/// entry (`???`) is plain white.
+/// ML-10: a type's colour ramp (sRGB 0 to 1: hot, the type's own, dark) from the ONE table of the eighteen (move-looks.json's
+/// `types`). A type with no entry (`???`) is plain white all through.
+pub fn type_ramp(kind: &str) -> [[f32; 3]; 3] {
+    let to = |c: [u8; 3]| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.];
+    looks().types.get(&kind.to_ascii_uppercase()).map_or([[1.; 3]; 3], |m| [to(m.ramp[0]), to(m.ramp[1]), to(m.ramp[2])])
+}
+/// The type's own colour.
 pub fn type_colour(kind: &str) -> [f32; 3] {
-    let rgb: [u8; 3] = match kind.to_ascii_uppercase().as_str() {
-        "NORMAL" => [200, 196, 176],
-        "FIGHTING" => [214, 72, 52],
-        "FLYING" => [150, 170, 240],
-        "POISON" => [176, 78, 200],
-        "GROUND" => [226, 190, 96],
-        "ROCK" => [190, 168, 100],
-        "BUG" => [170, 206, 48],
-        "GHOST" => [130, 100, 190],
-        "STEEL" => [184, 190, 214],
-        "FIRE" => [255, 126, 40],
-        "WATER" => [64, 140, 255],
-        "GRASS" => [96, 214, 84],
-        "ELECTRIC" => [255, 220, 40],
-        "PSYCHIC" => [255, 100, 170],
-        "ICE" => [140, 230, 245],
-        "DRAGON" => [110, 80, 240],
-        "DARK" => [112, 92, 84],
-        "FAIRY" => [250, 160, 220],
-        _ => [255, 255, 255],
-    };
-    [f32::from(rgb[0]) / 255., f32::from(rgb[1]) / 255., f32::from(rgb[2]) / 255.]
+    type_ramp(kind)[1]
+}
+/// The kit picture the type's emitters wear.
+pub fn type_picture(kind: &str) -> &str {
+    looks().types.get(&kind.to_ascii_uppercase()).map_or("soft", |m| m.picture.as_str())
 }
 /// The eighteen types the colour table holds.
 pub const TYPES: [&str; 18] = [
@@ -303,6 +449,28 @@ mod tests {
         }
     }
 
+    /// The type table holds all eighteen, each with a ramp and a picture the kit has; every row has parts that are in time.
+    #[test]
+    fn the_eighteen_type_materials_and_every_row_s_parts() {
+        let looks = looks();
+        for t in TYPES {
+            let m = looks.types.get(t).unwrap_or_else(|| panic!("{t}"));
+            assert!(m.ramp[0].iter().map(|c| u32::from(*c)).sum::<u32>() >= m.ramp[2].iter().map(|c| u32::from(*c)).sum::<u32>(), "{t}: hot first, dark last");
+            assert!(["soft", "spark", "ring", "puff", "streak", "drop", "shard", "leaf"].contains(&m.picture.as_str()), "{t}");
+        }
+        assert_eq!(looks.types.len(), 18);
+        for (id, row) in &looks.moves {
+            assert!(!row.parts.is_empty(), "{id}");
+        }
+        // Three sizes make three different rows of one recipe: the bigger, the larger its parts and the more its particles.
+        let rows = ["MOVE_TACKLE", "MOVE_BODY_SLAM", "MOVE_DOUBLE_EDGE"].map(|m| looks.row(m).unwrap());
+        assert_eq!(rows.map(|r| r.size.as_str()), ["small", "medium", "large"]);
+        let radius = |r: &Row| r.parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).unwrap();
+        let count = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e.count) } else { None }).sum::<u32>();
+        assert!(radius(rows[0]) < radius(rows[1]) && radius(rows[1]) < radius(rows[2]));
+        assert!(count(rows[0]) < count(rows[1]) && count(rows[1]) < count(rows[2]));
+    }
+
     /// A model with only today's clips plays them for every move; one with a named motion plays that one.
     #[test]
     fn a_named_motion_is_found_and_today_s_clip_is_the_last_resort() {
@@ -324,7 +492,7 @@ mod tests {
         let fly = looks().row("MOVE_FLY").unwrap();
         assert!(fly.two_turn);
         let (first, second) = (looks().row_for("MOVE_FLY", true).unwrap(), looks().row_for("MOVE_FLY", false).unwrap());
-        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("aura", "spot", "user.center"));
+        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("charge", "spot", "user.center"));
         assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
         assert_eq!(second.length, fly.length);
         assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());

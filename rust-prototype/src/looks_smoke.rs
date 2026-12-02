@@ -20,9 +20,11 @@ use std::path::PathBuf;
 
 /// The moments of a look (parts of its length) the six stills are taken at: the start, the way out, the hit, just after it,
 /// the way back and the end.
-const STILLS: [f32; 6] = [0.08, 0.26, 0.0, 0.64, 0.82, 0.97];
+const STILLS: [f32; 6] = [0.05, 0.2, 0.4, 0.0, -1.0, 0.97];
 /// A look not over after this many frames of the game stands stuck.
 const STUCK_FRAMES: u32 = 4000;
+/// A frame longer than this while a look plays fails the run (nothing is built or compiled for the first time during a look).
+const SLOW_FRAME_MS: f32 = 50.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Phase {
@@ -77,8 +79,23 @@ pub(super) struct LooksSmoke {
     settle: u32,
     stills: usize,
     pictures: bool,
+    /// `--battle-looks-sheet`: every move once, ONE still at its hit, at the game's own pace (the per-type contact sheets).
+    sheet: bool,
     foe: String,
+    /// The player's lead kind for a picture run (`--battle-looks-lead`): the pair of kinds is the lead and the foe.
+    lead: Option<String>,
     user: Option<usize>,
+    /// The worst frame (milliseconds of the real clock) while each move's look played, and the worst of the run.
+    worst_ms: BTreeMap<String, f32>,
+    /// Every frame over 50 ms while a look played: the move, the frame's number in its look, how long it took.
+    slow: Vec<String>,
+    /// Frames over 50 ms in which the game built nothing (no shared material, no piece): reported as outside, they do not fail.
+    outside: Vec<String>,
+    look_frame: u32,
+    made_start: u32,
+    made_seen: u32,
+    made_now: u32,
+    move_worst: f32,
     real_look: Option<String>,
     failures: Vec<String>,
     /// How many moves each recipe got, and how many of them had a look drawn (all of them, or a failure is written).
@@ -105,6 +122,7 @@ impl LooksSmoke {
         let args: Vec<String> = std::env::args().collect();
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
         let named = after("--battle-looks-pictures");
+        let sheet = args.iter().any(|a| a == "--battle-looks-sheet");
         let table = firered_native_prototype::battle::modern_table();
         let class_of = |id: &str| match table["moves"].get(id).or_else(|| table["added_moves"].get(id)).and_then(|m| m["category"].as_str()) {
             Some("Physical") => AttackClass::Physical,
@@ -112,7 +130,9 @@ impl LooksSmoke {
             _ => AttackClass::Status,
         };
         let looks = move_looks::looks();
-        let ids: Vec<String> = match &named {
+        // `--battle-looks-only A,B`: just these moves, all their cases, no stills (the stall hunt).
+        let only = after("--battle-looks-only");
+        let ids: Vec<String> = match named.as_ref().filter(|_| !sheet).or(only.as_ref()) {
             Some(list) => list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
             None => {
                 let mut v: Vec<String> = looks_ids();
@@ -132,8 +152,10 @@ impl LooksSmoke {
         Self {
             result: enabled.then_some(result),
             moves,
-            pictures: named.is_some(),
+            pictures: named.is_some() || sheet,
+            sheet,
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
+            lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             ..default()
         }
@@ -159,10 +181,12 @@ pub(super) fn drive(
     mut battle: ResMut<battle_screen::Screen>,
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
+    real: Res<Time<Real>>,
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
+    (mats, draw): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -175,6 +199,7 @@ pub(super) fn drive(
     sm.tasks_played = director.player.tasks_played.clone();
     sm.tasks_inexact = director.player.tasks_inexact;
     sm.tasks_not_ours = director.player.tasks_not_ours;
+    sm.made_now = mats.made;
     sm.missing = sound.sounds.missing_sounds().len() as u32;
     sm.installed = sound.sounds.has_files();
     keys.release(KeyCode::Digit1);
@@ -183,6 +208,12 @@ pub(super) fn drive(
         let mut failures = sm.failures.clone();
         if !session.error.is_empty() {
             failures.push(format!("the game said: {}", session.error));
+        }
+        if sm.phase == Phase::Moves && sm.made_now != sm.made_start {
+            failures.push(format!("{} shared materials were made while looks played (the battle's start must make every one)", sm.made_now - sm.made_start));
+        }
+        if !sm.slow.is_empty() {
+            failures.push(format!("{} frames over {SLOW_FRAME_MS} ms during a look, the first: {}", sm.slow.len(), sm.slow[0]));
         }
         if !sm.pictures && sm.real_look.is_none() {
             failures.push("the real turn (the key, the engine, the director) showed no look".into());
@@ -204,6 +235,11 @@ pub(super) fn drive(
             "sound_set_installed": sm.installed,
             "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
+            "slow_frames": sm.slow,
+            "stalls_outside_the_kit": sm.outside,
+            "materials_made_during_looks": sm.made_now.saturating_sub(sm.made_start),
+            "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
+            "worst_frame_ms_by_move": if sm.pictures { serde_json::json!(sm.worst_ms) } else { serde_json::Value::Null },
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
@@ -255,6 +291,18 @@ pub(super) fn drive(
                 return;
             }
             let foe = sm.foe.clone();
+            // A picture run's pair of kinds: the lead is the kind asked for (a new one of level 5 in the first place).
+            if let Some(lead) = sm.lead.clone() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                match firered_native_prototype::encounter::create_land_mon(data, state, &lead, 5) {
+                    Ok(m) => state.party[0] = m,
+                    Err(e) => {
+                        sm.failures.push(format!("no lead {lead}: {e}"));
+                        finish(sm, &session, &mut exit);
+                        return;
+                    }
+                }
+            }
             if let Err(e) = field_screen::begin_wild_battle(&foe, 3, 0, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("the battle did not start: {e}"));
                 finish(sm, &session, &mut exit);
@@ -287,7 +335,10 @@ pub(super) fn drive(
                 finish(sm, &session, &mut exit);
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
-                time.set_relative_speed(if sm.pictures { 0.15 } else { 6. });
+                time.set_relative_speed(if sm.sheet { 1. } else if sm.pictures { 0.15 } else { 6. });
+                // From here no shared material may be made: the battle's start made every one the rows can ask for.
+                sm.made_start = mats.made;
+                sm.made_seen = mats.made;
                 sm.phase = Phase::Moves;
                 sm.phase_frames = 0;
             }
@@ -360,13 +411,30 @@ pub(super) fn drive(
                     }
                 }
                 sm.injected = true;
-                (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills) = (0, 0, 0., 0, 0);
+                (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills, sm.move_worst, sm.look_frame) = (0, 0, 0., 0, 0, 0., 0);
                 sm.serials.clear();
                 sm.charge_flags.clear();
                 return;
             }
             sm.move_frames += 1;
             let mut force_main = false;
+            if director.player.look.is_some() {
+                let ms = real.delta_secs() * 1000.;
+                sm.move_worst = sm.move_worst.max(ms);
+                sm.look_frame += 1;
+                let made = mats.made - sm.made_seen;
+                sm.made_seen = mats.made;
+                if ms > SLOW_FRAME_MS && !sm.pictures {
+                    // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
+                    // built: the stall is outside the kit, reported and not failed.
+                    let built = made > 0 || sm.look_frame == 1;
+                    let line = format!(
+                        "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {})",
+                        sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
+                    );
+                    if built { sm.slow.push(line) } else { sm.outside.push(line) }
+                }
+            }
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {
                     sm.serials.push(l.serial);
@@ -392,7 +460,9 @@ pub(super) fn drive(
                     force_main = true;
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = l.hit_secs / l.length;
-                    while sm.stills < STILLS.len() && u >= if STILLS[sm.stills] == 0. { hit } else { STILLS[sm.stills] } {
+                    let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
+                    let plan: &[f32] = if sm.sheet { &[0.0] } else { &STILLS };
+                    while sm.stills < plan.len() && u >= at(plan[sm.stills]) {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
@@ -477,6 +547,9 @@ pub(super) fn drive(
                 }
                 if tint.iter().any(|v| *v == Visibility::Visible) {
                     sm.failures.push(format!("{name}: the window's tint is left after the look"));
+                }
+                if kind == Kind::Plain {
+                    sm.worst_ms.insert(id.clone(), sm.move_worst);
                 }
                 sm.sub += 1;
                 sm.injected = false;

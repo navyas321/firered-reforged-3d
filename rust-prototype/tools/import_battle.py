@@ -24,7 +24,8 @@ def block(text, key):
 
 species_text = read('src/data/pokemon/species_info.h')
 moves_text = read('src/data/battle_moves.h')
-learnsets = read('src/data/pokemon/level_up_learnsets.h')
+from choice_rows import firered_text
+learnsets = firered_text(read('src/data/pokemon/level_up_learnsets.h'))
 trainer = block(read('src/data/trainers.h'), 'TRAINER_RIVAL_OAKS_LAB_SQUIRTLE')
 party = read('src/data/trainer_parties.h')
 assert re.search(r'sParty_RivalOaksLabSquirtle\[\].*?\.iv = 0,.*?\.lvl = 5,.*?SPECIES_SQUIRTLE', party, re.S)
