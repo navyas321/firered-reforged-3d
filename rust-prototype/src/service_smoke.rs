@@ -39,6 +39,9 @@ enum Stage {
 pub(super) struct ServiceSmoke {
     /// The CUT stage: its step, the strip's pictures taken (a bit each) and whether the scene was seen.
     cut: u8,
+    /// `--cut-only` (with `--field-scripts --actor-scenes`, a Story game): only the CUT stage runs; the services run with the
+    /// story scripts off and have no trees.
+    cut_only: bool,
     cut_shots: u8,
     cut_seen: bool,
     result: Option<PathBuf>,
@@ -68,7 +71,7 @@ pub(super) struct ServiceSmoke {
 
 impl ServiceSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), ..default() }
+        Self { result: enabled.then_some(result), cut_only: std::env::args().any(|a| a == "--cut-only"), ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -167,6 +170,19 @@ pub(super) fn drive(
         sm.t = 1_000_000;
     }
     match sm.stage {
+        Stage::Starter if sm.cut_only => {
+            // A Story game's first Pokemon, as the player has by Vermilion; the proof starts at A on the tree.
+            if session.state.party.is_empty() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let id = data.ids["SPECIES_BULBASAUR"];
+                if let Ok(mon) = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, id, 20, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id) {
+                    state.party.push(mon);
+                }
+            }
+            if sm.t > 30 {
+                sm.next(Stage::Cut);
+            }
+        }
         Stage::Starter => {
             if session.state.party.is_empty() {
                 if sm.frames > 10 {
@@ -510,6 +526,10 @@ pub(super) fn drive(
                 lines.contains("restore your") && (ended || sm.sign_at.is_some()) && healed(&session),
                 lines.clone(),
             );
+            // The tree is the CUT run's: this run (the services, story scripts off) writes its result.
+            if !sm.cut_only {
+                sm.cut = 5;
+            }
             sm.next(Stage::Cut);
         }
         // CUT (0.12.0, T-3), from the player's own start: A on the tree from the cell below it. The team and the badge are what a

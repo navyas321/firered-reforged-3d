@@ -58,6 +58,8 @@ $smokes = @(
     # start menu, POKeDEX and Trainer Card draw their models through the CPU path; 0.7.4 and 0.7.5 drew none.
     @{ Label = 'team-smoke --no-gpu-preprocessing'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-gpu-preprocessing') },
     @{ Label = 'service-smoke'; Mode = 'service-smoke' },
+    # CUT (0.12.0): A on Vermilion's tree, YES, the scene, the tree gone and back with the map; a Story game, the service smoke's own stage.
+    @{ Label = 'cut-smoke'; Mode = 'service-smoke'; Arguments = @('--service-smoke', '--field-scripts', '--actor-scenes', '--cut-only') },
     # The shops (0.10.0 S-6): a Story game's clerk, BUY and SELL, a full bag, the five-ball net.
     @{ Label = 'shop-smoke'; Mode = 'shop-smoke'; Arguments = @('--shop-smoke', '--field-scripts') },
     # The game's own scenes (0.12.0 OS-3): the girl in Cerulean City gives her BULBASAUR once the CASCADEBADGE is held.
