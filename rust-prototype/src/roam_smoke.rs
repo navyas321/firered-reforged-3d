@@ -294,7 +294,10 @@ pub(super) fn drive(
                         for x in 0..m.width() as i32 {
                             for d in [Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(0, 1)] {
                                 let at = Cell(x, y);
-                                if found.is_none() && m.walkable(at) && !roam::eligible(m, at) && m.elevation(at) == 3
+                                // Open ground behind him for the camera: no tree or house within three cells, the cells behind walkable.
+                                let open = m.props.iter().all(|p| (p.at.0 - at.0).abs().max((p.at.1 - at.1).abs()) > 3)
+                                    && (1..=3).all(|n| m.walkable(Cell(at.0 - d.0 * n, at.1 - d.1 * n)));
+                                if found.is_none() && open && m.walkable(at) && !roam::eligible(m, at) && m.elevation(at) == 3
                                     && firered_native_prototype::fishing::can_fish(&s.world, map, at, d, 3)
                                 {
                                     found = Some((at, d));

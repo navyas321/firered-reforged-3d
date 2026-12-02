@@ -267,6 +267,7 @@ pub(super) fn controls(
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
     (sim, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
+    mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -309,6 +310,7 @@ pub(super) fn controls(
                 match rod_use {
                     super::fishing_scene::RodUse::Cast(rod) => {
                         fishing.start = Some(rod);
+                        menu.leave_for_field();
                         bag.open = false;
                         bag.just_closed = true;
                         bag.mode = Mode::List;
