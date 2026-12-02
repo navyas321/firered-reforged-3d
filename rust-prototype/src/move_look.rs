@@ -540,7 +540,13 @@ mod spawn_tests {
         world.resource_mut::<battle_screen::Screen>().active = false;
         schedule.run(&mut world);
         assert_eq!(pieces(&mut world), 0);
-        // A look makes no material of its own.
-        assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), materials_before);
+        // A look makes no material of its own: the same look again wears the shared materials the first one made.
+        let shared = world.resource::<Assets<StandardMaterial>>().len();
+        assert!(shared > materials_before, "the first looks made the shared ones");
+        world.resource_mut::<battle_screen::Screen>().active = true;
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(5, "MOVE_TACKLE"));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), shared);
     }
 }
