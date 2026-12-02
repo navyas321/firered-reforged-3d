@@ -39,6 +39,8 @@ pub(super) struct NpcPart {
     offset: Vec3,
     emote: bool,
     model: Option<Entity>,
+    /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
+    pokemon: bool,
 }
 #[derive(Resource)]
 pub(super) struct Art {
@@ -71,6 +73,8 @@ pub(super) struct Art {
     /// The "!" over a head (BL-3219): a red unlit mark and its white unlit outline (a hull drawn from inside).
     mat_mark: Handle<StandardMaterial>,
     mat_mark_edge: Handle<StandardMaterial>,
+    /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
+    thing_map: Handle<StandardMaterial>,
 }
 const GRASS: usize = 0;
 const PATH: usize = 1;
@@ -406,6 +410,7 @@ pub(super) fn setup(
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
+        thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
         color: Color::WHITE,
@@ -905,6 +910,42 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
         _ => {}
     }
 }
+/// BL-3184 (people-models.json, one table): a thing or a Pokemon FireRed places, drawn as what it is and never as a person. What is
+/// drawn is `people_models::plan`'s decision, carried out here: its model where the player has it, a flat slab (the TOWN MAP: a plain
+/// slab the game draws, not a picture of a map), or a small neutral post. A Pokemon also gets the post, shown while the POKEMON
+/// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>) {
+    use firered_native_prototype::people_models::{Plan, plan, table};
+    let t = table();
+    let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
+    let drawn = plan(graphics, room_has, |key| catalog.has(key));
+    let mut pokemon = false;
+    let mut model = None;
+    if let Plan::Model { key, pokemon: is_pokemon } = drawn {
+        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (0.025 + rest));
+        c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon }));
+        if !is_pokemon {
+            return;
+        }
+        (pokemon, model) = (true, Some(entity));
+    }
+    if matches!(drawn, Plan::Nothing) {
+        return;
+    }
+    // A slab or a post (and a Pokemon's, for when its models are off): they stand on the ground, rest on their furniture, and follow
+    // their object as a person's parts do (NpcPart sets the height from its offset, so the ground is in it).
+    let (offset, size, flat) = match drawn {
+        Plan::Flat(_) => (Vec3::new(0., at.y + rest + 0.03, 0.), Vec3::new(0.55, 0.03, 0.42), true),
+        _ => (Vec3::new(0., at.y + rest + 0.25, 0.), Vec3::new(0.12, 0.5, 0.12), false),
+    };
+    let base = Vec3::new(at.x, 0., at.z);
+    let part = if flat {
+        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.thing_map.clone()), Transform::from_translation(base + offset + origin()).with_scale(size))).id()
+    } else {
+        block(c, a, base + offset, size, STONE)
+    };
+    c.entity(part).insert(NpcPart { id, offset, emote: false, model, pokemon });
+}
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
         (
@@ -961,6 +1002,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 offset,
                 emote: false,
                 model,
+                pokemon: false,
             });
         }
     }
@@ -985,6 +1027,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             offset: Vec3::new(0., 0.008, 0.),
             emote: false,
             model, // the imported model casts a real shadow; hide the block plate with it
+            pokemon: false,
         });
         emote_marks(c, a, pos, |c, e, offset| {
             c.entity(e).insert((
@@ -993,6 +1036,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                     offset,
                     emote: true,
                     model: None,
+                    pokemon: false,
                 },
                 Visibility::Hidden,
             ));
@@ -2362,6 +2406,10 @@ pub(super) fn rebuild(
         let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
+        if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None);
+            continue;
+        }
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift));
             c.entity(entity).insert(Geometry);
@@ -2369,8 +2417,21 @@ pub(super) fn rebuild(
         });
         character(&mut c, &a, at, false, 0, model);
     }
+    // BL-3184: what a thing rests on is the furniture on its cell: the built room's piece at its measured top, else a table's height.
+    let room = rooms.look(m).filter(|_| preferences.letsgo_scenery);
+    let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
+    let people = firered_native_prototype::people_models::table();
     for n in &m.npcs {
         if n.invisible {
+            continue;
+        }
+        if !people.is_person(&n.graphics) {
+            let rest = plan
+                .as_ref()
+                .and_then(|p| firered_native_prototype::rooms::surface_at(p, n.at))
+                .map_or(0., |piece| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| art.size.y + art.bottom));
+            let ground = scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p));
             continue;
         }
         let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
@@ -2416,7 +2477,9 @@ pub(super) fn animate(
     }
     for (part, mut transform, mut visible) in &mut npcs {
         if !part.emote {
-            *visible = if p.trainer_models && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
+            // A person's model follows the people's setting, a Pokemon placed as an object's the POKEMON models setting (BL-3184).
+            let models_on = if part.pokemon { p.pokemon_models } else { p.trainer_models };
+            *visible = if models_on && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
                 Visibility::Hidden
             } else { Visibility::Inherited };
         }
