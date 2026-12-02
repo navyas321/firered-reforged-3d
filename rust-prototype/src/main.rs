@@ -1196,6 +1196,7 @@ fn main() {
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
+        .init_resource::<letsgo_material::FadeBuffer>()
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
