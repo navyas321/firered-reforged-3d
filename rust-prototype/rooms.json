@@ -25,7 +25,16 @@
   {"map": "PewterCity_PokemonCenter_2F", "letsgo": "t003pc01/t003pc01_00", "building": "center"},
   {"map": "Route4_PokemonCenter_2F", "letsgo": "r003pc01/r003pc01_00", "building": "center"},
   {"map": "Route22_NorthEntrance", "letsgo": "r022g01/r022g0101_00", "building": "gate", "released": true},
-  {"map": "PewterCity_Museum_2F", "letsgo": "t003r01/t003r0102_00", "building": "house"}
+  {"map": "PewterCity_Museum_2F", "letsgo": "t003r01/t003r0102_00", "building": "house"},
+  {"map": "CeruleanCity_House1", "letsgo": "t004r01/t004r0101_00", "building": "house"},
+  {"map": "CeruleanCity_House2", "letsgo": "t004r02/t004r0201_00", "building": "house"},
+  {"map": "CeruleanCity_House3", "letsgo": "t004r03/t004r0301_00", "building": "house"},
+  {"map": "CeruleanCity_House4", "letsgo": "t004r05/t004r0501_00", "building": "house"},
+  {"map": "CeruleanCity_House5", "letsgo": "t004r06/t004r0601_00", "building": "house"},
+  {"map": "CeruleanCity_BikeShop", "letsgo": "t004r04/t004r0401_00", "building": "house"},
+  {"map": "CeruleanCity_Mart", "letsgo": "t004fs01/t004fs01_00", "building": "mart"},
+  {"map": "CeruleanCity_PokemonCenter_1F", "letsgo": "t004pc01/t004pc01_00", "building": "center"},
+  {"map": "CeruleanCity_Gym", "letsgo": "t004gym/t004gym01_00", "building": "gym"}
  ],
  "corrections": [
   {"map": "ViridianCity_PokemonCenter_1F", "at": [5, 2], "piece": "r010r01/r010r0101_00:machine_d_00", "why": "RC-4: the healing machine, the Power Plant's machine_d_00, in this one Center for the planning session's look"},
