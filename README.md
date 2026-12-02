@@ -2,9 +2,9 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-![Your character on Route 1 with wild Pidgey walking and flying around](docs/screenshots/reforged-wild.jpg)
+![Four views of the game: wild Pidgey on Route 1, a trainer's battle, the gate house on Route 22 and Pewter City's Gym](docs/screenshots/reforged-hero.jpg)
 
-*Route 1, with wild Pidgey in and above the grass around you.*
+*Wild Pokémon out in the grass, FireRed's battles, and Let's Go's scenery and rooms.*
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -43,10 +43,10 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 |---|---|
 | ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 22](docs/screenshots/reforged-route22.jpg) |
 | *Pallet Town, laid out exactly as FireRed's map.* | *Route 22 in Let's Go's scenery.* |
-| ![A battle](docs/screenshots/reforged-battle.jpg) | ![A catch](docs/screenshots/reforged-ball.jpg) |
-| *A battle: FireRed's moves and numbers, 3D Pokémon.* | *A catch, with Let's Go's own ball at its true size.* |
-| ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Pewter City's Gym](docs/screenshots/reforged-pewter-gym.jpg) |
-| *Healing at a Pokémon Center: your team's balls on the machine.* | *Pewter City's Gym, built from Let's Go's furniture.* |
+| ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) | ![A catch](docs/screenshots/reforged-ball.jpg) |
+| *A trainer's battle opens face to face, as in Let's Go.* | *A catch, with Let's Go's own ball at its true size.* |
+| ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) |
+| *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
 | ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
 | *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
 

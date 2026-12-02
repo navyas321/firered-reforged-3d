@@ -13,8 +13,8 @@ More pictures of the game than the [front page](../README.md) shows. Each was ta
 
 | | |
 |---|---|
-| ![Route 1](screenshots/reforged-route1.jpg) | ![Route 4](screenshots/reforged-route4.jpg) |
-| *Route 1 runs straight on from Pallet Town, with no loading.* | *Route 4, under Mt. Moon's cliffs.* |
+| ![Wild Pidgey on Route 1](screenshots/reforged-wild.jpg) | ![Route 4](screenshots/reforged-route4.jpg) |
+| *Route 1, with wild Pidgey in and above the grass.* | *Route 4, under Mt. Moon's cliffs.* |
 | ![In a tree's shade](screenshots/reforged-shade.jpg) | ![A trainer spots you](screenshots/reforged-trainer-spots.jpg) |
 | *Step under a tree and your character is in its shade.* | *A trainer spots you, walks up and challenges you.* |
 
@@ -28,15 +28,15 @@ More pictures of the game than the [front page](../README.md) shows. Each was ta
 | *Your rival's house, next door.* | *The gate on Route 22.* |
 | ![Viridian City's school](screenshots/reforged-school.jpg) | ![The school's blackboard](screenshots/reforged-blackboard.jpg) |
 | *Viridian City's school.* | *Its blackboard asks with FireRed's own list of topics.* |
-| ![Viridian City's Mart](screenshots/reforged-mart-room.jpg) | ![Shopping](screenshots/reforged-shop.jpg) |
-| *Viridian City's Mart, with Let's Go's own shelves.* | *The Mart sells FireRed's items at FireRed's prices.* |
+| ![Pewter City's Gym](screenshots/reforged-pewter-gym.jpg) | ![Shopping](screenshots/reforged-shop.jpg) |
+| *Pewter City's Gym: a sand floor and its two statues.* | *The Mart sells FireRed's items at FireRed's prices.* |
 
 ## Battles
 
 | | |
 |---|---|
-| ![A trainer's battle begins](screenshots/reforged-battle-start.jpg) | ![The battle's buttons](screenshots/reforged-choose-ball.jpg) |
-| *A trainer's battle opens face to face, as in Let's Go.* | *Your moves above; the ball, BAG, POKéMON and RUN below.* |
+| ![A battle](screenshots/reforged-battle.jpg) | ![The battle's buttons](screenshots/reforged-choose-ball.jpg) |
+| *A battle: FireRed's moves and numbers, 3D Pokémon.* | *Your moves above; the ball, BAG, POKéMON and RUN below.* |
 | ![The experience bar](screenshots/reforged-exp-bar.jpg) | ![A status badge](screenshots/reforged-status-badge.jpg) |
 | *After a win the experience bar fills at FireRed's pace.* | *A poisoned Pokémon wears its badge, in FireRed's colours.* |
 | ![Learning a new move](screenshots/reforged-learn.jpg) | ![A Pokémon evolving](screenshots/reforged-evolve.jpg) |
