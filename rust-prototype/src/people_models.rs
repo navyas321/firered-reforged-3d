@@ -21,6 +21,9 @@ struct File {
     #[serde(default)]
     pics: BTreeMap<String, Row>,
     kinds: BTreeMap<String, Row>,
+    /// What a close view (exhibit.rs) shows for a species a script names (VAR_0x8004): the thing's name; the key is `thing_<name>`.
+    #[serde(default)]
+    exhibits: BTreeMap<String, String>,
 }
 #[derive(Deserialize)]
 struct Player {
@@ -91,6 +94,8 @@ pub struct Table {
     aliases: HashMap<String, String>,
     pub kinds: BTreeMap<String, Row>,
     pub pics: BTreeMap<String, Row>,
+    /// Species constant (`SPECIES_AERODACTYL`) to the key of the exhibit model a close look shows (`thing_museum_aerodactyl`).
+    pub exhibits: BTreeMap<String, String>,
 }
 /// How a placed object is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -155,7 +160,8 @@ pub fn parse(text: &str) -> Result<Table, String> {
             variable_id(v).ok_or_else(|| format!("{name}: unknown variable {v}"))?;
         }
     }
-    Ok(Table { player_pack: file.player.pack, aliases: file.aliases, kinds, pics })
+    let exhibits = file.exhibits.into_iter().map(|(species, name)| (species, format!("thing_{name}"))).collect();
+    Ok(Table { player_pack: file.player.pack, aliases: file.aliases, kinds, pics, exhibits })
 }
 fn variable_id(name: &str) -> Option<u16> {
     let n = name.strip_prefix("VAR_OBJ_GFX_ID_")?;
@@ -190,6 +196,10 @@ impl Table {
     /// fossil, a map, a Pokemon, a graphic with no row) is not, and is never drawn as one (BL-3184).
     pub fn is_person(&self, graphics: &str) -> bool {
         self.row(graphics).is_some_and(|r| r.kind == Kind::Person)
+    }
+    /// The exhibit model's key for a species constant (`SPECIES_AERODACTYL`), if the table has one.
+    pub fn exhibit_key(&self, species: &str) -> Option<&str> {
+        self.exhibits.get(species).map(String::as_str)
     }
     /// The kind of a picture, None for a graphic with no row (drawn as a post).
     pub fn kind_of(&self, graphics: &str) -> Option<Kind> {
@@ -396,6 +406,14 @@ mod tests {
         named.sort();
         assert_eq!(made, named);
         assert!(!named.is_empty() && source.contains("return 'thing_' + name"), "the importer's key is thing_<name>");
+        // The Museum's exhibits (the close look, exhibit.rs): the importer cuts exactly what the table's `exhibits` names.
+        let listed = source.split("EXHIBITS = [").nth(1).and_then(|r| r.split("\n]").next()).unwrap();
+        let mut cut: Vec<String> = listed.split('(').skip(1).filter_map(|r| r.split('\'').nth(1)).map(|n| format!("thing_{n}")).collect();
+        cut.sort();
+        let mut shown: Vec<String> = table().exhibits.values().cloned().collect();
+        shown.sort();
+        assert_eq!(cut, shown);
+        assert!(table().exhibit_key("SPECIES_AERODACTYL").is_some() && table().exhibit_key("SPECIES_KABUTOPS").is_some() && table().exhibit_key("SPECIES_MEW").is_none());
         for name in named {
             let row = table().kinds.values().find(|r| r.object.as_deref() == Some(name)).unwrap();
             assert_eq!(row.key(), Some(format!("thing_{name}").as_str()));

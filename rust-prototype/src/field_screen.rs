@@ -107,6 +107,9 @@ pub(super) struct Field {
     script_label: String,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
+    /// A close look at a thing is shown (the species a script named for OpenMuseumFossilPic, until CloseMuseumFossilPic):
+    /// exhibit.rs draws it.
+    exhibit: Option<u16>,
     /// A trainer that has seen the player, its scene under way (S-5): the "!", then its walk up, then its script.
     pub(super) sighting: Option<Sighting>,
     /// The Pokémon a script shows (FireRed's showmonpic, S-4's choosing scene, mon_pic.rs), until hidemonpic or the
@@ -200,6 +203,7 @@ impl Field {
             actor_time: 0.,
             script_label: String::new(),
             money_box: false,
+            exhibit: None,
             sighting: None,
             mon_pic: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
@@ -230,6 +234,10 @@ impl Field {
     }
     pub fn active(&self) -> bool {
         self.vm.is_some()
+    }
+    /// The species of the thing shown in a close look (exhibit.rs), while the script that opened it is still running.
+    pub(super) fn exhibit(&self) -> Option<u16> {
+        self.exhibit.filter(|_| self.vm.is_some())
     }
     /// The script that took the player has not moved him: he is on the map and the cell it found him on, and it has
     /// given him no movement of his own.
@@ -2572,11 +2580,17 @@ pub(super) fn update(
                             // VAR_MASSAGE_COOLDOWN_STEP_COUNTER (include/constants/vars.h).
                             session.state.events.var_set(0x4025, 0)?;
                         }
+                        // The fossil's picture (script_menu.c:1151, 1184): FireRed opens a window with the species named in VAR_0x8004 at
+                        // the command and closes it at the second; the game shows the exhibit itself (exhibit.rs) over exactly that span.
+                        "OpenMuseumFossilPic" => {
+                            let species = session.state.events.var_get(0x8004)?;
+                            field.exhibit = Some(species);
+                        }
+                        "CloseMuseumFossilPic" => field.exhibit = None,
                         // Named no-ops (O-17, Y-11): known and harmless, each said in FireRed's file.
                         // DisableMsgBoxWalkaway, SetWalkingIntoSignVars (script.c:245, 260): the message box's walk-away
                         // rule, not drawn here. SetHelpContextForMap, Script_SetHelpContext (help_system.c:1859, 1790):
-                        // the help system (O-17). Open/CloseMuseumFossilPic (script_menu.c:1151, 1184): the fossil's
-                        // picture window, not drawn yet. AnimatePcTurnOn/Off (field_specials.c:212, 286): the PC
+                        // the help system (O-17). AnimatePcTurnOn/Off (field_specials.c:212, 286): the PC
                         // screen's light. BedroomPC (player_pc.c:151): the bedroom's item PC, "not yet" in 0.10.0's
                         // notes. ChangeBoxPokemonNickname (field_specials.c:1629): the naming screen; the name stays.
                         "DisableMsgBoxWalkaway"
@@ -2595,8 +2609,6 @@ pub(super) fn update(
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
                         | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "OpenMuseumFossilPic"
-                        | "CloseMuseumFossilPic"
                         | "AnimatePcTurnOn"
                         | "AnimatePcTurnOff"
                         | "BedroomPC"
@@ -4290,5 +4302,116 @@ mod button_wait_tests {
         assert!(button_wait(None) && button_wait(Some(&Host::WaitMessage)) && button_wait(Some(&Host::WaitButton)));
         assert!(!button_wait(Some(&Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL))));
         assert!(!button_wait(Some(&Host::WaitCry)));
+    }
+}
+
+#[cfg(test)]
+mod exhibit_tests {
+    use super::*;
+    use firered_native_prototype::{Cell, Input};
+
+    /// The Pewter Museum's AERODACTYL exhibit through the real path, no window (A on its sign, the field's own update, its own
+    /// script): the close view opens at OpenMuseumFossilPic, the text runs under it, the view closes at CloseMuseumFossilPic, and the
+    /// camera is the world's again; FireRed's text is the exhibit's own.
+    #[test]
+    fn a_fossil_exhibit_is_shown_exactly_while_firered_s_script_shows_its_picture() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let label = "PewterCity_Museum_1F_EventScript_AerodactylFossil";
+        let sign = world.map("pewter_museum").signs.iter().find(|s| s.script == label).expect("the exhibit's sign").at;
+        let (standing, facing) = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
+            .into_iter()
+            .map(|d| (Cell(sign.0 + d.0, sign.1 + d.1), Cell(-d.0, -d.1)))
+            .find(|(c, face)| {
+                // The side FireRed lets the exhibit be read from: A there starts its script.
+                let mut probe = firered_native_prototype::Game::new(&world, "pewter_museum");
+                (probe.position, probe.facing, probe.field_scripts) = (*c, *face, true);
+                probe.interact(&world);
+                world.map("pewter_museum").walkable(*c) && probe.pending_script.as_ref().is_some_and(|s| s.0 == label)
+            })
+            .expect("a cell to read it from");
+        let mut game = firered_native_prototype::Game::new(&world, "pewter_museum");
+        game.position = standing;
+        game.facing = facing;
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let aerodactyl = session.data.ids["SPECIES_AERODACTYL"];
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.update();
+        // A on the sign: the game's own interaction starts FireRed's script.
+        {
+            let mut simulation = app.world_mut().resource_mut::<Simulation>();
+            simulation.game.field_scripts = true;
+            simulation.game.interact(&world);
+            assert_eq!(simulation.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(label));
+        }
+        let (mut opened, mut said, mut closed) = (None, None, None);
+        let mut shown_while_open = true;
+        for frame in 0..4000u32 {
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.reset_all();
+                if frame % 8 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+            }
+            app.update();
+            let field = app.world().resource::<Field>();
+            let simulation = app.world().resource::<Simulation>();
+            let open = field.exhibit();
+            if open.is_some() && opened.is_none() {
+                opened = Some(frame);
+                assert_eq!(open, Some(aerodactyl), "the species the script named");
+            }
+            if let Some((_, pages, i)) = &simulation.game.dialogue {
+                if pages.get(*i).is_some_and(|p| p.contains("AERODACTYL Fossil")) && said.is_none() {
+                    said = Some(frame);
+                    shown_while_open &= open.is_some();
+                }
+            }
+            if opened.is_some() && open.is_none() && closed.is_none() {
+                closed = Some(frame);
+                assert!(super::super::exhibit::closeup(open.is_some(), &simulation.game).is_none(), "the world's camera is back");
+            }
+            if closed.is_some() && !field.active() {
+                break;
+            }
+        }
+        let (opened, said, closed) = (opened.expect("the view opens"), said.expect("FireRed's text runs"), closed.expect("the view closes"));
+        assert!(opened <= said && said < closed, "opened {opened}, text {said}, closed {closed}");
+        assert!(shown_while_open, "the text is said while the thing is shown");
+        let field = app.world().resource::<Field>();
+        assert!(field.exhibit().is_none() && !field.active(), "the script is over and nothing is shown");
     }
 }
