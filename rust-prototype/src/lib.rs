@@ -21,10 +21,13 @@ pub mod game_flags;
 pub mod intro;
 pub mod item_use;
 pub mod learn;
+pub mod list_move;
 pub mod own_scenes;
 pub mod own_words;
 pub mod people_models;
 pub mod ma0;
+pub mod move_looks;
+pub mod move_sounds;
 pub mod roam;
 pub mod shops;
 pub mod talk;
@@ -35,6 +38,7 @@ pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;
 pub mod heal_scene;
+pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod rooms;
 pub mod starter;
@@ -1061,7 +1065,14 @@ impl Game {
                 self.script_locked = true;
             }
         } else if m.behavior(q) == MB_PC {
-            self.pending_pc = true;
+            // A on a PC starts FireRed's script (field_control_avatar.c: EventScript_PC); with the story's scripts off the
+            // boxes open as before (BL-3011).
+            if self.field_scripts {
+                self.pending_script = Some(("EventScript_PC".into(), String::new()));
+                self.script_locked = true;
+            } else {
+                self.pending_pc = true;
+            }
         }
     }
     pub fn cancel_dialogue(&mut self) {
@@ -1249,6 +1260,29 @@ mod tests {
     }
     // BL-2861 T6 (D-41): services go by what the person is, and the person behind a counter is talked
     // to across it, with the story scripts off.
+    /// A on any person runs that person's own script: the one step from the press to the script's label, for every person of every map
+    /// that has a script and is no service (a nurse, Mom, a clerk have their own tests above). Nothing is named: the lesson of Viridian's old
+    /// man, a gym guide and every other person's script are started by this one rule (`Game::interact_at`).
+    #[test]
+    fn a_on_a_person_runs_that_person_s_own_script() {
+        let w = world();
+        let mut checked = 0;
+        for m in &w.maps {
+            for n in m.npcs.iter().filter(|n| !n.script.is_empty() && m.service(n).is_none() && n.graphics != "OBJ_EVENT_GFX_MOM") {
+                // The first person at a cell answers; two at one cell are not a case for this rule.
+                if m.npcs.iter().filter(|o| o.at == n.at).count() != 1 {
+                    continue;
+                }
+                let mut g = Game::new(&w, &m.id);
+                g.field_scripts = true;
+                g.interact_at(&w, n.at);
+                assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some(n.script.as_str()), "{} {}", m.name, n.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "{checked} people checked");
+    }
+
     #[test]
     fn nurses_mom_and_shop_clerks_serve_and_are_reached_across_counters() {
         let w = world();
@@ -1294,6 +1328,12 @@ mod tests {
         g.facing = Cell(0, -1);
         g.interact(&w);
         assert!(g.pending_pc && g.dialogue.is_none());
+        // With the story's scripts, A on it starts FireRed's EventScript_PC instead.
+        let mut g = Game::new(&w, "viridian_center");
+        (g.position, g.facing, g.field_scripts) = (Cell(11, 2), Cell(0, -1), true);
+        g.interact(&w);
+        assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("EventScript_PC"));
+        assert!(!g.pending_pc);
         let mut g = Game::new(&w, "viridian_center");
         g.position = Cell(9, 2);
         g.facing = Cell(0, -1);
