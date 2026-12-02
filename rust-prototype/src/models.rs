@@ -2014,7 +2014,7 @@ mod tests {
                 "pallet" => Box::new(move |_, z| 0.4 * (z + 0.5) / h),
                 "route1" => Box::new(move |_, z| 3.0 * (1. - (z + 0.5) / h)),
                 "route22" => Box::new(move |x, z| 0.77 + 1.2 * (1. - (x + 0.5) / w) * (1. + (z + 0.5) / h) / 2.),
-                _ => Box::new(move |x, z| 7. * (1. - (x + 0.5) / 60.).max(0.) * (1. - 0.3 * (z + 0.5) / h)),
+                _ => Box::new(move |x, z| 7. * (1. - (x + 0.5) / 8.).max(0.) * (1. - 0.3 * (z + 0.5) / h)),
             }
         };
         let known = ["pallet", "route1", "route22", "route4"];
