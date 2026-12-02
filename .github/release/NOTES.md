@@ -6,28 +6,29 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.10.8: seven more rooms, and a better camera
+### What's new in 0.10.9: Viridian Forest, Route 3, Professor Oak's lab, and the stairs fixed
 
 **New:**
-- **Seven more rooms built from Let's Go's own furniture:** the Pewter Museum's upper floor, Route 2's three gates and the upper floors of the Pokémon Centers in Viridian City, Pewter City and on Route 4.
-- **Pewter's Gym and the two shops of Viridian City and Pewter City stay exactly as they are** from now on: an update never changes a finished room.
+- **RUN is on the left of the battle's lower row,** where the ball used to be; the ball's button takes RUN's old place. The keys and controller buttons are the same (5 or LB runs, C or RB throws).
+- **Viridian Forest and Route 3 wear Let's Go's own scenery:** the forest's tall trees, fences and grass, and Route 3's ledges and paths.
+- **Professor Oak's lab is built from Let's Go's own furniture,** its bookcases whole.
 
 **Fixed:**
-- **The camera stays back.** With a wall or a tree right behind you it no longer pushes into your character: it rises over what is in the way and shows him whole.
-- **No sky in rooms and caves.** Round a room or a cave that is not built yet it is black, as in FireRed.
+- **Every step of the stairs takes you down.** In RED's room only half of the stairs did; now every cell drawn as stairs is the way through, in every room.
+- **The camera in a corner with trees behind you** keeps its own angle: the trees fade instead of the camera looking straight down.
+- **The ground meets at one height where two areas meet:** no more steps or gaps of sky between Viridian City and Route 1, or Pewter City and Route 2, or anywhere else two areas join.
 
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Coming from 0.10.7, Let's Go's rooms are made again once.
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Coming from 0.10.8, Let's Go's scenery and rooms are made again once.
 
 **Known problems, fixed next:**
-- Viridian City, Route 2, Viridian Forest, Pewter City and Route 3 still wear FireRed's own squares outdoors.
-- Five rooms from Pallet Town to Route 4 are still FireRed's plain blocks, among them OAK's lab and the Pewter Museum's ground floor.
-- In a corner with trees right behind you the camera looks almost straight down.
+- Viridian City, Route 2 and Pewter City still wear FireRed's own squares outdoors.
+- On Route 3 a few bushes show dark patches and some dirt has pale triangles.
+- The Pewter Museum's ground floor, Viridian's Gym and the ground floors of the Pokémon Centers in Pewter City and on Route 4 are still FireRed's plain blocks.
 - Moves in a battle still look plain. Let's Go's own look for every move is the next big version.
-- CUT trees, the move tutors and a few others still say "not in the game yet".
 
 **Not yet:**
 - The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
-- The last five rooms from Pallet Town to Route 4, and Let's Go's scenery in Viridian City, Pewter City and the routes between them.
+- The last four rooms from Pallet Town to Route 4, and Let's Go's scenery in Viridian City, Route 2 and Pewter City.
 - The other abilities in their modern form.
 - Each move's own animation and sound.
 - Giving a Pokémon an item to hold, and berries in battle.

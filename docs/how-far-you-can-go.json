@@ -3,8 +3,8 @@
     "area": "Pallet Town",
     "buildings": "Yes",
     "lets_go_scenery": "Yes",
-    "rooms_built": "3 of 4",
-    "state": "Partly done",
+    "rooms_built": "All 4",
+    "state": "Done",
     "story": "Oak's welcome, your first Pokémon and your rival",
     "walk_around": "Yes",
     "wild_battles": "No wild Pokémon"
@@ -52,9 +52,9 @@
   {
     "area": "Viridian Forest",
     "buildings": "None",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "No buildings",
-    "state": "Partly done",
+    "state": "Done",
     "story": "Its trainers",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -72,9 +72,9 @@
   {
     "area": "Route 3",
     "buildings": "None",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "No buildings",
-    "state": "Not done",
+    "state": "Partly done",
     "story": "Not yet",
     "walk_around": "Yes",
     "wild_battles": "Yes"
