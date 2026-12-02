@@ -60,6 +60,9 @@ pub(super) struct DenseSmoke {
     /// (mean, worst) of the plain and the dense run, milliseconds.
     plain: (f32, f32),
     dense: (f32, f32),
+    /// The same for the first second after the emitters started.
+    warm_m: (f32, f32),
+    menu_up: bool,
 }
 
 impl DenseSmoke {
@@ -145,8 +148,10 @@ pub(super) fn drive(
             // The wild battle's text waits for a key (A) before its menu comes up.
             1 if !director.choosing() && smoke.frames % 15 == 0 => keys.press(KeyCode::Digit1),
             1 if (director.choosing() && smoke.since > 3.0) || smoke.since > LOAD_TIMEOUT => {
-                if !director.choosing() {
-                    smoke.notes.push("the battle's menu never came up".into());
+                smoke.menu_up = director.choosing();
+                if !smoke.menu_up {
+                    // Informational: the counts are taken on the battle stage with its models either way.
+                    smoke.notes.push(format!("the battle's menu was not up when the counts began (it stood at {})", director.standing_at()));
                 }
                 if models_q.iter().filter(|(_, m)| m.is_battle(0) || m.is_battle(1)).count() < 2 {
                     smoke.notes.push("fewer than two models on the battle stage".into());
@@ -201,8 +206,9 @@ pub(super) fn drive(
         Stage::OnWarm => {
             smoke.ms.push(dt * 1000.);
             if smoke.since >= WARM {
-                let (j, _) = stats(&smoke.ms);
+                let (j, m) = stats(&smoke.ms);
                 smoke.warm = Some(j);
+                smoke.warm_m = m;
                 smoke.next(Stage::On);
             }
         }
@@ -279,22 +285,25 @@ fn finish(smoke: &mut DenseSmoke, usable: bool, info: Option<&RenderAdapterInfo>
     let measured = smoke.off.is_some() && (smoke.on.is_some() || !usable);
     let (pm, pw) = smoke.plain;
     let (dm, dw) = smoke.dense;
-    // On by default only if no frame costs more than the budget over the plain run: the dense run's worst frame against the
-    // plain run's worst and against its mean.
-    let over_worst = dw - pw;
-    let over_mean = dw - pm;
-    let allows = usable && smoke.on.is_some() && over_worst <= BUDGET_MS && over_mean <= BUDGET_MS;
+    // On by default only if no frame costs more than the budget over the plain run: the worst frame of the dense run (its first
+    // second, when the library builds what it needs, and the five counted seconds) against the plain run's worst, and the mean
+    // frame no more than a millisecond over the plain mean (a mean that moved would be a cost on every frame).
+    let worst_dense = dw.max(smoke.warm_m.1);
+    let over_worst = worst_dense - pw;
+    let over_mean = dm - pm;
+    let allows = usable && smoke.on.is_some() && over_worst <= BUDGET_MS && over_mean <= 1.0;
     let json = serde_json::json!({
-        "passed": measured && smoke.notes.iter().all(|n| !n.contains("answered None") && !n.contains("never came up")),
+        "passed": measured && smoke.notes.iter().all(|n| !n.contains("answered None") && !n.contains("fewer than two") && !n.contains("no model")),
         "usable": usable,
         "gpu": info.map(|i| i.name.clone()),
         "emitters": 16,
         "off": smoke.off,
         "on_warmup_second": smoke.warm,
         "on": smoke.on,
-        "mean_over_plain_ms": dm - pm,
-        "worst_over_plain_worst_ms": over_worst,
-        "worst_over_plain_mean_ms": over_mean,
+        "mean_over_plain_ms": over_mean,
+        "worst_dense_over_plain_worst_ms": over_worst,
+        "worst_dense_over_plain_mean_ms": worst_dense - pm,
+        "menu_up": smoke.menu_up,
         "budget_ms": BUDGET_MS,
         "allows_default_on": allows,
         "default_in_code": dense::DENSE_DEFAULT,

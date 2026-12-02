@@ -165,7 +165,7 @@ fn key_of(spec: &DenseSpec) -> u64 {
 
 /// Whether DENSE PARTICLES is on for a player who has no saved choice: decided by the frame-time counts (dense_smoke.rs,
 /// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC.
-pub const DENSE_DEFAULT: bool = false;
+pub const DENSE_DEFAULT: bool = true;
 
 /// The row's value from config.ini: the saved line, else [`DENSE_DEFAULT`].
 pub fn from_ini(ini: &str) -> bool {
