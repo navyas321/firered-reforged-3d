@@ -9,6 +9,7 @@
 use super::persistence;
 use bevy::prelude::*;
 use firered_native_prototype::core::Data;
+use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 
 /// The pockets shown, in FireRed's order (TM Case and Berry Pouch are their own screens later, E-11).
 pub(super) const POCKETS: [&str; 3] = ["ITEMS", "KEY ITEMS", "POKé BALLS"];
@@ -94,6 +95,23 @@ pub(super) enum Press {
     Back,
     PrevTab,
     NextTab,
+}
+
+firered_native_prototype::directional_press!(Press);
+
+/// USE, TOSS and CANCEL (and the toss question's YES / NO, `YES_NO`) are drawn side by side.
+pub(super) const ACTIONS_SHAPE: Shape = Shape::Row;
+
+impl BagScreen {
+    /// The shape of what is on screen to choose from, when the BAG is open.
+    pub(super) fn shape(&self) -> Option<Shape> {
+        self.open.then_some(()).and_then(|_| match self.mode {
+            Mode::Actions(_) => Some(ACTIONS_SHAPE),
+            Mode::TossConfirm(..) => Some(YES_NO),
+            Mode::List => Some(Shape::Column),
+            _ => None,
+        })
+    }
 }
 
 /// What a press asks the bag to do.
@@ -205,8 +223,12 @@ impl BagScreen {
                 self.open = false;
                 self.just_closed = true;
             }
-            (Mode::Actions(i), Press::Up) => *i = (*i + actions(pocket).len() - 1) % actions(pocket).len(),
-            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % actions(pocket).len(),
+            // USE, TOSS and CANCEL are drawn side by side: left and right move them (BL-3244).
+            (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let Some(d) = press.dir() {
+                    *i = ACTIONS_SHAPE.step(*i, actions(pocket).len(), d, Wrap::Stops);
+                }
+            }
             (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
                 // An item for a Pokemon says nothing here: the POKéMON screen opens to choose one (0.10.0 S-7).
                 Action::Use if use_says.is_empty() => {
@@ -243,7 +265,11 @@ impl BagScreen {
             }
             (Mode::TossCount(n), Press::Confirm) => self.mode = Mode::TossConfirm(*n, true),
             (Mode::TossCount(_), Press::Back) => self.mode = Mode::Actions(1),
-            (Mode::TossConfirm(_, yes), Press::Up | Press::Down | Press::Left | Press::Right) => *yes = !*yes,
+            (Mode::TossConfirm(_, yes), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let Some(d) = press.dir() {
+                    *yes = answer(*yes, d);
+                }
+            }
             (Mode::TossConfirm(n, true), Press::Confirm) => {
                 let n = *n;
                 let name = item.map_or(String::new(), |(name, _)| name.to_string());
@@ -356,6 +382,8 @@ mod tests {
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::Actions(0));
         b.press(Press::Down, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::Actions(0), "USE, TOSS and CANCEL are side by side: down does nothing");
+        b.press(Press::Right, 1, potion, "RED");
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::TossCount(1));
         // Up to 2; up twice more wraps past 3 to 1; down from 1 wraps to 3; right by ten stops at 3.
@@ -372,7 +400,7 @@ mod tests {
         // A asks; NO goes back; YES tosses and says so.
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::TossConfirm(2, true));
-        b.press(Press::Down, 1, potion, "RED");
+        b.press(Press::Right, 1, potion, "RED");
         assert_eq!(b.press(Press::Confirm, 1, potion, "RED"), Effect::None);
         assert_eq!(b.mode, Mode::Actions(1));
         b.press(Press::Confirm, 1, potion, "RED");

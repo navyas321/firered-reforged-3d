@@ -5,17 +5,29 @@
 //!
 //! It works by pressing the held key again (released and pressed in the same frame), so each screen keeps
 //! reading `just_pressed` and needs no repeat code of its own. A controller's D-pad and stick hold the same
-//! keys (gamepad.rs), so it repeats the same way. Left and right never repeat: on OPTION they change a row.
+//! keys (gamepad.rs), so it repeats the same way. A held key repeats along the shape of the set on screen
+//! (list_move.rs): up and down on a column, left and right on a row of choices (the POKéMON screen's SUMMARY row, the
+//! YES / NO). Left and right never repeat on a column: on OPTION they change a row.
 //! Battles keep their own controls.
 use bevy::prelude::*;
+use firered_native_prototype::list_move::{Dir, Shape};
 
 pub(super) const REPEAT_AFTER: f32 = 0.4;
 pub(super) const REPEAT_EVERY: f32 = 0.08;
 pub(super) const FAST_AFTER: f32 = 1.5;
 pub(super) const FAST_EVERY: f32 = 0.025;
 
-/// The keys that repeat, in the order they are looked at.
-const KEYS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyS];
+/// The keys that repeat on a column, in the order they are looked at, and on a row of choices.
+const COLUMN_KEYS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyS];
+const ROW_KEYS: [KeyCode; 4] = [KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyA, KeyCode::KeyD];
+
+/// The arrow pressed this frame (the one place the arrow keys are read as `Dir`s outside the screens' own tables).
+pub(super) fn arrow(keys: &ButtonInput<KeyCode>) -> Option<Dir> {
+    [(KeyCode::ArrowUp, Dir::Up), (KeyCode::ArrowDown, Dir::Down), (KeyCode::ArrowLeft, Dir::Left), (KeyCode::ArrowRight, Dir::Right)]
+        .into_iter()
+        .find(|(key, _)| keys.just_pressed(*key))
+        .map(|(_, d)| d)
+}
 
 #[derive(Resource, Default)]
 pub(super) struct MenuRepeat {
@@ -59,6 +71,10 @@ pub(super) fn repeat(
     launcher: Option<Res<super::launcher::Launcher>>,
     field: Option<Res<super::field_screen::Field>>,
 ) {
+    // The set on screen decides which keys repeat: a row of choices repeats on left and right, anything else on up and down.
+    let row = team.as_ref().is_some_and(|t| t.shape() == Some(Shape::Row))
+        || bag.as_ref().is_some_and(|b| b.shape() == Some(Shape::Row))
+        || shop.as_ref().is_some_and(|s| s.shop.shape() == Some(Shape::Row));
     let list = p.menu
         || menu.is_some_and(|m| m.blocks_field())
         || team.is_some_and(|t| t.blocks_field())
@@ -70,7 +86,7 @@ pub(super) fn repeat(
         // A list a script asks (choice_screen.rs, LP-6).
         || field.is_some_and(|f| f.wants_choice());
     r.repeated = false;
-    let held = KEYS.into_iter().find(|k| keys.pressed(*k));
+    let held = (if row { ROW_KEYS } else { COLUMN_KEYS }).into_iter().find(|k| keys.pressed(*k));
     if !list || held.is_none() || held != r.key || keys.just_pressed(held.unwrap()) {
         *r = MenuRepeat { key: if list { held } else { None }, held: 0., repeated: false };
         return;

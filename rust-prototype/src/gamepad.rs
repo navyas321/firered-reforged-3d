@@ -890,7 +890,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 74;
+const EXPECTED_CHECKS: usize = 82;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -1235,6 +1235,82 @@ pub(super) fn pad_smoke(
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-start-menu.png")));
             t.mark = "down-released".into();
             t.wait = 3;
+            // BL-3244: first the POKeMON screen's row of choices (steps 170 to 180), then back to the walk down to SAVE.
+            t.step = 168;
+        }
+        // The team screen's SUMMARY, SWITCH, NICKNAME, CANCEL are drawn in one row: the d-pad's right and left walk it, up and
+        // down do nothing there. Each press is a release in one frame and a press in a later one (BL-3139).
+        168 => {
+            out.push(b(B::DPadDown, 1.0));
+            t.wait = 4;
+        }
+        169 => {
+            out.push(b(B::DPadDown, 0.0));
+            t.wait = 12;
+        }
+        170 => {
+            t.check("the start menu stands on POKeMON for the team row", entry == Some(super::start_menu::Entry::Pokemon), format!("{entry:?}"));
+            out.push(b(B::South, 1.0));
+            t.wait = 4;
+        }
+        171 => {
+            out.push(b(B::South, 0.0));
+            t.wait = 15;
+        }
+        172 => {
+            out.push(b(B::South, 1.0));
+            t.wait = 4;
+        }
+        173 => {
+            out.push(b(B::South, 0.0));
+            t.wait = 15;
+        }
+        174 | 176 | 178 | 180 | 182 => {
+            use super::team_screen::Mode as M;
+            let (want, button) = match step {
+                174 => (M::Actions(0), B::DPadRight),
+                176 => (M::Actions(1), B::DPadRight),
+                178 => (M::Actions(2), B::DPadLeft),
+                180 => (M::Actions(1), B::DPadDown),
+                _ => (M::Actions(1), B::East),
+            };
+            let what = match step {
+                174 => "A twice on the start menu's POKeMON opens the choices on SUMMARY",
+                176 => "d-pad right on the team's row of choices moves to SWITCH",
+                178 => "d-pad right again moves to NICKNAME",
+                180 => "d-pad left moves back to SWITCH",
+                _ => "d-pad down does nothing on a row of choices",
+            };
+            t.check(what, team.open && team.mode == want, format!("open {}, mode {:?}", team.open, team.mode));
+            if step == 176 {
+                // The row with SWITCH highlighted after one RIGHT.
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-team-row.png")));
+            }
+            out.push(b(button, 1.0));
+            t.wait = 4;
+        }
+        184 => {
+            t.check("B on the row of choices goes back to the team's cards", team.open && team.mode == super::team_screen::Mode::List, format!("open {}, mode {:?}", team.open, team.mode));
+            out.push(b(B::East, 1.0));
+            t.wait = 4;
+        }
+        185 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 15;
+        }
+        186 => {
+            t.check("B on the cards closes the team and the start menu comes back", !team.open && menu.open, format!("team {}, start menu {}", team.open, menu.open));
+            t.step = 18;
+        }
+        175 | 177 | 179 | 181 | 183 => {
+            let button = match step {
+                175 | 177 => B::DPadRight,
+                179 => B::DPadLeft,
+                181 => B::DPadDown,
+                _ => B::East,
+            };
+            out.push(b(button, 0.0));
+            t.wait = 12;
         }
         // Down until SAVE, past whatever entries come before it (BAG, RED), one entry at a time. BL-3132: Down is held only
         // until the cursor moves (capped), then released: the menu repeats a held key by real seconds (menu_repeat.rs),

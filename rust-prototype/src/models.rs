@@ -128,6 +128,11 @@ pub(super) struct Model {
     ride_speed: f32,
     /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
     lift_m: f32,
+    /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
+    /// scales it by (exhibit.rs).
+    extent: f32,
+    /// The thing's own width, height and depth in metres, from the importer (zero when unknown).
+    size: Vec3,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -177,6 +182,14 @@ impl Catalog {
     /// Roaming, it idles with Let's Go's field idle (not the battle one), and how high it floats in it.
     pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
         self.0.get(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
+    }
+    /// A thing's longest side in metres at its own size (0 when the import did not say).
+    pub(super) fn extent(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(0., |m| m.extent)
+    }
+    /// A thing's own width, height and depth in metres (zero when the import did not say).
+    pub(super) fn size(&self, key: &str) -> Vec3 {
+        self.0.get(key).map_or(Vec3::ZERO, |m| m.size)
     }
     pub(super) fn scene(&self, key: &str) -> Handle<Scene> {
         self.1.load(GltfAssetLabel::Scene(0).from_asset(self.path(key)))
@@ -1044,6 +1057,8 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         rideable: entry["rideable"].as_bool().unwrap_or(false),
         ride_scale: entry["ride_scale"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(1.) as f32,
         ride_s: [seconds("RideIdle"), seconds("RideWalk")],
+        extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
+        size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         ride_water: entry["ride_medium"].as_str() == Some("water"),
         ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
