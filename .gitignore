@@ -24,6 +24,8 @@ rust-prototype/data/*.json
 !rust-prototype/data/*provenance*.json
 # FireRed's own move sounds as read by tools/move_sounds.py (small, made from the public decomposition): tracked
 !rust-prototype/data/move-sounds.json
+# FireRed's own screen tasks per move as read by tools/move_tasks.py (made from the public decomposition): tracked
+!rust-prototype/data/move-screen-tasks.json
 letsgo-pipeline/out/
 letsgo-pipeline/tex/
 letsgo-pipeline/work*/

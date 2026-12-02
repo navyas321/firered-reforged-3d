@@ -55,7 +55,7 @@ pub(super) struct RideSmoke {
     frames: u32,
     /// The game's tick count and place when a walk started.
     ticks_from: u64,
-    cell_from: Cell,
+    cell_from: Option<Cell>,
     /// The key pressed this step (released next frame), and the sub-step inside a multi-key step.
     sub: u32,
     checks: Vec<serde_json::Value>,
@@ -218,9 +218,9 @@ pub(super) fn drive(
         Step::WalkThree(k) => {
             if sm.t == 1 {
                 sm.ticks_from = s.game.ticks;
-                sm.cell_from = s.game.position;
+                sm.cell_from = Some(s.game.position);
             }
-            let gone = (s.game.position.0 - sm.cell_from.0).abs() + (s.game.position.1 - sm.cell_from.1).abs();
+            let gone = (s.game.position.0 - sm.cell_from.unwrap_or(s.game.position).0).abs() + (s.game.position.1 - sm.cell_from.unwrap_or(s.game.position).1).abs();
             if gone >= 3 && s.game.motion.is_none() {
                 sm.walked = Some(s.game.ticks - sm.ticks_from);
                 sm.next();

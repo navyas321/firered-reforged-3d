@@ -71,6 +71,13 @@ impl StartMenu {
     pub fn selection(&self) -> String {
         format!("{}/{:?}/{:?}", self.cursor, self.picking, self.asking)
     }
+    /// An item used from the BAG that goes back to the field (a rod, the ESCAPE ROPE): every menu is left, none comes back when
+    /// the BAG closes (FireRed exits the whole menu to the field for these).
+    pub(super) fn leave_for_field(&mut self) {
+        self.open = false;
+        self.back_to = None;
+        self.just_changed = true;
+    }
     /// The highlighted row (for the smokes).
     pub(super) fn highlighted(&self) -> usize {
         self.cursor
@@ -369,8 +376,7 @@ fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, ret
         && !team.just_closed
         && !battle.active
         && !returning
-        && s.game.dialogue.is_none()
-        && !field.active()
+        && field_screen::field_takes_keys(field, &s.game)
         && !s.game.busy()
 }
 
@@ -483,7 +489,7 @@ pub(super) fn controls(
                     menu.leaving = None;
                     menu.open = false;
                     menu.just_changed = true;
-                    if leave == Leave::Title { title.ask_return() } else { title.ask_quit() }
+                    if leave == Leave::Title { title.ask_return(true) } else { title.ask_quit() }
                 }
                 None => {}
             }

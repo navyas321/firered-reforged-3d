@@ -40,6 +40,8 @@ pub(super) struct ScriptStills {
     place: Option<(String, Cell, Cell)>,
     /// A walk played by hand (the key held), not a scene's script: the same pictures, taken while he walks on.
     played: bool,
+    /// One picture of him standing where he is put (the camera's place at that spot), nothing walked or run.
+    stand: bool,
     frame: u32,
     waited: f32,
     stage: Stage,
@@ -57,8 +59,8 @@ pub(super) struct ScriptStills {
 }
 
 impl ScriptStills {
-    pub fn new(dir: Option<PathBuf>, place: Option<(String, Cell, Cell)>, played: bool, result: PathBuf) -> Self {
-        Self { dir, place, played, result, ..default() }
+    pub fn new(dir: Option<PathBuf>, place: Option<(String, Cell, Cell)>, played: bool, stand: bool, result: PathBuf) -> Self {
+        Self { dir, place, played, stand, result, ..default() }
     }
     pub fn enabled(&self) -> bool {
         self.dir.is_some() && self.place.is_some()
@@ -122,6 +124,18 @@ pub(super) fn drive(
         Stage::Settle => {
             if now - st.placed_at > CAMERA_ARRIVES_S && field.actors.map == map && s.game.map == map && !field.entering() && !s.game.busy() {
                 st.stage = Stage::Walk;
+            }
+        }
+        Stage::Walk if st.stand => {
+            // Where he stands the camera has come to rest by now: one picture, with its numbers.
+            if st.want.is_none() && st.taken == 0 && now - st.placed_at > CAMERA_ARRIVES_S + 2. {
+                st.want = Some("stand");
+            }
+            // (The picture is written by the render thread: the run ends a moment after it was asked for.)
+            if st.taken >= 1 && st.want.is_none() && now - st.last_shot > 1.5 {
+                st.stage = Stage::After;
+                st.after_taken = AFTER_S.len();
+                finish(&mut st, &mut exit);
             }
         }
         Stage::Walk => {
@@ -192,7 +206,9 @@ fn finish(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
     if !ok {
         st.notes.push("the scene did not run to its end".into());
     }
-    for p in &st.pictures {
+    // A standing picture only records the camera's numbers (the checks below are for a walk).
+    let pictures = if st.stand { Vec::new() } else { st.pictures.clone() };
+    for p in &pictures {
         if p["on_ground"].as_bool() != Some(true) {
             ok = false;
             st.notes.push(format!("{} {}: the player is at height {} where the ground is {}", p["label"], p["n"], p["player"][1], p["ground"]));
@@ -267,6 +283,7 @@ pub(super) fn capture(
         "controls_bar": field.active() && s.game.dialogue.is_none() && !hud.shown.prompts.is_empty(),
         "empty_box": box_up && field.active() && s.game.dialogue.is_none() && session.notice.is_none() && session.error.is_empty() && p.speed_hint.left <= 0.,
     }));
+    st.last_shot = time.elapsed_secs();
     if label != "after" {
         st.taken += 1;
     } else {

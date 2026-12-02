@@ -41,6 +41,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F26, "ABILITIES", "MODERN: abilities work as in today's games. FIRERED: as in FireRed."),
         // CATCHING. D-253 (CT-6a): the newest generation's catch, or FireRed's own.
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
+        // CT-3: FireRed's nickname question after every catch, or none.
+        row(KeyCode::F30, "NICKNAME AFTER A CATCH", "ON: as in FireRed, after every catch the game asks whether to give the POKéMON a nickname. OFF: no question; a nickname can be given from the POKéMON screen."),
         // TEAM
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "MOVE MEMORY", "ON: on a POKéMON's MOVES page, A can make it remember any move it has known or could know by its level, or forget one. OFF: neither."),
@@ -110,7 +112,7 @@ pub(super) const RULES_SHOWN: usize = 5;
 /// The headings of the RULES page and the rules under each, in the order the rows are in.
 pub(super) const SECTIONS: [(&str, &[&str]); 5] = [
     ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES"]),
-    ("CATCHING", &["CATCH FORMULA"]),
+    ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY"]),
     ("THE FIELD", &["POISON IN THE FIELD"]),
     ("SAVING", &["AUTOSAVE"]),
@@ -130,6 +132,7 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "EXP. SHARE" => r.exp_share(),
         "ABILITIES" => r.abilities(),
         "POISON IN THE FIELD" => r.poison_in_field(),
+        "NICKNAME AFTER A CATCH" => r.nickname_after_catch(),
         _ => return None,
     })
 }
@@ -346,6 +349,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "EXP. SHARE" => Some(on_off(rules.exp_share())),
         "ABILITIES" => Some(if rules.abilities() { "MODERN" } else { "FIRERED" }.into()),
         "POISON IN THE FIELD" => Some(on_off(rules.poison_in_field())),
+        "NICKNAME AFTER A CATCH" => Some(on_off(rules.nickname_after_catch())),
         _ => None,
     }
 }

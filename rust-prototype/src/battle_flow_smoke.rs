@@ -77,6 +77,9 @@ enum Case {
     /// CH-12: ten POKe BALLS and ten GREAT BALLS carried, the lead with four long move names; the D-pad's right (ArrowRight) steps the selected ball to the
     /// GREAT BALL (no turn passes, no ball is spent), the ball button throws it ("... used GREAT BALL!"), and it catches.
     Ball,
+    /// CT-4: the same catch with a full team: the ball button (C) is the player's own input, and after "Gotcha!" FireRed's words say where it went
+    /// ("... was transferred to Someone's PC.", "It was placed in BOX ..."), not "added to your team".
+    CatchFull,
     /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
     /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
     Film,
@@ -95,10 +98,11 @@ enum Case {
 const NAMED_ONLY: [Case; 2] = [Case::Film, Case::Oak];
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
-const CASES: [Case; 24] = [
+const CASES: [Case; 25] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
+    Case::CatchFull,
     Case::FailCatch,
     Case::Run,
     Case::FailRun,
@@ -201,6 +205,10 @@ pub(super) struct BattleFlowSmoke {
     line_wait: u32,
     /// BL-3234: the frames the team's level-up line has been up waiting (its picture is taken at 30).
     team_wait: u32,
+    /// The after-catch screens (after_catch.rs): frames the open one has stood, and which one it is.
+    flow_wait: u32,
+    line_pic: [u32; 3],
+    flow_code: u8,
     /// Presses made at a waiting line, in all and when the case began (BL-3226: the `win` case counts them).
     wait_presses: u32,
     case_presses: u32,
@@ -243,6 +251,15 @@ pub(super) struct BattleFlowSmoke {
     /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
     ball_key: String,
     ball_shots: u32,
+    /// The ball model of a Let's Go ball is in the install, a ball opened, and the opening drew that model (not the stand-in
+    /// sphere, which has no lid): a model whose clips never came in showed the stand-in for every opening (BL-3242).
+    ball_model_exists: bool,
+    ball_opening_seen: bool,
+    ball_model_drawn: bool,
+    /// A ball's lid stood open while it fell or rocked (the clips of the fall turn the waist only; BL-3242).
+    ball_lid_open_at_rest: bool,
+    /// The stand-in ball was drawn under the model of the ball while it fell or rocked.
+    ball_stand_in_drawn: bool,
     /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
     ball_rest_from: usize,
     done: bool,
@@ -290,11 +307,19 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
+    ball_models: Query<(&super::battle_stage::BallModel, &Visibility)>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
+    }
+    sm.ball_model_exists |= !ball_models.is_empty();
+    sm.ball_lid_open_at_rest |= ball_models.iter().any(|(m, _)| m.lid_open_at_rest());
+    sm.ball_stand_in_drawn |= ball_models.iter().any(|(m, _)| m.stand_in_drawn());
+    if matches!(director.player.ball, Some(battle_director::Ball::Opening(k)) if k > 0.3) {
+        sm.ball_opening_seen = true;
+        sm.ball_model_drawn |= ball_models.iter().any(|(m, v)| m.is_shown(v));
     }
     // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
     // field enters a battle (the beat log below shows what it does to the battle's pace).
@@ -391,6 +416,15 @@ pub(super) fn drive(
     }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
+        if sm.ball_stand_in_drawn {
+            sm.failures.push("the drawn stand-in ball was seen under the model of the ball (a second ball)".into());
+        }
+        if sm.ball_lid_open_at_rest {
+            sm.failures.push("a ball's lid stood open while it fell or rocked".into());
+        }
+        if sm.ball_model_exists && sm.ball_opening_seen && !sm.ball_model_drawn {
+            sm.failures.push("a ball opened, and the ball's model was not what was drawn (its clips never came in)".into());
+        }
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
         let json = serde_json::json!({
             "passed": passed,
@@ -473,6 +507,40 @@ pub(super) fn drive(
         if !held_up && sm.frames % 8 == 0 {
             keys.press(KeyCode::Space);
             sm.wait_presses += 1;
+        }
+    }
+    // CT-2, CT-3: the after-catch screens, answered as a player answers them, each held up for a picture first: the page and the question
+    // wait for A; YES opens the naming screen, A types the highlighted key, Enter finishes it. The lines before and after are pictured too.
+    if matches!(case, Case::Catch | Case::CatchFull) {
+        let last = director.player.shown.last().cloned().unwrap_or_default();
+        for (i, (name, now)) in [("gotcha", last.starts_with("Gotcha!")), ("data-line", last.contains("data was")), ("pc-line", last.contains("was transferred to"))].into_iter().enumerate() {
+            if now && director.player.shown.len() > 1 {
+                sm.line_pic[i] += 1;
+                if sm.line_pic[i] == 30 {
+                    shot(&mut c, sm, format!("{tag}-{name}"));
+                }
+            }
+        }
+        let code = battle.after.as_ref().map_or(0, |f| match (f.stage, f.entry.is_some()) {
+            (battle_director::FlowStage::Dex, _) => 1,
+            (battle_director::FlowStage::Ask, false) => 2,
+            (battle_director::FlowStage::Ask, true) => 3,
+        });
+        if code != sm.flow_code {
+            sm.flow_code = code;
+            sm.flow_wait = 0;
+        }
+        if code != 0 {
+            sm.flow_wait += 1;
+            let name = ["", "dex-page", "question", "naming"][usize::from(code)];
+            if sm.flow_wait == 30 {
+                shot(&mut c, sm, format!("{tag}-{name}"));
+            }
+            match (code, sm.flow_wait) {
+                (1, 45) | (2, 45) | (3, 45) => keys.press(KeyCode::Space),
+                (3, 60) => keys.press(KeyCode::Enter),
+                _ => {}
+            }
         }
     }
     match sm.stage {
@@ -675,6 +743,9 @@ pub(super) fn drive(
             sm.forget_asked = false;
             // WS-11: each case's timeline is its own, from its setting up.
             sm.timeline.clear();
+            sm.line_pic = [0; 3];
+            sm.flow_wait = 0;
+            sm.flow_code = 0;
             let _ = sound.sounds.take_requests();
             sm.forget_keys = 0;
             sm.sub = 0;
@@ -702,6 +773,15 @@ pub(super) fn drive(
                 }
             }
             let slot = 0;
+            if matches!(case, Case::Catch | Case::CatchFull) {
+                session.state.rules = Some(if case == Case::Catch { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
+            }
+            if case == Case::CatchFull {
+                let lead = session.state.party[0].clone();
+                while session.state.party.len() < 6 {
+                    session.state.party.push(lead.clone());
+                }
+            }
             if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {
                     let persistence::Session { data, state, .. } = &mut *session;
@@ -756,7 +836,7 @@ pub(super) fn drive(
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
                 }
-                Case::Catch | Case::Ball => {
+                Case::Catch | Case::CatchFull | Case::Ball => {
                     b.catch_rate = 255;
                     b.mons[1].hp = 1;
                 }
@@ -817,7 +897,7 @@ pub(super) fn drive(
             // smear, the white, the wipe, the versus shot, the close shot, the mid shot at the throw and the main view; in
             // the first wild battle the rings and the arrival.
             // (The opening's material is prepared at startup, battle_start::warm: the run's first battle shows its rings.)
-            if matches!(case, Case::Trainer | Case::Win | Case::Catch) {
+            if matches!(case, Case::Trainer | Case::Win | Case::Catch | Case::CatchFull) {
                 use battle_director::{Fx, View};
                 let at = |f: Fx, k: f32| director.player.fx.is_some_and(|(g, p)| g == f && p >= k);
                 let (view, line) = (director.player.view, director.player.showing_line());
@@ -1190,7 +1270,7 @@ pub(super) fn drive(
             keys.press(match (case, sm.then_run) {
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
-                (Case::Catch | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
+                (Case::Catch | Case::CatchFull | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
                 (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak, _) => KeyCode::Digit1,
@@ -1250,6 +1330,7 @@ pub(super) fn drive(
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("was added to your team."),
+                    Case::CatchFull => has("Gotcha!") && has("data was") && has("was transferred to") && has("It was placed in") && !has("was added to your team.") && session.state.party.iter().all(|m| m.nickname.is_none() || m.nickname.as_deref() == Some("A")),
                     // CH-12: the player's own line, then the catch; the GREAT BALL is counted down, stored on the Pokemon and
                     // the selected ball.
                     Case::Ball => {
@@ -1446,7 +1527,7 @@ pub(super) fn drive(
                 // BL-3203: a catch's music in FireRed's order: the battle's song, silence from the click's fanfare on,
                 // then the catch's own song (the wild victory theme where the import has no caught.wav yet).
                 let after_catch = if music.base.join("music").join("caught.wav").exists() { "caught" } else { "victory_wild" };
-                let music_ok = !matches!(case, Case::Catch | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
+                let music_ok = !matches!(case, Case::Catch | Case::CatchFull | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
                 let ok = moved && lines_ok && opening && sounds_ok && music_ok && waits_ok;
                 if !ok {
                     sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));

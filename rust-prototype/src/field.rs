@@ -105,6 +105,23 @@ impl Data {
         })
     }
 }
+/// The music commands of a script, by what the C reads (scrcmd.c): the song numbers are the song table's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MusicCmd {
+    /// `playbgm song, save`.
+    Play { song: u16, save: bool },
+    /// `savebgm song`.
+    Save(u16),
+    /// `fadenewbgm song`.
+    FadeNew(u16),
+    /// `fadedefaultbgm`.
+    FadeDefault,
+    /// `fadeoutbgm speed`.
+    FadeOut(u8),
+    /// `fadeinbgm speed`.
+    FadeIn(u8),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Host {
     ApplyMovement {
@@ -151,6 +168,18 @@ pub enum Host {
         destination: Option<u16>,
     },
     WaitState,
+    /// A music command of a script (`playbgm`, `savebgm`, `fadenewbgm`, `fadedefaultbgm`, `fadeoutbgm`, `fadeinbgm`).
+    Music(MusicCmd),
+    /// The wait after `fadeoutbgm`: until the song is paused or stopped (IsBGMPausedOrStopped).
+    WaitMusicPause,
+    /// `fadescreen mode` and `fadescreenspeed mode, delay` (FADE_FROM_BLACK 0, FADE_TO_BLACK 1, FADE_FROM_WHITE 2, FADE_TO_WHITE 3);
+    /// the script waits for the fade (IsPaletteNotActive).
+    FadeScreen {
+        mode: u8,
+        delay: i8,
+    },
+    /// The wait after a fade.
+    WaitScreenFade,
     Warp {
         map: [u8; 2],
         warp_id: u8,
@@ -178,6 +207,9 @@ pub enum Host {
     MoneyBox(bool),
     /// The shop (pokemart): the address of its item list, .2byte item ids ending with ITEM_NONE.
     Pokemart(u32),
+    /// `special StartOldManTutorialBattle` and the `waitstate` after it: the old man's lesson plays as a battle (scripted_battle.rs);
+    /// the script goes on when it is over.
+    OldManLesson,
     /// A map cell's metatile changed (setmetatile), on the current map, at map coordinates.
     SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
 }
@@ -973,24 +1005,23 @@ impl Vm {
             "hidemonpic" => {
                 return Ok(Some(Host::HideMonPic));
             }
-            // The music a script changes to: the map's own song is chosen by `music.rs`, so this is read and left.
+            // The music a script asks for and the screen's fades (scrcmd.c 626-640, 920-985): the field carries them out
+            // (script_music.rs); the two that FireRed makes the script wait for come back as a wait.
             "playbgm" => {
-                let _song = self.half(data)?;
-                let _save = self.byte(data)?;
+                let song = self.half(data)?;
+                let save = self.byte(data)? != 0;
+                return Ok(Some(Host::Music(MusicCmd::Play { song, save })));
             }
-            "savebgm" => {
-                let _song = self.half(data)?;
-            }
-            "fadedefaultbgm" => {}
-            "fadenewbgm" => {
-                let _song = self.half(data)?;
-            }
-            "fadeoutbgm" | "fadeinbgm" | "fadescreen" => {
-                let _mode = self.byte(data)?;
-            }
+            "savebgm" => return Ok(Some(Host::Music(MusicCmd::Save(self.half(data)?)))),
+            "fadedefaultbgm" => return Ok(Some(Host::Music(MusicCmd::FadeDefault))),
+            "fadenewbgm" => return Ok(Some(Host::Music(MusicCmd::FadeNew(self.half(data)?)))),
+            "fadeoutbgm" => return Ok(Some(Host::Music(MusicCmd::FadeOut(self.byte(data)?)))),
+            "fadeinbgm" => return Ok(Some(Host::Music(MusicCmd::FadeIn(self.byte(data)?)))),
+            "fadescreen" => return Ok(Some(Host::FadeScreen { mode: self.byte(data)?, delay: 0 })),
             "fadescreenspeed" => {
-                let _mode = self.byte(data)?;
-                let _speed = self.byte(data)?;
+                let mode = self.byte(data)?;
+                let delay = self.byte(data)? as i8;
+                return Ok(Some(Host::FadeScreen { mode, delay }));
             }
             "trainerbattle" => {
                 let mode = self.byte(data)?;

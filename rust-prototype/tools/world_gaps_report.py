@@ -45,6 +45,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
 import world_fit  # noqa: E402
+import scenery_kinds  # noqa: E402
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
@@ -532,6 +533,9 @@ def main(argv=None):
     ap.add_argument('--out', required=True)
     ap.add_argument('--json')
     a = ap.parse_args(argv)
+    old = scenery_kinds.older_import(os.path.join(a.assets, 'letsgo'))
+    if old:
+        raise SystemExit(old)
     world = json.load(open(a.world, encoding='utf-8'))
     scenery = json.load(open(os.path.join(a.assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
     maps = {m['id']: m for m in world['maps']}
@@ -552,7 +556,11 @@ def main(argv=None):
     for i in order:
         m = maps[i]
         trees = heights_of[i].trees if i in lg else ()
-        kit_pass = i not in lg or bool(scenery[i].get('overlay'))
+        # SF-6: an import that fills the bare blocking cells with the area's own things (the map's fills scene) leaves the
+        # kit nothing to stand there: no kit tree, stone or filler (presentation.rs).
+        hfile = scenery[i].get('heights') if i in lg else None
+        fills = bool(hfile) and any(f.get('drawn') for f in json.load(open(os.path.join(a.assets, hfile), encoding='utf-8')).get('fill', []))
+        kit_pass = i not in lg or (bool(scenery[i].get('overlay')) and not fills)
         centred = kit_pass  # a map dressed with kit pieces (on Let's Go's ground since W1, on the kit's own since W2)
         samples = kit_cover(m, trees, centred) if kit_pass else set()
         open_samples = set(samples)
@@ -571,7 +579,7 @@ def main(argv=None):
         # dressed with the kit alone.
         bxs = boxes_of.get(i) or [[p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
                                   for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
-        for x, z, kind in fillers(m, lambda x, z: share.get((x, z), 0.0), kit_pass, trees, centred):
+        for x, z, kind in ([] if fills else fillers(m, lambda x, z: share.get((x, z), 0.0), kit_pass, trees, centred)):
             if kind == 'bush':
                 bx, bz, size = bush_spot((x, z), bxs)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3)))
@@ -584,7 +592,7 @@ def main(argv=None):
         blocked, looks = blocked_lists(m, samples, open_samples)
         for b in blocked:
             b['nearest_drawn'] = nearest_drawn(b['tile'], samples)
-        found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if '/inndoor' in p]) if i in lg else []
+        found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if scenery_kinds.is_door_node(p)]) if i in lg else []
         # The kit's door table (world_fill.rs kit_doors), on a map dressed with kit pieces whose area draws no door.
         rows = kit_doors(m, maps) if kit_pass and not found else []
         walls = porch_walls(m, rows)
@@ -612,9 +620,12 @@ def main(argv=None):
                     # WR-17: a tile one only arrives on, coming out of its doorway's building; drawn with that doorway.
                     e.update(door=arrival['face'], kit=True, kind='arrival', doorway=arrival['span'], tiles_off=0.0, approach_open=True)
                 elif found:
-                    d = min(found, key=lambda p: math.hypot(p['centre'][0] - wp['at'][0], p['centre'][1] - wp['at'][1]))
+                    # SF-4: the door stands on its entry, the warp cells side by side into one map being one entry.
+                    at = next((e_['at'] for e_ in world_fit.entries(m, maps) if tuple(wp['at']) in e_['cells']), tuple(wp['at']))
+                    d = min(found, key=lambda p: math.hypot(world_fit.door_face(p)[0] - world_fit.tile_face(at, p['opening'])[0],
+                                                            world_fit.door_face(p)[1] - world_fit.tile_face(at, p['opening'])[1]))
                     fx, fz = world_fit.door_face(d)
-                    tx, tz = world_fit.tile_face(tuple(wp['at']), d['opening'])
+                    tx, tz = world_fit.tile_face(at, d['opening'])
                     e.update(door=[round(fx, 2), round(fz, 2)], opening=d['opening'], face=[tx, tz],
                              tiles_off=round(math.hypot(fx - tx, fz - tz), 2))
                 else:
@@ -628,7 +639,7 @@ def main(argv=None):
                                  porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.
-                                 ledges=ledges(m, heights_of[i], i not in lg or scenery[i].get('ground') == 'firered',
+                                 ledges=ledges(m, heights_of[i], True,
                                                ridge=i not in lg))
     # (b) seams: each connection between two outdoor maps, along the shared edge.
     seams = []
@@ -767,7 +778,7 @@ def ground_kind(m, x, z, scenery):
 
 def write_markdown(r, out):
     L = ["# World gaps: invisible walls, seams, doors (BL-3101, BL-3103, BL-3104)", "",
-         "Only Pallet Town and Route 1 have Let's Go areas; every other outdoor map is kit pieces.", "",
+         f"{len(r['letsgo_areas'])} map(s) have Let's Go areas; every other outdoor map ({len(r['kit_maps'])}) is kit pieces.", "",
          "- Let's Go areas: " + ", ".join(r['letsgo_areas']), "- Kit pieces: " + ", ".join(r['kit_maps']), "",
          "Made by `rust-prototype/tools/world_gaps_report.py` (read-only) from world.json and the game's assets. "
          "Ground-picture colours are not given: reading them needs each ground triangle's UVs into its picture, which "

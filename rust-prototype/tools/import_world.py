@@ -280,6 +280,9 @@ for name,id in NAMES.items():
         data=read('data/tilesets/'+TILESETS[symbol]+'/metatile_attributes.bin')
         attrs.append(struct.unpack(f'<{len(data)//4}I',data))
     behaviors=[attrs[0][v&1023]&511 if (v&1023)<640 else attrs[1][(v&1023)-640]&511 for v in words]
+    # The metatile's terrain (bits 9 to 13 of its attribute word): FireRed's TILE_TERRAIN_WATER (2, and the waterfall's 3) is what
+    # CanFish and the surfing check read (item_use.c, field_player_avatar.c MetatileAtCoordsIsWaterTile).
+    terrains=[((attrs[0][v&1023] >> 9) & 31) if (v&1023)<640 else ((attrs[1][(v&1023)-640] >> 9) & 31) for v in words]
     encounter_types=[((attrs[0][v&1023] >> 24) & 7) if (v&1023)<640 else ((attrs[1][(v&1023)-640] >> 24) & 7) for v in words]
     rows=[]
     for y in range(height):
@@ -566,7 +569,7 @@ for name,id in NAMES.items():
         'safari_west_rest_house': 'Safari Zone West Rest House',
         'safari_secret_house': 'Safari Zone Secret House',
     }
-    maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
+    maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
                      indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_cycling=original['allow_cycling'],region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],connections=[],source=name,
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),

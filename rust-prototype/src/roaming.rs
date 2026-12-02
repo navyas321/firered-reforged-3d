@@ -34,6 +34,10 @@ pub(super) struct Roamers {
 }
 
 impl Roamers {
+    /// A touch that has begun (the Pokemon turning to the player) or its battle: nothing else may start over it.
+    pub fn touched(&self) -> bool {
+        self.contact.is_some() || self.in_battle.is_some()
+    }
     pub fn new(seed: u32) -> Self {
         Self {
             state: RoamState::new(seed),
