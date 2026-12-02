@@ -1971,7 +1971,8 @@ mod tests {
             let first: Vec<Cell> = (0..moves).map(|i| m(Action::Move(i))).collect();
             let cases = [
                 ("wild", true, true, vec![m(Action::Run), m(Action::Bag), m(Action::Team), Cell::Ball]),
-                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team)]),
+                // A trainer's battle has the ball's cell too: the throw is refused ("Don't be a thief!").
+                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team), Cell::Ball]),
                 ("practice", true, false, vec![m(Action::Run), Cell::Ball, m(Action::Reset), m(Action::Close)]),
             ];
             for (what, wild, integrated, second) in cases {
