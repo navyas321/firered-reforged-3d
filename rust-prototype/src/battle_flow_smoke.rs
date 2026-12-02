@@ -205,6 +205,10 @@ pub(super) struct BattleFlowSmoke {
     line_wait: u32,
     /// BL-3234: the frames the team's level-up line has been up waiting (its picture is taken at 30).
     team_wait: u32,
+    /// The after-catch screens (after_catch.rs): frames the open one has stood, and which one it is.
+    flow_wait: u32,
+    line_pic: [u32; 3],
+    flow_code: u8,
     /// Presses made at a waiting line, in all and when the case began (BL-3226: the `win` case counts them).
     wait_presses: u32,
     case_presses: u32,
@@ -479,6 +483,40 @@ pub(super) fn drive(
             sm.wait_presses += 1;
         }
     }
+    // CT-2, CT-3: the after-catch screens, answered as a player answers them, each held up for a picture first: the page and the question
+    // wait for A; YES opens the naming screen, A types the highlighted key, Enter finishes it. The lines before and after are pictured too.
+    if matches!(case, Case::Catch | Case::CatchFull) {
+        let last = director.player.shown.last().cloned().unwrap_or_default();
+        for (i, (name, now)) in [("gotcha", last.starts_with("Gotcha!")), ("data-line", last.contains("data was")), ("pc-line", last.contains("was transferred to"))].into_iter().enumerate() {
+            if now && director.player.shown.len() > 1 {
+                sm.line_pic[i] += 1;
+                if sm.line_pic[i] == 30 {
+                    shot(&mut c, sm, format!("{tag}-{name}"));
+                }
+            }
+        }
+        let code = battle.after.as_ref().map_or(0, |f| match (f.stage, f.entry.is_some()) {
+            (battle_director::FlowStage::Dex, _) => 1,
+            (battle_director::FlowStage::Ask, false) => 2,
+            (battle_director::FlowStage::Ask, true) => 3,
+        });
+        if code != sm.flow_code {
+            sm.flow_code = code;
+            sm.flow_wait = 0;
+        }
+        if code != 0 {
+            sm.flow_wait += 1;
+            let name = ["", "dex-page", "question", "naming"][usize::from(code)];
+            if sm.flow_wait == 30 {
+                shot(&mut c, sm, format!("{tag}-{name}"));
+            }
+            match (code, sm.flow_wait) {
+                (1, 45) | (2, 45) | (3, 45) => keys.press(KeyCode::Space),
+                (3, 60) => keys.press(KeyCode::Enter),
+                _ => {}
+            }
+        }
+    }
     match sm.stage {
         Stage::Starter => {
             if session.state.party.is_empty() {
@@ -679,6 +717,9 @@ pub(super) fn drive(
             sm.forget_asked = false;
             // WS-11: each case's timeline is its own, from its setting up.
             sm.timeline.clear();
+            sm.line_pic = [0; 3];
+            sm.flow_wait = 0;
+            sm.flow_code = 0;
             let _ = sound.sounds.take_requests();
             sm.forget_keys = 0;
             sm.sub = 0;
@@ -706,6 +747,9 @@ pub(super) fn drive(
                 }
             }
             let slot = 0;
+            if matches!(case, Case::Catch | Case::CatchFull) {
+                session.state.rules = Some(if case == Case::Catch { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
+            }
             if case == Case::CatchFull {
                 let lead = session.state.party[0].clone();
                 while session.state.party.len() < 6 {
@@ -1260,7 +1304,7 @@ pub(super) fn drive(
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("was added to your team."),
-                    Case::CatchFull => has("Gotcha!") && has("was transferred to") && has("It was placed in") && !has("was added to your team."),
+                    Case::CatchFull => has("Gotcha!") && has("data was") && has("was transferred to") && has("It was placed in") && !has("was added to your team.") && session.state.party.iter().all(|m| m.nickname.is_none() || m.nickname.as_deref() == Some("A")),
                     // CH-12: the player's own line, then the catch; the GREAT BALL is counted down, stored on the Pokemon and
                     // the selected ball.
                     Case::Ball => {

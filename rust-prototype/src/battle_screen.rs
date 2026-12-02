@@ -28,6 +28,10 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
+    /// The after-catch screen that is open (after_catch.rs), and the nickname the player gave the Pokemon just caught (the field puts it on
+    /// the Pokemon when it gives it to the team or a box).
+    pub after: Option<super::after_catch::Flow>,
+    pub caught_nick: Option<String>,
     /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
     /// (people-models.json draws both; `foe_specs` lists them in that order).
     pub trainer_pic: Option<String>,
@@ -256,6 +260,8 @@ impl Screen {
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            after: None,
+            caught_nick: None,
             trainer_pic: None,
             modern: false,
             other: None,
@@ -1099,7 +1105,10 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
 pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize) -> bool {
     match action {
         Action::Move(slot) => slot < own_moves,
-        Action::Catch | Action::Run | Action::BallPrev | Action::BallNext => is_wild,
+        // CT-5: a ball may be thrown at a trainer's Pokemon too, as FireRed's BAG lets it (the battle says why it is no use: "The TRAINER
+        // blocked the BALL!" and "Don't be a thief!"); running is for a wild one.
+        Action::Catch | Action::BallPrev | Action::BallNext => is_wild || integrated,
+        Action::Run => is_wild,
         Action::Team => integrated,
         Action::Reset | Action::Close => !integrated,
         // The chooser has a button for each Pokémon in the team, and no empty ones.
@@ -2246,10 +2255,10 @@ mod tests {
         for choice in super::CHOICES {
             assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
         }
-        // A trainer battle in the world: no ball, no running.
+        // A trainer battle in the world: a ball (FireRed's lines say why it is no use), no running.
         let trainer = |a| button_exists(a, 4, false, true, 6);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
-        assert!(!trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
+        assert!(trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
         // The rival's own battle screen: its two keys, and nothing it cannot do.
         let rival = |a| button_exists(a, 2, false, false, 1);
         assert!(rival(Action::Reset) && rival(Action::Close));

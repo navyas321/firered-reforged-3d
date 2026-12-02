@@ -1827,6 +1827,10 @@ pub(super) fn update(
                 if battle.battle.caught {
                     if let Some(mut captured) = field.wild_mon.take() {
                         battle.battle.mons[1].sync_to_pokemon(&mut captured);
+                        // CT-3: the nickname the player gave it after the catch.
+                        if let Some(nick) = battle.caught_nick.take() {
+                            captured.nickname = Some(nick);
+                        }
                         let caught_species = captured.species;
                         let caught_personality = captured.personality;
                         match state.give_mon(core_data, captured) {
