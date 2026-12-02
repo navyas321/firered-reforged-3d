@@ -6,6 +6,13 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
+### What's new in 0.10.11: the Pewter Museum's ground floor
+
+- **The Pewter Museum's ground floor is built from Let's Go's own furniture.** The reception counter, display cases, computers and bookshelves fit the room's floor plan.
+- **Pewter City is complete:** all eight rooms are built, including both Museum floors.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the Museum's new room once.
+
 ### What's new in 0.10.10: Viridian and Pewter in Let's Go's scenery
 
 **New:**
@@ -16,7 +23,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Coming from 0.10.9, Setup makes the new scenery and rooms once.
 
 **Not yet:**
-- The Pewter Museum's ground floor is still FireRed's plain blocks; it is next up for 0.10.11.
 - The story after the BOULDERBADGE, the rooms in the rest of Kanto, and the field moves that open FireRed's blocked paths.
 - The newer forms of FireRed's abilities in MODERN BATTLES; held items, berries and the TOWN MAP.
 - A battle's attacks, hits and sounds in FireRed's script order, with real Poké Ball clips, blinking eyes and drifting gas; each move's own effect comes later.

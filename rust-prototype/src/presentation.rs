@@ -1319,10 +1319,11 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
 }
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
-fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool) {
+fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool, bodies: &[Cell]) {
     use super::world_fill::Filler;
     let trees: Vec<Vec2> = g.map(|g| g.trees.clone()).unwrap_or_default();
-    let cover = |x: i32, z: i32| g.map_or(0., |g| g.covered(x, z));
+    // BL-3283: a building the kit draws behind a door covers its cells.
+    let cover = |x: i32, z: i32| if bodies.contains(&Cell(x, z)) { 1. } else { g.map_or(0., |g| g.covered(x, z)) };
     let ground = |x: f32, z: f32| g.map_or(0., |g| g.at(x, z));
     // The buildings' drawn boxes: the area's own (the import measures them), or the kit's house and lab props.
     let boxes: Vec<[f32; 4]> = match g {
@@ -1363,18 +1364,37 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         }
     }
 }
+/// BL-3283: the cells of the buildings behind the doors the kit draws on this map (world_fill::building_body).
+fn door_bodies(m: &firered_native_prototype::Map, world: &firered_native_prototype::World, drawn: &[Cell]) -> Vec<Cell> {
+    let mut out: Vec<Cell> = Vec::new();
+    for d in super::world_fill::drawn_doors(m, &|id| world.map(id).indoor, drawn) {
+        for c in super::world_fill::building_body(m, &d) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
 /// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
 /// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
 /// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
 fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, drawn: &[Cell]) {
+    use super::world_fill::BODY_HIGH;
     /// The opening's width and height, the frame's post and lintel (tiles).
     const WIDE: f32 = 0.8;
     const HIGH: f32 = 1.1;
     const POST: f32 = 0.1;
     const DEEP: f32 = 0.16;
-    let mut doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
     // SF-4: an entry a Let's Go building stands on has that building's own door.
-    doors.retain(|d| !d.span.iter().chain(d.members.iter()).any(|c| drawn.contains(c)));
+    let doors = super::world_fill::drawn_doors(m, &|id| world.map(id).indoor, drawn);
+    // BL-3283: the building the door is in, over the blocked cells behind its face (the area's trees, which the import
+    // leaves off these cells, never stand through it).
+    for cell in door_bodies(m, world, drawn) {
+        let y = ground.map_or(0., |g| g.at(cell.0 as f32, cell.1 as f32));
+        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+            Transform::from_translation(Vec3::new(cell.0 as f32, y + BODY_HIGH / 2., cell.1 as f32) + origin()).with_scale(Vec3::new(1., BODY_HIGH, 1.))));
+    }
     // WR-16: an open entry tile is the building's porch: a wall of the building's height on each free side face
     // (world_fill::porch_walls), from the building's face to the doorway, inside the tile's edge.
     const THICK: f32 = 0.12;
@@ -2454,14 +2474,16 @@ pub(super) fn rebuild(
             let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
             // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
             // a lip along the top of each south ledge's block (BL-3101, BL-3102).
+            let scenery_doors = scenery.doors.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+            let bodies = if kit_on && (!lg || overlay) { door_bodies(map, &s.world, scenery_doors) } else { Vec::new() };
             if kit_on && !lg {
                 use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
-                spawn_fillers(&mut c, &a, map, None, true);
+                spawn_fillers(&mut c, &a, map, None, true, &bodies);
                 spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END);
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
-                spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery.doors.get(id.as_str()).map_or(&[], |v| v.as_slice()));
+                spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery_doors);
             }
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
@@ -2479,7 +2501,7 @@ pub(super) fn rebuild(
                     };
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
-                spawn_fillers(&mut c, &a, map, ground, overlay);
+                spawn_fillers(&mut c, &a, map, ground, overlay, &bodies);
                 if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
                     // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
                     for &(x, z) in cells {
