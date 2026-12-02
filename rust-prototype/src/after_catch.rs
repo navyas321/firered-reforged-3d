@@ -38,7 +38,7 @@ pub(super) struct Flow {
 pub(super) const DEX_FADE: f32 = 16. / 60.;
 pub(super) const DEX_ZOOM_STEP: f32 = 4. / 60.;
 pub(super) const DEX_ZOOM_STEPS: u32 = 6;
-const DEX_OPEN: f32 = DEX_FADE + DEX_ZOOM_STEP * DEX_ZOOM_STEPS as f32;
+pub(super) const DEX_OPEN: f32 = DEX_FADE + DEX_ZOOM_STEP * DEX_ZOOM_STEPS as f32;
 
 /// How far the page's opening has gone, in seconds since the Dex stage began (0 when it is not open), and the fade back after it.
 #[derive(Resource, Default)]

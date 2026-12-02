@@ -218,6 +218,9 @@ pub(super) struct BattleFlowSmoke {
     /// taken, and the first-catch pages the case opened.
     mark_seen: Option<bool>,
     mark_pic: bool,
+    /// The first-catch page's pictures: during its zoom, and after it.
+    dex_zoom_pic: bool,
+    dex_open_pic: bool,
     dex_pages: u32,
     /// Presses made at a waiting line, in all and when the case began (BL-3226: the `win` case counts them).
     wait_presses: u32,
@@ -317,7 +320,7 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
-    (ball_models, marks): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>),
+    (ball_models, marks, dex_page): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -557,11 +560,25 @@ pub(super) fn drive(
         if code != 0 {
             sm.flow_wait += 1;
             let name = ["", "dex-page", "question", "naming"][usize::from(code)];
-            if sm.flow_wait == 30 {
+            // The page is pictured by its own clock (FD-1): half-size during the zoom, then well after it; A waits for the zoom's end.
+            let (zoom_now, open_now) = (super::after_catch::dex_zoom(dex_page.age).is_some_and(|z| (0.5..1.).contains(&z)), dex_page.age >= super::after_catch::DEX_OPEN + 0.3);
+            if code == 1 {
+                if zoom_now && !sm.dex_zoom_pic {
+                    sm.dex_zoom_pic = true;
+                    shot(&mut c, sm, format!("{tag}-dex-page-zoom"));
+                }
+                if open_now && !sm.dex_open_pic {
+                    sm.dex_open_pic = true;
+                    shot(&mut c, sm, format!("{tag}-{name}"));
+                }
+                if dex_page.age >= super::after_catch::DEX_OPEN + 0.6 {
+                    keys.press(KeyCode::Space);
+                }
+            } else if sm.flow_wait == 30 {
                 shot(&mut c, sm, format!("{tag}-{name}"));
             }
             match (code, sm.flow_wait) {
-                (1, 45) | (2, 45) | (3, 45) => keys.press(KeyCode::Space),
+                (2, 45) | (3, 45) => keys.press(KeyCode::Space),
                 (3, 60) => keys.press(KeyCode::Enter),
                 _ => {}
             }
@@ -772,6 +789,8 @@ pub(super) fn drive(
             sm.flow_code = 0;
             sm.mark_seen = None;
             sm.mark_pic = false;
+            sm.dex_zoom_pic = false;
+            sm.dex_open_pic = false;
             sm.dex_pages = 0;
             let _ = sound.sounds.take_requests();
             sm.forget_keys = 0;
