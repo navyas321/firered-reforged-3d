@@ -23,6 +23,8 @@ More pictures of the game than the [front page](../README.md) shows. Each was ta
 | *Viridian Forest, with its trees and grass.* | *The ledges and paths of Route 3.* |
 | ![Pewter City](screenshots/reforged-pewter-city.jpg) | ![OAK's lab](screenshots/reforged-oak-lab.jpg) |
 | *Pewter City, on the way to Brock's Gym.* | *OAK's lab, made from Let's Go's furniture.* |
+| ![The Pewter Museum](screenshots/reforged-pewter-museum.jpg) | ![The Pewter Museum from above](screenshots/reforged-pewter-museum-top.jpg) |
+| *The Museum's ground floor, with its reception counter and exhibits.* | *The Museum's ground floor plan, seen from above.* |
 
 ## Rooms
 

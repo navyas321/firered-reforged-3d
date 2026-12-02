@@ -938,7 +938,8 @@ impl Game {
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let m = world.map(&self.map);
-            let d = if m.behavior(self.position) == 0x69 {
+            let d = if [0x69, 0x6f].contains(&m.behavior(self.position)) {
+                // A door and FireRed's down-left stair landing both put the player on the room-side cell to the south.
                 Some(SOUTH)
             } else if [0x65, 0x67].contains(&m.behavior(self.position)) {
                 Some(NORTH)
@@ -1464,6 +1465,14 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("home", Cell(4, 7)));
         complete(&mut g, &w, SOUTH, false);
         assert_eq!((&*g.map, g.position), ("pallet", Cell(6, 8)));
+    }
+    #[test]
+    fn bedroom_stair_landing_steps_onto_the_room_floor() {
+        let w = world();
+        let mut g = Game::new(&w, "home");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 3)));
     }
     #[test]
     fn source_ledges() {

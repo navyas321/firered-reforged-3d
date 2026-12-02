@@ -797,8 +797,8 @@ mod tests {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        // RC-24: the rooms the newest release (0.10.5) shipped as built are built whatever a later rule says.
-        // The flag is on exactly these seventeen and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // RC-24: the rooms the newest release (0.10.11) ships as built are built whatever a later rule says.
+        // The flag is on exactly these eighteen and on no other room, so it cannot be put on one to dodge the bound; the set grows
         // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
@@ -813,6 +813,7 @@ mod tests {
                 "PewterCity_House1",
                 "PewterCity_House2",
                 "PewterCity_Mart",
+                "PewterCity_Museum_1F",
                 "PewterCity_PokemonCenter_1F",
                 "Route22_NorthEntrance",
                 "Route2_House",
@@ -838,6 +839,7 @@ mod tests {
                 "PewterCity_House1",
                 "PewterCity_House2",
                 "PewterCity_Mart",
+                "PewterCity_Museum_1F",
                 "PewterCity_Museum_2F",
                 "PewterCity_PokemonCenter_1F",
                 "PewterCity_PokemonCenter_2F",
@@ -1019,7 +1021,7 @@ mod tests {
     }
 
     /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
-    /// file holds the thirteen rooms 0.10.5 shipped: 0.10.3's ten and the Gym and two Marts; it is replaced when a release ships more).
+    /// file holds the rooms shipped through 0.10.11; it is replaced when a release ships more).
     #[test]
     fn a_released_rooms_plan_is_the_one_that_shipped() {
         let w = world();
@@ -1199,7 +1201,9 @@ mod tests {
                         let mut g = crate::Game::new(&w, &m.id);
                         g.position = c;
                         g.arrive(&w);
-                        assert_eq!((g.map.as_str(), g.position), (warp.map.as_str(), warp.to), "{} {:?} from {:?}", m.id, c, from);
+                        let dest = w.map(&warp.map);
+                        let arrived_at = if dest.behavior(warp.to) == 0x6f { warp.to.offset(Cell(0, 1)) } else { warp.to };
+                        assert_eq!((g.map.as_str(), g.position), (warp.map.as_str(), arrived_at), "{} {:?} from {:?}", m.id, c, from);
                     }
                     // The arrival is symmetric: the cell it leads to warps back.
                     let dest = w.map(&warp.map);
