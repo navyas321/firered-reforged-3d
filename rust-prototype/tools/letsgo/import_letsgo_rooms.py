@@ -39,7 +39,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 5
+RECIPE = 6
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
@@ -1000,9 +1000,10 @@ def turned(tris, quarter, centre):
     return out
 
 
-def base_texture(model, texdir, bone):
+def base_texture(model, texdir, bone, level=False):
     """The picture most of a surface's triangles use, and how many cells one repeat of it covers."""
     count = {}
+    up = {}
     span = {}
     for mi, f, cols, nr in model.triangles([bone]):
         mat = model.m["materials"][mi]
@@ -1011,6 +1012,16 @@ def base_texture(model, texdir, bone):
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
             continue
         count[t] = count.get(t, 0) + 1
+        if level:
+            # RC-31: what a player stands on is what the part's upward faces are (the Viridian Gym's floor part holds its
+            # ramp stripes in most of its triangles, and its tiles under the feet).
+            pa, pb, pc = (cols[0][v] for v in f)
+            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            size = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if size > 1e-6 and ny / size >= 0.95 and (pa[1] + pb[1] + pc[1]) / 3 < 100:
+                up[t] = up.get(t, 0.0) + size / 2
         uv = cols.get(3)
         if not uv:
             continue
@@ -1022,7 +1033,7 @@ def base_texture(model, texdir, bone):
                 span.setdefault(t, []).append(du / d)
     if not count:
         return None, None
-    t = max(count, key=count.get)
+    t = max(up, key=up.get) if up else max(count, key=count.get)
     rates = sorted(span.get(t, [0.01]))
     per_unit = rates[len(rates) // 2]
     return t, round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
@@ -1380,7 +1391,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         ftop = own.extent([bone])[1][1] if bone is not None and own.extent([bone]) else 0.0
         t, cells = ground_texture(own, texdir, ftop - 1.0)
         if not t:
-            t, cells = base_texture(own, texdir, bone) if bone is not None else floor_texture(own, texdir)
+            t, cells = base_texture(own, texdir, bone, level=not frozen(name)) if bone is not None else floor_texture(own, texdir)
         if t:
             file = f"{own.folder}_{t}.png"
             shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
