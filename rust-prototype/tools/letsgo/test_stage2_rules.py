@@ -64,3 +64,11 @@ def test_s7_s14_one_grass_per_patch_and_none_in_a_cave():
     have = {(0, 0), (5, 5)}                           # the area's grass covers one cell of the first patch and all of the second
     assert area_rules.kit_grass(grass, have, cave=False) == {(0, 0), (1, 0)}
     assert area_rules.kit_grass(grass, have, cave=True) == set()
+
+
+def test_s17_a_pond_lies_one_rim_below_the_lowest_ground_beside_it():
+    fm = rows_map('m', ['...', '.W.', '.W.', '...'])
+    ground = lambda x, z: 5.0 if (x, z) != (0, 3) else 4.0       # one bank cell is lower
+    ponds = area_rules.ponds(fm, ground)
+    assert len(ponds) == 1 and ponds[0]['set'] == {(1, 1), (1, 2)}
+    assert abs(ponds[0]['level'] - 4.88) < 1e-9      # the banks are the cells beside it, not the corner cell (0, 3): 5.0 less a rim

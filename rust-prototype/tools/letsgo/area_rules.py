@@ -347,6 +347,21 @@ def kit_grass(g_cells, have, cave):
     return out
 
 
+def ponds(fm, ground):
+    """S-17: FireRed's water cells as ponds (groups of cells side by side): [{set: {cells}, level}]; a pond's level is one rim
+    (0.12) below the lowest ground (`ground(x, z)`) among the cells that are not water beside it, or below its own lowest
+    ground when it has no bank (a pond at the map's edge)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    out = []
+    for group in patches(water):
+        banks = {(x + dx, z + dz) for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                 if 0 <= x + dx < w and 0 <= z + dz < h and (x + dx, z + dz) not in group and fm['tiles'][z + dz][x + dx] != 'W'}
+        low = min(ground(*c) for c in (banks or group))
+        out.append(dict(set=group, level=round(low - 0.12, 3)))
+    return out
+
+
 def cells_of(fm, letters):
     return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch in letters}
 

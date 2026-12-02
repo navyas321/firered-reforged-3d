@@ -773,7 +773,33 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         wetr = [[any(water[jj][ii] for jj in range(max(0, j - 1), min(len(water), j + 2))
                      for ii in range(max(0, i - 1), min(len(water[0]), i + 2))) for i in range(len(water[0]))] for j in range(len(water))]
         holes = [[holes[j][i] and not wetr[j][i] for i in range(len(holes[0]))] for j in range(len(holes))]
+    # S-17: FireRed's water cells, one pond per group of them (four neighbours): its level is one rim below the lowest ground
+    # beside it; the ground under it goes down to a bed under the level, so its banks are faces. The game draws one surface.
+    ponds = area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered else []   # (a model-ground map keeps its model's water)
+    for pond in ponds:
+        for j in range(h * res):
+            for i in range(w * res):
+                if area_rules.cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pond['set']:
+                    grid[j][i] = min(grid[j][i], round(pond['level'] - 0.5, 3))
+    # S-16 (c): a walkable run that rises more than a ledge's drop over three cells where FireRed has no ledge: a long ramp
+    # the levelling made; listed per map, never hidden by a picture.
+    ramps = []
+    for z, row in enumerate(fm['tiles']):
+        for x, ch in enumerate(row):
+            if ch in 'XWL' or not area_rules.walkable(fm, x, z):
+                continue
+            here = terrain.sample(res, grid, x, z)
+            for dx, dz in ((3, 0), (0, 3)):
+                if area_rules.walkable(fm, x + dx, z + dz) and not any(fm['tiles'][z + k * (dz > 0)][x + k * (dx > 0)] == 'L' for k in range(4)
+                                                                       if z + k * (dz > 0) < h and x + k * (dx > 0) < w):
+                    if abs(terrain.sample(res, grid, x + dx, z + dz) - here) > LEDGE_STEP:
+                        ramps.append([x, z])
+                        break
+    log(f'{mid}: walkable cells where the ground rises more than a ledge\'s drop over three cells without a FireRed ledge: {len(ramps)}'
+        + (f' (first {ramps[:8]})' if ramps else ''))
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
+    heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
+    heights['ramps'] = ramps
     if not firered and not cave:
         # WR-8: how the models' own ground looks along each edge (each edge from the model whose band reaches it).
         tints = {}

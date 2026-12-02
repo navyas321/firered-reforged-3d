@@ -348,7 +348,8 @@ pub(super) fn fade(
     mut last: Local<Option<(Vec4, Vec4)>>,
 ) {
     let outdoors = p.letsgo_scenery && p.third_person && !s.world.map(&s.game.map).indoor;
-    let goal = if outdoors { 1. } else { 0. };
+    // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
+    let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let step = time.delta_secs() / FADE_SECONDS;
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };

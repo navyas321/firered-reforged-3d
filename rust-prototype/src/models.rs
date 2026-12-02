@@ -508,12 +508,14 @@ pub(super) struct Heights {
     /// SF-8: the tall-grass cells the area's models draw no grass on (the game's grass goes there). None for an
     /// older import (the kit's grass on every tall-grass cell of a dressed map).
     pub grass_missing: Option<Vec<(i32, i32)>>,
+    /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
+    pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
 }
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![] }
     }
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
@@ -835,6 +837,10 @@ fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -
                 .collect());
             let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
                 .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
+            let ponds = h["ponds"].as_array().into_iter().flatten()
+                .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
+                    .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
+                .collect();
             let buildings = h["buildings"].as_array().into_iter().flatten()
                 .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
                 .collect();
@@ -849,6 +855,7 @@ fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -
                     buildings,
                     fills,
                     grass_missing,
+                    ponds,
                 });
             }
         }

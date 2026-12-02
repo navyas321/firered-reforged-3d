@@ -46,6 +46,8 @@ pub(super) struct Walk {
     pops: u32,
     steps: u32,
     frames: u32,
+    seconds: f32,
+    slowest: f32,
     lines: Vec<serde_json::Value>,
 }
 
@@ -118,6 +120,7 @@ pub(super) fn drive(
         w.placed = true;
         w.since = 0.;
         (w.last_y, w.worst, w.pops, w.steps, w.frames) = (None, 0., 0, 0, 0);
+        (w.seconds, w.slowest) = (0., 0.);
         w.pop_at.clear();
         w.last_map = leg.map.clone();
         return;
@@ -126,6 +129,8 @@ pub(super) fn drive(
         return;
     }
     w.frames += 1;
+    w.seconds += time.delta_secs();
+    w.slowest = w.slowest.max(time.delta_secs());
     let y = s.displayed.y;
     if let Some(last) = w.last_y {
         let jump = s.game.motion.as_ref().is_some_and(|m| m.jump);
@@ -152,7 +157,7 @@ pub(super) fn drive(
     if arrived || failed {
         w.lines.push(serde_json::json!({
             "name": leg.name, "passed": arrived && w.pops == 0, "arrived": arrived, "ended_on": at.map, "ended_at": [at.cell.0, at.cell.1],
-            "steps": w.steps, "frames": w.frames, "biggest_change_between_frames": w.worst, "pops_over_0.3": w.pops, "pops": w.pop_at,
+            "steps": w.steps, "frames": w.frames, "average_frame_ms": w.seconds * 1000. / w.frames.max(1) as f32, "slowest_frame_ms": w.slowest * 1000., "biggest_change_between_frames": w.worst, "pops_over_0.3": w.pops, "pops": w.pop_at,
         }));
         w.index += 1;
         w.placed = false;
