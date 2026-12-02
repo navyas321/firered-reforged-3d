@@ -1,0 +1,71 @@
+"""Setup's payload stages every file an importer needs (BL-3135, and the released scenery importer): for every
+importer script that travels in Setup, each module it imports from the project's own tools and each script it names
+(the subprocess targets) is staged too, beside it or where it looks. Run from rust-prototype: python -I tools/test_payload_importers.py
+Walks the scripts' own imports and string constants; needs git (the payload's own file lists)."""
+import ast
+import os
+import pathlib
+import sys
+
+PROTO = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROTO.parent / 'installer'))
+import make_payload  # noqa: E402
+
+
+# Named on purpose and used only in a developer's checkout (import_all.py: the machine lock, absent in Setup's folder).
+DEVELOPER_ONLY = {'pc_lock.py'}
+
+
+def staged_layout():
+    """{folder relative to tools: {file names}} as stage_import_tools lays them out."""
+    return {
+        'letsgo': {f.name for f in make_payload.letsgo_files()},
+        'letsgo_released': {f.name for f in make_payload.letsgo_released_files()},
+        '': set(make_payload.TOP_IMPORTERS),
+    }
+
+
+def project_modules():
+    """Every module the project's tools hold, by folder: what an import of the project's own could resolve to."""
+    out = {}
+    for folder in ('', 'letsgo', 'letsgo_released'):
+        d = PROTO / 'tools' / folder
+        out[folder] = {p.stem for p in d.glob('*.py')}
+    return out
+
+
+def needs(path, folder):
+    """(imports of the project's own modules beside it, script and folder names it mentions)."""
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    mods = project_modules()[folder]
+    imports, mentions = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports |= {a.name.split('.')[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            imports.add(node.module.split('.')[0])
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value.endswith('.py') or node.value in ('letsgo_released', 'letsgo'):
+                mentions.add(node.value)
+    return {m for m in imports if m in mods}, mentions
+
+
+def test_every_staged_importer_finds_what_it_imports_and_runs():
+    layout = staged_layout()
+    for folder, names in layout.items():
+        for name in sorted(n for n in names if n.endswith('.py')):
+            imports, mentions = needs(PROTO / 'tools' / folder / name, folder)
+            lost = sorted(m + '.py' for m in imports if m + '.py' not in names)
+            assert not lost, f'{folder or "tools"}/{name} imports {lost}, which Setup does not stage'
+            for m in mentions:
+                if m == 'letsgo_released':
+                    assert layout['letsgo_released'], f'{name} runs the released importer, which Setup does not stage'
+                elif m.endswith('.py') and m not in DEVELOPER_ONLY:
+                    # a script of the project's own tools that it names must travel (a name that is no project file is no target)
+                    homes = [f for f in layout if (PROTO / 'tools' / f / m).is_file()]
+                    assert all(m in layout[f] for f in homes), f'{folder}/{name} names {m}, which Setup does not stage'
+
+
+if __name__ == '__main__':
+    test_every_staged_importer_finds_what_it_imports_and_runs()
+    print('ok')
