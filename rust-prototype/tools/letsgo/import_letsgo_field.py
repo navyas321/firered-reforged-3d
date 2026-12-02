@@ -696,8 +696,19 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     for md in md_list:
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
+    placed_buildings = []
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
+        # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
+        # entry whose own door is on a building already placed uses that building's door, and no second copy (a smaller
+        # one, with its own door slab beside the first's) stands over it.
+        if own is not None:
+            theirs = building_of(models, *own)
+            if any(rec_p is own[0] and theirs & keep_p for rec_p, keep_p in placed_buildings):
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
+                report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
+                                                shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
+                continue
         cands = candidates(models, md_list, e, own, fm)
         pl = place_building(models, cands, e, fm, ground_final, log) if cands else None
         if pl is None:
@@ -719,6 +730,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         b = dict(tile=list(e['at']), kind=e['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
         report['buildings'].append(b)
+        placed_buildings.append((rec, set(pl['keep'])))
         if not mine:
             report['standins'].append(b)
         if rec['name'] in {m2['row']['model'] for m2 in md_list}:
