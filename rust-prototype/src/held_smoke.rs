@@ -161,7 +161,7 @@ pub(super) fn drive(
         // A on the POTION: FireRed's ITEMS menu, GIVE highlighted by one press down.
         5 => {
             sm.check("A on an item: USE, GIVE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && bag_shown.shown.actions == ["USE", "GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, bag_shown.shown.actions));
-            go!(KeyCode::ArrowDown, 6)
+            go!(KeyCode::ArrowRight, 6)
         }
         6 => {
             sm.check("GIVE is highlighted", bag.mode == bag_screen::Mode::Actions(1), format!("{:?}", bag.mode));
@@ -196,7 +196,7 @@ pub(super) fn drive(
             go!(KeyCode::Space, 10)
         }
         // The ANTIDOTE to the same Pokemon: the switch question, NO first.
-        10 => go!(KeyCode::ArrowDown, 11),
+        10 => go!(KeyCode::ArrowRight, 11),
         11 => go!(KeyCode::Space, 12),
         12 => go!(KeyCode::Space, 13),
         13 => {
@@ -207,7 +207,7 @@ pub(super) fn drive(
             sm.check("then asks FireRed's question, YES highlighted", team.mode == team_screen::Mode::GiveAsk(true) && help == "Would you like to switch the two items?", format!("{:?} {help:?}", team.mode));
             shot(sm, &mut c, "held-5-swap-question");
             // The key goes in a step of its own: the picture is of this screen, not of what the key does next.
-            sm.after = Some((KeyCode::ArrowDown, 15));
+            sm.after = Some((KeyCode::ArrowRight, 15));
             sm.step = 1000;
             sm.wait = 10
         }
@@ -268,17 +268,17 @@ pub(super) fn drive(
             sm.fillers = put;
             sm.check("the ITEMS pocket is full", state.bag.pockets[0].iter().all(|slot| slot.item != 0), format!("{} fillers", sm.fillers.len()));
             sm.check("the card's actions have ITEM", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
-            go!(KeyCode::ArrowDown, 27)
+            go!(KeyCode::ArrowRight, 27)
         }
-        27 => go!(KeyCode::ArrowDown, 28),
-        28 => go!(KeyCode::ArrowDown, 29),
+        27 => go!(KeyCode::ArrowRight, 28),
+        28 => go!(KeyCode::ArrowRight, 29),
         29 => {
             sm.check("down three times: ITEM", team.mode == team_screen::Mode::Actions(3), format!("{:?}", team.mode));
             go!(KeyCode::Space, 30)
         }
         30 => {
             sm.check("A on ITEM: GIVE, TAKE, CANCEL", team.mode == team_screen::Mode::ItemMenu(0), format!("{:?}", team.mode));
-            go!(KeyCode::ArrowDown, 31)
+            go!(KeyCode::ArrowRight, 31)
         }
         31 => go!(KeyCode::Space, 32),
         32 => {
@@ -295,11 +295,11 @@ pub(super) fn drive(
             sm.check("A on the line: the card list is back", team.mode == team_screen::Mode::List, format!("{:?}", team.mode));
             go!(KeyCode::Space, 34)
         }
-        34 => go!(KeyCode::ArrowDown, 35),
-        35 => go!(KeyCode::ArrowDown, 36),
-        36 => go!(KeyCode::ArrowDown, 37),
+        34 => go!(KeyCode::ArrowRight, 35),
+        35 => go!(KeyCode::ArrowRight, 36),
+        36 => go!(KeyCode::ArrowRight, 37),
         37 => go!(KeyCode::Space, 38),
-        38 => go!(KeyCode::ArrowDown, 39),
+        38 => go!(KeyCode::ArrowRight, 39),
         39 => go!(KeyCode::Space, 40),
         40 => {
             sm.check("TAKE: FireRed's line", help == "Received the ANTIDOTE from CHARMANDER.", help.clone());
@@ -312,11 +312,11 @@ pub(super) fn drive(
         }
         // What is held is saved and read back: PIDGEY is given the first item of the BAG (the POTION) from the card's ITEM, GIVE (the BAG
         // picks, no menu), then the save is read.
-        41 => go!(KeyCode::ArrowDown, 42),
+        41 => go!(KeyCode::ArrowRight, 42),
         42 => go!(KeyCode::Space, 43),
-        43 => go!(KeyCode::ArrowDown, 44),
-        44 => go!(KeyCode::ArrowDown, 45),
-        45 => go!(KeyCode::ArrowDown, 46),
+        43 => go!(KeyCode::ArrowRight, 44),
+        44 => go!(KeyCode::ArrowRight, 45),
+        45 => go!(KeyCode::ArrowRight, 46),
         46 => go!(KeyCode::Space, 47),
         47 => {
             sm.check("PIDGEY's card: ITEM menu", team.cursor == 1 && team.mode == team_screen::Mode::ItemMenu(0), format!("{} {:?}", team.cursor, team.mode));

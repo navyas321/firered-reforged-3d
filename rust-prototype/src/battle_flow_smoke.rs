@@ -243,6 +243,15 @@ pub(super) struct BattleFlowSmoke {
     /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
     ball_key: String,
     ball_shots: u32,
+    /// The ball model of a Let's Go ball is in the install, a ball opened, and the opening drew that model (not the stand-in
+    /// sphere, which has no lid): a model whose clips never came in showed the stand-in for every opening (BL-3242).
+    ball_model_exists: bool,
+    ball_opening_seen: bool,
+    ball_model_drawn: bool,
+    /// A ball's lid stood open while it fell or rocked (the clips of the fall turn the waist only; BL-3242).
+    ball_lid_open_at_rest: bool,
+    /// The stand-in ball was drawn under the model of the ball while it fell or rocked.
+    ball_stand_in_drawn: bool,
     /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
     ball_rest_from: usize,
     done: bool,
@@ -290,11 +299,19 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
+    ball_models: Query<(&super::battle_stage::BallModel, &Visibility)>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
+    }
+    sm.ball_model_exists |= !ball_models.is_empty();
+    sm.ball_lid_open_at_rest |= ball_models.iter().any(|(m, _)| m.lid_open_at_rest());
+    sm.ball_stand_in_drawn |= ball_models.iter().any(|(m, _)| m.stand_in_drawn());
+    if matches!(director.player.ball, Some(battle_director::Ball::Opening(k)) if k > 0.3) {
+        sm.ball_opening_seen = true;
+        sm.ball_model_drawn |= ball_models.iter().any(|(m, v)| m.is_shown(v));
     }
     // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
     // field enters a battle (the beat log below shows what it does to the battle's pace).
@@ -350,6 +367,8 @@ pub(super) fn drive(
     // The step is a held key (a tap only turns the player), released once the step is judged.
     if sm.stage != Stage::Step {
         keys.release(KeyCode::ArrowDown);
+        // The row of moves in "Forget which move?" is stepped by right (BL-3244).
+        keys.release(KeyCode::ArrowRight);
     }
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
@@ -389,6 +408,15 @@ pub(super) fn drive(
     }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
+        if sm.ball_stand_in_drawn {
+            sm.failures.push("the drawn stand-in ball was seen under the model of the ball (a second ball)".into());
+        }
+        if sm.ball_lid_open_at_rest {
+            sm.failures.push("a ball's lid stood open while it fell or rocked".into());
+        }
+        if sm.ball_model_exists && sm.ball_opening_seen && !sm.ball_model_drawn {
+            sm.failures.push("a ball opened, and the ball's model was not what was drawn (its clips never came in)".into());
+        }
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
         let json = serde_json::json!({
             "passed": passed,
@@ -891,7 +919,7 @@ pub(super) fn drive(
                     return;
                 }
                 let key = match (case, sm.sub) {
-                    (Case::Forget, 0..=2) => KeyCode::ArrowDown,
+                    (Case::Forget, 0..=2) => KeyCode::ArrowRight,
                     (Case::Forget, _) => KeyCode::Space,
                     (Case::Jump, 0) => super::gamepad::FORGET_JUMP[3],
                     (Case::Jump, _) => super::gamepad::FORGET_JUMP[1],

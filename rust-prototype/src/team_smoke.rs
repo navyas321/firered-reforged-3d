@@ -782,7 +782,7 @@ pub(super) fn drive(
             if sm.step == 44 {
                 sm.check("B leaves the summary for the actions", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
             }
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step += 1;
             sm.wait = 8;
         }
@@ -881,12 +881,12 @@ pub(super) fn drive(
         62 => {
             let b = &bag_shown.shown;
             sm.check("A on an item: USE, GIVE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step = 2062;
             sm.wait = 6;
         }
         2062 => {
-            keys.press(KeyCode::ArrowDown);
+            keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;
         }

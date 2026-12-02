@@ -204,9 +204,9 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Summary(_) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(b, "BACK")],
         Mode::MovesMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
-        Mode::ForgetAsk(..) => vec![p(a, "OK"), p(b, "NO")],
-        Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::GiveAsk(_) => vec![p(a, "OK"), p(b, "NO")],
-        Mode::ItemMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::GiveAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::ItemMenu(_) => vec![p(firered_native_prototype::list_move::Shape::Row.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
         Mode::HeldNote => vec![p(a, "OK")],
         Mode::Choose => vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
@@ -214,7 +214,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Teach(..) => vec![p(a, "FORGET"), p(b, "DO NOT LEARN")],
         Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
-        Mode::Actions(_) => vec![p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
+        Mode::Actions(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
         Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
         Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
@@ -589,19 +589,19 @@ pub(super) fn draw(
                             }
                         });
                         if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) | Mode::GiveAsk(yes) = team.mode {
-                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                            p.spawn(parts::choice_node(firered_native_prototype::list_move::YES_NO)).with_children(|r| {
                                 parts::panel_button(r, &kit, "YES", yes, accent);
                                 parts::panel_button(r, &kit, "NO", !yes, accent);
                             });
                         } else if let Mode::ItemMenu(at) = team.mode {
                             // The card's ITEM menu: GIVE, TAKE, CANCEL in the row the actions stood in.
-                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                            p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (i, label) in team_screen::ITEM_MENU.iter().enumerate() {
                                     parts::panel_button(r, &kit, label, at == i, accent);
                                 }
                             });
                         } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::HeldNote) {
-                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                            p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (i, a) in ACTIONS.iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
                                 }
