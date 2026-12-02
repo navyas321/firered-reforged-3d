@@ -181,7 +181,7 @@ pub(super) fn drive(
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
-    (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
+    (option, mut prefs, field_hud): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>),
     (mut fight, evo, boxes, sound): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
     (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
 ) {
@@ -1766,12 +1766,15 @@ pub(super) fn drive(
         421 => {
             let Some((map, from, face, _)) = sm.a_cases.get(sm.a_try).cloned() else {
                 sm.check("A on a person runs that person's own script (a real A press, the key table, the field's update)", false, format!("none of {} places worked", sm.a_cases.len()));
+                prefs.field_scripts = false;
                 sm.step = 410;
                 return;
             };
             s.game.dialogue = None;
             s.game.script_locked = false;
             s.game.pending_script = None;
+            // The story's scripts are off in a test run's settings: with them off a person says lines and runs no script.
+            prefs.field_scripts = true;
             s.place(&map, from, Some(face));
             sm.step = 422;
             sm.wait = 25;
@@ -1786,8 +1789,8 @@ pub(super) fn drive(
             if field.script_label == script {
                 let map = sm.a_cases[sm.a_try].0.clone();
                 sm.check("A on a person runs that person's own script (a real A press, the key table, the field's update)", true, format!("{map}: {script}"));
-                s.game.dialogue = None;
-                s.game.script_locked = false;
+                field.abandon(&mut s, &mut session.state);
+                prefs.field_scripts = false;
                 sm.step = 410;
             } else {
                 sm.a_try += 1;
