@@ -66,6 +66,11 @@ pub(super) struct Character {
     /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
     throw_seen: u32,
     beaten_shown: bool,
+    /// A person: the bows its script movement has made it take that were played (the Bow clip, once each).
+    bows_seen: u32,
+    /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
+    /// the usual clips while it is set.
+    ride: Option<(String, Option<f32>)>,
 }
 struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -105,6 +110,15 @@ struct Model {
     turn: Option<(f32, f32, f32)>,
     /// A person with a Throw clip: the moment of it (seconds) at which the hand lets the ball go, from the importer.
     throw_release: Option<f32>,
+    /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
+    /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
+    rideable: bool,
+    /// RD-6: the kind's drawn size over the size it was made at (1 where the import says none; a ridden mount is drawn at the inverse
+    /// of it, the rider at 1), and the length in seconds of its RideIdle and RideWalk.
+    ride_scale: f32,
+    ride_s: [f32; 2],
+    /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
+    lift_m: f32,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
     /// scales it by (exhibit.rs).
     extent: f32,
@@ -113,6 +127,13 @@ struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+impl Catalog {
+    /// A catalog that holds no model (a test with no assets: nobody is drawn).
+    #[cfg(test)]
+    pub(super) fn empty(server: AssetServer) -> Self {
+        Catalog(HashMap::new(), server)
+    }
+}
 /// A model file that is never there (a kind the catalog does not hold, or --break-model).
 const MISSING: &str = "models/missing/missing.glb";
 
@@ -207,6 +228,23 @@ impl Catalog {
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
         self.0.get(key).map_or(0, |m| m.dex)
+    }
+    /// RD-1: the kind can be ridden (the importer read it from the made files; nothing is listed here).
+    pub(super) fn rideable(&self, key: &str) -> bool {
+        self.0.get(key).is_some_and(|m| m.rideable)
+    }
+    /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
+    pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
+        self.0.get(key).map_or([0.; 2], |m| m.ride_s)
+    }
+    /// RD-6 (amended): the rider is never scaled; the MOUNT is drawn at the size its rider motions were made for, its own native
+    /// size (the importer's `ride_scale` is drawn over native, so the factor is its inverse). Returns that factor for the mount and
+    /// how high the rider's origin goes: the mount's raise at that factor, less his own raise, so the motions (made in the mount's
+    /// root space) put him where Let's Go does.
+    pub(super) fn rider_place(&self, kind: &str, rider: &str) -> Option<(f32, f32)> {
+        let (k, r) = (self.0.get(kind)?, self.0.get(rider)?);
+        let mount = 1. / k.ride_scale;
+        Some((mount, mount * k.lift_m - r.lift_m))
     }
 }
 /// Models kept loaded beyond the ones on screen (decision D-14).
@@ -488,6 +526,11 @@ pub(super) struct Scenery {
     /// north edge is). Filled once the world is loaded (`spread`).
     pub bases: HashMap<String, f32>,
     bases_done: bool,
+    /// SF-10: maps the import marks as caves (a map nothing joins whose model has no tree): no sky over them.
+    pub caves: std::collections::HashSet<String>,
+    /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
+    /// kit draws no door of its own there.
+    pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
@@ -510,12 +553,23 @@ pub(super) struct Heights {
     pub edge_tints: HashMap<String, [f32; 3]>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
     pub buildings: Vec<[f32; 4]>,
+    /// SF-6: the blocking cells the area's models leave bare that the import fills with the area's own Let's Go
+    /// things (drawn in the map's last scene, `<map>_fills.glb`). None for an older import (the kit fills them).
+    pub fills: Option<Vec<(i32, i32)>>,
+    /// SF-8: the tall-grass cells the area's models draw no grass on (the game's grass goes there). None for an
+    /// older import (the kit's grass on every tall-grass cell of a dressed map).
+    pub grass_missing: Option<Vec<(i32, i32)>>,
+    /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
+    pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
+    /// S-16: the importer that made this file lays the ground picture on every walkable quad (field `walked_ground`); a file
+    /// made before it (the released maps) is drawn by the old rules.
+    pub walked_ground: bool,
 }
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false }
     }
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
@@ -780,7 +834,12 @@ pub(super) struct Kit {
 fn load_scenery(server: &AssetServer) -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
-    let Ok(text) = std::fs::read_to_string(&path) else { return Scenery::default() };
+    scenery_from(&path, &|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())))
+}
+/// The scenery manifest at `path` and the height files beside it, as the game reads them (`scene`: how a scene's file
+/// becomes a handle; a test passes a stand-in).
+fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -> Scenery {
+    let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
     let manifest: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => { eprintln!("Let's Go scenery manifest error: {e}"); return Scenery::default() }
@@ -790,7 +849,7 @@ fn load_scenery(server: &AssetServer) -> Scenery {
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str())
-            .map(|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())))
+            .map(scene)
             .collect();
         out.scenes.insert(map.clone(), scenes);
         if entry["overlay"].as_bool() == Some(true) {
@@ -798,6 +857,15 @@ fn load_scenery(server: &AssetServer) -> Scenery {
         }
         if entry["ground"].as_str() == Some("firered") {
             out.own_ground.insert(map.clone());
+        }
+        if entry["cave"].as_bool() == Some(true) {
+            out.caves.insert(map.clone());
+        }
+        let doors: Vec<firered_native_prototype::Cell> = entry["fit"]["buildings"].as_array().into_iter().flatten()
+            .filter_map(|b| Some(firered_native_prototype::Cell(b["tile"][0].as_f64()?.floor() as i32, b["tile"][1].as_f64()? as i32)))
+            .collect();
+        if !doors.is_empty() {
+            out.doors.insert(map.clone(), doors);
         }
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -817,6 +885,16 @@ fn load_scenery(server: &AssetServer) -> Scenery {
             let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
+            let fills = h["fill"].as_array().map(|list| list.iter()
+                .filter(|f| f["drawn"].as_bool() == Some(true))
+                .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
+                .collect());
+            let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
+                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
+            let ponds = h["ponds"].as_array().into_iter().flatten()
+                .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
+                    .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
+                .collect();
             let buildings = h["buildings"].as_array().into_iter().flatten()
                 .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
                 .collect();
@@ -829,6 +907,10 @@ fn load_scenery(server: &AssetServer) -> Scenery {
                     cover: if cover.len() == cells { cover } else { vec![] },
                     edge_tints,
                     buildings,
+                    fills,
+                    grass_missing,
+                    ponds,
+                    walked_ground: h["walked_ground"].as_bool() == Some(true),
                 });
             }
         }
@@ -845,10 +927,35 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 12],
+    clips: [AnimationNodeIndex; 13],
     current: usize,
+    /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
+    named: Vec<(String, AnimationNodeIndex)>,
+    riding: Option<String>,
 }
-const MOTIONS: [&str; 12] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk"];
+const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow"];
+/// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
+/// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
+const BOW: usize = 12;
+/// The bow's clip (Let's Go's ev9999_bow01) is 70 frames: down to its deepest pose (the waist bends 18.5 degrees, the thighs 21) by
+/// frame 30, about there until frame 39, up again by frame 70. FireRed's bow is 8 frames down, 32 held, 8 up (sAnim_NurseBow:
+/// frames 0, 9, 0 of 8, 32, 8): the clip is played down in 8 frames, its deepest pose held 32, and up in 8, not stretched evenly.
+const BOW_CLIP_FRAMES: f32 = 70.;
+const BOW_DEEPEST: f32 = 30.;
+const BOW_UP_FROM: f32 = 39.;
+const BOW_DOWN_FRAMES: f32 = 8.;
+const BOW_HOLD_FRAMES: f32 = 32.;
+/// Which frame of the bow's clip is shown `f` frames into FireRed's 48-frame bow.
+pub(super) fn bow_clip_frame(f: f32) -> f32 {
+    let f = f.max(0.);
+    if f < BOW_DOWN_FRAMES {
+        f / BOW_DOWN_FRAMES * BOW_DEEPEST
+    } else if f < BOW_DOWN_FRAMES + BOW_HOLD_FRAMES {
+        BOW_DEEPEST
+    } else {
+        BOW_UP_FROM + ((f - BOW_DOWN_FRAMES - BOW_HOLD_FRAMES) / BOW_DOWN_FRAMES).min(1.) * (BOW_CLIP_FRAMES - BOW_UP_FROM)
+    }
+}
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
@@ -894,7 +1001,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, ride: None, bows_seen: 0 },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -923,31 +1030,7 @@ pub(super) fn setup(
     let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
     let mut catalog = Catalog(HashMap::new(), server.clone());
     for entry in manifest {
-        let key = entry["key"].as_str().unwrap();
-        let path = entry["file"].as_str().unwrap();
-        let mut speeds = [0.; 3];
-        for (i, v) in entry["clip_speed"].as_array().into_iter().flatten().take(3).enumerate() {
-            speeds[i] = v.as_f64().unwrap_or(0.) as f32;
-        }
-        catalog.0.insert(key.into(), Model {
-            path: path.to_owned(),
-            height: entry["height"].as_f64().unwrap_or(1.) as f32,
-            moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
-            roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
-            dex: entry["dex"].as_u64().unwrap_or(0) as u16,
-            stride: stride_speeds(&entry, speeds),
-            plant: triple(&entry["plant_start_s"]),
-            idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
-            float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
-            field_idle: entry["field_idle"].as_bool().unwrap_or(false),
-            field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
-            scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
-            portrait_s: portrait_moment(&entry),
-            turn: turn_envelope(&entry),
-            throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
-            extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
-            size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
-        });
+        catalog.0.insert(entry["key"].as_str().unwrap().into(), model_from_entry(&entry));
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
         catalog.0.remove(k);
@@ -991,6 +1074,38 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+}
+/// A manifest entry of assets/models/slice-models.json as the catalog holds it: everything the importers wrote, with the
+/// defaults of an import from before it.
+fn model_from_entry(entry: &serde_json::Value) -> Model {
+    let mut speeds = [0.; 3];
+    for (i, v) in entry["clip_speed"].as_array().into_iter().flatten().take(3).enumerate() {
+        speeds[i] = v.as_f64().unwrap_or(0.) as f32;
+    }
+    let seconds = |name: &str| entry["ride_s"][name].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32;
+    Model {
+        path: entry["file"].as_str().unwrap().to_owned(),
+        height: entry["height"].as_f64().unwrap_or(1.) as f32,
+        moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
+        roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
+        dex: entry["dex"].as_u64().unwrap_or(0) as u16,
+        stride: stride_speeds(entry, speeds),
+        plant: triple(&entry["plant_start_s"]),
+        idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
+        float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
+        field_idle: entry["field_idle"].as_bool().unwrap_or(false),
+        field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
+        scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
+        portrait_s: portrait_moment(entry),
+        turn: turn_envelope(entry),
+        throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
+        extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
+        size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
+        rideable: entry["rideable"].as_bool().unwrap_or(false),
+        ride_scale: entry["ride_scale"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(1.) as f32,
+        ride_s: [seconds("RideIdle"), seconds("RideWalk")],
+        lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
+    }
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {
@@ -1065,7 +1180,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 12])>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 13], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1089,7 +1204,7 @@ fn attach_clips(
 ) -> bool {
     let Some(gltf) = gltfs.get(&catalog.gltf(key)) else { return false };
     let wanted = (key.to_owned(), mode);
-    let shared = match kinds.0.get(&wanted).filter(|(h, _)| graphs.contains(h.id())) {
+    let shared = match kinds.0.get(&wanted).filter(|(h, _, _)| graphs.contains(h.id())) {
         Some(found) => Some(found.clone()),
         None => gltf.named_animations.get("Idle").cloned().map(|battle_idle| {
             let idle = match mode {
@@ -1116,19 +1231,25 @@ fn attach_clips(
                 named("Lose").or_else(|| named("LoseStart")).unwrap_or_else(|| base[0].clone()),
                 named("BattlePose").unwrap_or_else(|| base[0].clone()),
                 named("Talk").unwrap_or_else(|| base[0].clone()),
+                named("Bow").unwrap_or_else(|| base[0].clone()),
             ];
-            let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
-            let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
+            // The riding motions (RD-6) follow the twelve, each under its own name.
+            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
+            ride.sort();
+            let riding: Vec<_> = ride.iter().filter_map(|n| gltf.named_animations.get(n.as_str()).cloned()).collect();
+            let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra).chain(riding));
+            let named: Vec<(String, AnimationNodeIndex)> = ride.into_iter().enumerate().map(|(i, n)| (n, indices[MOTIONS.len() + i])).collect();
+            let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]), named);
             kinds.0.insert(wanted.clone(), made.clone());
             made
         }),
     };
-    let Some((graph, clips)) = shared else { return true };
+    let Some((graph, clips, named)) = shared else { return true };
     for child in children.iter_descendants(owner) {
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0 }));
+            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None }));
         }
     }
     true
@@ -1194,6 +1315,11 @@ pub(super) fn update(
     let mut previews = [false; 2];
     // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
     let foe_trainer: Option<&str> = foe_trainer_key(&catalog, &battle.foe_specs());
+    // The player's own trainer on the stage: RED, or in the old man's lesson the old man (never RED).
+    let own_trainer: Option<&str> = match &battle.demo {
+        Some(lesson) => lesson.man,
+        None => Some("red").filter(|_| p.red_model),
+    };
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -1263,13 +1389,14 @@ pub(super) fn update(
                 }
                 previews[i] = true;
                 match &ask {
-                    Some(battle_director::Act::Attack { side, class, at_self }) if *side == i => {
+                    Some(battle_director::Act::Attack { side, class, at_self, move_id }) if *side == i => {
                         // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
                         // side special; a pack without one falls back (attach_clips).
-                        let clip = match class {
+                        let class_clip = match class {
                             AttackClass::Physical => 3,
                             AttackClass::Special | AttackClass::Status => 6,
                         };
+                        let clip = attack_clip(move_id, class_clip);
                         let _ = at_self;
                         // Its whole clip: it ends by itself (`finished` below), or at this limit.
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
@@ -1295,7 +1422,7 @@ pub(super) fn update(
                 acting |= root.acting && i < 2;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = battle_stage::spot(i);
+                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO };
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
@@ -1315,7 +1442,7 @@ pub(super) fn update(
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
                 // opening to its end (a wild battle has none: no key).
-                let wanted = if side == 0 { Some("red").filter(|_| p.red_model) } else { foe_trainer.filter(|_| p.trainer_models) };
+                let wanted = if side == 0 { own_trainer } else { foe_trainer.filter(|_| p.trainer_models) };
                 if !(battle.active && stage) || wanted != Some(root.key.as_str()) {
                     c.entity(entity).despawn();
                     continue;
@@ -1402,6 +1529,17 @@ pub(super) fn update(
         if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
             root.motion = TALK;
         }
+        // A person bows (the Bow clip, once) for each bow a script's movement made them take: the action 0x5b of FireRed's movement
+        // scripts, for anyone, not the nurse alone. The nurse's own Movement_Bow is also counted when no actors are loaded.
+        if let Role::Npc(id) = root.role {
+            let total = field.actors.bows_of(id);
+            if total > root.bows_seen {
+                root.bows_seen = total;
+                if thing.is_none() && enabled && p.character_animation && !still && !battle.active {
+                    root.action = Some((BOW, time.elapsed_secs() + f32::from(firered_native_prototype::actors::BOW_FRAMES) / (60. * game_speed.max(0.01))));
+                }
+            }
+        }
         if let Some((clip, until)) = root.action {
             if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
         }
@@ -1409,8 +1547,8 @@ pub(super) fn update(
             if let Some(motion) = preview.0 { root.motion = motion; }
         }
     }
-    if battle.active && stage && p.red_model && !trainers[0] && catalog.0.contains_key("red") {
-        spawn(&mut c, &catalog, "red", Role::Trainer(0), battle_stage::spot(2));
+    if let Some(key) = own_trainer.filter(|k| battle.active && stage && !trainers[0] && catalog.0.contains_key(*k)) {
+        spawn(&mut c, &catalog, key, Role::Trainer(0), battle_stage::spot(2));
     }
     if let Some(key) = foe_trainer.filter(|_| battle.active && stage && p.trainer_models && !trainers[1]) {
         spawn(&mut c, &catalog, key, Role::Trainer(1), battle_stage::spot(3));
@@ -1430,6 +1568,22 @@ pub(super) fn update(
     let mut finished = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _, _)) = roots.get(playback.owner) else { continue };
+        // The ride sheet's motion (R5): a named riding clip, held at a moment or playing, instead of the usual clips.
+        if let Some((name, at)) = root.ride.clone() {
+            if let Some(&(_, node)) = playback.named.iter().find(|(n, _)| *n == name) {
+                if playback.riding.as_deref() != Some(name.as_str()) {
+                    transitions.play(&mut player, node, Duration::ZERO).repeat();
+                    playback.riding = Some(name);
+                }
+                if let Some(t) = at {
+                    if let Some(active) = player.animation_mut(node) { active.seek_to(t); }
+                    player.pause_all();
+                } else {
+                    player.resume_all();
+                }
+            }
+            continue;
+        }
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
@@ -1437,7 +1591,7 @@ pub(super) fn update(
         }
         // A trainer's throw and the start of its defeat play once; the throw is posed at the director's own moment of the
         // send-out while it plays, so the hand and the ball agree at any speed, and plays on by itself after it.
-        if matches!(playback.current, THROW | LOSE_START) && root.motion == playback.current && over() {
+        if matches!(playback.current, THROW | LOSE_START | BOW) && root.motion == playback.current && over() {
             finished.push(playback.owner);
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
@@ -1461,6 +1615,15 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        // The bow is posed at the frame of FireRed's own bow (8 down, 32 held, 8 up), by the time the movement has left.
+        if let (BOW, Some((BOW, until))) = (playback.current, root.action) {
+            let left = ((until - time.elapsed_secs()) * 60. * game_speed).max(0.);
+            let f = f32::from(firered_native_prototype::actors::BOW_FRAMES) - left;
+            if let Some(active) = player.animation_mut(playback.clips[BOW]) {
+                active.seek_to(bow_clip_frame(f) / 60.);
+                active.pause();
+            }
+        }
         if let (THROW, Role::Trainer(side)) = (playback.current, root.role) {
             if let (Some(t), Some(active)) = (director.player.throw_t[side], player.animation_mut(playback.clips[THROW])) {
                 active.seek_to(t);
@@ -1482,13 +1645,22 @@ pub(super) fn update(
             // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
             // back to the idle; a faint stays down.
             root.acting = false;
-            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW)) {
+            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW | BOW)) {
                 root.action = None;
             }
             // A trainer's defeat goes on from its start into its loop.
             if root.action.is_some_and(|(clip, _)| clip == LOSE_START) {
                 root.action = Some((LOSE, f32::MAX));
             }
+        }
+    }
+}
+impl Character {
+    /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
+    pub(super) fn battle_side(&self) -> Option<usize> {
+        match self.role {
+            Role::Battle(i) => Some(i),
+            _ => None,
         }
     }
 }
@@ -1547,6 +1719,17 @@ pub(super) struct BattleCue {
     /// Whose line is printing (talk.rs).
     talk: firered_native_prototype::talk::Talk,
 }
+/// The attack motions the made models hold, by name: only the two class clips so far (clips 3 and 6). The re-made models
+/// will hold the others by name (ML-16) and they are found here without a change anywhere else.
+const NAMED_CLIPS: [(&str, usize); 2] = [("Attack", 3), ("Special", 6)];
+
+/// ML-16: the clip a move's attacker plays: the move's own motion BY NAME (its row's `motion`, with the one chain of fall-backs
+/// of move-looks.json), and when the model has none of that chain's named motions, the clip of the move's class as today.
+fn attack_clip(move_id: &str, class_clip: usize) -> usize {
+    let looks = firered_native_prototype::move_looks::looks();
+    let named = looks.row(move_id).and_then(|row| firered_native_prototype::move_looks::motion_clip(row, &|n| NAMED_CLIPS.iter().any(|(name, _)| *name == n)));
+    named.and_then(|n| NAMED_CLIPS.iter().find(|(name, _)| *name == n).map(|(_, clip)| *clip)).unwrap_or(class_clip)
+}
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
 const HURT_SECS: f32 = 1.0;
@@ -1591,6 +1774,11 @@ impl Character {
     pub(super) fn hold(&mut self, t: Option<f32>) {
         self.hold = t;
     }
+    /// The ride sheet (R5): plays the model's riding clip `name` (RideIdle, RideWalk; Ride0059Walk on RED), held at `at` seconds
+    /// or playing when None.
+    pub(super) fn ride(&mut self, name: &str, at: Option<f32>) {
+        self.ride = Some((name.to_owned(), at));
+    }
     /// Ready and playing its clips.
     pub(super) fn animated(&self) -> bool {
         self.ready && self.animated
@@ -1598,6 +1786,10 @@ impl Character {
     /// A person of the field with this local id (the healing scene turns and bows the nurse's).
     pub(super) fn is_person(&self, id: u16) -> bool {
         matches!(self.role, Role::Npc(i) if i == id)
+    }
+    /// How many bows of this person have been played (the Bow clip, once each).
+    pub(super) fn bows_played(&self) -> u32 {
+        self.bows_seen
     }
     /// The player's own model.
     pub(super) fn is_player(&self) -> bool {
@@ -1614,6 +1806,58 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::bow_clip_frame;
+
+    /// FireRed's bow is 8 frames down, 32 held, 8 up: the clip is at its start at 0, at its deepest pose from 8 to 40, and at its
+    /// end at 48, never going back on its way.
+    #[test]
+    fn the_bow_clip_goes_down_in_8_holds_its_deepest_pose_for_32_and_comes_up_in_8() {
+        assert_eq!(bow_clip_frame(0.), 0.);
+        assert_eq!(bow_clip_frame(8.), 30.);
+        assert_eq!(bow_clip_frame(24.), 30.);
+        assert_eq!(bow_clip_frame(39.9), 30.);
+        assert!(bow_clip_frame(44.) > 39. && bow_clip_frame(44.) < 70.);
+        assert_eq!(bow_clip_frame(48.), 70.);
+        let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
+        assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
+    }
+    /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
+    /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
+    /// the same height, and at the grid's own edge (no step, no extrapolation).
+    #[test]
+    fn the_ground_of_a_made_up_height_file_steps_half_a_tile_at_a_ledge_and_is_level_at_a_seam_and_an_edge() {
+        use super::scenery_from;
+        use bevy::prelude::Handle;
+        let dir = std::env::temp_dir().join(format!("fr3d-ground-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        // One tile wide, two tall, 8 samples a tile: the high terrace (0.5) to z 0.5, the low (0.0) beyond it.
+        let rows: Vec<Vec<f64>> = (0..16).map(|j| vec![if j < 8 { 0.5 } else { 0.0 }; 8]).collect();
+        let hole_rows: Vec<String> = (0..16).map(|_| "0".repeat(8)).collect();
+        let file = serde_json::json!({"res": 8, "width": 1, "height": 2, "grid": rows, "trees": [], "holes": hole_rows,
+            "cover": [[1.0], [1.0]], "buildings": [], "edge_tints": {}});
+        // A second map whose edge row is level with the first's low terrace (the seam).
+        let other = serde_json::json!({"res": 8, "width": 1, "height": 2, "grid": (0..16).map(|_| vec![0.0; 8]).collect::<Vec<_>>(),
+            "trees": [], "holes": [], "cover": [[1.0], [1.0]], "buildings": [], "edge_tints": {}});
+        std::fs::write(dir.join("letsgo/a_height.json"), file.to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/b_height.json"), other.to_string()).unwrap();
+        let manifest = serde_json::json!({"a": {"scenes": [], "heights": "letsgo/a_height.json"}, "b": {"scenes": [], "heights": "letsgo/b_height.json"}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"), &|_| Handle::default());
+        let g = |m: &str, x: f32, z: f32| sc.ground(true, m, x, z);
+        // The ledge: the high terrace at 0.3 into the jump edge's cell, the low one at 0.7: a drop of 0.5.
+        assert!((g("a", 0., 0.3) - g("a", 0., 0.7) - 0.5).abs() < 1e-4, "{} {}", g("a", 0., 0.3), g("a", 0., 0.7));
+        // The seam (a's low terrace to b's high edge, 0 and 0): no step.
+        assert!((g("a", 0., 1.5) - g("b", 0., -0.5)).abs() < 1e-4);
+        // The grid's edge: at and beyond the edge the ground is the edge sample's, never extrapolated.
+        assert_eq!(g("a", 0., -0.5), 0.5);
+        assert_eq!(g("a", 0., -3.), 0.5);
+        assert_eq!(g("a", 5., 1.5), 0.0);
+        // A released-style height file (none of the fields the new importer writes) is drawn by the old rules.
+        let old = sc.heights.get("a").unwrap();
+        assert!(!old.walked_ground && old.ponds.is_empty(), "a file without the new fields keeps the old drawing");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds, foe_trainer_key_in, npc_key};
 
     /// The foe's trainer: the field person's model, else the picture's, else nobody; a model that is not made is absent at
@@ -1713,6 +1957,21 @@ mod tests {
             assert!(v.is_finite() && v >= 0.);
         }
     }
+    /// RD-1: whether a kind can be ridden is what the importer wrote from the made files; an older import and a person have none.
+    /// A rider stands at the ridden kind's own scale, raised as it is less his own raise at that scale.
+    #[test]
+    fn a_kind_is_rideable_when_the_manifest_says_so() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let entry = |extra: &str| super::model_from_entry(&j(&format!(r#"{{"key": "k", "file": "models/k/k.glb", "dex": 95{extra}}}"#)));
+        assert!(entry(r#", "rideable": true"#).rideable);
+        assert!(!entry(r#", "rideable": false"#).rideable);
+        assert!(!entry("").rideable, "an import from before riding");
+        assert!(!entry(r#", "rideable": "yes""#).rideable, "only a true");
+        let onix = entry(r#", "rideable": true, "ride_scale": 0.528, "lift_m": 0.02, "ride_s": {"RideIdle": 4.0, "RideWalk": 2.0}"#);
+        assert_eq!((onix.ride_scale, onix.ride_s, onix.lift_m), (0.528, [4.0, 2.0], 0.02));
+        let none = entry(r#", "ride_scale": 0, "ride_s": {"RideIdle": -3}"#);
+        assert_eq!((none.ride_scale, none.ride_s), (1.0, [0.; 2]), "nothing a rider could be divided or scaled by");
+    }
     /// FT-8: the portrait's moment is the importer's, kept inside the idle; an older import holds the first frame.
     #[test]
     fn the_portrait_moment_comes_from_the_import_and_stays_in_the_idle() {
@@ -1758,5 +2017,19 @@ mod tests {
         assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
+}
+
+#[cfg(test)]
+mod attack_clip_tests {
+    /// ML-16 with today's models: every move's attacker plays exactly the clip its class gave before the motions (3 physical, 6
+    /// special and status), whatever the row's motion key.
+    #[test]
+    fn every_move_plays_its_class_clip_with_today_s_models() {
+        for id in firered_native_prototype::move_looks::looks().moves.keys() {
+            assert_eq!(super::attack_clip(id, 3), 3, "{id}");
+            assert_eq!(super::attack_clip(id, 6), 6, "{id}");
+        }
+        assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
     }
 }

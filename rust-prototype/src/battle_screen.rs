@@ -28,6 +28,8 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
+    /// A scripted battle is playing (scripted_battle.rs): a battle the player takes no part in.
+    pub demo: Option<super::scripted_battle::Scene>,
     /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
     /// (people-models.json draws both; `foe_specs` lists them in that order).
     pub trainer_pic: Option<String>,
@@ -256,6 +258,7 @@ impl Screen {
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            demo: None,
             trainer_pic: None,
             modern: false,
             other: None,
@@ -724,7 +727,7 @@ pub(super) struct BadgeSlot(usize);
 #[derive(Component)]
 pub(super) struct HpBar(usize);
 #[derive(Component)]
-pub(super) struct MonImage(usize);
+pub(super) struct MonImage(pub(super) usize);
 #[derive(Component)]
 pub(super) struct ButtonLabel(Action);
 /// The key or controller button a battle button answers to, drawn as a glyph at its start (0.6.1): round
@@ -908,7 +911,7 @@ pub(super) fn controls(
         (Changed<Interaction>, With<Button>),
     >,
 ) {
-    if !screen.active || p.menu {
+    if !screen.active || p.menu || screen.demo.is_some() {
         return;
     }
     // A world battle takes a choice only while its buttons are up (W2: nothing before the opening
@@ -1318,7 +1321,11 @@ pub(super) fn draw(
     // The BAG's list, and a PP item's move (0.10.0 S-7), shown while the buttons are up.
     let bagging = if screen.integrated && director.choosing() { screen.bag.clone() } else { None };
     let moving = if screen.integrated && director.choosing() { screen.item_move.clone() } else { None };
-    let bag_list = bagging.as_ref().map_or_else(Vec::new, |b| battle_items(&session, b.pocket));
+    // A scripted battle's BAG holds its own items: the player's bag is never read.
+    let bag_list = bagging.as_ref().map_or_else(Vec::new, |b| match &screen.demo {
+        Some(scene) => scene.items(&session.data, b.pocket),
+        None => battle_items(&session, b.pocket),
+    });
     let bag_start = bagging.as_ref().map_or(0, |b| b.cursor().min(bag_list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE);
     // The ball button (CH-4, CH-5): the selected ball, its count, and whether more than one kind is carried.
     let (ball, ball_count, several) = ball_button(&session);
@@ -1380,7 +1387,12 @@ pub(super) fn draw(
     if screen.active {
         for (action, _, _, mut node) in &mut button_vis {
             let arrows = !matches!(action, Action::BallPrev | Action::BallNext) || several;
-            let want = if arrows && button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()) { Display::Flex } else { Display::None };
+            // The old man's menu: FIGHT, BAG, POKeMON and RUN as FireRed draws them; his moves are not the player's.
+            let exists = match &screen.demo {
+                Some(_) => matches!(action, Action::Bag | Action::Team | Action::Run) || (bagging.is_some() && matches!(action, Action::BagItem(_) | Action::BagBack)),
+                None => button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()),
+            };
+            let want = if arrows && exists { Display::Flex } else { Display::None };
             if node.display != want {
                 node.display = want;
             }
@@ -1402,6 +1414,13 @@ pub(super) fn draw(
             let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
             if *v != want {
                 *v = want;
+            }
+            // A scripted menu's highlight, which moves by itself.
+            if let (Action::Bag, Some(scene)) = (action, &screen.demo) {
+                let c = if scene.highlight && bagging.is_none() { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
             }
             // The chooser's cursor.
             if let (Action::Slot(slot), Some(team)) = (action, &picking) {
@@ -1477,6 +1496,7 @@ pub(super) fn draw(
     // The box shows what the director has played so far (the bar and the number run down at FireRed's pace, the status
     // icon changes at its script's update, a switch shows its newcomer as it comes out); a battle it does not direct
     // shows the battle's own.
+    let lesson = screen.demo.is_some();
     let shown = |side: usize| {
         let m = &screen.battle.mons[side];
         match director.player.box_of(side).filter(|_| director.directing()) {
@@ -1486,7 +1506,9 @@ pub(super) fn draw(
     };
     for (label, mut text) in &mut labels {
         let (name, level, hp, max, _) = shown(label.0);
-        text.0 = if label.1 { format!("HP  {hp} / {max}") } else { format!("{name}  Lv. {level}") };
+        text.0 = if lesson && label.0 == 0 {
+            String::new()
+        } else if label.1 { format!("HP  {hp} / {max}") } else { format!("{name}  Lv. {level}") };
     }
     // The status shows as a badge in its slot (the one part the menus' cards use), drawn again only when it changes.
     for (slot_entity, slot) in &badge_slots {
@@ -1516,7 +1538,8 @@ pub(super) fn draw(
             continue;
         }
         let (_, _, hp, max, _) = shown(bar.0);
-        node.width = percent(100. * hp as f32 / max.max(1) as f32);
+        // The lesson has no Pokemon of the player's: its bar is empty.
+        node.width = percent(if lesson && bar.0 == 0 { 0. } else { 100. * hp as f32 / max.max(1) as f32 });
         // Green, yellow, red as on the menu cards (ui_parts::hp_colours).
         let want = super::ui_parts::hp_colours(hp, max).1;
         if colour.0 != want {
