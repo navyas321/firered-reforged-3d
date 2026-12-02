@@ -174,6 +174,31 @@ def tree_texture(m, mat, texdir):
         rgb.save(path)
     return name
 
+def decoration_texture(m, mat, texdir):
+    """S-18: a card (a grass tuft lying on the ground) whose shape is a picture of its own: Let's Go's grass-decoration shader
+    cuts the card out of the alpha of its 'alpha01' picture (an atlas of tufts, indexed by the model's second coordinates) and
+    colours it with the area's grass picture. Without that picture the card is a plain green parallelogram. Bake one picture:
+    the grass picture's mean colour, shaded by the tuft's own light-to-dark ramp, with the tuft's alpha; None when the material
+    has no such picture (every other material is untouched)."""
+    ta, tb = tex_name(m, mat, 'alpha01'), tex_name(m, mat, 'TextureMap01')
+    if not ta or not tb or (mat['shader'] or '') != 'FieldGrassShader05':
+        return None
+    from PIL import Image
+    name = '%s__%s__decor' % (tb, ta)
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.exists(path):
+        if not (os.path.exists(os.path.join(texdir, ta + '.png')) and os.path.exists(os.path.join(texdir, tb + '.png'))):
+            return None
+        sprite = Image.open(os.path.join(texdir, ta + '.png')).convert('RGBA')
+        mean = Image.open(os.path.join(texdir, tb + '.png')).convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
+        top = sprite.convert('RGB').getchannel('G').getextrema()[1] or 1
+        lum = sprite.convert('RGB').getchannel('G').point(lambda v: int(255 * (0.55 + 0.45 * min(1.0, v / top))))
+        out = Image.merge('RGB', [lum.point(lambda v, c=c: v * c // 255) for c in mean])
+        out.putalpha(sprite.getchannel('A'))
+        out.save(path)
+    return name
+
+
 # Let's Go field shader families -> FieldMaterial kinds (src/letsgo_material.rs)
 KIND_PLAIN, KIND_GROUND, KIND_CLIFF, KIND_TREE, KIND_BLEND2, KIND_WATER, KIND_WAVE, KIND_SKY = 0, 1, 2, 3, 4, 5, 6, 7
 # slot order: base (StandardMaterial), t1..t5, cloud
@@ -361,6 +386,30 @@ def _picture_per_unit(m, mesh, cols):
     return ratios[len(ratios) // 2] if ratios else 0.0025
 
 
+def _ground_lookup(m, mesh, cols, weight):
+    """The mesh's own ground as a lookup: f(x, z) = (material index, soil weight) of the ground vertex nearest (x, z) (model units),
+    or None when the mesh has no ground vertex. A bucket grid of 200 units; the search widens ring by ring."""
+    buckets = {}
+    for poly in mesh['polys']:
+        if not (m['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader'):
+            continue
+        for v in set(poly['faces']):
+            x, z = cols[0][v][0], cols[0][v][2]
+            buckets.setdefault((int(x // 200), int(z // 200)), []).append((x, z, poly['material'], weight[v]))
+    def near(x, z):
+        if not buckets:
+            return None
+        bx, bz = int(x // 200), int(z // 200)
+        for ring in range(0, 400):
+            found = [e for dx in range(-ring, ring + 1) for dz in range(-ring, ring + 1) if max(abs(dx), abs(dz)) == ring
+                     for e in buckets.get((bx + dx, bz + dz), ())]
+            if found:
+                e = min(found, key=lambda e: (e[0] - x) ** 2 + (e[1] - z) ** 2)
+                return e[2], e[3]
+        return None
+    return near
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
@@ -473,6 +522,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         nrm = list(nrm)           # (the canopy cache's lists are shared: never grown in place)
         colr = list(colr)
         n_old = len(pos)
+        ground_near = None
         if flat is not None:
             per_unit = _picture_per_unit(m, mesh, cols)
             for pi, poly in enumerate(mesh['polys']):
@@ -499,7 +549,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             uv = (cols[0][v][0] * per_unit, cols[0][v][2] * per_unit)
                             for k in uv_ext:
                                 uv_ext[k].append(uv)
-                        flagged[(pi, t)] = tuple(ids)
+                        if ground_near is None:
+                            ground_near = _ground_lookup(m, mesh, cols, colr[:n_old])
+                        flagged[(pi, t)] = (tuple(ids), ground_near(info[0], info[1]))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
@@ -534,16 +586,25 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                                                   ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]),
                                                                    (cols[0][c][0], cols[0][c][2])))):
                     continue
+                mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
                 if (pi, t) in flagged:
-                    a, b2, c = flagged[(pi, t)]
+                    (a, b2, c), near = flagged[(pi, t)]
+                    if near:
+                        # S-16: the face turned into ground wears the ground's own material, soil or grass as the ground beside it
+                        mi_t = near[0]
+                        mat_t = m['materials'][mi_t]
+                        shader_t = mat_t['shader'] or ''
                 tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
-                tc = (colr[a] + colr[b2] + colr[c]) / 3
-                s, uvt = choose(shader, mat, m, tn, tc)
-                prims.setdefault((poly['material'], s, uvt), []).extend((a, b2, c))
+                tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
+                s, uvt = choose(shader_t, mat_t, m, tn, tc)
+                prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
         for (mi, s, uvt), idx in prims.items():
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
+            decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
+            if decor:
+                tn = decor
             # BlendMode 5 = alpha cut-outs (battle backdrop cards, foliage); render as MASK
             mask = mat['switches'].get('DiscardEnable', False) or mat['switches'].get('TextureAlphaTestEnable', False) \
                 or mat['values'].get('BlendMode', 0) == 5
@@ -558,7 +619,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask, double, color, ex, min(cutoff, 0.6))
             ia = g.acc(idx, 'SCALAR', comp=5125, target=34963)
-            attrs = dict(POSITION=pa, NORMAL=na, TEXCOORD_0=uva(3 if ex and ex['kind'] != KIND_PLAIN else uvt))
+            attrs = dict(POSITION=pa, NORMAL=na, TEXCOORD_0=uva(4 if decor and 4 in cols else (3 if ex and ex['kind'] != KIND_PLAIN else uvt)))
             if u1 is not None: attrs['TEXCOORD_1'] = u1
             if ca is not None: attrs['COLOR_0'] = ca
             primitives.append(dict(attributes=attrs, indices=ia, material=mid))
