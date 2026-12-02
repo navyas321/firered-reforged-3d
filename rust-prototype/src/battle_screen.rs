@@ -931,7 +931,7 @@ pub(super) fn controls(
             }
         }
         if let Some(ask) = screen.learn.front_mut() {
-            if let Some(d) = super::menu_repeat::arrow(&keys) {
+            if let Some(d) = super::menu_keys::arrow(&keys) {
                 ask.cursor = LEARN_SHAPE.step(ask.cursor, 5, d, Wrap::Stops);
             }
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
@@ -949,7 +949,7 @@ pub(super) fn controls(
         const DIGITS: [KeyCode; 5] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
         if let Some(m) = screen.item_move.as_mut() {
-            if let Some(d) = super::menu_repeat::arrow(&keys) {
+            if let Some(d) = super::menu_keys::arrow(&keys) {
                 m.cursor = LEARN_SHAPE.step(m.cursor, 5, d, Wrap::Stops);
             }
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
@@ -968,7 +968,7 @@ pub(super) fn controls(
         const DIGITS: [KeyCode; 6] =
             [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
-        if let (Some(d), Some(t)) = (super::menu_repeat::arrow(&keys), screen.team.as_mut()) {
+        if let (Some(d), Some(t)) = (super::menu_keys::arrow(&keys), screen.team.as_mut()) {
             let to = SLOT_SHAPE.step(t.cursor, len, d, Wrap::Stops);
             if to != t.cursor {
                 t.cursor = to;

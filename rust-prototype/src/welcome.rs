@@ -310,8 +310,9 @@ impl Welcome {
                 Ask::RivalMenu(items) => items.len(),
             };
             match key {
-                Key::Up => self.cursor = self.cursor.saturating_sub(1),
-                Key::Down => self.cursor = (self.cursor + 1).min(count - 1),
+                // The answers are a column (list_move.rs) that stops at its ends.
+                Key::Up => self.cursor = firered_native_prototype::list_move::Shape::Column.step(self.cursor, count, firered_native_prototype::list_move::Dir::Up, firered_native_prototype::list_move::Wrap::Stops),
+                Key::Down => self.cursor = firered_native_prototype::list_move::Shape::Column.step(self.cursor, count, firered_native_prototype::list_move::Dir::Down, firered_native_prototype::list_move::Wrap::Stops),
                 Key::A => return self.answer(self.cursor),
                 Key::B if ask == Ask::YesNo => return self.answer(1),
                 _ => {}

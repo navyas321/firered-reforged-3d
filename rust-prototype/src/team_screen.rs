@@ -12,7 +12,7 @@ use super::name_entry::{self, Entry};
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
+use firered_native_prototype::list_move::{Dir, Shape, Wrap, YES_NO, answer};
 use firered_native_prototype::core::Pokemon;
 
 /// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
@@ -129,6 +129,9 @@ pub(super) enum Press {
 }
 
 firered_native_prototype::directional_press!(Press);
+
+/// The Summary's pages are tabs side by side: left and right (and LB / RB) turn them, round and round.
+pub(super) const SUMMARY_TABS: Shape = Shape::Row;
 
 /// The shape of USE-style buttons of the POKéMON screen: SUMMARY, SWITCH, NICKNAME and CANCEL side by side.
 pub(super) const ACTIONS_SHAPE: Shape = Shape::Row;
@@ -308,8 +311,8 @@ impl Team {
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
             // SU-1: LB and RB (Q and E) and left and right turn the tabs; up and down go to the team's previous and next
             // Pokemon (on the MOVES page they move the highlighted move instead: `step_move`).
-            (Mode::Summary(p), Press::Left | Press::Prev) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
-            (Mode::Summary(p), Press::Right | Press::Next) => *p = (*p + 1) % PAGES.len(),
+            (Mode::Summary(p), Press::Left | Press::Prev) => *p = SUMMARY_TABS.step(*p, PAGES.len(), Dir::Left, Wrap::Wraps),
+            (Mode::Summary(p), Press::Right | Press::Next) => *p = SUMMARY_TABS.step(*p, PAGES.len(), Dir::Right, Wrap::Wraps),
             (Mode::Summary(_), Press::Up) => {
                 self.cursor = step(self.cursor, true);
                 self.move_cursor = 0;

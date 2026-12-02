@@ -169,12 +169,13 @@ impl Ask {
 
 /// Up and down wrap around a column of `n`.
 fn step(cursor: usize, n: usize, p: Press) -> usize {
-    let n = n.max(1);
-    match p {
-        Press::Up => (cursor + n - 1) % n,
-        Press::Down => (cursor + 1) % n,
-        _ => cursor.min(n - 1),
-    }
+    // The title's and the launcher's menus are columns (list_move.rs) that wrap.
+    let dir = match p {
+        Press::Up => firered_native_prototype::list_move::Dir::Up,
+        Press::Down => firered_native_prototype::list_move::Dir::Down,
+        _ => return cursor.min(n.max(1) - 1),
+    };
+    firered_native_prototype::list_move::Shape::Column.step(cursor, n, dir, firered_native_prototype::list_move::Wrap::Wraps)
 }
 
 /// The keyboard on the launcher: arrows or W / S move, Space or Enter chooses (Menu on a controller arrives

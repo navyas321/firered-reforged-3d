@@ -10,7 +10,7 @@
 //! YES / NO). Left and right never repeat on a column: on OPTION they change a row.
 //! Battles keep their own controls.
 use bevy::prelude::*;
-use firered_native_prototype::list_move::{Dir, Shape};
+use firered_native_prototype::list_move::Shape;
 
 pub(super) const REPEAT_AFTER: f32 = 0.4;
 pub(super) const REPEAT_EVERY: f32 = 0.08;
@@ -21,13 +21,6 @@ pub(super) const FAST_EVERY: f32 = 0.025;
 const COLUMN_KEYS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyS];
 const ROW_KEYS: [KeyCode; 4] = [KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyA, KeyCode::KeyD];
 
-/// The arrow pressed this frame (the one place the arrow keys are read as `Dir`s outside the screens' own tables).
-pub(super) fn arrow(keys: &ButtonInput<KeyCode>) -> Option<Dir> {
-    [(KeyCode::ArrowUp, Dir::Up), (KeyCode::ArrowDown, Dir::Down), (KeyCode::ArrowLeft, Dir::Left), (KeyCode::ArrowRight, Dir::Right)]
-        .into_iter()
-        .find(|(key, _)| keys.just_pressed(*key))
-        .map(|(_, d)| d)
-}
 
 #[derive(Resource, Default)]
 pub(super) struct MenuRepeat {

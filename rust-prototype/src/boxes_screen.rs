@@ -6,6 +6,7 @@
 //! that can fight never leaves the party, a full party refuses WITHDRAW and a full box DEPOSIT, with
 //! FireRed's lines. Opened from the POKéMON screen (Y, or X on the keyboard), the boxes keep a Pokémon's
 //! HP, status and PP (N-4); the Pokémon Center's PC, FireRed's way, comes with its own step.
+use firered_native_prototype::list_move::{Dir, Shape, Wrap};
 use super::persistence::Session;
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
@@ -25,29 +26,22 @@ pub(super) enum Place {
     Box(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Dir {
-    Up,
-    Down,
-    Left,
-    Right,
-}
+/// The party's slots one under the other, the box's slots in rows of `COLS`, and the actions: the shapes the cursor moves by
+/// (list_move.rs). Left of a grid's first column is the party, right of the party is the grid.
+const PARTY_SHAPE: Shape = Shape::Column;
+const BOX_SHAPE: Shape = Shape::Grid(COLS);
+const ACTIONS_SHAPE: Shape = Shape::Column;
 
 /// One step of the cursor (the navigation table): up and down wrap in the party and in a grid column;
 /// right of the party is the grid's first column (same row, the party's sixth goes to the last row), left
 /// of the first column is the party; left of the party and right of the last column stay.
 pub(super) fn step(at: Place, d: Dir) -> Place {
     match (at, d) {
-        (Place::Party(i), Dir::Up) => Place::Party((i + PARTY - 1) % PARTY),
-        (Place::Party(i), Dir::Down) => Place::Party((i + 1) % PARTY),
         (Place::Party(i), Dir::Right) => Place::Box(i.min(ROWS - 1) * COLS),
-        (Place::Party(i), Dir::Left) => Place::Party(i),
-        (Place::Box(k), Dir::Up) => Place::Box((k + IN_BOX_COUNT - COLS) % IN_BOX_COUNT),
-        (Place::Box(k), Dir::Down) => Place::Box((k + COLS) % IN_BOX_COUNT),
+        (Place::Party(i), d) => Place::Party(PARTY_SHAPE.step(i, PARTY, d, Wrap::Wraps)),
         (Place::Box(k), Dir::Left) if k % COLS == 0 => Place::Party(k / COLS),
-        (Place::Box(k), Dir::Left) => Place::Box(k - 1),
-        (Place::Box(k), Dir::Right) if k % COLS == COLS - 1 => Place::Box(k),
-        (Place::Box(k), Dir::Right) => Place::Box(k + 1),
+        // Up and down wrap in a column of the grid; left and right stop at a row's ends.
+        (Place::Box(k), d) => Place::Box(BOX_SHAPE.step(k, IN_BOX_COUNT, d, if matches!(d, Dir::Up | Dir::Down) { Wrap::Wraps } else { Wrap::Stops })),
     }
 }
 
@@ -180,10 +174,8 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
     }
     if let Some(sel) = screen.actions {
         let n = 3;
-        if pressed(&[KeyCode::ArrowUp, KeyCode::KeyW]) {
-            screen.actions = Some((sel + n - 1) % n);
-        } else if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
-            screen.actions = Some((sel + 1) % n);
+        if let Some(d) = super::menu_keys::pressed(&keys).filter(|d| ACTIONS_SHAPE.moves(*d)) {
+            screen.actions = Some(ACTIONS_SHAPE.step(sel, n, d, Wrap::Wraps));
         } else if back {
             screen.actions = None;
         } else if choose {
@@ -210,15 +202,8 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         }
         return;
     }
-    for (keys_for, d) in [
-        ([KeyCode::ArrowUp, KeyCode::KeyW], Dir::Up),
-        ([KeyCode::ArrowDown, KeyCode::KeyS], Dir::Down),
-        ([KeyCode::ArrowLeft, KeyCode::KeyA], Dir::Left),
-        ([KeyCode::ArrowRight, KeyCode::KeyD], Dir::Right),
-    ] {
-        if pressed(&keys_for) {
-            screen.cursor = step(screen.cursor, d);
-        }
+    if let Some(d) = super::menu_keys::pressed(&keys) {
+        screen.cursor = step(screen.cursor, d);
     }
     if pressed(&[KeyCode::KeyQ]) {
         screen.box_id = (screen.box_id + TOTAL_BOXES_COUNT - 1) % TOTAL_BOXES_COUNT;

@@ -73,13 +73,7 @@ const BUTTONS: [GamepadButton; 16] = [
     GamepadButton::DPadRight,
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Dir {
-    Up,
-    Down,
-    Left,
-    Right,
-}
+use firered_native_prototype::list_move::Dir;
 
 /// D-50: the deliberate keyboard-only actions, in one place (each with its reason). Every other action of
 /// every screen has a controller route, checked by the tests in controller_routes.rs.
@@ -485,17 +479,17 @@ fn view_gesture(since: &mut Option<f32>, fired: &mut bool, pressed_now: bool, he
 fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
     match ctx {
         // OPTION: up and down move in the group; left and right change the value.
-        Ctx::Menu => match d {
-            Dir::Up => {
-                *row = super::option_screen::step(*row, -1);
+        Ctx::Menu => {
+            let shape = super::option_screen::OPTION_SHAPE;
+            if shape.moves(d) {
+                *row = super::option_screen::step(*row, if d == Dir::Up { -1 } else { 1 });
+                vec![]
+            } else if shape.changes(d).is_some() {
+                vec![super::option_screen::at(*row).key]
+            } else {
                 vec![]
             }
-            Dir::Down => {
-                *row = super::option_screen::step(*row, 1);
-                vec![]
-            }
-            Dir::Left | Dir::Right => vec![super::option_screen::at(*row).key],
-        },
+        }
         // CH-5 (a): left and right step the selected ball on the battle's row; up and down do nothing there.
         Ctx::Battle { over: false } => match d {
             Dir::Left | Dir::Right => vec![arrow(d)],

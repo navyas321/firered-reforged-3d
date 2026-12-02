@@ -378,7 +378,7 @@ pub fn menu_button_with(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, ic
 pub fn choice_node(shape: Shape) -> Node {
     match shape {
         Shape::Row => Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() },
-        Shape::Column => Node { flex_direction: FlexDirection::Column, row_gap: px(t::GAP_PANEL_BUTTONS), ..default() },
+        Shape::Column | Shape::ValueColumn => Node { flex_direction: FlexDirection::Column, row_gap: px(t::GAP_PANEL_BUTTONS), ..default() },
         Shape::Grid(columns) => Node {
             display: Display::Grid,
             grid_template_columns: RepeatedGridTrack::flex(columns.max(1) as u16, 1.),

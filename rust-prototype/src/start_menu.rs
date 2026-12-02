@@ -276,8 +276,8 @@ pub(super) fn ask(yes: bool, p: Press) -> (bool, Option<bool>) {
 pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
     match key {
         // YES and NO are side by side (BL-3244): left and right answer between them, up and down do nothing.
-        KeyCode::ArrowLeft | KeyCode::KeyA => Some(Press::Up),
-        KeyCode::ArrowRight | KeyCode::KeyD => Some(Press::Down),
+        _ if super::menu_keys::dir(key) == Some(Dir::Left) => Some(Press::Up),
+        _ if super::menu_keys::dir(key) == Some(Dir::Right) => Some(Press::Down),
         KeyCode::Space | KeyCode::Enter => Some(Press::Choose),
         KeyCode::Escape | KeyCode::Backspace | KeyCode::ShiftLeft => Some(Press::Back),
         _ => None,

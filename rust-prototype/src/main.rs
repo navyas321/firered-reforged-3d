@@ -42,6 +42,7 @@ mod imports;
 mod launcher;
 mod launcher_smoke;
 mod story_smoke;
+mod menu_keys;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.

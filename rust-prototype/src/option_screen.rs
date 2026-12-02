@@ -11,6 +11,7 @@ use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use bevy::input::gamepad::GamepadButton as Gb;
 use bevy::prelude::*;
+use firered_native_prototype::list_move::{Dir, Shape};
 
 /// One row: the key the settings handler reads, the row's name and its help line.
 pub(super) struct Row {
@@ -292,11 +293,16 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
             p(pad.name(Gb::East), "BACK"),
         ]
     } else {
-        vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Esc / Tab", "BACK")]
+        vec![p(OPTION_SHAPE.change_keys(false).unwrap_or("Left / Right"), change), p("Q / E", "GROUP"), p("Esc / Tab", "BACK")]
     };
     let more_below = pinned + top + n < rows.len();
     Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below, more_above: top > 0, ..Default::default() }
 }
+
+/// OPTION's rows are a column whose left and right change the highlighted row's value (list_move.rs, `ValueColumn`): up and
+/// down move, left and right change; the group tabs are LB / RB (Q / E). One value for the keyboard here and the
+/// controller's D-pad (gamepad.rs).
+pub(super) const OPTION_SHAPE: Shape = Shape::ValueColumn;
 
 /// The keyboard on OPTION: up and down move the cursor the controller's D-pad moves, Q / E change the
 /// group, left, right, Space or Enter change the highlighted row (the settings handler in `input` reads
@@ -306,17 +312,22 @@ pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode
         return;
     }
     for key in keys.get_just_pressed() {
+        // The arrows, by the shape's rule (the arrow keys only: W A S D are not OPTION's).
+        if matches!(key, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight) {
+            let d = super::menu_keys::dir(*key).expect("an arrow key");
+            if OPTION_SHAPE.moves(d) {
+                pad.row = step(pad.row, if d == Dir::Up { -1 } else { 1 });
+            } else if let Some(change) = OPTION_SHAPE.changes(d) {
+                pad.option_dir = change as i8;
+                pad.option_pick = Some(at(pad.row).key);
+            }
+            continue;
+        }
         match key {
-            KeyCode::ArrowUp => pad.row = step(pad.row, -1),
-            KeyCode::ArrowDown => pad.row = step(pad.row, 1),
             KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
             KeyCode::KeyE => pad.row = change_group(pad.row, 1),
-            KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
-                pad.option_dir = match key {
-                    KeyCode::ArrowLeft => -1,
-                    KeyCode::ArrowRight => 1,
-                    _ => 0,
-                };
+            KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
+                pad.option_dir = 0;
                 pad.option_pick = Some(at(pad.row).key);
             }
             _ => {}

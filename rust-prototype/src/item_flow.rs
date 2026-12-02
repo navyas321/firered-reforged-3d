@@ -302,13 +302,13 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
     say(team, lines);
 }
 
+/// The chooser's cards (the party, a Pokémon's moves) are a column (list_move.rs) that wraps.
 fn step(c: usize, n: usize, back: bool) -> usize {
+    use firered_native_prototype::list_move::{Dir, Shape, Wrap};
     if n == 0 {
         0
-    } else if back {
-        (c + n - 1) % n
     } else {
-        (c + 1) % n
+        Shape::Column.step(c, n, if back { Dir::Up } else { Dir::Down }, Wrap::Wraps)
     }
 }
 

@@ -7,6 +7,8 @@
 //! Pokemon (POKEMON_NAME_LENGTH), 7 for people (PLAYER_NAME_LENGTH, design BL-2872). This file is the logic;
 //! ui_parts::text_entry draws it.
 
+use firered_native_prototype::list_move::{Dir, Shape, Wrap};
+
 /// FireRed's three pages, in the order PAGE steps through them from the first one shown (upper case).
 pub const PAGES: [[&str; 4]; 3] = [
     ["ABCDEF .", "GHIJKL ,", "MNOPQRS", "TUVWXYZ"],
@@ -124,19 +126,17 @@ impl Entry {
     pub fn press(&mut self, p: Press) -> Outcome {
         let cols = columns(self.page);
         match p {
-            Press::Up => {
-                self.row = (self.row + 3) % 4;
+            // The keyboard is a grid of four rows (up and down wrap) whose columns, with the buttons after a row's last key, wrap
+            // round a row (list_move.rs).
+            Press::Up | Press::Down => {
+                self.row = Shape::Column.step(self.row, 4, if p == Press::Up { Dir::Up } else { Dir::Down }, Wrap::Wraps);
                 self.settle();
             }
-            Press::Down => {
-                self.row = (self.row + 1) % 4;
-                self.settle();
-            }
-            Press::Left => {
-                self.col = if self.col == 0 { cols } else if self.col >= cols { self.row_len(self.row) - 1 } else { self.col - 1 };
-            }
-            Press::Right => {
-                self.col = if self.col >= cols { 0 } else if self.col + 1 >= self.row_len(self.row) { cols } else { self.col + 1 };
+            Press::Left | Press::Right => {
+                let keys = self.row_len(self.row);
+                let at = if self.col >= cols { keys } else { self.col };
+                let to = Shape::Row.step(at, keys + 1, if p == Press::Left { Dir::Left } else { Dir::Right }, Wrap::Wraps);
+                self.col = if to == keys { cols } else { to };
             }
             Press::Choose => match self.highlighted() {
                 Ok(c) => self.push(c),
@@ -167,7 +167,7 @@ impl Entry {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+use super::*;
 
     #[test]
     fn typing_keys_and_the_limit() {
