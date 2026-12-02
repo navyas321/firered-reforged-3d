@@ -567,7 +567,7 @@ for name,id in NAMES.items():
         'safari_secret_house': 'Safari Zone Secret House',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],connections=[],source=name,
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],connections=[],source=name,
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary

@@ -444,6 +444,7 @@ impl Session {
         if saved.state.events.flag_get(0x230) {
             game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
         }
+        game.escape_warp = saved.state.escape_warp.as_ref().map(|w| (w.map.clone(), Cell(w.cell[0], w.cell[1])));
         self.state = saved.state;
         // A loaded save is a map loaded: FireRed's ClearTempFieldEventData, so a temporary flag a 0.10.0 save kept past its map
         // visit (OAK's SHOWED_OAK_COMPLETE_DEX, FLAG_TEMP_2) is repaired here.
@@ -484,6 +485,7 @@ impl Session {
         let position = Position::capture(game);
         self.state.map = position.map.clone();
         self.state.position = [position.cell.0, position.cell.1];
+        self.state.escape_warp = game.escape_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
         self.state.validate(&self.data)?;
         let saved = Save {
             save_format: SAVE_FORMAT,
@@ -577,6 +579,7 @@ impl Session {
         let mut state = self.state.clone();
         state.map = position.map.clone();
         state.position = [position.cell.0, position.cell.1];
+        state.escape_warp = game.escape_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
         let saved = Save {
             save_format: SAVE_FORMAT,
             saved_at: now_secs(),

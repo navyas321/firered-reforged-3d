@@ -266,6 +266,7 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    (sim, mut escape): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>),
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -301,6 +302,29 @@ pub(super) fn controls(
         let current = list.get(cursor).copied();
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
+        // The ESCAPE ROPE (ItemUseOutOfBattle_EscapeRope, item_use.c 622-632): used where the map allows it, it is used up and
+        // the effect starts (escape_scene.rs); anywhere else FireRed's refusal.
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions(bag.pocket)[*i] == Action::Use) {
+            if let Some((id, _)) = current.filter(|(id, _)| session.data.items.get(id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("ItemUseOutOfBattle_EscapeRope")) {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let result = if escape.busy() { Err(firered_native_prototype::escape::Refusal::NotHere) } else { firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) };
+                match result {
+                    Ok(dest) => {
+                        let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
+                        escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
+                        bag.open = false;
+                        bag.just_closed = true;
+                        bag.mode = Mode::List;
+                        hand.by_key();
+                    }
+                    Err(_) => {
+                        super::sound_device::ask("menu.refuse");
+                        bag.mode = Mode::Message(cant_use_line(state.player_name()));
+                    }
+                }
+                break;
+            }
+        }
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
