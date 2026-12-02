@@ -586,7 +586,8 @@ pub(super) fn check(
                 sm.fish.taken += 1;
             }
             if sm.fish.taken >= FISH_STILLS.len() && since > 1.6 || sm.frame > 60_000 || error.is_some() {
-                sm.notes.push(format!("fishing: {} pictures, {} casts, {} battles", sm.fish.taken, fishing.casts, fishing.battles));
+                let note = format!("fishing: {} pictures, {} casts, {} battles", sm.fish.taken, fishing.casts, fishing.battles);
+                sm.notes.push(note);
                 finish = Some(error.is_none() && sm.fish.taken == FISH_STILLS.len());
             }
         }
