@@ -4770,10 +4770,10 @@ mod scripted_walk_tests {
                     // The camera the presentation builds from that drawn position (one frame of reference): its boom stays in
                     // the rig's range and its eye above his head's height, on every frame of the walk.
                     let target = simulation.displayed + Vec3::Y * 1.15;
-                    let direction = Vec3::new(0., 0.42f32.sin(), 0.42f32.cos());
                     let scenery = world.resource::<super::super::models::Scenery>();
-                    let boom = super::super::presentation::clear_boom(&simulation.world, &simulation.game.map, scenery, true, target, direction);
-                    assert!((0.25..=4.6).contains(&boom), "frame {frame}: boom {boom}");
+                    let (pitch, boom) = super::super::presentation::clear_view(&simulation.world, &simulation.game.map, scenery, true, target, 0., 0.42);
+                    let direction = super::super::presentation::boom_direction(0., pitch);
+                    assert!((super::super::presentation::MIN_BOOM..=4.6).contains(&boom), "frame {frame}: boom {boom}");
                     let eye = super::super::presentation::eye_of(target, direction, boom, |x, z| scenery.ground(true, &simulation.game.map, x, z));
                     assert!(eye.y - simulation.displayed.y >= 1.2, "frame {frame}: the eye is {} above his feet", eye.y - simulation.displayed.y);
                     assert!(eye.distance(target) < 5., "frame {frame}: the eye is {} from what it follows", eye.distance(target));
@@ -5247,6 +5247,7 @@ mod exhibit_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::exhibit::View>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
