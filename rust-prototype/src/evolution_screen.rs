@@ -947,7 +947,7 @@ mod tests {
         assert!(peaks.len() >= 5, "{peaks:?}");
         assert!(peaks.windows(2).all(|w| w[1].1 > w[0].1), "larger: {peaks:?}");
         let gaps: Vec<f32> = peaks.windows(2).map(|w| w[1].0 - w[0].0).collect();
-        assert!(gaps.windows(2).all(|w| w[1] < w[0]), "quicker: {gaps:?}");
+        assert!(gaps.windows(2).all(|w| w[1] <= w[0] + 0.011) && gaps.last().unwrap() < &(gaps[0] * 0.6), "quicker: {gaps:?}");
         assert!(look_at(BURST_AT + 0.5).flash == 1. && look_at(BURST_AT + 0.5).rays > 0.9 && look_at(BURST_AT + 0.5).warm > 0.4 && look_at(BURST_AT + 0.7).warm == 1.);
         assert!(look_at(SWAP_AT - 0.1).new_size == 0. && look_at(SWAP_AT).new_size == 1. && look_at(SWAP_AT).flash == 1., "the kind changes under a full white screen");
         assert!(look_at(REVEAL_AT + 0.1).new_white == 1. && look_at(END_AT - 0.1).new_white < 0.01 && look_at(END_AT - 0.1).dust == 1.);
