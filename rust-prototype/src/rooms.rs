@@ -947,10 +947,15 @@ mod tests {
         let w = world();
         let now: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
         let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
+        let mut pinned: Vec<&str> = shipped["rooms"].as_object().unwrap().keys().map(String::as_str).collect();
+        let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        pinned.sort_unstable();
+        flagged.sort_unstable();
+        assert_eq!(pinned, flagged, "a room is in the pinned file exactly when rooms.json flags it released");
         let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
         for m in released {
-            assert_eq!(now["rooms"][m], shipped["rooms"][m], "{m}: a new rule changed the plan of a released room");
+            assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
     }
 

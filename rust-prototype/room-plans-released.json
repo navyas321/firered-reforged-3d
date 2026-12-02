@@ -1,2656 +1,3369 @@
 {
- "_comment": "RC-24: the plans of the rooms the newest release shipped as built (0.10.3's ten), as they shipped. A new rule changes none of them (a test reads this file against the plans the game lays now). Replace it, from room-plans.json, when a release ships more rooms.",
+ "_comment": "RC-24: the rooms the newest release shipped as built, AS THEY SHIPPED: each room's plan, and for each of its pieces the Let's Go part and the fitted size (names of parts and numbers only). For a room named here the importer takes exactly these parts and stops with a plain message if the player's Let's Go files do not hold one or the fitted size differs; no rule changes such a room (the plan is read against the game's by a test, rooms.json flags the same rooms as released, a test reads the names against each other). To pin the next rooms, name them when you import: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B python tools/letsgo/import_all.py <romfs> --only import_letsgo_rooms.py (or the importer itself) writes their entries here, from room-plans.json and that import; then flag them \"released\": true in rooms.json.",
  "rooms": {
-  "PalletTown_PlayersHouse_1F": [
-   {
-    "cells": [
-     [
-      7,
-      0
+  "PalletTown_PlayersHouse_1F": {
+   "plan": [
+    {
+     "cells": [
+      [
+       7,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ]
      ],
-     [
-      8,
-      0
-     ],
-     [
-      7,
-      1
-     ],
-     [
-      8,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      1,
-      1
+    },
+    {
+     "cells": [
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       1
+      ]
      ],
-     [
-      2,
-      1
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "kitchen",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      3,
-      1
+    },
+    {
+     "cells": [
+      [
+       3,
+       1
+      ],
+      [
+       4,
+       1
+      ]
      ],
-     [
-      4,
-      1
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "cupboard",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      6,
-      1
+    },
+    {
+     "cells": [
+      [
+       6,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "TV",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      11,
-      2
+    },
+    {
+     "cells": [
+      [
+       11,
+       2
+      ],
+      [
+       12,
+       2
+      ]
      ],
-     [
-      12,
-      2
+     "group": null,
+     "kind": "stairs up",
+     "side": "west",
+     "size": [
+      1.0,
+      2.0
      ]
-    ],
-    "group": null,
-    "kind": "stairs up",
-    "side": "west",
-    "size": [
-     1.0,
-     2.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      3
+    },
+    {
+     "cells": [
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       9,
+       5
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       9,
+       6
+      ]
      ],
-     [
-      5,
-      3
-     ],
-     [
-      6,
-      3
-     ],
-     [
-      7,
-      3
-     ],
-     [
-      8,
-      3
-     ],
-     [
-      9,
-      3
-     ],
-     [
-      4,
-      4
-     ],
-     [
-      9,
-      4
-     ],
-     [
-      4,
-      5
-     ],
-     [
-      9,
-      5
-     ],
-     [
-      4,
-      6
-     ],
-     [
-      5,
-      6
-     ],
-     [
-      6,
-      6
-     ],
-     [
-      7,
-      6
-     ],
-     [
-      8,
-      6
-     ],
-     [
-      9,
-      6
+     "group": null,
+     "kind": "rug",
+     "side": "south",
+     "size": [
+      6.0,
+      4.0
      ]
-    ],
-    "group": null,
-    "kind": "rug",
-    "side": "south",
-    "size": [
-     6.0,
-     4.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      4
-     ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      6,
-      4
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ]
      ],
-     [
-      7,
-      4
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
+     ]
+    },
+    {
+     "cells": [
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       6,
+       5
+      ],
+      [
+       7,
+       5
+      ]
      ],
-     [
-      6,
-      5
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       4
+      ]
      ],
-     [
-      7,
-      5
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "table",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      8,
-      4
+    },
+    {
+     "cells": [
+      [
+       5,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      5
+    },
+    {
+     "cells": [
+      [
+       8,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      8,
-      5
+    },
+    {
+     "cells": [
+      [
+       1,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      1,
-      7
+    },
+    {
+     "cells": [
+      [
+       12,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      12,
-      7
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t011r01/t011r0102_00:bm_tv01+table01_t011r0102",
+     "size": [
+      1.583,
+      1.244,
+      0.606
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    },
+    "cupboard": {
+     "source": "t001r01/t001r0101_00:bm_shelf03",
+     "size": [
+      1.5,
+      2.0,
+      0.65
+     ]
+    },
+    "kitchen": {
+     "source": "t001r01/t001r0101_00:bm_kitchen01_1",
+     "size": [
+      2.75,
+      1.194,
+      0.917
+     ]
+    },
+    "plant": {
+     "source": "t001r01/t001r0101_00:bm_plant09_1",
+     "size": [
+      0.926,
+      1.371,
+      0.823
+     ]
+    },
+    "rug": {
+     "source": "t001r01/t001r0101_00:carpet1_1",
+     "size": [
+      4.1,
+      0.005,
+      3.6
+     ]
+    },
+    "seat": {
+     "source": "t011r05/t011r0501_00:zabuton02",
+     "size": [
+      0.454,
+      0.127,
+      0.451
+     ]
+    },
+    "stairs up": {
+     "source": "t009r02/t009r0204_00:stairs_04_01",
+     "size": [
+      2.06,
+      2.546,
+      3.046
+     ]
+    },
+    "table": {
+     "source": "t001r01/t001r0101_00:bm_table03",
+     "size": [
+      1.6,
+      0.66,
+      1.6
+     ]
+    },
+    "window": {
+     "source": "t001r01/t001r0101_00:bm_window01_2",
+     "size": [
+      2.384,
+      1.485,
+      0.196
+     ]
+    }
    }
-  ],
-  "PalletTown_PlayersHouse_2F": [
-   {
-    "cells": [
-     [
-      11,
-      0
+  },
+  "PalletTown_PlayersHouse_2F": {
+   "plan": [
+    {
+     "cells": [
+      [
+       11,
+       0
+      ],
+      [
+       11,
+       1
+      ]
      ],
-     [
-      11,
-      1
+     "group": null,
+     "kind": "notice",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "notice",
-    "side": "south",
-    "size": [
-     1.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      1,
-      1
+    },
+    {
+     "cells": [
+      [
+       1,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "PC",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "PC",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      1
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "desk",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "desk",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      3,
-      1
+    },
+    {
+     "cells": [
+      [
+       3,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "dresser",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "dresser",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      1
+    },
+    {
+     "cells": [
+      [
+       4,
+       1
+      ],
+      [
+       5,
+       1
+      ]
      ],
-     [
-      5,
-      1
+     "group": null,
+     "kind": "bookshelf",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "bookshelf",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      8,
-      2
+    },
+    {
+     "cells": [
+      [
+       8,
+       2
+      ],
+      [
+       9,
+       2
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       9,
+       3
+      ]
      ],
-     [
-      9,
-      2
-     ],
-     [
-      8,
-      3
-     ],
-     [
-      9,
-      3
+     "group": null,
+     "kind": "stairs down",
+     "side": "east",
+     "size": [
+      2.0,
+      2.0
      ]
-    ],
-    "group": null,
-    "kind": "stairs down",
-    "side": "east",
-    "size": [
-     2.0,
-     2.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      4
+    },
+    {
+     "cells": [
+      [
+       2,
+       4
+      ],
+      [
+       2,
+       5
+      ],
+      [
+       2,
+       6
+      ]
      ],
-     [
-      2,
-      5
-     ],
-     [
-      2,
-      6
+     "group": null,
+     "kind": "bed",
+     "side": "east",
+     "size": [
+      2.9200000762939453,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "bed",
-    "side": "east",
-    "size": [
-     2.9200000762939453,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       7,
+       5
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       4,
+       7
+      ],
+      [
+       5,
+       7
+      ],
+      [
+       6,
+       7
+      ],
+      [
+       7,
+       7
+      ],
+      [
+       8,
+       7
+      ]
      ],
-     [
-      5,
-      4
-     ],
-     [
-      7,
-      4
-     ],
-     [
-      8,
-      4
-     ],
-     [
-      4,
-      5
-     ],
-     [
-      5,
-      5
-     ],
-     [
-      7,
-      5
-     ],
-     [
-      8,
-      5
-     ],
-     [
-      4,
-      6
-     ],
-     [
-      5,
-      6
-     ],
-     [
-      6,
-      6
-     ],
-     [
-      7,
-      6
-     ],
-     [
-      8,
-      6
-     ],
-     [
-      4,
-      7
-     ],
-     [
-      5,
-      7
-     ],
-     [
-      6,
-      7
-     ],
-     [
-      7,
-      7
-     ],
-     [
-      8,
-      7
+     "group": null,
+     "kind": "rug",
+     "side": "east",
+     "size": [
+      4.0,
+      5.0
      ]
-    ],
-    "group": null,
-    "kind": "rug",
-    "side": "east",
-    "size": [
-     4.0,
-     5.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      6,
-      4
+    },
+    {
+     "cells": [
+      [
+       6,
+       4
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "TV",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      6,
-      5
+    },
+    {
+     "cells": [
+      [
+       6,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "game console",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "game console",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    }
+   ],
+   "pieces": {
+    "PC": {
+     "source": "t001r01/t001r0102_00:bm_pc01_03#0,bm_pc01_03#1,bm_pc01_03#2,bm_pc01_03#3,pc01_7,pc01_8,pc01_11+bm_desk01",
+     "size": [
+      1.525,
+      1.356,
+      0.943
+     ],
+     "joins": "desk"
+    },
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
+     ]
+    },
+    "bed": {
+     "source": "t001r01/t001r0102_00:bm_bed01",
+     "size": [
+      2.214,
+      0.743,
+      1.319
+     ]
+    },
+    "bookshelf": {
+     "source": "t001r01/t001r0102_00:shelf01",
+     "size": [
+      1.947,
+      0.69,
+      0.752
+     ]
+    },
+    "desk": {
+     "source": "t007r01/t007r0105_00:bm_desk03_3",
+     "joined_into": "PC"
+    },
+    "dresser": {
+     "source": "t001r01/t001r0102_00:bm_shelf06_2",
+     "size": [
+      0.752,
+      0.7,
+      0.996
+     ]
+    },
+    "game console": {
+     "source": "t011r01/t011r0102_00:bm_switch01+table01_t011r0102",
+     "size": [
+      1.045,
+      0.551,
+      0.671
+     ]
+    },
+    "notice": {
+     "source": "t001r01/t001r0102_00:calendar01",
+     "size": [
+      0.544,
+      1.048,
+      0.052
+     ]
+    },
+    "rug": {
+     "source": "t001r01/t001r0102_00:carpet010_t001r0102_girl",
+     "size": [
+      4.339,
+      0.005,
+      3.6
+     ]
+    },
+    "stairs down": {
+     "source": "t001r01/t001r0102_00:floor_stairs_t001r0102_girl",
+     "size": [
+      1.5,
+      1.2,
+      1.5
+     ]
+    }
    }
-  ],
-  "PalletTown_RivalsHouse": [
-   {
-    "cells": [
-     [
-      6,
-      0
+  },
+  "PalletTown_RivalsHouse": {
+   "plan": [
+    {
+     "cells": [
+      [
+       6,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ]
      ],
-     [
-      7,
-      0
-     ],
-     [
-      6,
-      1
-     ],
-     [
-      7,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      0
+    },
+    {
+     "cells": [
+      [
+       9,
+       0
+      ],
+      [
+       9,
+       1
+      ]
      ],
-     [
-      9,
-      1
+     "group": null,
+     "kind": "picture",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "picture",
-    "side": "south",
-    "size": [
-     1.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      1
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
      ],
-     [
-      1,
-      1
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "kitchen",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      1
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
      ],
-     [
-      3,
-      1
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "cupboard",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      1
+    },
+    {
+     "cells": [
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "TV",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      11,
-      1
+    },
+    {
+     "cells": [
+      [
+       11,
+       1
+      ],
+      [
+       12,
+       1
+      ]
      ],
-     [
-      12,
-      1
+     "group": null,
+     "kind": "bookshelf",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "bookshelf",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      3
+    },
+    {
+     "cells": [
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       9,
+       5
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       9,
+       6
+      ]
      ],
-     [
-      5,
-      3
-     ],
-     [
-      6,
-      3
-     ],
-     [
-      7,
-      3
-     ],
-     [
-      8,
-      3
-     ],
-     [
-      9,
-      3
-     ],
-     [
-      4,
-      4
-     ],
-     [
-      9,
-      4
-     ],
-     [
-      4,
-      5
-     ],
-     [
-      9,
-      5
-     ],
-     [
-      4,
-      6
-     ],
-     [
-      5,
-      6
-     ],
-     [
-      6,
-      6
-     ],
-     [
-      7,
-      6
-     ],
-     [
-      8,
-      6
-     ],
-     [
-      9,
-      6
+     "group": null,
+     "kind": "rug",
+     "side": "south",
+     "size": [
+      6.0,
+      4.0
      ]
-    ],
-    "group": null,
-    "kind": "rug",
-    "side": "south",
-    "size": [
-     6.0,
-     4.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      4
-     ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      6,
-      4
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ]
      ],
-     [
-      7,
-      4
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
+     ]
+    },
+    {
+     "cells": [
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       6,
+       5
+      ],
+      [
+       7,
+       5
+      ]
      ],
-     [
-      6,
-      5
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       4
+      ]
      ],
-     [
-      7,
-      5
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "table",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      8,
-      4
+    },
+    {
+     "cells": [
+      [
+       5,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      5
+    },
+    {
+     "cells": [
+      [
+       8,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      8,
-      5
+    },
+    {
+     "cells": [
+      [
+       0,
+       8
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      8
+    },
+    {
+     "cells": [
+      [
+       12,
+       8
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      12,
-      8
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    },
+    "bookshelf": {
+     "source": "t001r02/t001r0201_00:bm_shelf03_1",
+     "size": [
+      1.5,
+      2.0,
+      0.65
+     ]
+    },
+    "cupboard": {
+     "source": "t001r02/t001r0201_00:bm_shelf03_1",
+     "size": [
+      1.5,
+      2.0,
+      0.65
+     ]
+    },
+    "kitchen": {
+     "source": "t001r02/t001r0201_00:bm_kitchen01_1",
+     "size": [
+      2.75,
+      1.194,
+      0.917
+     ]
+    },
+    "picture": {
+     "source": "t001r02/t001r0201_00:bm_picture01",
+     "size": [
+      0.794,
+      0.498,
+      0.0
+     ]
+    },
+    "plant": {
+     "source": "t001r02/t001r0201_00:bm_plant01_2#lumps0",
+     "size": [
+      0.707,
+      1.466,
+      0.789
+     ]
+    },
+    "rug": {
+     "source": "t001r02/t001r0201_00:carpet07",
+     "size": [
+      4.6,
+      0.016,
+      3.6
+     ]
+    },
+    "seat": {
+     "source": "t011r05/t011r0501_00:zabuton02",
+     "size": [
+      0.454,
+      0.127,
+      0.451
+     ]
+    },
+    "table": {
+     "source": "t001r02/t001r0201_00:bm_table03",
+     "size": [
+      1.6,
+      0.66,
+      1.6
+     ]
+    },
+    "window": {
+     "source": "t001r02/t001r0201_00:bm_window01_1",
+     "size": [
+      2.384,
+      1.485,
+      0.196
+     ]
+    }
    }
-  ],
-  "PewterCity_House1": [
-   {
-    "cells": [
-     [
-      6,
-      0
+  },
+  "PewterCity_House1": {
+   "plan": [
+    {
+     "cells": [
+      [
+       6,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ]
      ],
-     [
-      7,
-      0
-     ],
-     [
-      6,
-      1
-     ],
-     [
-      7,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      0
+    },
+    {
+     "cells": [
+      [
+       9,
+       0
+      ],
+      [
+       10,
+       0
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       10,
+       1
+      ]
      ],
-     [
-      10,
-      0
-     ],
-     [
-      9,
-      1
-     ],
-     [
-      10,
-      1
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "town map",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      1
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
      ],
-     [
-      1,
-      1
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "kitchen",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      1
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
      ],
-     [
-      3,
-      1
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "cupboard",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      1
+    },
+    {
+     "cells": [
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "TV",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      3,
-      3
+    },
+    {
+     "cells": [
+      [
+       3,
+       3
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ]
      ],
-     [
-      4,
-      3
-     ],
-     [
-      5,
-      3
-     ],
-     [
-      6,
-      3
-     ],
-     [
-      7,
-      3
-     ],
-     [
-      8,
-      3
-     ],
-     [
-      3,
-      4
-     ],
-     [
-      8,
-      4
-     ],
-     [
-      3,
-      5
-     ],
-     [
-      8,
-      5
-     ],
-     [
-      3,
-      6
-     ],
-     [
-      4,
-      6
-     ],
-     [
-      5,
-      6
-     ],
-     [
-      6,
-      6
-     ],
-     [
-      7,
-      6
-     ],
-     [
-      8,
-      6
+     "group": null,
+     "kind": "rug",
+     "side": "south",
+     "size": [
+      6.0,
+      4.0
      ]
-    ],
-    "group": null,
-    "kind": "rug",
-    "side": "south",
-    "size": [
-     6.0,
-     4.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      4
-     ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       4
+      ]
      ],
-     [
-      6,
-      4
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       5
+      ]
      ],
-     [
-      5,
-      5
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       4
+      ]
      ],
-     [
-      6,
-      5
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "table",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      5
+    },
+    {
+     "cells": [
+      [
+       7,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      5
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      7
+    },
+    {
+     "cells": [
+      [
+       10,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      10,
-      7
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    },
+    "cupboard": {
+     "source": "t003r02/t003r0201_00:bm_shelf04",
+     "size": [
+      1.78,
+      1.198,
+      0.823
+     ]
+    },
+    "kitchen": {
+     "source": "t003r02/t003r0201_00:bm_kitchen01",
+     "size": [
+      2.75,
+      1.194,
+      0.917
+     ]
+    },
+    "plant": {
+     "source": "t003r02/t003r0201_00:bm_plant09_1",
+     "size": [
+      0.823,
+      1.371,
+      0.926
+     ]
+    },
+    "rug": {
+     "source": "t003r02/t003r0201_00:t003r0201_carpet",
+     "size": [
+      6.148,
+      0.026,
+      5.418
+     ]
+    },
+    "seat": {
+     "source": "t011r05/t011r0501_00:zabuton02",
+     "size": [
+      0.454,
+      0.127,
+      0.451
+     ]
+    },
+    "table": {
+     "source": "t003r02/t003r0201_00:bm_table02",
+     "size": [
+      1.6,
+      0.65,
+      1.6
+     ]
+    },
+    "town map": {
+     "source": "t011r01/t011r0101_00:bm_picture01",
+     "size": [
+      1.515,
+      0.573,
+      0.001
+     ]
+    },
+    "window": {
+     "source": "t003r02/t003r0201_00:bm_window01",
+     "size": [
+      2.384,
+      1.485,
+      0.196
+     ]
+    }
    }
-  ],
-  "PewterCity_House2": [
-   {
-    "cells": [
-     [
-      6,
-      0
+  },
+  "PewterCity_House2": {
+   "plan": [
+    {
+     "cells": [
+      [
+       6,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ]
      ],
-     [
-      7,
-      0
-     ],
-     [
-      6,
-      1
-     ],
-     [
-      7,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      0
+    },
+    {
+     "cells": [
+      [
+       9,
+       0
+      ],
+      [
+       10,
+       0
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       10,
+       1
+      ]
      ],
-     [
-      10,
-      0
-     ],
-     [
-      9,
-      1
-     ],
-     [
-      10,
-      1
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "town map",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      1
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
      ],
-     [
-      1,
-      1
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "kitchen",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      1
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
      ],
-     [
-      3,
-      1
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "cupboard",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      1
+    },
+    {
+     "cells": [
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "TV",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      3,
-      3
+    },
+    {
+     "cells": [
+      [
+       3,
+       3
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ]
      ],
-     [
-      4,
-      3
-     ],
-     [
-      5,
-      3
-     ],
-     [
-      6,
-      3
-     ],
-     [
-      7,
-      3
-     ],
-     [
-      8,
-      3
-     ],
-     [
-      3,
-      4
-     ],
-     [
-      8,
-      4
-     ],
-     [
-      3,
-      5
-     ],
-     [
-      8,
-      5
-     ],
-     [
-      3,
-      6
-     ],
-     [
-      4,
-      6
-     ],
-     [
-      5,
-      6
-     ],
-     [
-      6,
-      6
-     ],
-     [
-      7,
-      6
-     ],
-     [
-      8,
-      6
+     "group": null,
+     "kind": "rug",
+     "side": "south",
+     "size": [
+      6.0,
+      4.0
      ]
-    ],
-    "group": null,
-    "kind": "rug",
-    "side": "south",
-    "size": [
-     6.0,
-     4.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      4
-     ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       4
+      ]
      ],
-     [
-      6,
-      4
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       5
+      ]
      ],
-     [
-      5,
-      5
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       4
+      ]
      ],
-     [
-      6,
-      5
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "table",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      5
+    },
+    {
+     "cells": [
+      [
+       7,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      5
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      7
+    },
+    {
+     "cells": [
+      [
+       10,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      10,
-      7
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    },
+    "cupboard": {
+     "source": "t003r03/t003r0301_00:bm_shelf04",
+     "size": [
+      1.78,
+      1.198,
+      0.823
+     ]
+    },
+    "kitchen": {
+     "source": "t003r03/t003r0301_00:bm_kitchen01",
+     "size": [
+      2.914,
+      1.194,
+      0.917
+     ]
+    },
+    "plant": {
+     "source": "t003r03/t003r0301_00:bm_plant09_1",
+     "size": [
+      0.823,
+      1.371,
+      0.926
+     ]
+    },
+    "rug": {
+     "source": "t003r03/t003r0301_00:t003r0201_carpet",
+     "size": [
+      6.148,
+      0.026,
+      5.418
+     ]
+    },
+    "seat": {
+     "source": "t011r05/t011r0501_00:zabuton02",
+     "size": [
+      0.454,
+      0.127,
+      0.451
+     ]
+    },
+    "table": {
+     "source": "t003r03/t003r0301_00:bm_table03",
+     "size": [
+      1.6,
+      0.66,
+      1.6
+     ]
+    },
+    "town map": {
+     "source": "t011r01/t011r0101_00:bm_picture01",
+     "size": [
+      1.515,
+      0.573,
+      0.001
+     ]
+    },
+    "window": {
+     "source": "t003r03/t003r0301_00:bm_window06",
+     "size": [
+      2.384,
+      1.485,
+      0.186
+     ]
+    }
    }
-  ],
-  "Route22_NorthEntrance": [
-   {
-    "cells": [
-     [
-      2,
-      0
+  },
+  "Route22_NorthEntrance": {
+   "plan": [
+    {
+     "cells": [
+      [
+       2,
+       0
+      ],
+      [
+       3,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
      ],
-     [
-      3,
-      0
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       11,
+       0
+      ],
+      [
+       12,
+       0
+      ],
+      [
+       11,
+       1
+      ],
+      [
+       12,
+       1
+      ]
      ],
-     [
-      2,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       2
+      ],
+      [
+       1,
+       2
+      ]
      ],
-     [
-      3,
-      1
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      11,
-      0
+    },
+    {
+     "cells": [
+      [
+       13,
+       2
+      ],
+      [
+       14,
+       2
+      ]
      ],
-     [
-      12,
-      0
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       4,
+       3
+      ]
      ],
-     [
-      11,
-      1
+     "group": null,
+     "kind": "statue",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       10,
+       3
+      ]
      ],
-     [
-      12,
-      1
+     "group": null,
+     "kind": "statue",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      2
+    },
+    {
+     "cells": [
+      [
+       3,
+       6
+      ]
      ],
-     [
-      1,
-      2
+     "group": null,
+     "kind": "statue",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      13,
-      2
+    },
+    {
+     "cells": [
+      [
+       11,
+       6
+      ]
      ],
-     [
-      14,
-      2
+     "group": null,
+     "kind": "statue",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      3
-     ]
-    ],
-    "group": null,
-    "kind": "statue",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      10,
-      3
-     ]
-    ],
-    "group": null,
-    "kind": "statue",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      3,
-      6
-     ]
-    ],
-    "group": null,
-    "kind": "statue",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      11,
-      6
-     ]
-    ],
-    "group": null,
-    "kind": "statue",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      9
-     ]
-    ],
-    "group": null,
-    "kind": "statue",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      10,
-      9
-     ]
-    ],
-    "group": null,
-    "kind": "statue",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      10
+    },
+    {
+     "cells": [
+      [
+       4,
+       9
+      ]
      ],
-     [
-      1,
-      10
+     "group": null,
+     "kind": "statue",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      13,
-      10
+    },
+    {
+     "cells": [
+      [
+       10,
+       9
+      ]
      ],
-     [
-      14,
-      10
+     "group": null,
+     "kind": "statue",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     1.9199999570846558
-    ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       10
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       13,
+       10
+      ],
+      [
+       14,
+       10
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      1.9199999570846558
+     ]
+    }
+   ],
+   "pieces": {
+    "plant": {
+     "source": "t007r01/t007r0104_00:bm_plant03_1#4",
+     "size": [
+      1.074,
+      1.299,
+      1.672
+     ]
+    },
+    "statue": {
+     "source": "t011r05/t011r0501_00:bm_statue01_2",
+     "size": [
+      0.707,
+      1.02,
+      0.662
+     ]
+    },
+    "window": {
+     "source": "r002g01/r002g0101_00:window01_1#0",
+     "size": [
+      2.081,
+      1.476,
+      0.175
+     ]
+    }
    }
-  ],
-  "Route2_House": [
-   {
-    "cells": [
-     [
-      6,
-      0
+  },
+  "Route2_House": {
+   "plan": [
+    {
+     "cells": [
+      [
+       6,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ]
      ],
-     [
-      7,
-      0
-     ],
-     [
-      6,
-      1
-     ],
-     [
-      7,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      0
+    },
+    {
+     "cells": [
+      [
+       9,
+       0
+      ],
+      [
+       10,
+       0
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       10,
+       1
+      ]
      ],
-     [
-      10,
-      0
-     ],
-     [
-      9,
-      1
-     ],
-     [
-      10,
-      1
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "town map",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      1
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
      ],
-     [
-      1,
-      1
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "kitchen",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      1
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
      ],
-     [
-      3,
-      1
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "cupboard",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      1
+    },
+    {
+     "cells": [
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "TV",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      3,
-      3
+    },
+    {
+     "cells": [
+      [
+       3,
+       3
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ]
      ],
-     [
-      4,
-      3
-     ],
-     [
-      5,
-      3
-     ],
-     [
-      6,
-      3
-     ],
-     [
-      7,
-      3
-     ],
-     [
-      8,
-      3
-     ],
-     [
-      3,
-      4
-     ],
-     [
-      8,
-      4
-     ],
-     [
-      3,
-      5
-     ],
-     [
-      8,
-      5
-     ],
-     [
-      3,
-      6
-     ],
-     [
-      4,
-      6
-     ],
-     [
-      5,
-      6
-     ],
-     [
-      6,
-      6
-     ],
-     [
-      7,
-      6
-     ],
-     [
-      8,
-      6
+     "group": null,
+     "kind": "rug",
+     "side": "south",
+     "size": [
+      6.0,
+      4.0
      ]
-    ],
-    "group": null,
-    "kind": "rug",
-    "side": "south",
-    "size": [
-     6.0,
-     4.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      4
-     ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       4
+      ]
      ],
-     [
-      6,
-      4
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       5
+      ]
      ],
-     [
-      5,
-      5
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       4
+      ]
      ],
-     [
-      6,
-      5
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "table",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      5
+    },
+    {
+     "cells": [
+      [
+       7,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      5
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      7
+    },
+    {
+     "cells": [
+      [
+       10,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      10,
-      7
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    },
+    "cupboard": {
+     "source": "r002r01/r002r0101_00:bm_shelf04",
+     "size": [
+      1.78,
+      1.198,
+      0.823
+     ]
+    },
+    "kitchen": {
+     "source": "r002r01/r002r0101_00:bm_kitchen01",
+     "size": [
+      2.75,
+      1.194,
+      0.917
+     ]
+    },
+    "plant": {
+     "source": "r002r01/r002r0101_00:bm_plant09_1",
+     "size": [
+      0.823,
+      1.371,
+      0.926
+     ]
+    },
+    "rug": {
+     "source": "r002r01/r002r0101_00:t003r0201_carpet",
+     "size": [
+      6.148,
+      0.026,
+      5.418
+     ]
+    },
+    "seat": {
+     "source": "t011r05/t011r0501_00:zabuton02",
+     "size": [
+      0.454,
+      0.127,
+      0.451
+     ]
+    },
+    "table": {
+     "source": "r002r01/r002r0101_00:bm_table02",
+     "size": [
+      1.6,
+      0.65,
+      1.6
+     ]
+    },
+    "town map": {
+     "source": "t011r01/t011r0101_00:bm_picture01",
+     "size": [
+      1.515,
+      0.573,
+      0.001
+     ]
+    },
+    "window": {
+     "source": "r002r01/r002r0101_00:bm_window01",
+     "size": [
+      2.384,
+      1.485,
+      0.196
+     ]
+    }
    }
-  ],
-  "ViridianCity_House": [
-   {
-    "cells": [
-     [
-      7,
-      0
+  },
+  "ViridianCity_House": {
+   "plan": [
+    {
+     "cells": [
+      [
+       7,
+       0
+      ],
+      [
+       7,
+       1
+      ]
      ],
-     [
-      7,
-      1
+     "group": null,
+     "kind": "notice",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "notice",
-    "side": "south",
-    "size": [
-     1.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      0
+    },
+    {
+     "cells": [
+      [
+       9,
+       0
+      ],
+      [
+       10,
+       0
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       10,
+       1
+      ]
      ],
-     [
-      10,
-      0
-     ],
-     [
-      9,
-      1
-     ],
-     [
-      10,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      1
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
      ],
-     [
-      1,
-      1
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "kitchen",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      1
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
      ],
-     [
-      3,
-      1
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "cupboard",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      1
+    },
+    {
+     "cells": [
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "TV",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      3,
-      3
+    },
+    {
+     "cells": [
+      [
+       3,
+       3
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ]
      ],
-     [
-      4,
-      3
-     ],
-     [
-      5,
-      3
-     ],
-     [
-      6,
-      3
-     ],
-     [
-      7,
-      3
-     ],
-     [
-      8,
-      3
-     ],
-     [
-      3,
-      4
-     ],
-     [
-      8,
-      4
-     ],
-     [
-      3,
-      5
-     ],
-     [
-      8,
-      5
-     ],
-     [
-      3,
-      6
-     ],
-     [
-      4,
-      6
-     ],
-     [
-      5,
-      6
-     ],
-     [
-      6,
-      6
-     ],
-     [
-      7,
-      6
-     ],
-     [
-      8,
-      6
+     "group": null,
+     "kind": "rug",
+     "side": "south",
+     "size": [
+      6.0,
+      4.0
      ]
-    ],
-    "group": null,
-    "kind": "rug",
-    "side": "south",
-    "size": [
-     6.0,
-     4.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      4
-     ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       4
+      ]
      ],
-     [
-      6,
-      4
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       5
+      ]
      ],
-     [
-      5,
-      5
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       4
+      ]
      ],
-     [
-      6,
-      5
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "table",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      4
+    },
+    {
+     "cells": [
+      [
+       4,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      5
+    },
+    {
+     "cells": [
+      [
+       7,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "seat",
+     "side": "south",
+     "size": [
+      0.8399999737739563,
+      0.8399999737739563
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      5
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "seat",
-    "side": "south",
-    "size": [
-     0.8399999737739563,
-     0.8399999737739563
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      7
+    },
+    {
+     "cells": [
+      [
+       10,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      10,
-      7
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    },
+    "cupboard": {
+     "source": "t002r02/t002r0201_00:bm_shelf03",
+     "size": [
+      1.5,
+      2.0,
+      0.65
+     ]
+    },
+    "kitchen": {
+     "source": "t002r02/t002r0201_00:bm_kitchen01",
+     "size": [
+      2.973,
+      1.194,
+      0.917
+     ]
+    },
+    "notice": {
+     "source": "t002r02/t002r0201_00:bm_calendar01",
+     "size": [
+      0.478,
+      0.921,
+      0.03
+     ]
+    },
+    "plant": {
+     "source": "t002r02/t002r0201_00:bm_plant01_1",
+     "size": [
+      0.794,
+      1.519,
+      0.921
+     ]
+    },
+    "rug": {
+     "source": "t002r02/t002r0201_00:carpet_t002r0201",
+     "size": [
+      5.914,
+      0.026,
+      6.052
+     ]
+    },
+    "seat": {
+     "source": "t011r05/t011r0501_00:zabuton02",
+     "size": [
+      0.454,
+      0.127,
+      0.451
+     ]
+    },
+    "table": {
+     "source": "t002r02/t002r0201_00:bm_table03",
+     "size": [
+      1.6,
+      0.66,
+      1.6
+     ]
+    },
+    "window": {
+     "source": "t002r02/t002r0201_00:bm_window04",
+     "size": [
+      2.65,
+      1.296,
+      0.107
+     ]
+    }
    }
-  ],
-  "ViridianCity_PokemonCenter_1F": [
-   {
-    "cells": [
-     [
-      7,
-      0
+  },
+  "ViridianCity_PokemonCenter_1F": {
+   "plan": [
+    {
+     "cells": [
+      [
+       7,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ]
      ],
-     [
-      8,
-      0
-     ],
-     [
-      7,
-      1
-     ],
-     [
-      8,
-      1
+     "group": null,
+     "kind": "monitor",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "monitor",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      12,
-      0
+    },
+    {
+     "cells": [
+      [
+       12,
+       0
+      ],
+      [
+       13,
+       0
+      ],
+      [
+       12,
+       1
+      ],
+      [
+       13,
+       1
+      ]
      ],
-     [
-      13,
-      0
-     ],
-     [
-      12,
-      1
-     ],
-     [
-      13,
-      1
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "town map",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      1,
-      1
+    },
+    {
+     "cells": [
+      [
+       1,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      2,
-      1
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
      ],
-     [
-      3,
-      1
+     "group": null,
+     "kind": "bookshelf",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "bookshelf",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      1
+    },
+    {
+     "cells": [
+      [
+       9,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "first-aid box",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "first-aid box",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      11,
-      1
+    },
+    {
+     "cells": [
+      [
+       11,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "PC",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "PC",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      2
+    },
+    {
+     "cells": [
+      [
+       4,
+       2
+      ],
+      [
+       4,
+       3
+      ]
      ],
-     [
-      4,
-      3
+     "group": [
+      6.920000076293945,
+      2.9200000762939453
+     ],
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      1.9199999570846558
      ]
-    ],
-    "group": [
-     6.920000076293945,
-     2.9200000762939453
-    ],
-    "kind": "counter",
-    "side": "south",
-    "size": [
-     0.9200000166893005,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      2
+    },
+    {
+     "cells": [
+      [
+       9,
+       2
+      ],
+      [
+       10,
+       2
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       10,
+       3
+      ]
      ],
-     [
-      10,
-      2
-     ],
-     [
-      9,
-      3
-     ],
-     [
-      10,
-      3
+     "group": null,
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
      ]
-    ],
-    "group": null,
-    "kind": "counter",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      3
+    },
+    {
+     "cells": [
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ]
      ],
-     [
-      6,
-      3
-     ],
-     [
-      7,
-      3
-     ],
-     [
-      8,
-      3
+     "group": null,
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      3.9200000762939453,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "counter",
-    "side": "south",
-    "size": [
-     3.9200000762939453,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      5,
-      2
+    },
+    {
+     "cells": [
+      [
+       5,
+       2
+      ],
+      [
+       6,
+       2
+      ]
      ],
-     [
-      6,
-      2
+     "group": null,
+     "kind": "healing machine",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "healing machine",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      6
+    },
+    {
+     "cells": [
+      [
+       0,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "escalator up",
+     "side": "east",
+     "size": [
+      1.0,
+      1.0
      ]
-    ],
-    "group": null,
-    "kind": "escalator up",
-    "side": "east",
-    "size": [
-     1.0,
-     1.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      11,
-      6
+    },
+    {
+     "cells": [
+      [
+       11,
+       6
+      ],
+      [
+       12,
+       6
+      ],
+      [
+       11,
+       7
+      ],
+      [
+       12,
+       7
+      ]
      ],
-     [
-      12,
-      6
-     ],
-     [
-      11,
-      7
-     ],
-     [
-      12,
-      7
+     "group": null,
+     "kind": "table",
+     "side": "west",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
      ]
-    ],
-    "group": null,
-    "kind": "table",
-    "side": "west",
-    "size": [
-     1.9199999570846558,
-     1.9199999570846558
-    ]
+    }
+   ],
+   "pieces": {
+    "PC": {
+     "source": "t002pc01/t002pc01_00:com_pc_obj#lumps0",
+     "size": [
+      0.992,
+      0.903,
+      0.887
+     ]
+    },
+    "bookshelf": {
+     "source": "t002fs01/t002fs01_00:objset01_bookshelf",
+     "size": [
+      2.0,
+      1.2,
+      0.75
+     ]
+    },
+    "counter": {
+     "source": "t002pc01/t002pc01_00:fb2558fe88db4a06964ca92fd6",
+     "size": [
+      6.851,
+      0.688,
+      4.201
+     ],
+     "whole": [
+      1.0,
+      0.695
+     ]
+    },
+    "escalator up": {
+     "source": "t011r01/t011r0102_00:stairs_t011r0102",
+     "size": [
+      2.84,
+      1.782,
+      1.94
+     ]
+    },
+    "first-aid box": {
+     "source": "t005r03/t005r0302_00:box02_00#5",
+     "size": [
+      0.9,
+      1.3,
+      0.8
+     ]
+    },
+    "healing machine": {
+     "source": "r010r01/r010r0101_00:machine_d_00",
+     "size": [
+      2.105,
+      0.945,
+      0.948
+     ]
+    },
+    "monitor": {
+     "source": "t009gym/t009gym01_00:monitor",
+     "size": [
+      2.277,
+      0.947,
+      0.0
+     ]
+    },
+    "plant": {
+     "source": "t002pc01/t002pc01_00:bm_plant01_1#lumps0",
+     "size": [
+      0.741,
+      1.462,
+      0.789
+     ]
+    },
+    "table": {
+     "source": "t004r03/t004r0301_00:bm_table02",
+     "size": [
+      2.0,
+      0.65,
+      2.0
+     ]
+    },
+    "town map": {
+     "source": "t002pc01/t002pc01_00:com_pc_map_01",
+     "size": [
+      1.516,
+      1.307,
+      0.073
+     ]
+    }
    }
-  ],
-  "ViridianCity_School": [
-   {
-    "cells": [
-     [
-      1,
-      1
+  },
+  "ViridianCity_School": {
+   "plan": [
+    {
+     "cells": [
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       1
+      ]
      ],
-     [
-      2,
-      1
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "window",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      1
+    },
+    {
+     "cells": [
+      [
+       4,
+       1
+      ],
+      [
+       5,
+       1
+      ]
      ],
-     [
-      5,
-      1
+     "group": null,
+     "kind": "blackboard",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "blackboard",
-    "side": "south",
-    "size": [
-     2.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      7,
-      1
-     ]
-    ],
-    "group": null,
-    "kind": "town map",
-    "side": "south",
-    "size": [
-     1.0,
-     0.0
-    ]
-   },
-   {
-    "cells": [
-     [
-      8,
-      2
+    },
+    {
+     "cells": [
+      [
+       7,
+       1
+      ]
      ],
-     [
-      9,
-      2
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
      ]
-    ],
-    "group": null,
-    "kind": "bookshelf",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      4,
-      4
+    },
+    {
+     "cells": [
+      [
+       8,
+       2
+      ],
+      [
+       9,
+       2
+      ]
      ],
-     [
-      5,
-      4
+     "group": null,
+     "kind": "bookshelf",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "desk",
-    "side": "south",
-    "size": [
-     1.9199999570846558,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      0,
-      7
+    },
+    {
+     "cells": [
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       4
+      ]
+     ],
+     "group": null,
+     "kind": "desk",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "east",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
-   },
-   {
-    "cells": [
-     [
-      9,
-      7
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
      ]
-    ],
-    "group": null,
-    "kind": "plant",
-    "side": "west",
-    "size": [
-     0.9200000166893005,
-     0.9200000166893005
-    ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "blackboard": {
+     "source": "t008r01/t008r0101_00:board01_t006r01",
+     "size": [
+      1.602,
+      0.928,
+      0.051
+     ]
+    },
+    "bookshelf": {
+     "source": "t002r01/t002r0101_00:bm_shelf01_1",
+     "size": [
+      1.822,
+      2.299,
+      0.6
+     ]
+    },
+    "desk": {
+     "source": "t001r01/t001r0102_00:bm_desk01",
+     "size": [
+      1.884,
+      0.643,
+      0.996
+     ]
+    },
+    "plant": {
+     "source": "t002r01/t002r0101_00:bm_plant01_1",
+     "size": [
+      0.794,
+      1.519,
+      0.921
+     ]
+    },
+    "town map": {
+     "source": "t006r01/t006r0101_00:picture01_t006r0101#0",
+     "size": [
+      0.977,
+      0.596,
+      0.0
+     ]
+    },
+    "window": {
+     "source": "t002r01/t002r0101_00:bm_window06_1",
+     "size": [
+      1.335,
+      0.833,
+      0.068
+     ]
+    }
    }
-  ]
+  }
  }
 }
