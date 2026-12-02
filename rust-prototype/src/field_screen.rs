@@ -129,6 +129,8 @@ pub(super) struct Field {
     pub names: [String; 2],
     /// The one in battle has been offered its level-up moves at the battle's end (BL-2967).
     learned: bool,
+    /// An in-game trade's Pokemon, made by `special CreateInGameTradePokemon` (gEnemyParty[0]) and taken by `special DoInGameTradeScene`.
+    trade_mon: Option<firered_native_prototype::core::Pokemon>,
     trainer_party_slot: usize,
     /// A trainer battle (BL-2951): the trainer's Pokémon still to come, in party order, and the trainer's
     /// name as the battle text shows it.
@@ -216,6 +218,7 @@ impl Field {
             end_said: false,
             names: [firered_native_prototype::core::DEFAULT_PLAYER_NAME.into(), firered_native_prototype::core::DEFAULT_RIVAL_NAME.into()],
             learned: false,
+            trade_mon: None,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
             trainer_bench_index: Default::default(),
@@ -1159,9 +1162,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 continue;
             }
             let gain = if by_team {
-                firered_native_prototype::engine_items::team_share_gain(share, held.as_ref(), trainer, state.party[slot].level)
+                firered_native_prototype::engine_items::team_share_gain(share, held.as_ref(), trainer, state.party[slot].is_traded(), state.party[slot].level)
             } else {
-                firered_native_prototype::engine_items::exp_gained(share, share_exp, sent_in, held.as_ref(), trainer)
+                firered_native_prototype::engine_items::exp_gained(share, share_exp, sent_in, held.as_ref(), trainer, state.party[slot].is_traded())
             };
             if gain == 0 {
                 continue;
@@ -1191,7 +1194,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     shared = true;
                 }
             } else {
-                screen.battle.say(firered_native_prototype::battle::gained_exp_line(&name, gain), Some("STRINGID_PKMNGAINEDEXP"));
+                screen.battle.say(firered_native_prototype::battle::gained_exp_line(&name, gain, m.is_traded()), Some("STRINGID_PKMNGAINEDEXP"));
             }
             // Plain levelling (D-44): the level from experience, stats and HP with it; then its new
             // moves (BL-2967).
@@ -1584,6 +1587,11 @@ fn massage(data: &firered_native_prototype::core::Data, m: &mut firered_native_p
 }
 
 /// A party Pokemon's name as FireRed shows it: its nickname, else its kind's name.
+/// gSpeciesNames: the name FireRed's texts say for a kind ("MR. MIME"); the id's own name where the table has none.
+fn species_label(data: &firered_native_prototype::core::Data, species: u16) -> String {
+    data.species_labels.get(&species).cloned().unwrap_or_else(|| super::team_screen::species_name(data, species))
+}
+
 fn mon_name(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
     m.nickname.clone().unwrap_or_else(|| {
         data.ids
@@ -1624,6 +1632,7 @@ pub(super) fn update(
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
     mut team: ResMut<super::team_screen::Team>,
+    mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
@@ -1635,7 +1644,8 @@ pub(super) fn update(
     if simulation.game.player_name != session.state.player_name() {
         simulation.game.player_name = session.state.player_name().into();
     }
-    if prefs.menu || team.open {
+    // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
+    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) {
         return;
     }
     // battle_setup.c resets immunity when entering any battle.
@@ -2606,6 +2616,57 @@ pub(super) fn update(
                                 return Ok(());
                             }
                         }
+                        // The in-game trades (trade_scene.c; the script's VAR_0x8004 is the trade's number, VAR_0x8005 the party slot offered).
+                        // GetInGameTradeSpeciesInfo (2434): the requested kind's name and the offered kind's into the first two strings,
+                        // and the requested kind is the answer.
+                        "GetInGameTradeSpeciesInfo" => {
+                            let index = usize::from(session.state.events.var_get(0x8004)?);
+                            let row = session.data.in_game_trades.get(index).ok_or_else(|| format!("There is no in-game trade {index}"))?;
+                            let (asked, offered) = (species_label(&session.data, row.requested_species), species_label(&session.data, row.species));
+                            let requested = row.requested_species;
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = asked;
+                                vm.strings[1] = offered;
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), requested)?;
+                        }
+                        // GetTradeSpecies (2514): the kind of the party slot offered (SPECIES_NONE for an egg, which the game has none of).
+                        "GetTradeSpecies" => {
+                            let slot = usize::from(session.state.events.var_get(0x8005)?);
+                            let species = session.state.party.get(slot).map_or(0, |m| m.species);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // CreateInGameTradePokemon (2522): the trade's Pokemon at the offered one's level (Pokemon::from_in_game_trade).
+                        "CreateInGameTradePokemon" => {
+                            let (index, slot) = (usize::from(session.state.events.var_get(0x8004)?), usize::from(session.state.events.var_get(0x8005)?));
+                            let Session { data, state, .. } = &mut *session;
+                            let level = state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?.level;
+                            field.trade_mon = Some(firered_native_prototype::core::Pokemon::from_in_game_trade(data, &mut state.rng, index, level, state.trainer_id)?);
+                        }
+                        // DoInGameTradeScene (2774) with BufferInGameTradeMonName (2445): the sent one's nickname and the offered kind's name
+                        // into the first two strings, then the scene (evolution_screen.rs, a trade's run); the script waits for it.
+                        "DoInGameTradeScene" => {
+                            let (index, slot) = (usize::from(session.state.events.var_get(0x8004)?), usize::from(session.state.events.var_get(0x8005)?));
+                            let mon = field.trade_mon.take().ok_or("DoInGameTradeScene before CreateInGameTradePokemon")?;
+                            let sent = session.state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?;
+                            let row = session.data.in_game_trades.get(index).ok_or_else(|| format!("There is no in-game trade {index}"))?;
+                            let name = sent.nickname.clone().unwrap_or_else(|| species_label(&session.data, sent.species));
+                            let offered = species_label(&session.data, row.species);
+                            let ball_poke = session.data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4);
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = name.clone();
+                                vm.strings[1] = offered;
+                            }
+                            evolution.run = Some(super::evolution_screen::Run {
+                                slot,
+                                name,
+                                into: mon.species,
+                                phase: super::evolution_screen::Phase::Hold(0.),
+                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke] }),
+                            });
+                            evolution.incoming = Some(mon);
+                            return Ok(());
+                        }
                         // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.
                         "GetPartyMonSpecies" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
@@ -2927,6 +2988,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
+    .init_resource::<super::evolution_screen::Evolution>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
@@ -4367,30 +4429,47 @@ mod button_wait_tests {
     }
 }
 
-/// `special ChoosePartyMon` through the real path (FireRed's party_menu_specials.c:14 with the team screen as its chooser):
-/// Daisy's grooming in Pallet Town (PalletTown_RivalsHouse_EventScript_GroomMon) with two Pokemon on the team. The script
-/// asks, the team screen opens as the chooser, the script waits; slot 2 chosen, FireRed's own script goes on with slot 2
-/// (the grooming raises ITS friendship and no other's); B gives FireRed's "nothing chosen" and her line for it.
+/// Scripts that ask for a Pokemon, through the real path: the field's own update system runs FireRed's script, its specials open the
+/// team screen as the chooser (`special ChoosePartyMon`) and the trade's scene (`special DoInGameTradeScene`), and the keys of the
+/// screens are the ones the player's presses reach (`Team::press`, `Evolution::advance_trade`). No window: the game's parts without
+/// the part that draws them.
 #[cfg(test)]
 mod chooser_tests {
     use super::*;
+    use super::super::evolution_screen::{self, Evolution};
     use super::super::team_screen::{self, Effect, Mode, Press, Team};
     use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
 
-    /// Runs the grooming script to its end, answering what it asks like a player; `pick` is the chooser's keys (Down count,
-    /// then A, or B when None). Returns (the lines it said, the friendship of both Pokemon before and after, VAR_0x8004).
-    fn groom(pick: Option<usize>) -> (Vec<String>, [u8; 2], [u8; 2], u16) {
+    /// The number of a script's flag (the decomp's constant).
+    fn flag(name: &str) -> u16 {
+        firered_native_prototype::field::term(name).unwrap().0 as u16
+    }
+
+    /// What the player does at the chooser.
+    #[derive(Clone, Copy)]
+    enum Pick {
+        /// Down this many cards, then A.
+        Slot(usize),
+        /// B.
+        Cancel,
+    }
+
+    /// A game on the Pallet Town map with `team` (kind, level) and the script's flags in `flags` and variables in `vars`.
+    fn app_with(team: &[(&str, u8)], flags: &[&str], vars: &[(u16, u16)]) -> App {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
-        for _ in 0..2 {
-            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        for (kind, level) in team {
+            let id = session.data.ids[&format!("SPECIES_{kind}")];
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, id, *level, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
             session.state.party.push(mon);
         }
-        let before = [session.state.party[0].friendship, session.state.party[1].friendship];
-        // The massage's step counter has run up to 500 (VAR_MASSAGE_COOLDOWN_STEP_COUNTER): she offers.
-        session.state.events.var_set(0x4025, 500).unwrap();
-        game.pending_script = Some(("PalletTown_RivalsHouse_EventScript_GroomMon".into(), "DAISY".into()));
+        for flag in flags {
+            session.state.events.flag_set(flag(flag));
+        }
+        for (var, value) in vars {
+            session.state.events.var_set(*var, *value).unwrap();
+        }
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
         prefs.actor_scenes = false;
@@ -4420,12 +4499,23 @@ mod chooser_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<Team>()
+        .init_resource::<Evolution>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
-        let (mut said, mut opened, mut ended) = (Vec::new(), false, false);
-        for frame in 0..4000 {
+        app
+    }
+
+    /// Plays `label` to its end, answering YES to what it asks and choosing as `pick`; the lines the box and the trade's scene
+    /// said, in order. A script that does not end is a failure.
+    fn play(app: &mut App, label: &str, pick: Pick) -> Vec<String> {
+        {
+            let mut simulation = app.world_mut().resource_mut::<Simulation>();
+            simulation.game.pending_script = Some((label.into(), "SPEAKER".into()));
+        }
+        let (mut said, mut started) = (Vec::new(), false);
+        for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -4434,15 +4524,25 @@ mod chooser_tests {
                     keys.press(KeyCode::Space);
                 }
             }
-            // The sound player's clock runs the fanfare out (`waitfanfare`), as its own system does in the game.
+            // The sound player's clock runs a fanfare out (`waitfanfare`), as its own system does in the game.
             app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
             app.update();
+            // The script has begun once the field holds it; it ends when the field lets go and nothing is left on the screen.
+            if app.world().resource::<Field>().active() {
+                started = true;
+            }
+            let mut note = |line: String| {
+                if said.last() != Some(&line) {
+                    said.push(line);
+                }
+            };
             if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
                 if let Some(line) = pages.get(*at) {
-                    if said.last() != Some(line) {
-                        said.push(line.clone());
-                    }
+                    note(line.clone());
                 }
+            }
+            if let Some(run) = &app.world().resource::<Evolution>().run {
+                note(evolution_screen::line(run, ""));
             }
             // Her YES / NO question (the list part, choice_screen.rs): YES, as the player answers it.
             if app.world().resource::<Field>().wants_choice() {
@@ -4451,46 +4551,102 @@ mod chooser_tests {
             if app.world().resource::<Team>().open {
                 // The script waits while the chooser is open: the field does not run (waitstate).
                 assert!(app.world().resource::<Team>().mode == Mode::Choose && app.world().resource::<Field>().active());
-                opened = true;
-                let mut world_mut = app.world_mut();
-                let mut team = std::mem::take(&mut *world_mut.resource_mut::<Team>());
+                let world = app.world_mut();
+                let mut team = std::mem::take(&mut *world.resource_mut::<Team>());
                 assert_eq!(team.cursor, 0, "InitPartyMenu leaves the cursor on the first card");
+                let len = world.resource::<Session>().state.party.len();
                 let effect = match pick {
-                    Some(down) => {
+                    Pick::Slot(down) => {
                         for _ in 0..down {
-                            team.press(Press::Down, 2, "");
+                            team.press(Press::Down, len, "");
                         }
-                        team.press(Press::Confirm, 2, "")
+                        team.press(Press::Confirm, len, "")
                     }
-                    None => team.press(Press::Back, 2, ""),
+                    Pick::Cancel => team.press(Press::Back, len, ""),
                 };
                 assert!(!team.open, "A or B closes the chooser");
-                team_screen::answer_choice(&mut world_mut.resource_mut::<Session>().state, &effect);
-                *world_mut.resource_mut::<Team>() = team;
+                team_screen::answer_choice(&mut world.resource_mut::<Session>().state, &effect);
+                *world.resource_mut::<Team>() = team;
                 assert!(matches!(effect, Effect::Chosen(_) | Effect::Cancelled));
+                started = true;
             }
-            if opened && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_none() {
-                ended = true;
-                break;
+            // A trade's scene runs on the evolution stage: its frames are the sound player's and the clock's (60 a second here).
+            if app.world().resource::<Evolution>().run.as_ref().is_some_and(|r| r.trade.is_some()) {
+                started = true;
+                app.world_mut().resource_scope(|world, mut evo: Mut<Evolution>| {
+                    world.resource_scope(|world, mut sound: Mut<super::super::sound_device::SoundPlayer>| {
+                        let mut session = world.resource_mut::<Session>();
+                        evo.advance_trade(&mut session, &mut sound, 1. / 60., true);
+                    });
+                });
+            }
+            let simulation = app.world().resource::<Simulation>();
+            if started && !app.world().resource::<Field>().active() && simulation.game.dialogue.is_none() && app.world().resource::<Evolution>().run.is_none() {
+                return said;
             }
         }
-        assert!(ended, "the script ends: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
-        let session = app.world().resource::<Session>();
-        (said, before, [session.state.party[0].friendship, session.state.party[1].friendship], session.state.events.var_get(0x8004).unwrap())
+        panic!("{label} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
     }
 
+    /// `special ChoosePartyMon` (FireRed's party_menu_specials.c:14 with the team screen as its chooser): Daisy's grooming in Pallet
+    /// Town with two Pokemon. The script asks, the team screen opens as the chooser, the script waits; slot 2 chosen, VAR_0x8004 is 1
+    /// and FireRed's own script goes on with slot 2 (the grooming raises ITS friendship and no other's); B gives FireRed's SLOT_CANCEL
+    /// (7) and her line for it.
     #[test]
     fn daisy_grooms_the_pokemon_the_chooser_gave_and_a_cancel_gets_her_line() {
-        // Slot 2 chosen: VAR_0x8004 is 1 (FireRed counts from 0), her "looking nice" lines are said, and the second
-        // Pokemon's friendship rises (DaisyMassageServices) while the first one's stays.
-        let (said, before, after, slot) = groom(Some(1));
+        let groom = |pick| {
+            // The massage's step counter has run up to 500 (VAR_MASSAGE_COOLDOWN_STEP_COUNTER): she offers.
+            let mut app = app_with(&[("CHARMANDER", 8), ("CHARMANDER", 8)], &[], &[(0x4025, 500)]);
+            let before: Vec<u8> = app.world().resource::<Session>().state.party.iter().map(|m| m.friendship).collect();
+            let said = play(&mut app, "PalletTown_RivalsHouse_EventScript_GroomMon", pick);
+            let session = app.world().resource::<Session>();
+            (said, before, session.state.party.iter().map(|m| m.friendship).collect::<Vec<u8>>(), session.state.events.var_get(0x8004).unwrap())
+        };
+        let (said, before, after, slot) = groom(Pick::Slot(1));
         assert_eq!(slot, 1);
         assert!(said.iter().any(|l| l.contains("get it looking")) && said.iter().any(|l| l.contains("There you go! All done.")), "{said:?}");
         assert!(after[1] > before[1] && after[0] == before[0], "{before:?} {after:?}");
-        // B: FireRed's SLOT_CANCEL (7) and the script's own cancel line; nobody is groomed.
-        let (said, before, after, slot) = groom(None);
+        let (said, before, after, slot) = groom(Pick::Cancel);
         assert_eq!(slot, team_screen::CHOOSE_CANCEL);
         assert!(said.iter().any(|l| l.contains("You don't need any grooming done?")), "{said:?}");
         assert!(!said.iter().any(|l| l.contains("get it looking")) && after == before, "{said:?}");
+    }
+
+    /// FireRed's in-game trades (trade_scene.c, ingame_trades.h) through the real path, on Route 2's house: REYLEY wants an ABRA for his
+    /// MIMIEN. ABRA chosen: FireRed's lines of the scene in FireRed's order, the Pokemon in the ABRA's place is the table's (kind,
+    /// nickname, OT name and number, personality, IVs, at the ABRA's level, friendship 70, an outsider), the flag is set and the
+    /// POKeDEX has it; a second talk says FireRed's after-trade line; another kind chosen is refused in FireRed's words. Underground
+    /// Path's SAIGE gives MS. NIDO with her held TINY MUSHROOM (FireRed's side of the table, never LeafGreen's MR. NIDO).
+    #[test]
+    fn route_2s_trade_gives_the_tables_pokemon_and_the_refusals_and_after_lines_are_firereds() {
+        let mut app = app_with(&[("CHARMANDER", 12), ("ABRA", 8)], &[], &[]);
+        let said = play(&mut app, "Route2_House_EventScript_Reyley", Pick::Slot(1));
+        let at = |needle: &str| said.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle:?} not said: {said:?}"));
+        assert!(at("ABRA will be\nsent to REYLEY.") < at("Bye-bye, ABRA!") && at("Bye-bye, ABRA!") < at("REYLEY sent over MIMIEN.") && at("REYLEY sent over MIMIEN.") < at("Take good care of MIMIEN!") && at("Take good care of MIMIEN!") < at("Hey, thanks!"), "{said:?}");
+        {
+            let session = app.world().resource::<Session>();
+            let (mime, abra) = (session.data.ids["SPECIES_MR_MIME"], session.data.ids["SPECIES_ABRA"]);
+            let got = &session.state.party[1];
+            assert_eq!((got.species, got.level, got.friendship, got.ot_id, got.personality), (mime, 8, 70, 1985, 0x9cae), "the table's MR. MIME at the ABRA's level");
+            assert_eq!((got.nickname.as_deref(), got.ot_name.as_deref(), got.held_item, got.ivs), (Some("MIMIEN"), Some("REYLEY"), 0, [20, 15, 17, 24, 23, 22]));
+            assert!(got.is_traded() && session.state.party.len() == 2 && session.state.party[0].species != abra);
+            assert!(session.state.events.flag_get(flag("FLAG_DID_MIMIEN_TRADE")) && session.state.pokedex.caught_national(122));
+            assert_eq!(session.state.party[1].hp, session.state.party[1].stats[0]);
+        }
+        let again = play(&mut app, "Route2_House_EventScript_Reyley", Pick::Slot(1));
+        assert!(again.iter().any(|l| l.contains("Isn't my old MR. MIME great?")), "{again:?}");
+        // Another kind: FireRed's refusal, nothing changes.
+        let mut app = app_with(&[("CHARMANDER", 12), ("ABRA", 8)], &[], &[]);
+        let said = play(&mut app, "Route2_House_EventScript_Reyley", Pick::Slot(0));
+        assert!(said.iter().any(|l| l.contains("That's no ABRA!")), "{said:?}");
+        let session = app.world().resource::<Session>();
+        assert!(session.state.party.iter().all(|m| !m.is_traded()) && !session.state.events.flag_get(flag("FLAG_DID_MIMIEN_TRADE")));
+        // A held item and FireRed's side: SAIGE's MS. NIDO.
+        let mut app = app_with(&[("NIDORAN_M", 15)], &[], &[]);
+        let said = play(&mut app, "UndergroundPath_NorthEntrance_EventScript_Saige", Pick::Slot(0));
+        let session = app.world().resource::<Session>();
+        let got = &session.state.party[0];
+        assert_eq!((session.data.ids["SPECIES_NIDORAN_F"], session.data.ids["ITEM_TINY_MUSHROOM"]), (got.species, got.held_item), "{said:?}");
+        assert_eq!((got.nickname.as_deref(), got.ot_name.as_deref(), got.ot_id), (Some("MS. NIDO"), Some("SAIGE"), 63184));
     }
 }

@@ -453,7 +453,7 @@ pub(super) fn controls(
                     bag.hidden = false;
                     hand.by_key();
                     let name = super::battle_screen::party_name_of(data, &state.party[slot]);
-                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.) });
+                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.), trade: None });
                 }
             }
             break;

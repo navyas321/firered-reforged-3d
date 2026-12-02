@@ -211,22 +211,26 @@ pub fn exp_shares(calculated: u32, via_sent_in: u32, via_exp_share: u32) -> (u32
 
 /// Cmd_getexp case 2 (3215-3233): what one standing team member gets: its sent-in share if it was sent in, plus
 /// gExpShareExp if it holds an EXP SHARE; then LUCKY EGG's x1.5 and a trainer battle's x1.5, each rounded down. One
-/// neither sent in nor holding an EXP SHARE gets nothing (case 2 skips it).
-pub fn exp_gained(share: u32, share_exp: u32, sent_in: bool, held: Option<&Held>, trainer: bool) -> u32 {
+/// neither sent in nor holding an EXP SHARE gets nothing (case 2 skips it). Then, as 3236-3242, a traded Pokemon's x1.5
+/// (IsTradedMon: its original trainer is not the player), rounded down after the other two.
+pub fn exp_gained(share: u32, share_exp: u32, sent_in: bool, held: Option<&Held>, trainer: bool, traded: bool) -> u32 {
     let is = |e: &str| held.is_some_and(|h| h.effect == e);
     let mut exp = if sent_in { share } else { 0 };
     if is("HOLD_EFFECT_EXP_SHARE") {
         exp += share_exp;
     }
     exp = lucky_egg(held, exp);
-    if trainer { exp * 150 / 100 } else { exp }
+    if trainer {
+        exp = exp * 150 / 100;
+    }
+    if traded { exp * 150 / 100 } else { exp }
 }
 
 /// The EXP. SHARE rule row ON (D-297 ES-2): a team member that did not battle, has not fainted and is below level 100
 /// gets half of what it would have got for battling (its own LUCKY EGG and the trainer battle's x1.5 counted), rounding
 /// down; one at level 100 gets none.
-pub fn team_share_gain(share: u32, held: Option<&Held>, trainer: bool, level: u8) -> u32 {
-    if level >= 100 { 0 } else { exp_gained(share, 0, true, held, trainer) / 2 }
+pub fn team_share_gain(share: u32, held: Option<&Held>, trainer: bool, traded: bool, level: u8) -> u32 {
+    if level >= 100 { 0 } else { exp_gained(share, 0, true, held, trainer, traded) / 2 }
 }
 
 /// MonGainEVs (pokemon.c 5512-5583): the defeated kind's effort yields added stat by stat in order (HP, Attack, Defense,
@@ -544,10 +548,10 @@ mod tests {
     /// D-297 ES-2: half a battler's gain with the team's multipliers, rounding down; nothing at level 100.
     #[test]
     fn the_team_share_is_half() {
-        assert_eq!(team_share_gain(10, None, false, 8), 5);
-        assert_eq!(team_share_gain(10, None, true, 8), 7, "(10 x1.5) / 2");
-        assert_eq!(team_share_gain(10, Some(&h("HOLD_EFFECT_LUCKY_EGG", 0)), false, 8), 7, "its own LUCKY EGG counts");
-        assert_eq!(team_share_gain(10, None, false, 100), 0);
+        assert_eq!(team_share_gain(10, None, false, false, 8), 5);
+        assert_eq!(team_share_gain(10, None, true, false, 8), 7, "(10 x1.5) / 2");
+        assert_eq!(team_share_gain(10, Some(&h("HOLD_EFFECT_LUCKY_EGG", 0)), false, false, 8), 7, "its own LUCKY EGG counts");
+        assert_eq!(team_share_gain(10, None, false, false, 100), 0);
     }
 
     /// Part 5c, SOOTHE BELL: a gain x1.5 rounding down (3 to 4, 5 to 7), a loss unchanged, other items nothing.
@@ -592,11 +596,13 @@ mod tests {
         assert_eq!(exp_shares(64, 2, 3), (16, 10));
         assert_eq!(exp_shares(1, 1, 1), (1, 1), "at least 1 each");
         assert_eq!(exp_shares(64, 0, 0), (1, 0), "SAFE_DIV by no one: 0, made 1");
-        assert_eq!(exp_gained(32, 32, true, None, false), 32, "sent in, no item");
-        assert_eq!(exp_gained(32, 32, false, Some(&share), false), 32, "benched holder: the share only");
-        assert_eq!(exp_gained(32, 32, true, Some(&share), true), 96, "sent-in holder in a trainer battle: (32 + 32) x1.5");
-        assert_eq!(exp_gained(32, 0, true, Some(&egg), true), 72, "LUCKY EGG then the trainer battle: 32 x1.5 x1.5");
-        assert_eq!(exp_gained(32, 32, false, None, false), 0, "neither sent in nor holding: nothing");
+        assert_eq!(exp_gained(32, 32, true, None, false, false), 32, "sent in, no item");
+        assert_eq!(exp_gained(32, 32, false, Some(&share), false, false), 32, "benched holder: the share only");
+        assert_eq!(exp_gained(32, 32, true, Some(&share), true, false), 96, "sent-in holder in a trainer battle: (32 + 32) x1.5");
+        assert_eq!(exp_gained(32, 0, true, Some(&egg), true, false), 72, "LUCKY EGG then the trainer battle: 32 x1.5 x1.5");
+        assert_eq!(exp_gained(32, 32, false, None, false, false), 0, "neither sent in nor holding: nothing");
+        assert_eq!(exp_gained(32, 0, true, None, true, true), 72, "a traded Pokemon in a trainer battle: 32 x1.5 x1.5 (3236-3242)");
+        assert_eq!(exp_gained(31, 0, true, None, false, true), 46, "a traded one: 31 x1.5 rounded down");
     }
 
     fn h(effect: &str, param: u8) -> Held {

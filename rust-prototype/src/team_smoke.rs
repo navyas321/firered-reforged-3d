@@ -80,6 +80,12 @@ impl TeamSmoke {
 /// The evolution scene's pictures (--evolution-strip): the kind, what it evolves into, its level, whether the case is stopped.
 const STRIP: [(&str, &str, usize, bool); 3] = [("SPECIES_WEEDLE", "KAKUNA", 7, false), ("SPECIES_CHARMANDER", "CHARMELEON", 16, false), ("SPECIES_WEEDLE", "KAKUNA", 7, true)];
 
+/// The moments of an in-game trade the stills are taken at (seconds into its scene), then one more when "Take good care" waits for A:
+/// the first line, the ball taking the Pokemon in, the balls crossing, the other ball bouncing, the new Pokemon out of its ball.
+const TRADE_STILLS: [f32; 5] = [0.7, 1.9, 3.9, 5.1, 7.0];
+/// What the line of each of the six stills says (FireRed's, evolution_screen::trade_line).
+const TRADE_LINES: [&str; 6] = ["will be\nsent to REYLEY.", "Bye-bye,", "Bye-bye,", "Bye-bye,", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
+
 /// Whether `want` is among `heard`, in that order (other sounds may come between).
 fn in_order<T: PartialEq>(heard: &[T], want: &[T]) -> bool {
     let mut at = 0;
@@ -148,7 +154,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
-    (mut fight, evo, boxes, sound): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
+    (mut fight, mut evo, boxes, sound): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1698,8 +1704,71 @@ pub(super) fn drive(
         505 => {
             let answer = session.state.events.var_get(0x8004).unwrap_or(99);
             sm.check("B answers SLOT_CANCEL (7) and closes the screen", !team.open && answer == 7, format!("open {}, VAR_0x8004 {answer}", team.open));
-            sm.step = 99;
+            sm.step = 506;
             sm.wait = 5;
+        }
+        // An in-game trade's scene (`special DoInGameTradeScene`, FireRed's trade 0: REYLEY's MIMIEN) for the team's first Pokemon: six
+        // stills in FireRed's order of lines, the Pokemon that comes in its place, A at the last line.
+        506 => {
+            let persistence::Session { data, state, .. } = &mut *session;
+            let Some(sent) = state.party.first() else {
+                sm.check("a team to trade from", false, String::new());
+                sm.step = 99;
+                return;
+            };
+            let (level, ball, name) = (sent.level, sent.poke_ball, battle_screen::party_name_of(data, sent));
+            let row = data.in_game_trades[0].clone();
+            match firered_native_prototype::core::Pokemon::from_in_game_trade(data, &mut state.rng, 0, level, state.trainer_id) {
+                Ok(mon) => {
+                    let into = mon.species;
+                    evo.incoming = Some(mon);
+                    evo.run = Some(evolution_screen::Run {
+                        slot: 0,
+                        name,
+                        into,
+                        phase: evolution_screen::Phase::Hold(0.),
+                        trade: Some(evolution_screen::Trade { ot_name: row.ot_name, new_name: row.nickname, balls: [ball, data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4)] }),
+                    });
+                    sm.strip_shot = 0;
+                    sm.step = 507;
+                }
+                Err(e) => {
+                    sm.check("the trade's Pokemon is made", false, e);
+                    sm.step = 99;
+                }
+            }
+            sm.wait = 1;
+        }
+        507 => {
+            let Some(run) = evo.run.clone() else {
+                let mr_mime = session.data.ids["SPECIES_MR_MIME"];
+                let got = session.state.party.first();
+                sm.check("the trade's six stills were taken", sm.strip_shot == 6, format!("{} stills", sm.strip_shot));
+                sm.check(
+                    "the Pokemon in the sent one's place is the table's MIMIEN, an outsider at friendship 70",
+                    got.is_some_and(|m| m.species == mr_mime && m.nickname.as_deref() == Some("MIMIEN") && m.ot_name.as_deref() == Some("REYLEY") && m.friendship == 70 && m.is_traded()),
+                    format!("{:?}", got.map(|m| (m.species, m.nickname.clone(), m.ot_name.clone(), m.friendship))),
+                );
+                sm.step = 99;
+                sm.wait = 5;
+                return;
+            };
+            let due = match run.phase {
+                evolution_screen::Phase::Hold(t) => sm.strip_shot < TRADE_STILLS.len() && t >= TRADE_STILLS[sm.strip_shot],
+                evolution_screen::Phase::Done => sm.strip_shot == TRADE_STILLS.len(),
+                _ => false,
+            };
+            if due {
+                let want = TRADE_LINES[sm.strip_shot];
+                sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), evo.shown.line.contains(want), format!("{:?} for {want:?}", evo.shown.line));
+                shot(sm, &mut c, &format!("trade-{}", sm.strip_shot + 1));
+                sm.strip_shot += 1;
+            }
+            // A ends the last line.
+            if matches!(run.phase, evolution_screen::Phase::Done) && sm.strip_shot == TRADE_STILLS.len() + 1 {
+                keys.press(KeyCode::Space);
+            }
+            sm.wait = 1;
         }
         // The evolution scene's pictures (--evolution-strip): each case puts its kind at the level it evolves at, then one
         // picture per step of the scene's table (a to g); the last case is stopped by a tap of B in the white.

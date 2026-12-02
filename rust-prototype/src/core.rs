@@ -23,6 +23,27 @@ pub struct Species {
     #[serde(default)]
     pub evolutions: Vec<(String, u16, u16)>,
 }
+/// One row of FireRed's in-game trade table (src/data/ingame_trades.h, struct InGameTrade in trade_scene.c), FireRed's side of every
+/// conditional (tools/import_core.py), by the trade's number (constants/trade.h INGAME_TRADE_*). Species and item are core ids.
+/// `conditions` (the contest conditions in C's order COOL, BEAUTY, CUTE, SMART, TOUGH), `sheen` and `mail_num` are the file's own;
+/// the game has no contests and no mail, so nothing reads them yet.
+#[derive(Clone, Debug, Deserialize)]
+pub struct InGameTrade {
+    pub key: String,
+    pub nickname: String,
+    pub species: u16,
+    pub ivs: [u8; 6],
+    pub ability_num: u8,
+    pub ot_id: u32,
+    pub conditions: [u8; 5],
+    pub personality: u32,
+    pub held_item: u16,
+    pub mail_num: u8,
+    pub ot_name: String,
+    pub ot_female: bool,
+    pub sheen: u8,
+    pub requested_species: u16,
+}
 /// A FireRed trainer (trainers.h, trainer_parties.h; BL-2951): class and name as the battle text shows
 /// them, single or double battle, the prize's base, and the party: kind, level, IV (0-255), held item,
 /// moves (empty: the kind's default level-up moves).
@@ -123,6 +144,12 @@ pub struct Data {
     /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
     #[serde(default)]
     pub tm_moves: Vec<u16>,
+    /// FireRed's in-game trades, by trade number (sInGameTrades): what each asks and gives.
+    #[serde(default)]
+    pub in_game_trades: Vec<InGameTrade>,
+    /// gSpeciesNames (species_names.h) by species: the names FireRed's own texts say ("MR. MIME").
+    #[serde(default)]
+    pub species_labels: HashMap<u16, String>,
     /// Every list a script asks (script_menu.c's multichoice sets and field_specials.c's ListMenu lists), rows as FireRed's
     /// build shows them: tools/import_core.py, choice_list.rs.
     #[serde(default)]
@@ -411,6 +438,11 @@ pub struct Pokemon {
     /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// The original trainer's name when it is not the player: a Pokemon from an in-game trade (trade_scene.c
+    /// CreateInGameTradePokemonInternal sets MON_DATA_OT_NAME). None for every Pokemon the player caught, was given or bought;
+    /// it is then the player's own. Optional in the save: absent for them, so the save format number is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ot_name: Option<String>,
     /// Level-up moves the battles can't run yet, as `[move, level due]` in the order they were due
     /// (BL-2967, D-57): offered once a version runs them (`learn.rs`). Optional in the save: absent when
     /// empty, so the save format number is unchanged.
@@ -552,6 +584,7 @@ impl Pokemon {
             status: 0,
             poke_ball: data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4),
             nickname: None,
+            ot_name: None,
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
         };
@@ -575,6 +608,29 @@ impl Pokemon {
         }
         mon.recalculate(data)?;
         Ok(mon)
+    }
+    /// IsTradedMon (pokemon.c 5965, IsOtherTrainer 5974): its original trainer is not the player. Every Pokemon the player caught,
+    /// was given or bought carries no name of its own; one from an in-game trade carries its trainer's (`ot_name`) and an ID
+    /// of its own (the table's `otId`), so the name alone says it.
+    pub fn is_traded(&self) -> bool {
+        self.ot_name.is_some()
+    }
+    /// CreateInGameTradePokemonInternal (trade_scene.c 2456): in-game trade `index`'s Pokemon at `level` (the level of the one
+    /// the player sends): CreateMon with the row's personality and OT ID and random IVs, then the row's IVs, nickname, OT name,
+    /// ability and held item, the stats worked out again (CalculateMonStats) and the Pokemon at full HP. Its friendship is
+    /// 70, as TradeMons (trade_scene.c 1073) makes it when it becomes the player's.
+    pub fn from_in_game_trade(data: &Data, rng: &mut Rng, index: usize, level: u8, player_id: u32) -> Result<Self, String> {
+        let row = data.in_game_trades.get(index).ok_or("There is no such in-game trade")?;
+        let mut mon = Self::create(data, rng, row.species, level, 32, Some(row.personality), OtId::Preset(row.ot_id), player_id)?;
+        mon.ivs = row.ivs;
+        mon.nickname = Some(row.nickname.clone());
+        mon.ot_name = Some(row.ot_name.clone());
+        mon.ability_num = row.ability_num;
+        mon.held_item = row.held_item;
+        mon.recalculate(data)?;
+        mon.hp = mon.stats[0];
+        // TradeMons (1071-1075) sets the friendship of what a trade brings to 70; nothing changes it between here and the swap.
+        Ok(Self { friendship: 70, ..mon })
     }
     /// pokemon.c:MonRestorePP/BoxMonRestorePP.
     pub fn restore_pp(&mut self, data: &Data) -> Result<(), String> {
@@ -650,6 +706,9 @@ pub struct BoxPokemon {
     /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// As on `Pokemon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ot_name: Option<String>,
     /// As on `Pokemon`: kept while it is in the PC.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_moves: Vec<[u16; 2]>,
@@ -684,6 +743,7 @@ impl BoxPokemon {
             status: 0,
             poke_ball: self.poke_ball,
             nickname: self.nickname,
+            ot_name: self.ot_name,
             owed_moves: self.owed_moves,
             forgotten: self.forgotten,
         };
@@ -721,6 +781,7 @@ impl From<Pokemon> for BoxPokemon {
             held_item: mon.held_item,
             poke_ball: mon.poke_ball,
             nickname: mon.nickname,
+            ot_name: mon.ot_name,
             owed_moves: mon.owed_moves,
             forgotten: mon.forgotten,
             kept: None,

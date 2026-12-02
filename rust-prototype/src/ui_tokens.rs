@@ -813,7 +813,7 @@ mod tests {
         }
         // The evolution's three lines, a nickname at ten of the widest letter.
         for phase in [crate::evolution_screen::Phase::Hold(0.), crate::evolution_screen::Phase::Done, crate::evolution_screen::Phase::Stopped] {
-            let run = crate::evolution_screen::Run { slot: 0, name: "W".repeat(10), into: 1, phase };
+            let run = crate::evolution_screen::Run { slot: 0, name: "W".repeat(10), into: 1, phase, trade: None };
             check("the evolution", &crate::evolution_screen::line(&run, &"W".repeat(10)));
         }
         assert!(shown > 4000, "pages checked: {shown}");

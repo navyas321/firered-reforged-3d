@@ -39,7 +39,7 @@ FILES = {
     'src/slot_machine.c': (UNREAD, "the slot machine's reel pictures: pictures come from the player's own file; the machine is not in the game"),
     'src/string_util.c': (UNREAD, "the {RUBY} / {SAPPHIRE} text placeholder: no imported text uses it"),
     'src/title_screen.c': (UNREAD, "the title screen's kind (CHARIZARD / VENUSAUR): the game has its own title"),
-    'src/data/ingame_trades.h': (UNREAD, "the in-game trades: not in the game yet; the builder of the trades reads FireRed's side with firered_text"),
+    'src/data/ingame_trades.h': (HONOURED, 'import_core.py', "firered_text(read('src/data/ingame_trades.h'))"),
 }
 
 

@@ -434,6 +434,10 @@ pub struct Mon {
     /// A held SMOKE BALL (HOLD_EFFECT_CAN_ALWAYS_RUN), which TryRunFromBattle reads before RUN AWAY and which
     /// has its own line.
     pub smoke_ball: bool,
+    /// IsTradedMon (pokemon.c 5965): its original trainer is not the player (a Pokemon from an in-game trade): Cmd_getexp gives it
+    /// a boosted share (battle_script_commands.c 3236).
+    #[serde(skip)]
+    pub traded: bool,
     /// Cmd_getmoneyreward: a participating holder doubles trainer prize money.
     pub double_prize: bool,
     /// gDisableStructs[].mimickedMoves: the slots MIMIC filled this battle. Their move and PP are the battle's
@@ -582,6 +586,7 @@ impl Mon {
             knocked_off: false,
             badges: 0,
             flash_fire: false,
+            traded: false,
         })
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -726,6 +731,7 @@ impl Mon {
             ability,
             always_run: ability == 50 || smoke_ball,
             smoke_ball,
+            traded: pokemon.is_traded(),
             double_prize,
             mimicked: 0,
             sketched: 0,
@@ -1387,10 +1393,10 @@ pub fn told_hit(v: &serde_json::Value) -> u16 {
 }
 
 /// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
-/// gained{B_BUFF2}\n{B_BUFF3} EXP. Points!". B_BUFF2 is " a boosted" for a traded one (STRINGID_ABOOSTED); every
-/// Pokémon here is the player's own, so it is empty (STRINGID_EMPTYSTRING4).
-pub fn gained_exp_line(name: &str, exp: u32) -> String {
-    format!("{name} gained\n{exp} EXP. Points!")
+/// gained{B_BUFF2}\n{B_BUFF3} EXP. Points!". B_BUFF2 is " a boosted" for a traded one (STRINGID_ABOOSTED, `boosted`: its original
+/// trainer is not the player), else empty (STRINGID_EMPTYSTRING4).
+pub fn gained_exp_line(name: &str, exp: u32, boosted: bool) -> String {
+    format!("{name} gained{}\n{exp} EXP. Points!", if boosted { " a boosted" } else { "" })
 }
 
 /// sText_PkmnGrewToLv (battle_message.c 56): "{B_BUFF1} grew to\nLV. {B_BUFF2}!".
@@ -3700,8 +3706,8 @@ impl Battle {
         if winner != 0 {
             return;
         }
-        // Cmd_getexp: the yield split evenly between the participants still standing, at least 1 each;
-        // no traded bonus, Exp Share or item. The field credits the benched participants (D-42).
+        // Cmd_getexp: the yield split evenly between the participants still standing, at least 1 each, then the held items'
+        // and the trainer's and a traded Pokemon's x1.5 (engine_items::exp_gained). The field credits the benched participants (D-42).
         let rival_idx = data
             .species
             .iter()
@@ -3725,7 +3731,7 @@ impl Battle {
         let via_exp_share = if engine.is_some() && !self.team_share { self.bench_exp_shares + u32::from(holds_share) } else { 0 };
         let (share, share_exp) = crate::engine_items::exp_shares(base_exp, standing, via_exp_share);
         (self.exp_share, self.exp_share_holder, self.exp_items) = (share, share_exp, engine.is_some());
-        let gain = crate::engine_items::exp_gained(share, share_exp, true, held.as_ref(), !self.is_wild);
+        let gain = crate::engine_items::exp_gained(share, share_exp, true, held.as_ref(), !self.is_wild, self.mons[0].traded);
         // A participant that fainted gets nothing.
         if self.mons[0].hp == 0 {
             return;
@@ -3742,7 +3748,7 @@ impl Battle {
             }
         }
         let p_name = self.mons[0].name.to_uppercase();
-        self.say(gained_exp_line(&p_name, gain), Some("STRINGID_PKMNGAINEDEXP"));
+        self.say(gained_exp_line(&p_name, gain, self.mons[0].traded), Some("STRINGID_PKMNGAINEDEXP"));
         // WS-7: the bar fills, a level at a time (Task_GiveExpWithExpBar), each level gained ending a fill.
         let table = data.growth_tables.get(data.species[player_idx].growth).unwrap_or(&data.experience).clone();
         let mut levels = self.mons[0].gain_level_steps(data, player_idx).into_iter();
