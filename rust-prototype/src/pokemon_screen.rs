@@ -91,7 +91,7 @@ fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
     vec![
         ("No.".into(), format!("{dex:03}")),
         ("KIND".into(), team_screen::species_name(data, m.species)),
-        ("OT".into(), m.ot_name.clone().unwrap_or_else(|| player.into())),
+        ("OT".into(), m.ot_name_or(player).into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
     ]
@@ -264,7 +264,7 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
             let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
             out.push(format!("No. {dex:03} {kind}"));
             // The original trainer: the player for every Pokemon caught, given or bought; the other trainer's name for one from an in-game trade.
-            out.push(format!("OT {}  IDNo. {:05}", m.ot_name.as_deref().unwrap_or(player), m.ot_id & 0xFFFF));
+            out.push(format!("OT {}  IDNo. {:05}", m.ot_name_or(player), m.ot_id & 0xFFFF));
             out.push(format!("{} nature.", nature(data, m)));
         }
         Mode::Summary(1) => {

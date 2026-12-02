@@ -199,12 +199,7 @@ pub(super) fn party_name(session: &super::persistence::Session, slot: usize) -> 
 
 /// A Pokémon's name as the battle shows it: the nickname, or the kind ("PIDGEY").
 pub(super) fn party_name_of(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
-    m.nickname.clone().unwrap_or_else(|| {
-        data.ids
-            .iter()
-            .find(|(k, v)| **v == m.species && k.starts_with("SPECIES_"))
-            .map_or_else(|| format!("#{}", m.species), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
-    })
+    m.nickname.clone().unwrap_or_else(|| data.species_label(m.species))
 }
 
 /// Whether the POKéMON button switches: in a battle that uses the player's team (wild or a trainer's alike), not yet

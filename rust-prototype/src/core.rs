@@ -23,6 +23,11 @@ pub struct Species {
     #[serde(default)]
     pub evolutions: Vec<(String, u16, u16)>,
 }
+/// IsOtherTrainer (pokemon.c 5974-5990), THE test of "not the player's": the original trainer's number differs from the player's,
+/// or (the same number) its name does. A Pokemon with no name of its own (`ot_name` None) carries the player's.
+pub fn is_other_trainer(ot_id: u32, ot_name: Option<&str>, trainer_id: u32, player_name: &str) -> bool {
+    ot_id != trainer_id || ot_name.is_some_and(|name| name != player_name)
+}
 /// One row of FireRed's in-game trade table (src/data/ingame_trades.h, struct InGameTrade in trade_scene.c), FireRed's side of every
 /// conditional (tools/import_core.py), by the trade's number (constants/trade.h INGAME_TRADE_*). Species and item are core ids.
 /// `conditions` (the contest conditions in C's order COOL, BEAUTY, CUTE, SMART, TOUGH), `sheen` and `mail_num` are the file's own;
@@ -218,6 +223,18 @@ impl Text {
     }
 }
 impl Data {
+    /// A kind's name as FireRed's texts say it (gSpeciesNames, species_names.h: "MR. MIME", "FARFETCH'D", "NIDORAN" with its sign):
+    /// the ONE table every place that shows a kind's name reads. A kind the table has no row for: its id's own name.
+    pub fn species_label(&self, species: u16) -> String {
+        self.species_labels.get(&species).cloned().unwrap_or_else(|| self.species_id_name(species))
+    }
+    /// A kind's name from its id ("SPECIES_NIDORAN_F" -> "NIDORAN F"): a key and a spelling for what is not shown, never a shown name.
+    pub fn species_id_name(&self, species: u16) -> String {
+        self.ids
+            .iter()
+            .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
+            .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
+    }
     /// CanMonLearnTMHM (pokemon.c 5722): whether the kind can learn machine `tm` (0 is TM01, 50 is HM01).
     pub fn can_learn_tmhm(&self, species: u16, tm: usize) -> bool {
         let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
@@ -628,11 +645,13 @@ impl Pokemon {
         mon.recalculate(data)?;
         Ok(mon)
     }
-    /// IsTradedMon (pokemon.c 5965, IsOtherTrainer 5974): its original trainer is not the player. Every Pokemon the player caught,
-    /// was given or bought carries no name of its own; one from an in-game trade carries its trainer's (`ot_name`) and an ID
-    /// of its own (the table's `otId`), so the name alone says it.
-    pub fn is_traded(&self) -> bool {
-        self.ot_name.is_some()
+    /// IsTradedMon (pokemon.c 5965): its original trainer is not the player (`is_other_trainer`).
+    pub fn is_other_trainer(&self, trainer_id: u32, player_name: &str) -> bool {
+        is_other_trainer(self.ot_id, self.ot_name.as_deref(), trainer_id, player_name)
+    }
+    /// The name of its original trainer as the Summary shows it: its own, else the player's.
+    pub fn ot_name_or<'a>(&'a self, player_name: &'a str) -> &'a str {
+        self.ot_name.as_deref().unwrap_or(player_name)
     }
     /// CreateInGameTradePokemonInternal (trade_scene.c 2456): in-game trade `index`'s Pokemon at `level` (the level of the one
     /// the player sends): CreateMon with the row's personality and OT ID and random IVs, then the row's IVs, nickname, OT name,
@@ -1634,6 +1653,10 @@ impl State {
             selected_ball: default_poke_ball(),
             pc_box_to_send_mon: 0,
         }
+    }
+    /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.
+    pub fn is_other_trainer(&self, mon: &Pokemon) -> bool {
+        mon.is_other_trainer(self.trainer_id, self.player_name())
     }
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
     pub fn player_name(&self) -> &str {

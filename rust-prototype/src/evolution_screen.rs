@@ -624,19 +624,10 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
                 cues.bounces += 1;
             }
             if !cues.opened && t >= TRADE_OPEN_AT {
+                // The ball opens on the stage only: the party and the POKeDEX change when A ends the last line (below), as the C's
+                // STATE_TRY_EVOLUTION does after STATE_END_LINK_TRADE's wait for A (trade_scene.c 1776).
                 cues.opened = true;
                 fx(sound, "SE_BALL_OPEN");
-                // TradeMons: the Pokémon that came (at friendship 70: `Pokemon::from_in_game_trade`) takes the sent one's place, and the
-                // POKeDEX has it (UpdatePokedexForReceivedMon).
-                if let Some(got) = incoming.take() {
-                    let Session { state, error, .. } = session;
-                    if let Err(e) = state.pokedex.set_caught(got.species, got.personality) {
-                        *error = e;
-                    }
-                    if let Some(place) = state.party.get_mut(run.slot) {
-                        *place = got;
-                    }
-                }
             }
             if !cues.sent_over && t >= TRADE_SENT_OVER_AT {
                 // STATE_NEW_MON_MSG: the line and the cry of the one that came; the fanfare follows the cry (STATE_TAKE_CARE_OF_MON).
@@ -647,7 +638,21 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
             run.phase = if t >= TRADE_END_AT { Phase::Done } else { Phase::Hold(t) };
             false
         }
-        Phase::Done => ok,
+        // STATE_END_LINK_TRADE waits for A; STATE_TRY_EVOLUTION then calls TradeMons (1054): the Pokémon that came (at friendship 70:
+        // `Pokemon::from_in_game_trade`) takes the sent one's place, and the POKeDEX has it (UpdatePokedexForReceivedMon). Nothing else
+        // changes: the script's flag is the script's to set after the scene, and the scene counts as the script running meanwhile.
+        Phase::Done if ok => {
+            if let Some(got) = incoming.take() {
+                let Session { state, error, .. } = session;
+                if let Err(e) = state.pokedex.set_caught(got.species, got.personality) {
+                    *error = e;
+                }
+                if let Some(place) = state.party.get_mut(run.slot) {
+                    *place = got;
+                }
+            }
+            true
+        }
         _ => false,
     }
 }

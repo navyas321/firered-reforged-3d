@@ -47,6 +47,8 @@ pub(super) struct TeamSmoke {
     strip: bool,
     strip_case: usize,
     strip_shot: usize,
+    /// The team slot the trade's ABRA stands in.
+    trade_slot: usize,
 }
 
 impl TeamSmoke {
@@ -1713,46 +1715,50 @@ pub(super) fn drive(
             sm.step = 506;
             sm.wait = 5;
         }
-        // An in-game trade's scene (`special DoInGameTradeScene`, FireRed's trade 0: REYLEY's MIMIEN) for the team's first Pokemon: six
-        // stills in FireRed's order of lines, the Pokemon that comes in its place, A at the last line.
+        // An in-game trade through the script (REYLEY's, Route 2's house: A on him starts `Route2_House_EventScript_Reyley`): an ABRA is
+        // put in the team's last place, the script asks (YES), the chooser opens (the ABRA's card, A), the scene runs; six stills in
+        // FireRed's order of lines; A ends the last line and the MIMIEN stands in the ABRA's place; the script goes on to its flag.
         506 => {
             let persistence::Session { data, state, .. } = &mut *session;
-            let Some(sent) = state.party.first() else {
-                sm.check("a team to trade from", false, String::new());
-                sm.step = 99;
-                return;
-            };
-            let (level, ball, name) = (sent.level, sent.poke_ball, battle_screen::party_name_of(data, sent));
-            let row = data.in_game_trades[0].clone();
-            match firered_native_prototype::core::Pokemon::from_in_game_trade(data, &mut state.rng, 0, level, state.trainer_id) {
-                Ok(mon) => {
-                    let into = mon.species;
-                    evo.incoming = Some(mon);
-                    evo.run = Some(evolution_screen::Run {
-                        slot: 0,
-                        name,
-                        into,
-                        phase: evolution_screen::Phase::Hold(0.),
-                        trade: Some(evolution_screen::Trade { ot_name: row.ot_name, new_name: row.nickname, balls: [ball, data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4)] }),
-                    });
+            match firered_native_prototype::encounter::create_land_mon(data, state, "ABRA", 8) {
+                Ok(abra) if !state.party.is_empty() => {
+                    sm.trade_slot = state.party.len() - 1;
+                    state.party[sm.trade_slot] = abra;
+                    s.game.pending_script = Some(("Route2_House_EventScript_Reyley".into(), "REYLEY".into()));
+                    s.game.script_locked = true;
                     sm.strip_shot = 0;
                     sm.step = 507;
                 }
-                Err(e) => {
-                    sm.check("the trade's Pokemon is made", false, e);
+                _ => {
+                    sm.check("an ABRA to trade", false, String::new());
                     sm.step = 99;
                 }
             }
             sm.wait = 1;
         }
         507 => {
+            // The script's chooser: down to the ABRA's card, A.
+            if team.open && team.mode == team_screen::Mode::Choose {
+                keys.press(if team.cursor != sm.trade_slot { KeyCode::ArrowDown } else { KeyCode::Space });
+                sm.wait = 4;
+                return;
+            }
             let Some(run) = evo.run.clone() else {
+                // The script's lines and its YES / NO answer with A; once the scene has been, the script ends on its own.
+                if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
+                    if sm.frames % 8 == 0 {
+                        keys.press(KeyCode::Space);
+                    }
+                    sm.wait = 1;
+                    return;
+                }
                 let mr_mime = session.data.ids["SPECIES_MR_MIME"];
-                let got = session.state.party.first();
+                let got = session.state.party.get(sm.trade_slot);
                 sm.check("the trade's six stills were taken", sm.strip_shot == 6, format!("{} stills", sm.strip_shot));
                 sm.check(
-                    "the Pokemon in the sent one's place is the table's MIMIEN, an outsider at friendship 70",
-                    got.is_some_and(|m| m.species == mr_mime && m.nickname.as_deref() == Some("MIMIEN") && m.ot_name.as_deref() == Some("REYLEY") && m.friendship == 70 && m.is_traded()),
+                    "the Pokemon in the sent one's place is the table's MIMIEN, not the player's, at friendship 70, and the script set its flag",
+                    got.is_some_and(|m| m.species == mr_mime && m.nickname.as_deref() == Some("MIMIEN") && m.ot_name.as_deref() == Some("REYLEY") && m.friendship == 70 && session.state.is_other_trainer(m))
+                        && session.state.events.flag_get(0x248),
                     format!("{:?}", got.map(|m| (m.species, m.nickname.clone(), m.ot_name.clone(), m.friendship))),
                 );
                 sm.step = 99;
@@ -1767,6 +1773,10 @@ pub(super) fn drive(
             if due {
                 let want = TRADE_LINES[sm.strip_shot];
                 sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), evo.shown.line.contains(want), format!("{:?} for {want:?}", evo.shown.line));
+                if sm.strip_shot == TRADE_STILLS.len() {
+                    let old = session.state.party.get(sm.trade_slot).map(|m| m.species);
+                    sm.check("the last line waits for A with the sent Pokemon still in the team", old == Some(session.data.ids["SPECIES_ABRA"]), format!("{old:?}"));
+                }
                 shot(sm, &mut c, &format!("trade-{}", sm.strip_shot + 1));
                 sm.strip_shot += 1;
                 // The last still is taken before A ends the scene (the picture is of the frame the key leaves alone).

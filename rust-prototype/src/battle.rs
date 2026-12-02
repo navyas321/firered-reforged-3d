@@ -434,10 +434,11 @@ pub struct Mon {
     /// A held SMOKE BALL (HOLD_EFFECT_CAN_ALWAYS_RUN), which TryRunFromBattle reads before RUN AWAY and which
     /// has its own line.
     pub smoke_ball: bool,
-    /// IsTradedMon (pokemon.c 5965): its original trainer is not the player (a Pokemon from an in-game trade): Cmd_getexp gives it
-    /// a boosted share (battle_script_commands.c 3236).
+    /// Its original trainer's number and name (None: the player's), for IsTradedMon (`Battle::is_other_trainer`).
     #[serde(skip)]
-    pub traded: bool,
+    pub ot_id: u32,
+    #[serde(skip)]
+    pub ot_name: Option<String>,
     /// Cmd_getmoneyreward: a participating holder doubles trainer prize money.
     pub double_prize: bool,
     /// gDisableStructs[].mimickedMoves: the slots MIMIC filled this battle. Their move and PP are the battle's
@@ -586,7 +587,8 @@ impl Mon {
             knocked_off: false,
             badges: 0,
             flash_fire: false,
-            traded: false,
+            ot_id: 0,
+            ot_name: None,
         })
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -731,7 +733,8 @@ impl Mon {
             ability,
             always_run: ability == 50 || smoke_ball,
             smoke_ball,
-            traded: pokemon.is_traded(),
+            ot_id: pokemon.ot_id,
+            ot_name: pokemon.ot_name.clone(),
             double_prize,
             mimicked: 0,
             sketched: 0,
@@ -2193,6 +2196,9 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// The player's trainer number and name (Battle::set_owner), None where the field gave none.
+    #[serde(default)]
+    pub owner: Option<(u32, String)>,
     /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET), given by the field (Battle::set_badges); every Pokemon of
     /// the player's that comes in carries them (Mon::badges).
     pub badges: u8,
@@ -2531,6 +2537,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
             badges: 0,
+            owner: None,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -2666,6 +2673,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
             badges: 0,
+            owner: None,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -2788,6 +2796,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
             badges: 0,
+            owner: None,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -3278,6 +3287,16 @@ impl Battle {
             self.sure_hit_by[side ^ 1] = Some(side);
         }
     }
+    /// The player's trainer number and name, given by the field as a battle starts (gSaveBlock2Ptr's, which IsOtherTrainer reads).
+    /// Without them (a test's battle) every Pokemon is the player's own.
+    pub fn set_owner(&mut self, trainer_id: u32, player_name: &str) {
+        self.owner = Some((trainer_id, player_name.to_string()));
+    }
+    /// IsTradedMon for the battler on `side`: only the player's side has an owner; the test is core::is_other_trainer, the one function.
+    pub fn is_other_trainer(&self, side: usize) -> bool {
+        side == 0
+            && self.owner.as_ref().is_some_and(|(id, name)| crate::core::is_other_trainer(self.mons[0].ot_id, self.mons[0].ot_name.as_deref(), *id, name))
+    }
     /// The player's badges for this battle (bit n: FLAG_BADGE0{n+1}_GET), on the battle and on the player's Pokemon in
     /// it and in its party (S-8). The field gives them as a battle starts.
     pub fn set_badges(&mut self, badges: u8) {
@@ -3731,7 +3750,8 @@ impl Battle {
         let via_exp_share = if engine.is_some() && !self.team_share { self.bench_exp_shares + u32::from(holds_share) } else { 0 };
         let (share, share_exp) = crate::engine_items::exp_shares(base_exp, standing, via_exp_share);
         (self.exp_share, self.exp_share_holder, self.exp_items) = (share, share_exp, engine.is_some());
-        let gain = crate::engine_items::exp_gained(share, share_exp, true, held.as_ref(), !self.is_wild, self.mons[0].traded);
+        let traded = self.is_other_trainer(0);
+        let gain = crate::engine_items::exp_gained(share, share_exp, true, held.as_ref(), !self.is_wild, traded);
         // A participant that fainted gets nothing.
         if self.mons[0].hp == 0 {
             return;
@@ -3748,7 +3768,7 @@ impl Battle {
             }
         }
         let p_name = self.mons[0].name.to_uppercase();
-        self.say(gained_exp_line(&p_name, gain, self.mons[0].traded), Some("STRINGID_PKMNGAINEDEXP"));
+        self.say(gained_exp_line(&p_name, gain, traded), Some("STRINGID_PKMNGAINEDEXP"));
         // WS-7: the bar fills, a level at a time (Task_GiveExpWithExpBar), each level gained ending a fill.
         let table = data.growth_tables.get(data.species[player_idx].growth).unwrap_or(&data.experience).clone();
         let mut levels = self.mons[0].gain_level_steps(data, player_idx).into_iter();
