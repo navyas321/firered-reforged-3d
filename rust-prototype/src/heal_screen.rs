@@ -236,7 +236,7 @@ pub(super) fn update(
     // The nurse's bow (Movement_Bow) is her model's own Bow clip, played where her script's movement makes her bow (models.rs: the
     // action 0x5b, for anyone); here it is only counted, for the run that checks the scene.
     let bows = field.actors.bows_of(field.selected_person());
-    if bows != heal.bows_seen {
+    if bows > heal.bows_seen {
         heal.bows_seen = bows;
         heal.seen.bows += 1;
     }

@@ -50,9 +50,7 @@ pub(super) struct ServiceSmoke {
     bows_shot: u32,
     bow_from: Option<u32>,
     bow_taken: u32,
-    /// The game's ticks the nurse's bow movement lasted (FireRed's 48 and the script's delay_4), once it is over, and her model's bows played.
-    bow_ticks: u32,
-    bow_ticks_done: Option<u32>,
+    /// The bows played on her model (the Bow clip, once each).
     bows_played: u32,
     healed_in_scene: bool,
     /// FireRed's line stayed in the box through the effect, and its picture (taken with the panels shown) was taken.
@@ -245,12 +243,6 @@ pub(super) fn drive(
                 sm.bow_from = Some(sm.t);
                 sm.bow_taken = 0;
             }
-            if sm.bow_from.is_some() && sm.bow_ticks_done.is_none() {
-                sm.bow_ticks += s.ticks;
-                if !field.actors.moving(field.selected_person()) {
-                    sm.bow_ticks_done = Some(sm.bow_ticks);
-                }
-            }
             sm.bows_played = sm.bows_played.max(people.iter().map(|c| c.bows_played()).max().unwrap_or(0));
             if let Some(from) = sm.bow_from {
                 if sm.bow_taken < 6 && sm.t >= from + 6 * sm.bow_taken {
@@ -329,9 +321,9 @@ pub(super) fn drive(
                     format!("model {} turned {} bows {}", seen.person, seen.turned, seen.bows),
                 );
                 sm.check(
-                    "the bow is played once on her model, and its movement lasts FireRed's 48 frames and the delay (waitmovement)",
-                    sm.bows_played == 1 && sm.bow_ticks_done.is_some_and(|t| (48..=56).contains(&t)),
-                    format!("bows played {} movement ticks {:?}", sm.bows_played, sm.bow_ticks_done),
+                    "the bow is played once on her model (with the story scripts off the movement is not carried out: its 48 frames are the unit test's)",
+                    sm.bows_played == 1,
+                    format!("bows played {}", sm.bows_played),
                 );
                 sm.check(
                     "the scene lasts FireRed's 82 + 160 sixtieths and the team is healed only after it",
