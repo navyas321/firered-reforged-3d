@@ -9,12 +9,12 @@ use super::story_smoke::{Act, Beat, Goal, has_item, healthy, lead_level, leader_
 const MISTY: &str = "TRAINER_LEADER_MISTY";
 
 pub(super) const BEATS: &[Beat] = &[
-    // A player heals, and trains on Route 5 below the city (no trainer stands there), until the lead is as strong as the
+    // A player heals, and trains in Route 4's grass east of Mt. Moon (Route 5 lies behind a Cut tree, and no trainer that the lead cannot beat sees it there), until the lead is as strong as the
     // leader's best Pokémon, then heals again.
     Beat {
         name: "Trained and healed, ready for Misty",
         reached: |w| leader_level(w.session, MISTY).is_some_and(|l| lead_level(w.session) >= l) && healthy(w.session),
-        acts: &[Act::Heal("cerulean_center"), Act::Train("route5", Goal::Leader(MISTY), "cerulean_center"), Act::Heal("cerulean_center")],
+        acts: &[Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(MISTY), "cerulean_center"), Act::Heal("cerulean_center")],
     },
     Beat { name: "Into Cerulean's Gym", reached: |w| w.s.game.map == "cerulean_gym", acts: &[Act::Go("cerulean_gym", None)] },
     // The gym's two trainers see the player on the way up; any not yet fought are walked up to.

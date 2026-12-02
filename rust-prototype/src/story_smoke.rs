@@ -849,7 +849,14 @@ pub(super) fn drive(
             // Two side-by-side tall-grass cells (FireRed's land encounter cells) that can be walked to, the nearest.
             if sm.grass.is_none() {
                 let m = s.world.map(map);
-                let grass = |c: Cell| m.in_bounds(c) && m.encounter_types[c.1 as usize * m.width() + c.0 as usize] == 1 && m.walkable(c);
+                // Not where a trainer too strong for the lead would see it (its sight lines): a player trains out of their way.
+                let danger: Vec<Cell> = field
+                    .stands_on(map, &session.state)
+                    .iter()
+                    .filter(|st| !beaten(&session, st.trainer) && session.data.trainer(st.trainer).map_or(0, highest_of) > lead)
+                    .flat_map(|st| st.looks.iter().flat_map(move |l| (1..=i32::from(st.sight)).map(move |d| Cell(st.at.0 + l.0 * d, st.at.1 + l.1 * d))))
+                    .collect();
+                let grass = |c: Cell| m.in_bounds(c) && m.encounter_types[c.1 as usize * m.width() + c.0 as usize] == 1 && m.walkable(c) && !danger.contains(&c);
                 let mut best: Option<(usize, Cell, Cell)> = None;
                 for y in 0..m.height() as i32 {
                     for x in 0..m.width() as i32 {
