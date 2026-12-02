@@ -314,8 +314,12 @@ pub(super) fn capture(
     // The camera the player sees: the game's own (SceneCamera). The portraits' cameras (order -3, drawn into pictures far away)
     // are active too and were picked by the first version of this check, which read their distance as the camera's boom.
     let all: Vec<_> = cameras.iter().filter(|(cam, _, _)| cam.is_active).map(|(cam, at, main)| serde_json::json!({"order": cam.order, "main": main.is_some(), "at": [at.translation().x, at.translation().y, at.translation().z]})).collect();
-    let Some((_, cam_at, _)) = cameras.iter().filter(|(cam, _, main)| cam.is_active && main.is_some()).min_by_key(|(cam, _, _)| cam.order) else { return };
-    let eye = cam_at.translation();
+    // A full screen (the map) switches the world's camera off: its picture is the screen's, and has no eye to measure.
+    let found = cameras.iter().filter(|(cam, _, main)| cam.is_active && main.is_some()).min_by_key(|(cam, _, _)| cam.order);
+    if found.is_none() && !st.town {
+        return;
+    }
+    let eye = found.map_or(Vec3::ZERO, |(_, cam_at, _)| cam_at.translation());
     let red = s.displayed + Vec3::Y * 1.15;
     let boom = eye.distance(red);
     let ground = scenery.as_ref().map_or(0., |g| g.ground(p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z));
