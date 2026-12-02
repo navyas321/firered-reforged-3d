@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod fishing;
 pub mod added_moves;
 pub mod battle;
 pub mod battle_data;

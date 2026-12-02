@@ -29,6 +29,14 @@ const COUNT_SETTLE_S: f32 = 4.;
 const COUNT_S: f32 = 60.;
 /// A run that has not counted its minute after this many frames ends with what it has (a minute is about 14000).
 const COUNT_FRAME_CAP: u32 = 24_000;
+/// `--roam-smoke fish <dir>`: where the strip's pictures go.
+fn fish_args() -> &'static Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        a.iter().position(|x| x == "--roam-smoke").and_then(|i| a.get(i + 2)).map(PathBuf::from)
+    })
+}
 static COUNT_ARGS: std::sync::OnceLock<(String, bool, Option<PathBuf>)> = std::sync::OnceLock::new();
 fn count_args() -> &'static (String, bool, Option<PathBuf>) {
     COUNT_ARGS.get_or_init(|| {
@@ -37,6 +45,16 @@ fn count_args() -> &'static (String, bool, Option<PathBuf>) {
         let at = |n: usize| a.get(i + n).cloned();
         (at(2).unwrap_or_else(|| "route1".into()), at(3).as_deref() != Some("small"), at(4).map(PathBuf::from))
     })
+}
+
+/// The strip's six pictures, in order, and how long the cast has stood in its phase.
+const FISH_STILLS: [&str; 6] = ["cast", "dots-a", "dots-b", "bite", "hook", "battle"];
+#[derive(Default)]
+struct FishStats {
+    taken: usize,
+    phase: super::fishing_scene::Phase,
+    since: f32,
+    pressed_at: Option<f32>,
 }
 
 #[derive(Default)]
@@ -76,6 +94,9 @@ pub(super) enum Mode {
     Count,
     /// Pictures of a person talked to, through the game's own path (talk_stills.rs): its own driver and result.
     Talk,
+    /// The strip of fishing (BL-3256): `--roam-smoke fish <dir>` casts the OLD ROD at Viridian City's pond until it has six
+    /// pictures (the cast, two moments of the dots, the bite, the line, the battle); `<dir>/fish-NN-<name>.png`.
+    Fish,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -94,6 +115,7 @@ impl Mode {
             Some("hitch") => Self::Hitch,
             Some("stills") => Self::Stills,
             Some("count") => Self::Count,
+            Some("fish") => Self::Fish,
             Some("talk") => Self::Talk,
             _ => Self::Route1,
         }
@@ -103,6 +125,7 @@ impl Mode {
             Self::Route22 => "route22",
             Self::MtMoon | Self::MtMoonBaseline => "mt_moon_1f",
             Self::Count => count_args().0.as_str(),
+            Self::Fish => "viridian",
             _ => "route1",
         }
     }
@@ -122,6 +145,7 @@ enum Stage {
     After,
     Walk,
     Count,
+    Fish,
 }
 
 #[derive(Resource, Default)]
@@ -170,6 +194,7 @@ pub(super) struct RoamSmoke {
     all_over: u32,
     was_battle: bool,
     count: CountStats,
+    fish: FishStats,
 }
 
 /// Two grass tiles one above the other on the map, for walking up and down.
@@ -207,6 +232,7 @@ pub(super) fn drive(
     director: Res<super::battle_director::Director>,
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
+    mut fishing: ResMut<super::fishing_scene::FishingScene>,
 ) {
     if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::Talk) {
         return;
@@ -244,6 +270,31 @@ pub(super) fn drive(
                 return;
             }
             let map = sm.mode.map();
+            if sm.mode == Mode::Fish {
+                // Stand on land where FireRed's CanFish accepts the cell in front (Viridian City's pond), facing the water.
+                let found = {
+                    let m = s.world.map(map);
+                    let mut found = None;
+                    for y in 0..m.height() as i32 {
+                        for x in 0..m.width() as i32 {
+                            for d in [Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(0, 1)] {
+                                let at = Cell(x, y);
+                                if found.is_none() && m.walkable(at) && !roam::eligible(m, at) && m.elevation(at) == 3
+                                    && firered_native_prototype::fishing::can_fish(&s.world, map, at, d, 3)
+                                {
+                                    found = Some((at, d));
+                                }
+                            }
+                        }
+                    }
+                    found
+                };
+                let Some((at, facing)) = found else { return };
+                s.place(map, at, Some(facing));
+                s.game.elevation = 3;
+                set_stage(&mut sm, Stage::Fish);
+                return;
+            }
             if sm.mode == Mode::Count {
                 let m = s.world.map(map);
                 let g = roam::grounds(m);
@@ -340,6 +391,22 @@ pub(super) fn drive(
             }
         }
         Stage::Count => sm.seconds += time.delta_secs(),
+        Stage::Fish => {
+            sm.seconds += time.delta_secs();
+            let now = sm.seconds;
+            // After the camera has arrived, cast; again after a cast that did not bite or a battle that was run from.
+            if sm.seconds > 3. && !fishing.busy() && sm.fish.taken < FISH_STILLS.len() && fishing.casts < 12 && !s.game.script_locked {
+                fishing.start = Some(firered_native_prototype::fishing::Rod::Old);
+            }
+            // The line waits for a press: given a moment after it is shown.
+            if matches!(fishing.phase, super::fishing_scene::Phase::OnHook | super::fishing_scene::Phase::NoBite) {
+                let since = sm.fish.since;
+                if since > 0.9 && sm.fish.pressed_at.is_none_or(|t| now - t > 1.) && sm.fish.taken >= if fishing.phase == super::fishing_scene::Phase::OnHook { 5 } else { 0 } {
+                    keys.press(KeyCode::Space);
+                    sm.fish.pressed_at = Some(now);
+                }
+            }
+        }
         Stage::Battle | Stage::After => {}
     }
 }
@@ -359,6 +426,7 @@ pub(super) fn check(
     warmer: Res<super::models::Warmer>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
+    fishing: Res<super::fishing_scene::FishingScene>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::Talk) {
@@ -487,6 +555,39 @@ pub(super) fn check(
         Mode::Baseline | Mode::MtMoonBaseline => {
             if sm.stage == Stage::Touch {
                 finish = Some(roamers.state.roamers.is_empty() && error.is_none());
+            }
+        }
+        Mode::Fish => {
+            // The pictures of the strip, in order, each at its moment of the cast.
+            use super::fishing_scene::Phase;
+            let dt = time.delta_secs();
+            if fishing.phase == sm.fish.phase {
+                sm.fish.since += dt;
+            } else {
+                sm.fish.phase = fishing.phase;
+                sm.fish.since = 0.;
+            }
+            let (phase, since, dots) = (fishing.phase, sm.fish.since, fishing.dots);
+            let due = match sm.fish.taken {
+                0 => phase == Phase::Cast && since > 0.8,
+                1 => phase == Phase::Dots && dots >= 2 && since > 0.05,
+                2 => phase == Phase::Dots && dots >= 4 && since > 0.05,
+                3 => phase == Phase::Bite && since > 0.2,
+                4 => phase == Phase::OnHook && since > 0.4,
+                5 => phase == Phase::Battle && since > 1.0,
+                _ => false,
+            };
+            if due {
+                if let Some(dir) = fish_args().clone() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let file = format!("fish-{:02}-{}.png", sm.fish.taken + 1, FISH_STILLS[sm.fish.taken]);
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
+                }
+                sm.fish.taken += 1;
+            }
+            if sm.fish.taken >= FISH_STILLS.len() && since > 1.6 || sm.frame > 60_000 || error.is_some() {
+                sm.notes.push(format!("fishing: {} pictures, {} casts, {} battles", sm.fish.taken, fishing.casts, fishing.battles));
+                finish = Some(error.is_none() && sm.fish.taken == FISH_STILLS.len());
             }
         }
         Mode::Count => {
