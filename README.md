@@ -23,9 +23,9 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (MODERN BATTLES: today's battle rules, the type chart with FAIRY, today's numbers and Let's Go's newer moves; EXP. SHARE for the whole team; the PC's boxes from the menu; forgotten moves learned again; an autosave) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's own model of every person, each walking in step with the ground, and Let's Go's scenery where it has been fitted, made from your own copy of the game.
-- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, Professor Oak's lab, the houses of Viridian City, Pewter City and Route 2, Viridian City's school and Pokémon Center, the Marts of Viridian City and Pewter City, Pewter's Gym, the Pewter Museum's upper floor, the Route 22 gate, Route 2's three gates the Pokémon Centers' upper floors and the ground floors of Pewter City's and Route 4's Centers. The rest are still being built; the table below says how many of each area's are done.
+- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, Professor Oak's lab, the houses of Viridian City, Pewter City and Route 2, Viridian City's school, Pokémon Center and Gym, the Marts of Viridian City and Pewter City, Pewter's Gym, the Pewter Museum's upper floor, the Route 22 gate, Route 2's three gates, the Pokémon Centers' upper floors, and the ground floors of Pewter City's and Route 4's Centers. The rest are still being built; the table below says how many of each area's are done.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
-- **A camera you control.** Play in third person and turn the camera with the mouse or the right stick. It stays back: with a wall or a tree behind you it rises over it.
+- **A camera you control.** Play in third person and turn the camera with the mouse or the right stick. It stays back: a wall behind you, it rises over it; a tree behind you fades so you still see yourself.
 - **A team that grows.** Catch Pokémon with the ball you choose, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
 - **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; Viridian City's old man catches his WEEDLE to show you how; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
@@ -58,12 +58,12 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 |---|---|---|---|---|---|
 | Pallet Town | Done | Oak's welcome, your first Pokémon and your rival | Yes | All 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
-| Viridian City | Partly done | OAK's PARCEL | Not yet | 5 of 6 | No wild Pokémon |
+| Viridian City | Done | OAK's PARCEL | Yes | All 6 | No wild Pokémon |
 | Route 22 | Done | Your rival | Yes | All 1 | Yes |
 | Route 2 | Partly done | Yes | Not yet | All 4 | Yes |
-| Viridian Forest | Partly done | Its trainers | Not yet | No buildings | Yes |
-| Pewter City | Partly done | Brock and the BOULDERBADGE | Not yet | 7 of 8 | No wild Pokémon |
-| Route 3 | Not done | Not yet | Not yet | No buildings | Yes |
+| Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
+| Pewter City | Partly done | Brock and the BOULDERBADGE | Yes | 7 of 8 | No wild Pokémon |
+| Route 3 | Partly done | Not yet | Yes | No buildings | Yes |
 | Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
 | Route 4 | Partly done | Not yet | Yes | All 2 | Yes |
 | The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |

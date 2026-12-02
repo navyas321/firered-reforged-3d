@@ -4017,6 +4017,50 @@
     }
    }
   },
+  "ViridianCity_Gym": {
+   "plan": [
+    {
+     "cells": [
+      [
+       15,
+       20
+      ]
+     ],
+     "group": null,
+     "kind": "gym statue",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       19,
+       20
+      ]
+     ],
+     "group": null,
+     "kind": "gym statue",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "gym statue": {
+     "source": "t011r05/t011r0501_00:bm_statue01_2",
+     "size": [
+      0.707,
+      1.02,
+      0.662
+     ]
+    }
+   }
+  },
   "ViridianCity_House": {
    "plan": [
     {

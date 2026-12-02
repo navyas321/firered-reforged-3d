@@ -2248,16 +2248,18 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
         let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
         // As high as what stands there is drawn: FireRed's trees and everything of a map with Let's Go scenery 3.6; a stand-in
         // block or fence of the kit only its own height (a camera over a low block has nothing in front of it).
-        let low = letsgo && !m.indoor && m.in_bounds(cell) && !scenery.scenes.contains_key(m.id.as_str()) && !super::world_fill::is_tree(m, m.cell(cell) & 0x3ff);
+        let tree = m.in_bounds(cell) && super::world_fill::is_tree(m, m.cell(cell) & 0x3ff);
+        let low = letsgo && !m.indoor && m.in_bounds(cell) && !scenery.scenes.contains_key(m.id.as_str()) && !tree;
         let high = if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else if low { super::world_fill::KIT_BLOCK_HIGH + 0.3 } else { 3.6 };
         let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high;
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
         // and the camera keeps its distance.
         // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
-        // cell), not nearer the eye than the fade starts (the last tenth of the way); anything else (a kit stand-in, the
-        // game's filler) pulls the camera in as it always did.
+        // cell) or a tree of FireRed's, which is drawn as Let's Go's own tree on every outdoor map and takes the same fade;
+        // not nearer the eye than the fade starts (the last tenth of the way). Anything else (a kit stand-in, the game's
+        // filler) pulls the camera in as it always did.
         let faded = letsgo && !m.indoor && t < 4.6 * 0.9
-            && scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5);
+            && (tree || scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5));
         if (building || solid) && !faded {
             distance = (t - 0.25).max(0.25);
             break;
@@ -2413,7 +2415,7 @@ pub(super) fn rebuild(
     for (e, scene, mut transform) in &mut scenes {
         match maps.iter().find(|(id, _)| *id == scene.0) {
             Some((_, o)) if preferences.letsgo_scenery => {
-                transform.translation = *o;
+                transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
                 kept.push((scene.0.clone(), scene.1));
             }
             _ => c.entity(e).despawn(),
@@ -2426,14 +2428,14 @@ pub(super) fn rebuild(
         if lg {
             for (i, h) in scenery.scenes[id.as_str()].iter().enumerate() {
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
-                    c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o), LetsGoScene(id.clone(), i)));
+                    c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
             }
         }
         let overlay = scenery.overlay.contains(id.as_str());
         if !drawn.contains(&map_tag(id)) {
-            // A map without a Let's Go height map stands at its base height (S2a), level with its neighbour.
-            let base = if scenery.heights.contains_key(id.as_str()) { 0. } else { scenery.ground(preferences.letsgo_scenery, id, 0., 0.) };
+            // A map stands at its level (S2a, BL-3258), level with its neighbours; a height map's heights are above it.
+            let base = if preferences.letsgo_scenery { scenery.level(id) } else { 0. };
             ORIGIN.with(|v| v.set(*o + Vec3::Y * base));
             TAG.with(|t| t.set(map_tag(id)));
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
@@ -2473,7 +2475,7 @@ pub(super) fn rebuild(
                     let beyond = |x: f32, z: f32| {
                         cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
                             .filter(|(n, _, _)| n.id != *id)
-                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z))
+                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                     };
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
@@ -2690,12 +2692,14 @@ pub(super) fn animate(
         rig.0 = Some(target);
         rig.2 = s.game.map.clone();
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, p.angle, p.pitch);
+        // Without a Let's Go import nothing takes the fade, whatever the setting says.
+        let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch);
         let lift = lifted - p.pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, p.pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
-        let distance = distance.min(clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction).max(MIN_BOOM));
+        let distance = distance.min(clear_boom(&s.world, &s.game.map, &scenery, letsgo, target, direction).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -2801,11 +2805,13 @@ mod tests {
         let scenery = models::Scenery::default();
         // The trees of Pewter City's south-east corner (row 24) stand right behind a player on row 23, column 45.
         let target = Vec3::new(45., 0., 23.) + Vec3::Y * 1.15;
-        assert!(clear_boom(&world, "pewter", &scenery, true, target, boom_direction(0., 0.42)) < MIN_BOOM);
-        let (pitch, boom) = clear_view(&world, "pewter", &scenery, true, target, 0., 0.42);
+        assert!(clear_boom(&world, "pewter", &scenery, false, target, boom_direction(0., 0.42)) < MIN_BOOM);
+        let (pitch, boom) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42);
         let direction = boom_direction(0., pitch);
         assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
-        assert!(clear_boom(&world, "pewter", &scenery, true, target, direction) >= MIN_BOOM, "the lifted way is clear");
+        assert!(clear_boom(&world, "pewter", &scenery, false, target, direction) >= MIN_BOOM, "the lifted way is clear");
+        // Let's Go's trees there fade: the camera keeps his own pitch.
+        assert_eq!(clear_view(&world, "pewter", &scenery, true, target, 0., 0.42).0, 0.42);
         // Route 3's pocket (1, 12), a low stand-in block beside him: the camera is not lifted over it as over a tree.
         let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42);
         assert!(pitch < 1.1, "{pitch}");
@@ -2815,8 +2821,10 @@ mod tests {
             for at in (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.walkable(*c)) {
                 for k in 0..4 {
                     let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
-                    let (_, boom) = clear_view(&world, map, &scenery, true, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42);
-                    assert!((MIN_BOOM..=4.6).contains(&boom), "{map} {at:?} {k}: {boom}");
+                    for letsgo in [true, false] {
+                        let (_, boom) = clear_view(&world, map, &scenery, letsgo, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42);
+                        assert!((MIN_BOOM..=4.6).contains(&boom), "{map} {at:?} {k}: {boom}");
+                    }
                 }
             }
         }
