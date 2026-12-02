@@ -13,7 +13,15 @@
 //! downstairs; Pallet Town; Oak's walk to his lab; a first Pokémon in the team; the rival's battle; Viridian City; OAK's
 //! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); a battle on Route 22 (the early rival);
 //! Route 2 (the old man stood aside); Pewter City; the BOULDERBADGE
-//! (FLAG_BADGE01_GET). Result story-smoke-result.json beside the exe, with a picture at each beat reached.
+//! (FLAG_BADGE01_GET); then (0.12.0 G-1) Route 3's trainers, the Center under Mt. Moon, the cave's three floors by their ladders, a
+//! fossil, Route 4 and Cerulean City, and (story_smoke_cascade.rs) the gym's two trainers and MISTY's CASCADEBADGE with TM03. Result
+//! story-smoke-result.json beside the exe, with a picture at each beat reached.
+//!
+//! The smoke trains by ONE rule (G-2, `Goal`), read from the game's own trainer data: before a gym leader, until the lead's level
+//! equals the leader's highest Pokémon; before a route or a cave, until it is one above the highest trainer that sees the player on
+//! the smoke's own way there. A weak lead goes to the Center it last used, as a player does. The game is played in LEGS when it is
+//! long: the state after every beat is left beside the result, FR3D_STORY_FROM starts a run from one (FR3D_STORY_AFTER names the
+//! beat it was left after) and FR3D_STORY_LEG_SECONDS ends a run after that many seconds of wall time with its state saved.
 use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -208,14 +216,14 @@ fn way_cells(world: &firered_native_prototype::World, at: &At, map: &str) -> Opt
 }
 
 /// The level a training stop trains to (G-2) and the line that says how it was read, from the game's own trainer data.
-fn goal_level(goal: Goal, s: &Simulation, field: &field_screen::Field, session: &persistence::Session, at: &At) -> Result<(u8, String), String> {
+fn goal_level(goal: Goal, world: &firered_native_prototype::World, field: &field_screen::Field, session: &persistence::Session, at: &At) -> Result<(u8, String), String> {
     match goal {
         Goal::Leader(key) => {
             let level = leader_level(session, key).ok_or_else(|| format!("no trainer {key} in the game's trainer data"))?;
             Ok((level, format!("training rule: {key}'s highest Pokemon is level {level}: the lead trains to {level}")))
         }
         Goal::Way(map) => {
-            let way = way_cells(&s.world, at, map).ok_or_else(|| format!("no way from {} {:?} to {map}", at.map, at.cell))?;
+            let way = way_cells(world, at, map).ok_or_else(|| format!("no way from {} {:?} to {map}", at.map, at.cell))?;
             let seen = seen_on(field, session, &way);
             let top = seen.iter().map(|t| t.2).max().unwrap_or(0);
             let names: Vec<String> = seen.iter().map(|t| format!("{} Lv{}", t.0, t.2)).collect();
@@ -788,7 +796,7 @@ pub(super) fn drive(
             // The rule's level, read once from the game's trainer data where the stop begins.
             let level = match sm.goal_level {
                 Some(l) => l,
-                None => match goal_level(goal, &s, &field, &session, &at) {
+                None => match goal_level(goal, &s.world, &field, &session, &at) {
                     Ok((l, line)) => {
                         sm.note(line);
                         sm.goal_level = Some(l);
@@ -915,4 +923,30 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
     let _ = crate::smoke_report::write(&path.to_path_buf(), serde_json::to_string_pretty(&json).unwrap_or_default());
     let _ = std::fs::remove_dir_all(&sm.saves);
     exit.write(if passed { AppExit::Success } else { AppExit::from_code(1) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// G-2 through the real path: the rule reads the game's own trainer data and its own map data, with no number per beat. FireRed's
+    /// trainer_parties.h gives BROCK's best Pokémon ONIX at 14 and MISTY's STARMIE at 21; the way from the Center under Mt. Moon to
+    /// Cerulean City passes the Rockets (13) and not CRISSY's level-31 team at Route 4's far end (decided for the owner: a trainer the
+    /// way does not pass does not count).
+    #[test]
+    fn the_training_rule_reads_the_game_s_own_trainers_and_ways() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let field = field_screen::Field::new(0);
+        assert_eq!(leader_level(&session, "TRAINER_LEADER_BROCK"), Some(14));
+        assert_eq!(leader_level(&session, "TRAINER_LEADER_MISTY"), Some(21));
+        let cell = Cell(7, 7);
+        let at = At { map: "route4_center".into(), cell, elevation: world.map("route4_center").elevation(cell) };
+        let (level, note) = goal_level(Goal::Way("cerulean"), &world, &field, &session, &at).unwrap();
+        assert_eq!(level, 14, "one above the Rockets' 13: {note}");
+        assert!(!note.contains("Crissy"), "{note}");
+        let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
+        assert_eq!(level, 21);
+    }
 }
