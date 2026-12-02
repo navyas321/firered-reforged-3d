@@ -4682,6 +4682,7 @@ mod chooser_tests {
         .insert_resource(prefs)
         .insert_resource(Field::new(0))
         .insert_resource(Replay::new(false, Default::default(), false))
+        .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::battle_screen::Screen::new(false))
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
@@ -5170,6 +5171,7 @@ mod no_save_tests {
         .insert_resource(prefs)
         .insert_resource(Field::new(0))
         .insert_resource(Replay::new(false, Default::default(), false))
+        .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::battle_screen::Screen::new(false))
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
@@ -5616,7 +5618,9 @@ mod songs_reach_the_music_tests {
         game.position = at;
         game.facing = facing;
         let mut session = Session::new_game_as(Default::default(), &mut game, world, firered_native_prototype::core::Play::Story);
-        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        // A fight the script's battle must be won (a loss whites the player out to Pallet Town, FireRed's own rule for this rival), whatever
+        // the random numbers are: a strong lead for the tests that fight.
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, if battles { 50 } else { 5 }, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
         for (var, value) in vars {
             session.state.events.var_set(*var, *value).unwrap();
@@ -5692,6 +5696,9 @@ mod songs_reach_the_music_tests {
     fn play(app: &mut App, limit: u32, done: impl Fn(&App) -> bool) -> Vec<(&'static str, u32, f32)> {
         let mut seen: Vec<(&'static str, u32, f32)> = Vec::new();
         let mut ended: Option<u32> = None;
+        // The script is over only once it has run, and not while a battle holds the field: the field is not active during one, and
+        // the entry of a map can take longer than the first frames (the player's A is not taken before it).
+        let mut ran = false;
         for n in 0..limit {
             // A every fourth frame, as a player taps: it starts the talk (once the map's entry is over) and reads the lines on.
             frame(app, n % 4 == 0 && ended.is_none());
@@ -5700,7 +5707,8 @@ mod songs_reach_the_music_tests {
                 Some(last) if last.0 == song => last.2 = last.2.min(vol),
                 _ => seen.push((song, n, vol)),
             }
-            if ended.is_none() && n > 20 && done(app) {
+            ran |= app.world().resource::<Field>().active();
+            if ended.is_none() && ran && n > 20 && !app.world().resource::<crate::battle_screen::Screen>().active && done(app) {
                 ended = Some(n);
             }
             // After the script, long enough for a fade it started to finish (fadedefaultbgm: 128 frames).
@@ -5713,7 +5721,15 @@ mod songs_reach_the_music_tests {
 
     fn jigglypuff(world: &firered_native_prototype::World, dir: &std::path::Path) -> App {
         // Where A reaches it: the cell below it, facing up (the singer stands at (2, 2)).
-        app(world, "pewter_center", Cell(2, 3), Cell(0, -1), dir, &[], false)
+        let mut a = app(world, "pewter_center", Cell(2, 3), Cell(0, -1), dir, &[], false);
+        // A on it, through the game's own interaction (the update does not make one): its script is the one waiting to start.
+        {
+            let mut simulation = a.world_mut().resource_mut::<Simulation>();
+            simulation.game.field_scripts = true;
+            simulation.game.interact(world);
+            assert!(simulation.game.pending_script.is_some(), "A below (2, 3) facing up reaches a script: {:?}", simulation.game.pending_script);
+        }
+        a
     }
 
     /// Pewter's singing JIGGLYPUFF, from A on it: the Center's song falls to nothing in the 64 frames the script waits (`fadeoutbgm 0`),
@@ -5727,7 +5743,9 @@ mod songs_reach_the_music_tests {
         let seen = play(&mut a, 2500, |a| a.world().resource::<Session>().state.saved_music == 303 && !a.world().resource::<Field>().active());
         let order: Vec<&str> = seen.iter().map(|s| s.0).collect();
         assert_eq!(order, ["song-303", "song-276", "song-303"], "the Center's, JIGGLYPUFF's, the Center's again: {seen:?}");
-        assert_eq!(seen[0].2, 0., "the Center's song fell to silence before the next began (fadeoutbgm)");
+        // The song falls a sixteenth every four frames; the script goes on in the frame the last step is taken, and its song starts at
+        // full volume before the music system looks again, so the last step the music sees is the sixteenth before silence.
+        assert!(seen[0].2 <= 1. / 16., "the Center's song fell to the last step of the fade before the next began (fadeoutbgm): {seen:?}");
         assert_eq!(seen[1].2, 1., "JIGGLYPUFF's song at full volume");
         let sung = seen[2].1 - seen[1].1;
         assert!(sung >= 455, "`delay 455` after the song starts: {sung}");
@@ -5768,11 +5786,165 @@ mod songs_reach_the_music_tests {
         let seen = play(&mut a, 6000, |a| a.world().resource::<Session>().state.events.var_get(0x4054) == Ok(2) && !a.world().resource::<Field>().active());
         // (The map's own song may not have been heard before the entry's trigger began the rival's.)
         let order: Vec<&str> = seen.iter().map(|s| s.0).filter(|s| !s.starts_with("victory")).skip_while(|s| *s == "song-293").collect();
-        assert_eq!(order, ["song-315", "battle_trainer", "song-293", "song-316", "song-293"], "{seen:?}");
-        // The battle's song fell for 80 frames before the map's came (battle_trainer lasts through them).
+        // The player wins the fight (a strong lead), so the script goes on to its post-battle lines at once and `playbgm MUS_RIVAL_EXIT`
+        // takes over from the battle's fading song as soon as they are read (the lines are passed by the A taps of this test);
+        // `fadedefaultbgm` then brings the map's song back.
+        assert_eq!(order, ["song-315", "battle_trainer", "song-316", "song-293"], "{seen:?}");
+        // The battle's song began to fall when the battle ended (FadeOutMapMusic), and the exit song is the one that falls under
+        // `fadedefaultbgm` before the map's song comes.
         let fight = seen.iter().position(|s| s.0 == "battle_trainer").unwrap();
-        assert!(seen[fight].2 < 0.1, "the battle's song faded out after the battle: {seen:?}");
-        assert!(seen[fight + 1].1 - seen[fight].1 >= 80, "...for at least 80 frames: {seen:?}");
+        assert!(seen[fight].2 < 1., "the battle's song began to fade out after the battle: {seen:?}");
+        assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// BL-3259, through the real path: the PC's script (EventScript_PC) on the runner, the list, the boxes, and the controller's B (the
+/// keys the game's own context gives it) backing out one level at a time: a held Pokemon is put back, the action list shuts, the
+/// boxes close to the PC's list, and the list's B is LOG OFF, which ends the visit. Every level answers B; none needs another key.
+#[cfg(test)]
+mod pc_back_out_tests {
+    use super::*;
+    use bevy::input::gamepad::GamepadButton as Gb;
+    use super::super::team_screen::Team;
+    use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
+
+    #[test]
+    fn b_backs_out_of_every_level_of_the_pc() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "viridian_center");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        game.pending_script = Some(("EventScript_PC".into(), String::new()));
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<Team>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<super::super::gamepad::Pad>()
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::start_menu::StartMenu>()
+        .init_resource::<super::super::bag_screen::BagScreen>()
+        .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::pokedex_screen::PokedexScreen>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::report::ReportScreen>()
+        .init_resource::<super::super::launcher::Launcher>()
+        .init_resource::<super::super::menu_repeat::MenuRepeat>()
+        .init_resource::<super::super::choice_screen::ChoiceDraw>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap()))
+        .add_message::<AppExit>()
+        .add_message::<bevy::window::CursorMoved>()
+        .add_systems(
+            Update,
+            (super::super::choice_screen::controls, super::super::boxes_screen::controls, update, super::super::input).chain(),
+        );
+        app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
+
+        // One frame with `keys` pressed (and nothing else), or none.
+        fn frame(app: &mut App, keys: &[KeyCode]) {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            {
+                let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                input.reset_all();
+                for k in keys {
+                    input.press(*k);
+                }
+            }
+            app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
+            app.update();
+        }
+        // The controller's button as the game's own context turns it into keys, for the screen that is up.
+        fn pad(app: &mut App, button: Gb) {
+            let keys = {
+                let w = app.world();
+                let ctx = super::super::gamepad::context(
+                    &w.resource::<Preferences>(),
+                    &w.resource::<Simulation>(),
+                    &w.resource::<super::super::battle_screen::Screen>(),
+                    &w.resource::<Field>(),
+                    &w.resource::<Session>(),
+                    &w.resource::<super::super::start_menu::StartMenu>(),
+                    &w.resource::<super::super::launcher::Launcher>(),
+                    &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                    false,
+                );
+                super::super::gamepad::button_keys(ctx, button)
+            };
+            assert!(!keys.is_empty(), "{button:?} does something on this screen");
+            frame(app, &keys);
+            frame(app, &[]);
+        }
+        // Until `done` holds (the script's lines are passed with A), at most 3000 frames.
+        fn until(app: &mut App, what: &str, done: fn(&App) -> bool) {
+            for _ in 0..3000 {
+                if done(app) {
+                    return;
+                }
+                let reading = app.world().resource::<Simulation>().game.dialogue.is_some();
+                frame(app, if reading { &[KeyCode::Space] } else { &[] });
+                frame(app, &[]);
+            }
+            panic!("never reached: {what}; waiting on {}", app.world().resource::<Field>().waiting_on());
+        }
+        let boxes = |a: &App| a.world().resource::<super::super::boxes_screen::BoxesScreen>().open;
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 3);
+
+        // Level 1: the PC's list is up; A on row 0 opens the storage.
+        until(&mut app, "the PC's list", menu_up);
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        until(&mut app, "the boxes open", |a| a.world().resource::<super::super::boxes_screen::BoxesScreen>().open);
+        // Level 3: the action list opens on a Pokemon; B shuts it, the boxes stay.
+        frame(&mut app, &[KeyCode::Space]);
+        assert!(app.world().resource::<super::super::boxes_screen::BoxesScreen>().actions.is_some());
+        pad(&mut app, Gb::East);
+        assert!(app.world().resource::<super::super::boxes_screen::BoxesScreen>().actions.is_none() && boxes(&app), "B shuts the action list");
+        // MOVE picks it up; B puts it back; the boxes stay.
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[KeyCode::Space]);
+        assert!(app.world().resource::<super::super::boxes_screen::BoxesScreen>().held.is_some(), "MOVE holds it");
+        pad(&mut app, Gb::East);
+        assert!(app.world().resource::<super::super::boxes_screen::BoxesScreen>().held.is_none() && boxes(&app), "B puts it back");
+        // B again leaves the boxes: back to the PC's list.
+        pad(&mut app, Gb::East);
+        assert!(!boxes(&app), "B leaves the boxes");
+        until(&mut app, "the PC's list again", menu_up);
+        // The list's B is LOG OFF: the visit ends.
+        pad(&mut app, Gb::East);
+        until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
+        assert!(!app.world().resource::<Field>().pc.lit(), "the screen is dark again");
     }
 }
