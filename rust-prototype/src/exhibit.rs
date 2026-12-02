@@ -1,22 +1,20 @@
 //! A close look at a thing (0.10.5; the Pewter Museum's fossil pictures, and every later "look closely at" in FireRed: the S.S. ANNE's
 //! and the Museum's exhibits, the Fossil lab). FireRed shows a picture in a window while a script says its line
 //! (script_menu.c OpenMuseumFossilPic / CloseMuseumFossilPic: the sprite of the species in VAR_0x8004, a window at the tile
-//! VAR_0x8005, VAR_0x8006, opened at the command and closed at the second). Here the game shows the thing itself: its model,
-//! large and lit, in front of the player, the room dimmed behind it, the camera framing it, FireRed's text under it in the
-//! usual box; at FireRed's closing command the view ends and the camera is the world's own again (nothing is kept: the camera
-//! override is worked out every frame from what the field says is being shown).
+//! VAR_0x8005, VAR_0x8006, opened at the command and closed at the second). Here the game shows the thing itself: its model at its
+//! own size in front of the player, lit, the room dimmed behind it, the camera framing its whole box in the part of the screen above
+//! FireRed's text, which stays in the usual box; at FireRed's closing command the view ends and the camera is the world's again.
 //!
-//! The field says what is shown (`Field::exhibit`, the species a script named); this file decides what that looks like.
-use super::{field_screen::Field, models, persistence::Session, presentation, Simulation};
+//! What is shown is a thing's model key, set by the special from its row of the people table's `exhibits` (a later exhibit is a row,
+//! not code). The field owns it for as long as the script that opened it runs (`Field::stop`). Where the model stands and how the
+//! camera frames it come from the thing's own box (`stage`, `closeup`): no size or distance is typed here.
+use super::{field_screen::Field, models, presentation, Simulation};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use firered_native_prototype::Game;
 
-/// How far in front of the player the thing hangs, and how high its middle is (metres).
-const AHEAD: f32 = 1.6;
-const HEIGHT: f32 = 1.5;
-/// The longest side of the thing as drawn (metres).
-const SIZE: f32 = 1.5;
+/// The gap between the player and the near face of the thing (metres).
+const GAP: f32 = 0.9;
 /// What is left of the room's light while the thing is shown.
 const DIM: f32 = 0.12;
 /// The camera's vertical field of view (the game's perspective camera, presentation.rs animate).
@@ -32,16 +30,17 @@ pub(super) struct Closeup {
     pub eye: Vec3,
     pub target: Vec3,
 }
-/// Where the middle of the thing is shown: in front of the player, as he faces.
-pub(super) fn stage(game: &Game) -> Vec3 {
-    let ahead = Vec3::new(game.facing.0 as f32, 0., game.facing.1 as f32).normalize_or_zero();
-    Vec3::new(game.position.0 as f32, 0., game.position.1 as f32) + ahead * AHEAD + Vec3::Y * HEIGHT
+/// The way the player faces, flat.
+fn ahead(game: &Game) -> Vec3 {
+    Vec3::new(game.facing.0 as f32, 0., game.facing.1 as f32).normalize_or_zero()
 }
-/// The thing's box as drawn (width, height, depth, metres): its own size scaled so its longest side is `SIZE`; a cube where the import
-/// did not say.
+/// The thing's box as drawn: its own width, height and depth (metres); a one metre cube where the import did not say.
 pub(super) fn drawn_size(size: Vec3) -> Vec3 {
-    let longest = size.max_element();
-    if longest > 0. { size * (SIZE / longest) } else { Vec3::splat(SIZE) }
+    if size.min_element() > 0. { size } else { Vec3::ONE }
+}
+/// Where the middle of the thing's box is: in front of the player, its near face a gap from him, standing on the floor.
+pub(super) fn stage(game: &Game, dims: Vec3) -> Vec3 {
+    Vec3::new(game.position.0 as f32, 0., game.position.1 as f32) + ahead(game) * (dims.z * 0.5 + GAP) + Vec3::Y * (dims.y * 0.5)
 }
 /// The top of the text box as a fraction of the screen's height, from the bottom, with a little room over it.
 pub(super) fn text_top() -> f32 {
@@ -66,81 +65,100 @@ fn corners(centre: Vec3, ahead: Vec3, dims: Vec3) -> [Vec3; 8] {
     }
     out
 }
-/// The camera's close view while a thing is shown (`shown`: a model is on the stage), None otherwise: the world's camera. The whole box
-/// of the thing is framed inside the part of the screen above the text box, with a margin, whatever its size: the distance comes from
-/// the box (the nearest at which every corner is inside), and the camera is tilted so the box's middle is the middle of that part.
-pub(super) fn closeup(shown: bool, game: &Game, dims: Vec3, aspect: f32) -> Option<Closeup> {
-    shown.then(|| {
-        let centre = stage(game);
-        let ahead = Vec3::new(game.facing.0 as f32, 0., game.facing.1 as f32).normalize_or_zero();
-        let (low, high) = (-1. + 2. * text_top() + MARGIN, 1. - MARGIN);
-        let wanted = (low + high) / 2.;
-        // The tilt that puts the middle at `wanted` on screen: that far above the axis.
-        let tilt = (wanted * (FOV / 2.).tan()).atan();
-        let right = ahead.cross(Vec3::Y).normalize_or_zero();
-        let camera = |distance: f32| {
-            let eye = centre - ahead * distance;
-            let forward = Quat::from_axis_angle(right, -tilt) * ahead;
-            (eye, eye + forward * distance)
-        };
-        let fits = |distance: f32| {
-            let (eye, aim) = camera(distance);
-            corners(centre, ahead, dims).iter().all(|c| ndc(eye, aim, *c, aspect).is_some_and(|p| p.x.abs() <= 1. - MARGIN && p.y >= low && p.y <= high))
-        };
-        let (mut near, mut far) = (dims.z * 0.5 + 0.2, 60.);
-        for _ in 0..48 {
-            let mid = (near + far) / 2.;
-            if fits(mid) { far = mid } else { near = mid }
-        }
-        let (eye, target) = camera(far);
-        Closeup { eye, target }
-    })
+/// The camera's close view of a thing whose box is `dims`: the whole box is framed inside the part of the screen above the text box,
+/// with a margin, whatever its size and the screen's shape. The distance comes from the box (the nearest at which every corner is
+/// inside), and the camera is tilted so the box's middle is the middle of that part.
+pub(super) fn closeup(game: &Game, dims: Vec3, aspect: f32) -> Closeup {
+    let centre = stage(game, dims);
+    let ahead = ahead(game);
+    let (low, high) = (-1. + 2. * text_top() + MARGIN, 1. - MARGIN);
+    let wanted = (low + high) / 2.;
+    // The tilt that puts the middle at `wanted` on screen: that far above the axis.
+    let tilt = (wanted * (FOV / 2.).tan()).atan();
+    let right = ahead.cross(Vec3::Y).normalize_or_zero();
+    let camera = |distance: f32| {
+        let eye = centre - ahead * distance;
+        let forward = Quat::from_axis_angle(right, -tilt) * ahead;
+        (eye, eye + forward * distance)
+    };
+    let fits = |distance: f32| {
+        let (eye, aim) = camera(distance);
+        corners(centre, ahead, dims).iter().all(|c| ndc(eye, aim, *c, aspect).is_some_and(|p| p.x.abs() <= 1. - MARGIN && p.y >= low && p.y <= high))
+    };
+    let (mut near, mut far) = (dims.z * 0.5 + 0.2, 200.);
+    for _ in 0..56 {
+        let mid = (near + far) / 2.;
+        if fits(mid) { far = mid } else { near = mid }
+    }
+    let (eye, target) = camera(far);
+    Closeup { eye, target }
 }
 
 #[derive(Component)]
 pub(super) struct ExhibitPart;
 
-/// What the close view is now: the camera's close view (read by presentation::animate) and what stands on the stage.
+/// What the close view is now: the camera's close view (read by presentation::animate), the thing shown and its box, and the change
+/// `drive` has still to make on the stage.
 #[derive(Resource, Default)]
 pub(super) struct View {
     pub closeup: Option<Closeup>,
-    /// The species shown, and the room's light as it was (restored at the end).
-    on: Option<(u16, Vec<Entity>, f32, f32, Vec3)>,
+    /// The model key shown and its box.
+    pub shown: Option<(String, Vec3)>,
+    change: Option<Change>,
+    /// The entities on the stage, and the room's light as it was (restored at the end).
+    stage: Option<(Vec<Entity>, f32, f32)>,
+}
+#[derive(Clone, Debug, PartialEq)]
+enum Change {
+    Open(String, Vec3),
+    Close,
 }
 
-/// The model key shown for a species the script named, if the table has one.
-pub(super) fn key_of(session: &Session, species: u16) -> Option<&'static str> {
-    let table = firered_native_prototype::people_models::table();
-    table.exhibits.iter().find(|(name, _)| session.data.ids.get(name.as_str()) == Some(&species)).map(|(_, key)| key.as_str())
+/// Follows the field: the view is what the field says is shown (a model key) while its model is held, and its camera is worked out
+/// from the model's box. `held` is the model's own size (zero when the import did not say) if the player has the model, None if not
+/// (then nothing opens and FireRed's text runs as before).
+pub(super) fn follow(view: &mut View, wanted: Option<&str>, game: &Game, held: Option<Vec3>, aspect: f32) {
+    let want = wanted.zip(held).map(|(key, size)| (key.to_string(), drawn_size(size)));
+    if want.as_ref().map(|w| &w.0) != view.shown.as_ref().map(|s| &s.0) {
+        if view.shown.is_some() {
+            view.change = Some(Change::Close);
+        }
+        if let Some((key, dims)) = &want {
+            view.change = Some(Change::Open(key.clone(), *dims));
+        }
+        view.shown = want.clone();
+    }
+    view.closeup = view.shown.as_ref().map(|(_, dims)| closeup(game, *dims, aspect));
+    if view.shown.is_none() {
+        view.closeup = None;
+    }
+}
+/// The system that keeps the view with the field (every frame, before the camera is placed).
+pub(super) fn track(field: Res<Field>, s: Res<Simulation>, catalog: Option<Res<models::Catalog>>, mut view: ResMut<View>, windows: Query<&Window, With<bevy::window::PrimaryWindow>>) {
+    let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+    let wanted = field.exhibit();
+    // No catalog (a test with no assets): the model is taken as held, of no known size.
+    let held = wanted.and_then(|key| match &catalog {
+        Some(c) => c.has(key).then(|| c.size(key)),
+        None => Some(Vec3::ZERO),
+    });
+    follow(&mut view, wanted, &s.game, held, aspect);
 }
 
-/// Puts the thing on the stage when the field starts to show one, takes it away when the field stops (PreUpdate order does not
-/// matter: the field's command is read here a frame later at most).
+/// Puts the thing on the stage and dims the room when the view opens; takes it away and gives the light back when it closes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
     mut c: Commands,
-    field: Res<Field>,
     s: Res<Simulation>,
-    session: Res<Session>,
-    catalog: Res<models::Catalog>,
+    catalog: Option<Res<models::Catalog>>,
     mut view: ResMut<View>,
     mut ambient: ResMut<AmbientLight>,
     mut suns: Query<&mut DirectionalLight, With<presentation::SceneSun>>,
     mut close: ResMut<presentation::CameraClose>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
-    let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
-    let wanted = field.exhibit();
-    let shown = view.on.as_ref().map(|o| o.0);
-    if wanted == shown {
-        if let Some(on) = &view.on {
-            let dims = on.4;
-            view.closeup = closeup(true, &s.game, dims, aspect);
-        }
-        return;
-    }
+    let Some(change) = view.change.take() else { return };
     // The old one goes (the light is given back, the camera is the world's again).
-    if let Some((_, parts, ambient_was, sun_was, _)) = view.on.take() {
+    if let Some((parts, ambient_was, sun_was)) = view.stage.take() {
         for e in parts {
             c.entity(e).despawn();
         }
@@ -148,32 +166,28 @@ pub(super) fn drive(
         for mut sun in &mut suns {
             sun.illuminance = sun_was;
         }
-        view.closeup = None;
         close.0 = false;
     }
-    let Some(species) = wanted else { return };
-    let Some(key) = key_of(&session, species).filter(|k| catalog.has(k)) else { return };
-    let at = stage(&s.game);
-    let size = catalog.size(key);
-    let dims = drawn_size(size);
-    let scale = if size.max_element() > 0. { SIZE / size.max_element() } else { 1. };
+    let Change::Open(key, dims) = change else { return };
+    let Some(catalog) = catalog else { return };
+    let at = stage(&s.game, dims);
+    let ahead = ahead(&s.game);
     // The model faces the camera: its front is toward the player.
-    let yaw = (-(s.game.facing.0 as f32)).atan2(-(s.game.facing.1 as f32));
+    let yaw = (-ahead.x).atan2(-ahead.z);
     let model = c
         .spawn((
             ExhibitPart,
-            SceneRoot(catalog.scene(key)),
-            Transform::from_translation(at - Vec3::Y * (dims.y * 0.5)).with_scale(Vec3::splat(scale)).with_rotation(Quat::from_rotation_y(yaw)),
+            SceneRoot(catalog.scene(&key)),
+            Transform::from_translation(at - Vec3::Y * (dims.y * 0.5)).with_rotation(Quat::from_rotation_y(yaw)),
             NotShadowCaster,
             NotShadowReceiver,
         ))
         .id();
-    let toward = Vec3::new(-(s.game.facing.0 as f32), 0., -(s.game.facing.1 as f32));
     let light = c
         .spawn((
             ExhibitPart,
-            PointLight { color: Color::srgb(1., 0.95, 0.85), intensity: 450_000., range: 9., shadows_enabled: false, ..default() },
-            Transform::from_translation(at + toward * 1.6 + Vec3::Y * 1.0),
+            PointLight { color: Color::srgb(1., 0.95, 0.85), intensity: 450_000., range: dims.max_element() * 6., shadows_enabled: false, ..default() },
+            Transform::from_translation(at - ahead * (dims.z * 0.5 + 1.2) + Vec3::Y * (dims.y * 0.4)),
         ))
         .id();
     let ambient_was = ambient.brightness;
@@ -184,8 +198,7 @@ pub(super) fn drive(
         sun.illuminance = sun_was * DIM;
     }
     close.0 = true;
-    view.closeup = closeup(true, &s.game, dims, aspect);
-    view.on = Some((species, vec![model, light], ambient_was, sun_was, dims));
+    view.stage = Some((vec![model, light], ambient_was, sun_was));
 }
 
 #[cfg(test)]
@@ -202,7 +215,7 @@ mod tests {
     }
 
     /// The close view frames the whole box of the thing in the part of the screen above the text box, with a margin, whatever the
-    /// thing's size and the screen's shape: every corner lands inside it. Nothing shown is the world's camera.
+    /// thing's size and the screen's shape: every corner lands inside it, and the distance comes from the box.
     #[test]
     fn the_closeup_frames_the_whole_box_above_the_text_box() {
         let game = game_facing(Cell(10, 8), Cell(0, -1));
@@ -211,17 +224,34 @@ mod tests {
         for size in [Vec3::new(2.1, 3.32, 2.55), Vec3::new(1.06, 1.28, 1.19), Vec3::new(8., 1., 0.5), Vec3::new(0.3, 5., 0.3), Vec3::ZERO] {
             for aspect in [16. / 9., 4. / 3., 21. / 9.] {
                 let dims = drawn_size(size);
-                let view = closeup(true, &game, dims, aspect).unwrap();
-                let (centre, ahead) = (stage(&game), Vec3::new(0., 0., -1.));
-                for c in corners(centre, ahead, dims) {
+                let view = closeup(&game, dims, aspect);
+                let centre = stage(&game, dims);
+                for c in corners(centre, Vec3::new(0., 0., -1.), dims) {
                     let p = ndc(view.eye, view.target, c, aspect).expect("in front of the camera");
                     assert!(p.x.abs() <= 1. && p.y >= -1. + 2. * top && p.y <= 1., "{size:?} at {aspect}: a corner lands at {p:?}, text box top {top}");
                 }
-                // The distance comes from the box: a bigger box stands further off.
-                let bigger = closeup(true, &game, dims * 1.5, aspect).unwrap();
-                assert!(bigger.eye.distance(centre) > view.eye.distance(centre));
+                let bigger = closeup(&game, dims * 1.5, aspect);
+                assert!(bigger.eye.distance(stage(&game, dims * 1.5)) > view.eye.distance(centre), "a bigger box stands further off");
             }
         }
-        assert_eq!(closeup(false, &game, Vec3::ONE, 1.7), None, "the world's camera when nothing is shown");
+    }
+
+    /// `follow` opens the view for a model held, keeps it while the field shows it, and closes it when the field stops; a model the player
+    /// does not hold never opens it.
+    #[test]
+    fn the_view_follows_what_the_field_shows() {
+        let game = game_facing(Cell(10, 8), Cell(0, -1));
+        let mut view = View::default();
+        follow(&mut view, None, &game, None, 1.7);
+        assert!(view.closeup.is_none() && view.change.is_none());
+        follow(&mut view, Some("thing_museum_kabutops"), &game, None, 1.7);
+        assert!(view.closeup.is_none() && view.shown.is_none(), "no model held: nothing opens");
+        follow(&mut view, Some("thing_museum_kabutops"), &game, Some(Vec3::new(1., 1.3, 1.2)), 1.7);
+        assert!(view.closeup.is_some() && view.change == Some(Change::Open("thing_museum_kabutops".into(), Vec3::new(1., 1.3, 1.2))));
+        view.change = None;
+        follow(&mut view, Some("thing_museum_kabutops"), &game, Some(Vec3::new(1., 1.3, 1.2)), 1.7);
+        assert!(view.closeup.is_some() && view.change.is_none(), "kept while shown");
+        follow(&mut view, None, &game, None, 1.7);
+        assert!(view.closeup.is_none() && view.change == Some(Change::Close));
     }
 }

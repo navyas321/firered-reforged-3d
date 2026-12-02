@@ -23,7 +23,16 @@ struct File {
     kinds: BTreeMap<String, Row>,
     /// What a close view (exhibit.rs) shows for a species a script names (VAR_0x8004): the thing's name; the key is `thing_<name>`.
     #[serde(default)]
-    exhibits: BTreeMap<String, String>,
+    exhibits: BTreeMap<String, ExhibitRow>,
+}
+/// A thing a close look shows (exhibit.rs), made from a part of a Let's Go room by import_letsgo_things.py: its name (the model is
+/// `thing_<name>`), the room (`t003r01/t003r0101_00`: its folder and model under bin/field/model, the textures in
+/// bin/archive/field/<folder>.gfpak) and the part's material.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ExhibitRow {
+    pub name: String,
+    pub room: String,
+    pub part: String,
 }
 #[derive(Deserialize)]
 struct Player {
@@ -94,8 +103,8 @@ pub struct Table {
     aliases: HashMap<String, String>,
     pub kinds: BTreeMap<String, Row>,
     pub pics: BTreeMap<String, Row>,
-    /// Species constant (`SPECIES_AERODACTYL`) to the key of the exhibit model a close look shows (`thing_museum_aerodactyl`).
-    pub exhibits: BTreeMap<String, String>,
+    /// Species constant (`SPECIES_AERODACTYL`) a script names to the exhibit a close look shows.
+    pub exhibits: BTreeMap<String, ExhibitRow>,
 }
 /// How a placed object is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,8 +169,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
             variable_id(v).ok_or_else(|| format!("{name}: unknown variable {v}"))?;
         }
     }
-    let exhibits = file.exhibits.into_iter().map(|(species, name)| (species, format!("thing_{name}"))).collect();
-    Ok(Table { player_pack: file.player.pack, aliases: file.aliases, kinds, pics, exhibits })
+    Ok(Table { player_pack: file.player.pack, aliases: file.aliases, kinds, pics, exhibits: file.exhibits })
 }
 fn variable_id(name: &str) -> Option<u16> {
     let n = name.strip_prefix("VAR_OBJ_GFX_ID_")?;
@@ -198,8 +206,8 @@ impl Table {
         self.row(graphics).is_some_and(|r| r.kind == Kind::Person)
     }
     /// The exhibit model's key for a species constant (`SPECIES_AERODACTYL`), if the table has one.
-    pub fn exhibit_key(&self, species: &str) -> Option<&str> {
-        self.exhibits.get(species).map(String::as_str)
+    pub fn exhibit_key(&self, species: &str) -> Option<String> {
+        self.exhibits.get(species).map(|e| format!("thing_{}", e.name))
     }
     /// The kind of a picture, None for a graphic with no row (drawn as a post).
     pub fn kind_of(&self, graphics: &str) -> Option<Kind> {
@@ -406,13 +414,12 @@ mod tests {
         named.sort();
         assert_eq!(made, named);
         assert!(!named.is_empty() && source.contains("return 'thing_' + name"), "the importer's key is thing_<name>");
-        // The Museum's exhibits (the close look, exhibit.rs): the importer cuts exactly what the table's `exhibits` names.
-        let listed = source.split("EXHIBITS = [").nth(1).and_then(|r| r.split("\n]").next()).unwrap();
-        let mut cut: Vec<String> = listed.split('(').skip(1).filter_map(|r| r.split('\'').nth(1)).map(|n| format!("thing_{n}")).collect();
-        cut.sort();
-        let mut shown: Vec<String> = table().exhibits.values().cloned().collect();
-        shown.sort();
-        assert_eq!(cut, shown);
+        // The Museum's exhibits (the close look, exhibit.rs) are rows of the table the importer reads: no list of its own.
+        assert!(source.contains("def exhibits()") && !source.contains("EXHIBITS = ["), "the importer reads the exhibits from the table");
+        for (species, row) in &table().exhibits {
+            assert!(species.starts_with("SPECIES_") && !row.room.is_empty() && !row.part.is_empty(), "{species}");
+            assert_eq!(table().exhibit_key(species), Some(format!("thing_{}", row.name)));
+        }
         assert!(table().exhibit_key("SPECIES_AERODACTYL").is_some() && table().exhibit_key("SPECIES_KABUTOPS").is_some() && table().exhibit_key("SPECIES_MEW").is_none());
         for name in named {
             let row = table().kinds.values().find(|r| r.object.as_deref() == Some(name)).unwrap();

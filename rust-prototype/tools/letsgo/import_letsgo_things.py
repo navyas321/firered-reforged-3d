@@ -27,13 +27,14 @@ THINGS = [
     ('fossil', 'obj_fossil01'),
     ('amber', 'obj_amber01'),
 ]
-# The Pewter Museum's exhibits, parts of its room model (field/model/t003r01/t003r0101_00.gfbmdl, textures in
-# archive/field/t003r01.gfpak), cut by their material: (the table's name, the material). The people table's `exhibits` names them
-# by the species FireRed's script shows (AERODACTYL, KABUTOPS).
-EXHIBITS = [
-    ('museum_aerodactyl', 'objpm01_t003r01'),
-    ('museum_kabutops', 'objpm02_t003r01'),
-]
+TABLE = os.path.join(ROOT, 'people-models.json')
+
+
+def exhibits():
+    """The exhibits a close look shows (exhibit.rs), from the people table's `exhibits` rows and nowhere else: [(name, room, part)], each
+    a part of a Let's Go room model (bin/field/model/<room>.gfbmdl, textures in bin/archive/field/<folder>.gfpak) cut by its material."""
+    rows = json.load(open(TABLE, encoding='utf8')).get('exhibits', {})
+    return sorted({(r['name'], r['room'], r['part']) for r in rows.values()})
 
 
 def model_key(name):
@@ -90,28 +91,31 @@ def main(romfs):
                 failed.append((model_key(name), 'no model %s in field/buildmodel' % bone))
                 continue
             make(name, 'bin/archive/field/buildmodel.gfpak', lambda tmp, bone=bone: import_letsgo_kit.whole_model(by_bone[bone], texdir, tmp))
-        room = os.path.join(romfs, 'bin', 'field', 'model', 't003r01', 't003r0101_00.gfbmdl')
-        room_pack = os.path.join(romfs, 'bin', 'archive', 'field', 't003r01.gfpak')
-        if os.path.exists(room) and os.path.exists(room_pack):
-            room_tex = tempfile.mkdtemp(prefix='museum_')
+        for room_name in sorted({r for _, r, _ in exhibits()}):
+            folder = room_name.split('/')[0]
+            room = os.path.join(romfs, 'bin', 'field', 'model', *room_name.split('/')) + '.gfbmdl'
+            room_pack = os.path.join(romfs, 'bin', 'archive', 'field', folder + '.gfpak')
+            mine = [(n, p) for n, r, p in exhibits() if r == room_name]
+            if not (os.path.exists(room) and os.path.exists(room_pack)):
+                failed.extend((model_key(n), 'no room %s in this RomFS' % room_name) for n, _ in mine)
+                continue
+            room_tex = tempfile.mkdtemp(prefix='room_')
             try:
                 for _, d in gfpak.read(room_pack):
                     if d[:4] == b'BNTX':
                         bntx.export(d, room_tex)
                 room_model = open(room, 'rb').read()
-                for name, material in EXHIBITS:
-                    make(name, 'bin/field/model/t003r01/t003r0101_00.gfbmdl', lambda tmp, material=material: import_letsgo_kit.cut_material(room_model, room_tex, tmp, material))
+                for name, material in mine:
+                    make(name, 'bin/field/model/%s.gfbmdl' % room_name, lambda tmp, material=material: import_letsgo_kit.cut_material(room_model, room_tex, tmp, material))
             finally:
                 shutil.rmtree(room_tex, ignore_errors=True)
-        else:
-            failed.extend((model_key(n), 'no Pewter Museum room in this RomFS') for n, _ in EXHIBITS)
     finally:
         shutil.rmtree(texdir, ignore_errors=True)
     keys = [e['key'] for e in manifest] + [k for k in entries if k not in {e['key'] for e in manifest}]
     json.dump([entries[k] for k in keys], open(manifest_path, 'w', encoding='utf8'), indent=2)
     for key, why in failed:
         print(key, 'not imported (drawn as a small post):', why)
-    print('things: %d of %d models made' % (len(made), len(THINGS) + len(EXHIBITS)))
+    print('things: %d of %d models made' % (len(made), len(THINGS) + len(exhibits())))
     return len(made)
 
 
