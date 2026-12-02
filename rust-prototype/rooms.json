@@ -4,7 +4,7 @@
   {"map": "PalletTown_PlayersHouse_2F", "letsgo": "t001r01/t001r0102_00", "building": "house", "released": true},
   {"map": "PalletTown_PlayersHouse_1F", "letsgo": "t001r01/t001r0101_00", "building": "house", "released": true},
   {"map": "PalletTown_RivalsHouse", "letsgo": "t001r02/t001r0201_00", "building": "house", "released": true},
-  {"map": "PalletTown_ProfessorOaksLab", "letsgo": "t001r03/t001r0301_00", "building": "other"},
+  {"map": "PalletTown_ProfessorOaksLab", "letsgo": "t001r03/t001r0301_00", "building": "other", "released": true},
   {"map": "ViridianCity_PokemonCenter_1F", "letsgo": "t002pc01/t002pc01_00", "building": "center", "released": true},
   {"map": "ViridianCity_Mart", "letsgo": "t002fs01/t002fs01_00", "building": "mart", "released": true, "turned": true},
   {"map": "ViridianCity_School", "letsgo": "t002r01/t002r0101_00", "building": "house", "released": true},

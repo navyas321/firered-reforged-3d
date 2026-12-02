@@ -753,7 +753,7 @@ mod tests {
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
         // RC-24: the rooms the newest release (0.10.5) shipped as built are built whatever a later rule says.
-        // The flag is on exactly these thirteen and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // The flag is on exactly these fourteen and on no other room, so it cannot be put on one to dodge the bound; the set grows
         // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
@@ -762,6 +762,7 @@ mod tests {
             [
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
+                "PalletTown_ProfessorOaksLab",
                 "PalletTown_RivalsHouse",
                 "PewterCity_Gym",
                 "PewterCity_House1",
@@ -783,6 +784,7 @@ mod tests {
             [
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
+                "PalletTown_ProfessorOaksLab",
                 "PalletTown_RivalsHouse",
                 "PewterCity_Gym",
                 "PewterCity_House1",
