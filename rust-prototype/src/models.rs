@@ -125,6 +125,13 @@ struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+impl Catalog {
+    /// A catalog that holds no model (a test with no assets: nobody is drawn).
+    #[cfg(test)]
+    pub(super) fn empty(server: AssetServer) -> Self {
+        Catalog(HashMap::new(), server)
+    }
+}
 /// A model file that is never there (a kind the catalog does not hold, or --break-model).
 const MISSING: &str = "models/missing/missing.glb";
 
@@ -1283,6 +1290,11 @@ pub(super) fn update(
     let mut previews = [false; 2];
     // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
     let foe_trainer: Option<&str> = foe_trainer_key(&catalog, &battle.foe_specs());
+    // The player's own trainer on the stage: RED, or in the old man's lesson the old man (never RED).
+    let own_trainer: Option<&str> = match &battle.demo {
+        Some(lesson) => lesson.man,
+        None => Some("red").filter(|_| p.red_model),
+    };
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -1403,7 +1415,7 @@ pub(super) fn update(
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
                 // opening to its end (a wild battle has none: no key).
-                let wanted = if side == 0 { Some("red").filter(|_| p.red_model) } else { foe_trainer.filter(|_| p.trainer_models) };
+                let wanted = if side == 0 { own_trainer } else { foe_trainer.filter(|_| p.trainer_models) };
                 if !(battle.active && stage) || wanted != Some(root.key.as_str()) {
                     c.entity(entity).despawn();
                     continue;
@@ -1497,8 +1509,8 @@ pub(super) fn update(
             if let Some(motion) = preview.0 { root.motion = motion; }
         }
     }
-    if battle.active && stage && p.red_model && !trainers[0] && catalog.0.contains_key("red") {
-        spawn(&mut c, &catalog, "red", Role::Trainer(0), battle_stage::spot(2));
+    if let Some(key) = own_trainer.filter(|k| battle.active && stage && !trainers[0] && catalog.0.contains_key(*k)) {
+        spawn(&mut c, &catalog, key, Role::Trainer(0), battle_stage::spot(2));
     }
     if let Some(key) = foe_trainer.filter(|_| battle.active && stage && p.trainer_models && !trainers[1]) {
         spawn(&mut c, &catalog, key, Role::Trainer(1), battle_stage::spot(3));

@@ -58,7 +58,9 @@ pub(super) struct Field {
     vm: Option<Vm>,
     before: Option<State>,
     name: String,
-    waiting: Option<Host>,
+    pub(super) waiting: Option<Host>,
+    /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
+    pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
     choice: Option<ChoiceList>,
     /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
@@ -104,7 +106,7 @@ pub(super) struct Field {
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
-    script_label: String,
+    pub(super) script_label: String,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
@@ -187,6 +189,7 @@ impl Field {
             before: None,
             name: String::new(),
             waiting: None,
+            lesson_row: None,
             choice: None,
             choice_answer: None,
             buttons: Default::default(),
@@ -885,6 +888,16 @@ pub(super) fn begin_trainer_battle_for_smoke(
             m.hp = 1;
         }
     }
+    Ok(())
+}
+
+/// The old man's lesson smoke (BL-3248): a script started as an object's script is, the player where he stands.
+pub(super) fn begin_script_for_smoke(label: &str, field: &mut Field, simulation: &mut Simulation) -> Result<(), String> {
+    field.vm = Some(Vm::start(&field.data, label)?);
+    field.selected = 0;
+    field.waiting = None;
+    field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
+    simulation.game.script_locked = true;
     Ok(())
 }
 
@@ -2177,6 +2190,13 @@ pub(super) fn update(
                     }
                 }
                 Host::WildBattle => {}
+                // The old man's lesson (special StartOldManTutorialBattle, then waitstate): the script goes on when it is over.
+                Host::OldManLesson => {
+                    if battle.active {
+                        return Ok(());
+                    }
+                    battle.demo = None;
+                }
                 // `waitfanfare`: the table's length of the fanfare, on the sound player's clock (Z-3).
                 Host::WaitSound(_) => {
                     if sound.sounds.fanfare_waiting() {
@@ -2528,6 +2548,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WildBattle => return Ok(()),
+                    Host::OldManLesson => return Ok(()),
                     Host::Special { name, destination } => match name.as_str() {
                         // The PC (pc.inc, B-17): the list of PCs the flags give, the storage (the boxes, the script waits for them),
                         // and the screen coming on and going off.
@@ -2708,6 +2729,17 @@ pub(super) fn update(
                                 vm.strings = strings;
                             }
                         }
+                        // StartOldManTutorialBattle (battle_setup.c 301): the old man's lesson, a battle the script waits for.
+                        "StartOldManTutorialBattle" => {
+                            // A lesson that cannot be set up is skipped and the script goes on: it always ends.
+                            match super::scripted_battle::start(&mut battle, &session, field.lesson_row.unwrap_or(&super::scripted_battle::OLD_MAN)) {
+                                Ok(()) => {
+                                    field.waiting = Some(Host::OldManLesson);
+                                    return Ok(());
+                                }
+                                Err(e) => eprintln!("[scripted-battle] not started: {e}"),
+                            }
+                        }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
@@ -2784,7 +2816,6 @@ pub(super) fn update(
                         | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
                         | "SetUsedPkmnCenterQuestLogEvent"
-                        | "StartOldManTutorialBattle"
                         | "DrawWholeMapView"
                         | "SetUnlockedPokedexFlags" => {}
                         _ => return Err(format!("Unported original special: {name}")),

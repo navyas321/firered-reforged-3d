@@ -47,6 +47,16 @@ pub(super) struct TeamSmoke {
     strip: bool,
     strip_case: usize,
     strip_shot: usize,
+    /// The old man's lesson through its own script (every run but one with `--no-old-man-lesson`): the state before it, the lines the battle showed, and
+    /// the pictures taken (a bit each).
+    lesson: bool,
+    lesson_before: Option<firered_native_prototype::core::State>,
+    lesson_lines: Vec<String>,
+    lesson_stills: u32,
+    lesson_battle: bool,
+    /// The A-press proof: the people to try (map, the cell to stand on, the way to face, their script) and where it stands.
+    a_cases: Vec<(String, firered_native_prototype::Cell, firered_native_prototype::Cell, String)>,
+    a_try: usize,
 }
 
 impl TeamSmoke {
@@ -56,7 +66,8 @@ impl TeamSmoke {
         let hidden: Vec<String> = args.iter().position(|a| a == "--hide-model").and_then(|i| args.get(i + 1)).map(|l| l.split(',').map(String::from).collect()).unwrap_or_default();
         let suffix = if no_models { "-no-models" } else if hidden.is_empty() { "" } else { "-one-missing" }.to_string();
         let strip = args.iter().any(|a| a == "--evolution-strip");
-        Self { result: enabled.then_some(result), no_models, hidden, suffix, strip, ..default() }
+        let lesson = !args.iter().any(|a| a == "--no-old-man-lesson");
+        Self { result: enabled.then_some(result), no_models, hidden, suffix, strip, lesson, ..default() }
     }
     /// What a card should show for a kind in this run: its model, else FireRed's battle picture when the
     /// ROM provided one, else its first letter.
@@ -79,6 +90,29 @@ impl TeamSmoke {
 
 /// The evolution scene's pictures (--evolution-strip): the kind, what it evolves into, its level, whether the case is stopped.
 const STRIP: [(&str, &str, usize, bool); 3] = [("SPECIES_WEEDLE", "KAKUNA", 7, false), ("SPECIES_CHARMANDER", "CHARMELEON", 16, false), ("SPECIES_WEEDLE", "KAKUNA", 7, true)];
+
+/// The places two states differ (up to ten), by their JSON paths.
+fn json_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
+    if out.len() >= 10 || a == b {
+        return;
+    }
+    match (a, b) {
+        (serde_json::Value::Object(x), serde_json::Value::Object(y)) => {
+            for (k, v) in x {
+                json_diff(&format!("{path}.{k}"), v, y.get(k).unwrap_or(&serde_json::Value::Null), out);
+            }
+            for k in y.keys().filter(|k| !x.contains_key(*k)) {
+                out.push(format!("{path}.{k} (added)"));
+            }
+        }
+        (serde_json::Value::Array(x), serde_json::Value::Array(y)) if x.len() == y.len() => {
+            for (i, (v, w)) in x.iter().zip(y).enumerate() {
+                json_diff(&format!("{path}[{i}]"), v, w, out);
+            }
+        }
+        _ => out.push(format!("{path}: {} -> {}", a.to_string().chars().take(40).collect::<String>(), b.to_string().chars().take(40).collect::<String>())),
+    }
+}
 
 /// Whether `want` is among `heard`, in that order (other sounds may come between).
 fn in_order<T: PartialEq>(heard: &[T], want: &[T]) -> bool {
@@ -149,6 +183,7 @@ pub(super) fn drive(
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
     (mut fight, evo, boxes, sound): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
+    (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -193,7 +228,7 @@ pub(super) fn drive(
         out
     };
     let species = |session: &persistence::Session| session.state.party.iter().map(|m| m.species).collect::<Vec<_>>();
-    let limit = if sm.strip { 60_000 } else { 20_000 };
+    let limit = if sm.strip || sm.lesson { 60_000 } else { 20_000 };
     let finish = sm.frames > limit || sm.step == 99;
     if finish {
         if sm.frames > limit {
@@ -1704,14 +1739,138 @@ pub(super) fn drive(
         505 => {
             let answer = session.state.events.var_get(0x8004).unwrap_or(99);
             sm.check("B answers SLOT_CANCEL (7) and closes the screen", !team.open && answer == 7, format!("open {}, VAR_0x8004 {answer}", team.open));
-            sm.step = 99;
+            sm.step = if sm.lesson { 420 } else { 99 };
             sm.wait = 5;
+        }
+        // A on a person runs that person's own script (BL-3248, rule 16): from the real A key (Space) through the key table and the field's update
+        // to the person's script label having started. Nothing is named: the first people of the world's maps that have a script and no service.
+        420 => {
+            sm.a_cases.clear();
+            sm.a_try = 0;
+            'maps: for m in &s.world.maps {
+                for n in m.npcs.iter().filter(|n| !n.script.is_empty() && m.service(n).is_none() && n.graphics != "OBJ_EVENT_GFX_MOM") {
+                    if m.npcs.iter().filter(|o| o.at == n.at).count() != 1 {
+                        continue;
+                    }
+                    for d in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+                        let (from, face) = (firered_native_prototype::Cell(n.at.0 + d.0, n.at.1 + d.1), firered_native_prototype::Cell(-d.0, -d.1));
+                        sm.a_cases.push((m.id.clone(), from, face, n.script.clone()));
+                    }
+                    if sm.a_cases.len() >= 48 {
+                        break 'maps;
+                    }
+                }
+            }
+            sm.step = 421;
+        }
+        421 => {
+            let Some((map, from, face, _)) = sm.a_cases.get(sm.a_try).cloned() else {
+                sm.check("A on a person runs that person's own script (a real A press, the key table, the field's update)", false, format!("none of {} places worked", sm.a_cases.len()));
+                sm.step = 410;
+                return;
+            };
+            s.game.dialogue = None;
+            s.game.script_locked = false;
+            s.game.pending_script = None;
+            s.place(&map, from, Some(face));
+            sm.step = 422;
+            sm.wait = 25;
+        }
+        422 => {
+            keys.press(KeyCode::Space);
+            sm.step = 423;
+            sm.wait = 6;
+        }
+        423 => {
+            let script = sm.a_cases[sm.a_try].3.clone();
+            if field.script_label == script {
+                let map = sm.a_cases[sm.a_try].0.clone();
+                sm.check("A on a person runs that person's own script (a real A press, the key table, the field's update)", true, format!("{map}: {script}"));
+                s.game.dialogue = None;
+                s.game.script_locked = false;
+                sm.step = 410;
+            } else {
+                sm.a_try += 1;
+                sm.step = 421;
+            }
+        }
+        // The old man's lesson (BL-3248): the script from his offer to the TEACHY TV, with the battle between.
+        // The player's party, bag, POKeDEX, money and counters are the same after it but for what the script itself sets.
+        410 => {
+            sm.lesson_before = Some(session.state.clone());
+            sm.lesson_lines.clear();
+            sm.lesson_stills = 0;
+            sm.lesson_battle = false;
+            let started = super::field_screen::begin_script_for_smoke("ViridianCity_EventScript_TutorialStart", &mut field, &mut s);
+            sm.check("the old man's script starts", started.is_ok(), format!("{started:?}"));
+            sm.step = if started.is_ok() { 411 } else { 99 };
+            sm.wait = 3;
+        }
+        411 => {
+            if fight.active {
+                sm.lesson_battle = true;
+                sm.lesson_lines = director.player.shown.clone();
+                // The lesson's stills, each once: the first line, the menu line, the old man at his throw, the ball in flight, on
+                // the ground, and "Gotcha!".
+                use super::battle_director::Ball;
+                let last = director.player.shown.last().cloned().unwrap_or_default();
+                let stills: [(u32, &str, bool); 6] = [
+                    (1, "a-appeared", last.starts_with("Wild ") && director.player.fx.is_none()),
+                    (2, "b-menu", fight.demo.as_ref().is_some_and(|d| d.highlight) && fight.bag.is_none() && last.starts_with("What will the")),
+                    (4, "c-bag", fight.bag.as_ref().is_some_and(|b| b.pocket == 2 && b.cursors[2] == 0) && fight.demo.is_some()),
+                    (8, "d-throw", matches!(director.player.ball, Some(Ball::Flying(k)) if k > 0.4)),
+                    (16, "e-close-shot", director.player.view == Some(super::battle_director::View::Ball) && matches!(director.player.ball, Some(Ball::Resting(_)))),
+                    (32, "f-gotcha", last.starts_with("Gotcha!")),
+                ];
+                for (bit, name, now) in stills {
+                    if now && sm.lesson_stills & bit == 0 {
+                        sm.lesson_stills |= bit;
+                        shot(sm, &mut c, &format!("lesson-{name}"));
+                    }
+                }
+                return;
+            }
+            // The script's own lines, passed as a player passes them.
+            if field.active() || s.game.dialogue.is_some() {
+                if sm.frames % 6 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                return;
+            }
+            sm.step = 412;
+            sm.wait = 10;
+        }
+        412 => {
+            let lines = sm.lesson_lines.clone();
+            let has = |t: &str| lines.iter().any(|l| l.contains(t));
+            sm.check("the lesson is a battle: WEEDLE appears, the old man chooses and uses a POKe BALL, it is caught", sm.lesson_battle && has("Wild WEEDLE appeared!") && has("What will the") && has("The old man used") && has("BALL") && has("Gotcha!"), format!("{lines:?}"));
+            sm.check("no Pokemon of the player's was sent out in it", !lines.iter().any(|l| l.starts_with("Go! ")), format!("{lines:?}"));
+            sm.check("the battle is over and the lesson is gone from the screen", !fight.active && fight.demo.is_none(), format!("active {}", fight.active));
+            // The state the script itself sets: the scene variable (VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN = 2) and the TEACHY TV.
+            let persistence::Session { data, state, .. } = &mut *session;
+            // VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN is 0x4051 (include/constants/vars.h 133): the script runs on numbers.
+            let (scene, tv) = (Ok::<u16, String>(0x4051), data.id("ITEM_TEACHY_TV"));
+            sm.check("the script's variable and item are known", scene.is_ok() && tv.is_ok(), format!("{scene:?} {tv:?}"));
+            if let (Some(mut expected), Ok(scene), Ok(tv)) = (sm.lesson_before.take(), scene, tv) {
+                let firered_native_prototype::core::State { events, bag, .. } = &mut expected;
+                let set = events.var_set(scene, 2);
+                let gave = bag.add(data, events, tv, 1);
+                sm.check("the script's own changes can be made on the state before", set.is_ok() && gave, format!("{set:?} {gave}"));
+                let (a, b) = (serde_json::to_value(&expected).unwrap_or_default(), serde_json::to_value(&*state).unwrap_or_default());
+                let mut diffs = Vec::new();
+                json_diff("state", &a, &b, &mut diffs);
+                // The play clock runs on while the lesson plays: it is time, not the player's state.
+                diffs.retain(|d| !d.starts_with("state.play_seconds"));
+                sm.check("nothing of the player's changed but what the script sets (party, bag, POKeDEX, money, counters)", diffs.is_empty(), format!("{diffs:?}"));
+                sm.check("the TEACHY TV was given and the scene is over", state.events.var_get(scene).is_ok_and(|v| v == 2) && state.bag.has(data, tv, 1), String::new());
+            }
+            sm.step = 99;
         }
         // The evolution scene's pictures (--evolution-strip): each case puts its kind at the level it evolves at, then one
         // picture per step of the scene's table (a to g); the last case is stopped by a tap of B in the white.
         400 => {
             let Some(&(from, _, level, _)) = STRIP.get(sm.strip_case) else {
-                sm.step = 99;
+                sm.step = if sm.lesson { 420 } else { 99 };
                 return;
             };
             let persistence::Session { data, state, .. } = &mut *session;
