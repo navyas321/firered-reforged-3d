@@ -3847,7 +3847,7 @@ pub(super) fn replay(
 /// itself. This runs them in the whole test set, so such a miss is found before CI.
 /// ScrCmd_showmonpic shows the picture and plays that kind's cry (scrcmd.c: PlayCry_Script(species, CRY_MODE_NORMAL)):
 /// each of OAK's three balls, shown with its own kind in PLAYER_STARTER_SPECIES, sounds its own cry (BL-3278).
-fn mon_pic_cry(sound: &mut SoundPlayer, species: u16) {
+fn mon_pic_cry(sound: &mut super::sound_device::SoundPlayer, species: u16) {
     sound.sounds.cry(species, firered_native_prototype::sound::CryMode::Normal, 0);
 }
 
@@ -3858,7 +3858,7 @@ mod mon_pic_cry_tests {
 
     #[test]
     fn each_starter_shown_in_the_lab_plays_its_own_cry() {
-        let mut sound = SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true);
+        let mut sound = super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true);
         let data = firered_native_prototype::core::Data::source();
         let starters = ["SPECIES_BULBASAUR", "SPECIES_SQUIRTLE", "SPECIES_CHARMANDER"].map(|k| data.ids[k]);
         for species in starters {
