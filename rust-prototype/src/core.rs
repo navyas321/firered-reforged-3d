@@ -1174,6 +1174,10 @@ pub struct State {
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
     pub selected_ball: u16,
+    /// gSaveBlock1.savedMusic (overworld.c): the song a script saved (savebgm, playbgm with save) that every map load plays instead
+    /// of the map's own. 0: none. Absent in an older save, which reads as none.
+    #[serde(default)]
+    pub saved_music: u16,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1614,6 +1618,7 @@ impl State {
             rival_name: None,
             pp_modern: data.modern_numbers,
             selected_ball: default_poke_ball(),
+            saved_music: 0,
             pc_box_to_send_mon: 0,
         }
     }
