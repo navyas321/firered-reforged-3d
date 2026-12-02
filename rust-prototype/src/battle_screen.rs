@@ -1148,12 +1148,12 @@ impl std::fmt::Debug for Action {
         }
     }
 }
-/// Every cell the bar can have, in its two rows by meaning (D-467): the moves above; below, in the order FireRed's menu reads,
-/// the ball's quick button (with its arrows), BAG, POKéMON, RUN, and the practice battle's RESTART and RETURN. `setup` spawns
+/// Every cell the bar can have, in its two rows by meaning (D-467): the moves above; below, RUN first at the left (the owner,
+/// BL-3257: RUN and the ball's place swapped), BAG, POKéMON, the ball's quick button (with its arrows), and the practice battle's RESTART and RETURN. `setup` spawns
 /// these and `command_cells` picks the ones a battle has: one table, one rule (`button_exists`).
 pub(super) const BAR_CELLS: [&[Cell]; 2] = [
     &[Cell::Button(Action::Move(0)), Cell::Button(Action::Move(1)), Cell::Button(Action::Move(2)), Cell::Button(Action::Move(3))],
-    &[Cell::Ball, Cell::Button(Action::Bag), Cell::Button(Action::Team), Cell::Button(Action::Run), Cell::Button(Action::Reset), Cell::Button(Action::Close)],
+    &[Cell::Button(Action::Run), Cell::Button(Action::Bag), Cell::Button(Action::Team), Cell::Ball, Cell::Button(Action::Reset), Cell::Button(Action::Close)],
 ];
 /// The grid never has fewer columns than this: a trainer's two buttons sit under the first two moves, never stretched.
 pub(super) const MIN_COLUMNS: usize = 4;
@@ -1970,9 +1970,9 @@ mod tests {
         for moves in 1..=4usize {
             let first: Vec<Cell> = (0..moves).map(|i| m(Action::Move(i))).collect();
             let cases = [
-                ("wild", true, true, vec![Cell::Ball, m(Action::Bag), m(Action::Team), m(Action::Run)]),
+                ("wild", true, true, vec![m(Action::Run), m(Action::Bag), m(Action::Team), Cell::Ball]),
                 ("trainer", false, true, vec![m(Action::Bag), m(Action::Team)]),
-                ("practice", true, false, vec![Cell::Ball, m(Action::Run), m(Action::Reset), m(Action::Close)]),
+                ("practice", true, false, vec![m(Action::Run), Cell::Ball, m(Action::Reset), m(Action::Close)]),
             ];
             for (what, wild, integrated, second) in cases {
                 {

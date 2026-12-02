@@ -1,24 +1,61 @@
-# Keeps main's build cache alive between releases.
+# Keeps the build caches useful: main's alive, the rest small.
 #
 # A release pull request reads the build cache that the last push to main saved (build.yml), so that only the
-# project's own code is compiled for a release, not Bevy and every other crate (about 20 minutes less). GitHub
-# drops a cache entry that nobody has read for seven days, and main's entry is read only at a release. This reads it
-# every third day; reading is all it takes. It builds nothing and changes nothing.
+# project's own code is compiled for a release, not Bevy and every other crate (13 minutes instead of 22 and more).
+# Two things take that entry away, and each has its job here:
+# - Every push to main and to the working lines saves a new entry of one to two and a half GB, and the older one of
+#   the same branch, which nothing reads again, stays. Over GitHub's 10 GB the entry used least recently is thrown
+#   away first, and that is main's. So after each such push `tidy` deletes the superseded entries.
+# - GitHub drops an entry that nobody has read for seven days, and main's is read only at a release. So `read` reads
+#   it every day (reading is all it takes), and says loudly when there is none.
+# It builds nothing. A run started by hand does both.
 name: Keep the release build cache
 
 on:
+  workflow_run:
+    workflows: ["Build and release"]
+    types: [completed]
+    branches: [main, 'next/**']
   schedule:
-    - cron: '17 5 */3 * *'
+    - cron: '17 5 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
+concurrency:
+  group: keep-cache-${{ github.event_name == 'workflow_run' }}
 
 jobs:
+  tidy:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the entries a newer one of the same branch has replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # One line per entry, newest first: id, branch, kind (the key's first two words: rust-build, rust-quick), bytes.
+          gh api --paginate "repos/$GH_REPO/actions/caches?sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[] | [.id, .ref, (.key | split("-")[0:2] | join("-")), .size_in_bytes] | @tsv' > entries.tsv
+          # Only a push saves a current entry: the newest of each branch and kind is kept.
+          awk -F'\t' 'seen[$2 FS $3]++ { print $1 }' entries.tsv > old.txt
+          while read -r id; do
+            gh api --silent -X DELETE "repos/$GH_REPO/actions/caches/$id" || echo "::warning::entry $id was not deleted"
+          done < old.txt
+          awk -F'\t' '{ n++; b += $4 } !(seen[$2 FS $3]++) { k++; kb += $4; line[k] = $2 "  " $3 "  " int($4 / 1e6) " MB" }
+            END { printf "%d entries (%.1f GB) before, %d kept (%.1f GB of the 10 GB GitHub keeps):\n\n", n, b / 1e9, k, kb / 1e9
+                  for (i = 1; i <= k; i++) print "- " line[i] }' entries.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+
   read:
+    if: ${{ github.event_name != 'workflow_run' }}
     # The same machine as build.yml's windows job: an entry is found only with the same way of packing it.
     runs-on: windows-2022
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       # The same folders, in the same order, as build.yml's cache steps: an entry is found only by its own list.
       - name: Read main's build cache
