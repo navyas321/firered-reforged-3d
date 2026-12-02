@@ -2022,7 +2022,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
         let repeat = (art.repeat && whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
             .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
-        let scale = if let Some((nw, nd)) = repeat {
+        let mut scale = if let Some((nw, nd)) = repeat {
             squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
@@ -2054,6 +2054,34 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             across.abs() > 0.01 && across.signum() != art.react.signum()
         };
         let scene = if mirror { art.mirror.clone().unwrap_or(scene) } else { scene };
+        // RC-27, RC-28: a piece stands on FireRed's own cells for it: its drawn outline never covers a cell FireRed leaves open nor
+        // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
+        // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
+        if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() {
+            let outline_of = |at: Vec3, scale: Vec3| {
+                let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
+                let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
+                Rect { lo: [at.x - hx * ox / 2., at.z - hz * oz / 2.], hi: [at.x + hx * ox / 2., at.z + hz * oz / 2.] }
+            };
+            let clear = |at: Vec3, scale: Vec3| {
+                let o = outline_of(at, scale);
+                firered_native_prototype::rooms::open_cover(m, o).is_empty()
+                    && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.rect.lo[0] < o.hi[0] - 0.02 && o.lo[0] + 0.02 < q.rect.hi[0] && q.rect.lo[1] < o.hi[1] - 0.02 && o.lo[1] + 0.02 < q.rect.hi[1])
+            };
+            if !clear(at, scale) {
+                let centred = Vec3::new(cx, at.y, cz);
+                if clear(centred, scale) {
+                    at = centred;
+                } else {
+                    at = centred;
+                    let o = outline_of(at, scale);
+                    let [ow, od] = o.size();
+                    let f = (w.max(0.1) / ow.max(0.01)).min(d.max(0.1) / od.max(0.01)).min(1.);
+                    scale.x *= f;
+                    scale.z *= f;
+                }
+            }
+        }
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
         // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
         if p.class == Class::Piece && !p.stand && whole.is_none() {
@@ -2218,7 +2246,11 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
         });
         // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
         let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
-        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else { 3.6 };
+        // As high as what stands there is drawn: FireRed's trees and everything of a map with Let's Go scenery 3.6; a stand-in
+        // block or fence of the kit only its own height (a camera over a low block has nothing in front of it).
+        let low = letsgo && !m.indoor && m.in_bounds(cell) && !scenery.scenes.contains_key(m.id.as_str()) && !super::world_fill::is_tree(m, m.cell(cell) & 0x3ff);
+        let high = if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else if low { super::world_fill::KIT_BLOCK_HIGH + 0.3 } else { 3.6 };
+        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high;
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
         // and the camera keeps its distance.
         // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
@@ -2774,6 +2806,9 @@ mod tests {
         let direction = boom_direction(0., pitch);
         assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
         assert!(clear_boom(&world, "pewter", &scenery, true, target, direction) >= MIN_BOOM, "the lifted way is clear");
+        // Route 3's pocket (1, 12), a low stand-in block beside him: the camera is not lifted over it as over a tree.
+        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42);
+        assert!(pitch < 1.1, "{pitch}");
         // Every cell one can stand on, the four ways round: the camera keeps the floor.
         for map in ["pewter", "viridian", "route3", "viridian_center"] {
             let m = world.map(map);

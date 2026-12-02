@@ -559,7 +559,9 @@ pub(super) fn sky(
     // What is outside the map, decided here only, every frame: no sky in a room (RC-14, every indoor map, built or not) nor in
     // a cave (SF-10): black, and the dome is hidden.
     let cave = p.letsgo_scenery && scenery.caves.contains(s.game.map.as_str());
-    let indoor = s.world.map(&s.game.map).indoor;
+    // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
+    let map = s.world.map(&s.game.map);
+    let indoor = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND";
     if !shots.probe() {
         // A battle has its own stage and sky.
         let want = outside(indoor && !battle.active, cave);

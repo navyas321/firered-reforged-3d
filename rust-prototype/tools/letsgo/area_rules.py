@@ -10,6 +10,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
 import math
+import re
 
 import scenery_kinds
 import world_fit
@@ -42,6 +43,8 @@ def part_kind(p, cave):
     standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
     if standing:
         return max(standing, key=standing.get)
+    if re.search(r'_gate\d+_group', p['path'] or ''):
+        return 'building'      # S-19: a gate's roof is drawn with a light-table material (a 'walk' one): it is still the gate's
     for k in ('water', 'walk'):
         if k in count:
             return k
