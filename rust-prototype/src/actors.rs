@@ -424,6 +424,9 @@ pub struct Actor {
     pub present: bool,
     pub original: Cell,
     pub emote: u16,
+    /// How many times a script's movement has made this person bow (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN, 0x5b): the model plays
+    /// its Bow clip once for each, for anyone whose movement FireRed's scripts end in that action.
+    pub bows: u32,
     task: Option<Task>,
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
@@ -432,7 +435,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -457,6 +460,12 @@ impl Actor {
             || self.walk.step.as_ref().is_some_and(|s| s.from == c || s.to == c)
     }
 }
+/// MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN: the one bowing action of FireRed's movement scripts (`nurse_joy_bow`, used by
+/// Movement_Bow: the Pokemon Center's nurse and the white-out's).
+pub const BOW_ACTION: u8 = 0x5b;
+/// How long the bow lasts: sAnim_NurseBow is ANIMCMD_FRAME(0, 8), (9, 32), (0, 8) (object_event_anims.h): 48 frames, which the
+/// script's `waitmovement` waits for (and its `delay_4` after).
+pub const BOW_FRAMES: u16 = 48;
 #[derive(Clone)]
 struct Task {
     pc: u32,
@@ -618,6 +627,26 @@ impl Actors {
                 movement: a.object.movement,
             })
             .collect()
+    }
+    /// How many bows a script's movement has made this person take (0 for nobody).
+    pub fn bows_of(&self, id: u16) -> u32 {
+        self.actors.iter().find(|a| a.object.local_id == id).map_or(0, |a| a.bows)
+    }
+    /// A script applies the movement at `pc` to the person `id` (`applymovement`): each bow in its list is counted for them, here and
+    /// nowhere else, whether or not the movement itself is carried out (MAP SCENES off leaves it out; the bow is still seen).
+    pub fn count_bows(&mut self, data: &Scripts, id: u16, pc: u32) {
+        let id = id as u8 as u16;
+        let mut bows = 0;
+        for at in pc..pc.saturating_add(256) {
+            match byte(data, at) {
+                Ok(0xfe) | Err(_) => break,
+                Ok(BOW_ACTION) => bows += 1,
+                Ok(_) => {}
+            }
+        }
+        if let Some(a) = self.actors.iter_mut().find(|a| a.object.local_id == id) {
+            a.bows += bows;
+        }
     }
     pub fn object(&mut self, id: u16) -> Option<&mut Actor> {
         self.actors.iter_mut().find(|a| a.object.local_id == id)
@@ -1018,7 +1047,9 @@ fn step(
             *face = original;
             (None, 1, false)
         }
-        0x5b => (Some(0), 16, false),
+        // BOW_ACTION: MovementAction_NurseJoyBowDown starts the sprite's sAnim_NurseBow and waits for it (WaitSpriteAnim): 8 + 32 + 8
+        // frames. (The coverage test reads this table by its numbers.)
+        0x5b => (Some(0), BOW_FRAMES, false),
         0x60 | 0x61 | 0x67 => (None, 1, false),
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
@@ -1330,6 +1361,31 @@ mod tests {
             }
             assert_ne!(actors.actors[lady].at, from, "hold {hold:?}: the person a script moves stood still");
         }
+    }
+
+    /// FireRed's Movement_Bow (`nurse_joy_bow`, then `delay_4`) applied to a person counts ONE bow for them (whoever they are), the
+    /// movement lasts FireRed's 48 frames of the bow plus the delay, and nothing else counts it again.
+    #[test]
+    fn a_movement_with_a_bow_counts_one_bow_and_lasts_the_frames_of_the_bow() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let lady = actors.actors.iter().find(|a| a.object.script == "PalletTown_EventScript_SignLady").unwrap().object.local_id;
+        let bow = scripts.labels["Movement_Bow"];
+        assert_eq!(actors.bows_of(lady), 0);
+        actors.count_bows(&scripts, lady, bow);
+        actors.apply(lady, bow, &game);
+        let around = Around { world: &world, frozen: true, selected: lady };
+        let mut frames = 0;
+        while !actors.finished(lady) && frames < 400 {
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            frames += 1;
+        }
+        assert_eq!(actors.bows_of(lady), 1, "one bow for one Movement_Bow");
+        assert!((i32::from(BOW_FRAMES)..=i32::from(BOW_FRAMES) + 8).contains(&frames), "the movement waits {frames} frames: the bow's 48 and the delay");
     }
 
     /// S-4 (Oak at the grass, PalletTown_EventScript_OakTrigger): a script's emote_exclamation_mark on the player

@@ -66,6 +66,8 @@ pub(super) struct Character {
     /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
     throw_seen: u32,
     beaten_shown: bool,
+    /// A person: the bows its script movement has made it take that were played (the Bow clip, once each).
+    bows_seen: u32,
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
@@ -125,6 +127,13 @@ struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+impl Catalog {
+    /// A catalog that holds no model (a test with no assets: nobody is drawn).
+    #[cfg(test)]
+    pub(super) fn empty(server: AssetServer) -> Self {
+        Catalog(HashMap::new(), server)
+    }
+}
 /// A model file that is never there (a kind the catalog does not hold, or --break-model).
 const MISSING: &str = "models/missing/missing.glb";
 
@@ -918,13 +927,35 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 12],
+    clips: [AnimationNodeIndex; 13],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
     riding: Option<String>,
 }
-const MOTIONS: [&str; 12] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk"];
+const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow"];
+/// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
+/// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
+const BOW: usize = 12;
+/// The bow's clip (Let's Go's ev9999_bow01) is 70 frames: down to its deepest pose (the waist bends 18.5 degrees, the thighs 21) by
+/// frame 30, about there until frame 39, up again by frame 70. FireRed's bow is 8 frames down, 32 held, 8 up (sAnim_NurseBow:
+/// frames 0, 9, 0 of 8, 32, 8): the clip is played down in 8 frames, its deepest pose held 32, and up in 8, not stretched evenly.
+const BOW_CLIP_FRAMES: f32 = 70.;
+const BOW_DEEPEST: f32 = 30.;
+const BOW_UP_FROM: f32 = 39.;
+const BOW_DOWN_FRAMES: f32 = 8.;
+const BOW_HOLD_FRAMES: f32 = 32.;
+/// Which frame of the bow's clip is shown `f` frames into FireRed's 48-frame bow.
+pub(super) fn bow_clip_frame(f: f32) -> f32 {
+    let f = f.max(0.);
+    if f < BOW_DOWN_FRAMES {
+        f / BOW_DOWN_FRAMES * BOW_DEEPEST
+    } else if f < BOW_DOWN_FRAMES + BOW_HOLD_FRAMES {
+        BOW_DEEPEST
+    } else {
+        BOW_UP_FROM + ((f - BOW_DOWN_FRAMES - BOW_HOLD_FRAMES) / BOW_DOWN_FRAMES).min(1.) * (BOW_CLIP_FRAMES - BOW_UP_FROM)
+    }
+}
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
@@ -970,7 +1001,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, ride: None },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, ride: None, bows_seen: 0 },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -1149,7 +1180,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 12], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 13], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1200,13 +1231,14 @@ fn attach_clips(
                 named("Lose").or_else(|| named("LoseStart")).unwrap_or_else(|| base[0].clone()),
                 named("BattlePose").unwrap_or_else(|| base[0].clone()),
                 named("Talk").unwrap_or_else(|| base[0].clone()),
+                named("Bow").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
             ride.sort();
             let riding: Vec<_> = ride.iter().filter_map(|n| gltf.named_animations.get(n.as_str()).cloned()).collect();
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra).chain(riding));
-            let named: Vec<(String, AnimationNodeIndex)> = ride.into_iter().enumerate().map(|(i, n)| (n, indices[12 + i])).collect();
+            let named: Vec<(String, AnimationNodeIndex)> = ride.into_iter().enumerate().map(|(i, n)| (n, indices[MOTIONS.len() + i])).collect();
             let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]), named);
             kinds.0.insert(wanted.clone(), made.clone());
             made
@@ -1283,6 +1315,11 @@ pub(super) fn update(
     let mut previews = [false; 2];
     // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
     let foe_trainer: Option<&str> = foe_trainer_key(&catalog, &battle.foe_specs());
+    // The player's own trainer on the stage: RED, or in the old man's lesson the old man (never RED).
+    let own_trainer: Option<&str> = match &battle.demo {
+        Some(lesson) => lesson.man,
+        None => Some("red").filter(|_| p.red_model),
+    };
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
             root.previous = root.previous.map(|v| v + shift.0);
@@ -1351,13 +1388,14 @@ pub(super) fn update(
                 }
                 previews[i] = true;
                 match &ask {
-                    Some(battle_director::Act::Attack { side, class, at_self }) if *side == i => {
+                    Some(battle_director::Act::Attack { side, class, at_self, move_id }) if *side == i => {
                         // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
                         // side special; a pack without one falls back (attach_clips).
-                        let clip = match class {
+                        let class_clip = match class {
                             AttackClass::Physical => 3,
                             AttackClass::Special | AttackClass::Status => 6,
                         };
+                        let clip = attack_clip(move_id, class_clip);
                         let _ = at_self;
                         // Its whole clip: it ends by itself (`finished` below), or at this limit.
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
@@ -1383,7 +1421,7 @@ pub(super) fn update(
                 acting |= root.acting && i < 2;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = battle_stage::spot(i);
+                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO };
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
@@ -1403,7 +1441,7 @@ pub(super) fn update(
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
                 // opening to its end (a wild battle has none: no key).
-                let wanted = if side == 0 { Some("red").filter(|_| p.red_model) } else { foe_trainer.filter(|_| p.trainer_models) };
+                let wanted = if side == 0 { own_trainer } else { foe_trainer.filter(|_| p.trainer_models) };
                 if !(battle.active && stage) || wanted != Some(root.key.as_str()) {
                     c.entity(entity).despawn();
                     continue;
@@ -1490,6 +1528,17 @@ pub(super) fn update(
         if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
             root.motion = TALK;
         }
+        // A person bows (the Bow clip, once) for each bow a script's movement made them take: the action 0x5b of FireRed's movement
+        // scripts, for anyone, not the nurse alone. The nurse's own Movement_Bow is also counted when no actors are loaded.
+        if let Role::Npc(id) = root.role {
+            let total = field.actors.bows_of(id);
+            if total > root.bows_seen {
+                root.bows_seen = total;
+                if thing.is_none() && enabled && p.character_animation && !still && !battle.active {
+                    root.action = Some((BOW, time.elapsed_secs() + f32::from(firered_native_prototype::actors::BOW_FRAMES) / (60. * game_speed.max(0.01))));
+                }
+            }
+        }
         if let Some((clip, until)) = root.action {
             if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
         }
@@ -1497,8 +1546,8 @@ pub(super) fn update(
             if let Some(motion) = preview.0 { root.motion = motion; }
         }
     }
-    if battle.active && stage && p.red_model && !trainers[0] && catalog.0.contains_key("red") {
-        spawn(&mut c, &catalog, "red", Role::Trainer(0), battle_stage::spot(2));
+    if let Some(key) = own_trainer.filter(|k| battle.active && stage && !trainers[0] && catalog.0.contains_key(*k)) {
+        spawn(&mut c, &catalog, key, Role::Trainer(0), battle_stage::spot(2));
     }
     if let Some(key) = foe_trainer.filter(|_| battle.active && stage && p.trainer_models && !trainers[1]) {
         spawn(&mut c, &catalog, key, Role::Trainer(1), battle_stage::spot(3));
@@ -1541,7 +1590,7 @@ pub(super) fn update(
         }
         // A trainer's throw and the start of its defeat play once; the throw is posed at the director's own moment of the
         // send-out while it plays, so the hand and the ball agree at any speed, and plays on by itself after it.
-        if matches!(playback.current, THROW | LOSE_START) && root.motion == playback.current && over() {
+        if matches!(playback.current, THROW | LOSE_START | BOW) && root.motion == playback.current && over() {
             finished.push(playback.owner);
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
@@ -1565,6 +1614,15 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        // The bow is posed at the frame of FireRed's own bow (8 down, 32 held, 8 up), by the time the movement has left.
+        if let (BOW, Some((BOW, until))) = (playback.current, root.action) {
+            let left = ((until - time.elapsed_secs()) * 60. * game_speed).max(0.);
+            let f = f32::from(firered_native_prototype::actors::BOW_FRAMES) - left;
+            if let Some(active) = player.animation_mut(playback.clips[BOW]) {
+                active.seek_to(bow_clip_frame(f) / 60.);
+                active.pause();
+            }
+        }
         if let (THROW, Role::Trainer(side)) = (playback.current, root.role) {
             if let (Some(t), Some(active)) = (director.player.throw_t[side], player.animation_mut(playback.clips[THROW])) {
                 active.seek_to(t);
@@ -1586,13 +1644,22 @@ pub(super) fn update(
             // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
             // back to the idle; a faint stays down.
             root.acting = false;
-            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW)) {
+            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW | BOW)) {
                 root.action = None;
             }
             // A trainer's defeat goes on from its start into its loop.
             if root.action.is_some_and(|(clip, _)| clip == LOSE_START) {
                 root.action = Some((LOSE, f32::MAX));
             }
+        }
+    }
+}
+impl Character {
+    /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
+    pub(super) fn battle_side(&self) -> Option<usize> {
+        match self.role {
+            Role::Battle(i) => Some(i),
+            _ => None,
         }
     }
 }
@@ -1651,6 +1718,17 @@ pub(super) struct BattleCue {
     /// Whose line is printing (talk.rs).
     talk: firered_native_prototype::talk::Talk,
 }
+/// The attack motions the made models hold, by name: only the two class clips so far (clips 3 and 6). The re-made models
+/// will hold the others by name (ML-16) and they are found here without a change anywhere else.
+const NAMED_CLIPS: [(&str, usize); 2] = [("Attack", 3), ("Special", 6)];
+
+/// ML-16: the clip a move's attacker plays: the move's own motion BY NAME (its row's `motion`, with the one chain of fall-backs
+/// of move-looks.json), and when the model has none of that chain's named motions, the clip of the move's class as today.
+fn attack_clip(move_id: &str, class_clip: usize) -> usize {
+    let looks = firered_native_prototype::move_looks::looks();
+    let named = looks.row(move_id).and_then(|row| firered_native_prototype::move_looks::motion_clip(row, &|n| NAMED_CLIPS.iter().any(|(name, _)| *name == n)));
+    named.and_then(|n| NAMED_CLIPS.iter().find(|(name, _)| *name == n).map(|(_, clip)| *clip)).unwrap_or(class_clip)
+}
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
 const HURT_SECS: f32 = 1.0;
@@ -1708,6 +1786,10 @@ impl Character {
     pub(super) fn is_person(&self, id: u16) -> bool {
         matches!(self.role, Role::Npc(i) if i == id)
     }
+    /// How many bows of this person have been played (the Bow clip, once each).
+    pub(super) fn bows_played(&self) -> u32 {
+        self.bows_seen
+    }
     /// The player's own model.
     pub(super) fn is_player(&self) -> bool {
         matches!(self.role, Role::Player)
@@ -1723,6 +1805,21 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::bow_clip_frame;
+
+    /// FireRed's bow is 8 frames down, 32 held, 8 up: the clip is at its start at 0, at its deepest pose from 8 to 40, and at its
+    /// end at 48, never going back on its way.
+    #[test]
+    fn the_bow_clip_goes_down_in_8_holds_its_deepest_pose_for_32_and_comes_up_in_8() {
+        assert_eq!(bow_clip_frame(0.), 0.);
+        assert_eq!(bow_clip_frame(8.), 30.);
+        assert_eq!(bow_clip_frame(24.), 30.);
+        assert_eq!(bow_clip_frame(39.9), 30.);
+        assert!(bow_clip_frame(44.) > 39. && bow_clip_frame(44.) < 70.);
+        assert_eq!(bow_clip_frame(48.), 70.);
+        let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
+        assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
+    }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
     /// the same height, and at the grid's own edge (no step, no extrapolation).
@@ -1919,5 +2016,19 @@ mod tests {
         assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
+}
+
+#[cfg(test)]
+mod attack_clip_tests {
+    /// ML-16 with today's models: every move's attacker plays exactly the clip its class gave before the motions (3 physical, 6
+    /// special and status), whatever the row's motion key.
+    #[test]
+    fn every_move_plays_its_class_clip_with_today_s_models() {
+        for id in firered_native_prototype::move_looks::looks().moves.keys() {
+            assert_eq!(super::attack_clip(id, 3), 3, "{id}");
+            assert_eq!(super::attack_clip(id, 6), 6, "{id}");
+        }
+        assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
     }
 }
