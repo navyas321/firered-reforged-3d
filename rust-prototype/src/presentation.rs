@@ -2182,22 +2182,21 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 /// (offset of the previous map in the current map's frame, previous map id)
 #[derive(Resource, Default)]
 pub(super) struct WorldShift(pub Vec3, pub String);
-/// The third-person camera has been pushed so close to RED that it would look into him: he is not drawn
-/// this frame (owner, 2026-11-29: "clipping into red when too close to camera").
+/// RED is hidden by the camera: never (0.10.4, BL-3243 follow-up): the boom is never under `MIN_BOOM`, far from the
+/// distance at which his head filled the view (owner, 2026-11-29: "clipping into red when too close to camera"); this
+/// stays false, for the models that read it.
 #[derive(Resource, Default)]
 pub(super) struct CameraClose(pub bool);
-/// Below this boom length the camera starts to rise a little, by `CLOSE_LIFT` per unit. Only a little:
-/// what pushes the camera in is usually a tree, and a camera lifted over RED's head sits in its leaves.
-const CLOSE_FROM: f32 = 1.8;
-const CLOSE_LIFT: f32 = 0.2;
-/// Below this boom length RED is not drawn: at this distance his head fills the view.
-const CLOSE_HIDE: f32 = 0.95;
-/// What a short boom does: how far the eye rises, and whether RED is hidden. A full boom changes nothing.
-pub(super) fn close_camera(boom: f32) -> (f32, bool) {
-    ((CLOSE_FROM - boom).max(0.) * CLOSE_LIFT, boom < CLOSE_HIDE)
-}
+/// The least the camera's boom is, on every map, whatever stands behind him: 2.2. It is what keeps RED whole in the frame.
+/// The lens is 60 degrees tall (half a height of boom * tan 30 = 0.577 * boom); the frame is centred on his head, 1.15 above
+/// his feet, which the camera looks down on at 0.42 rad, so his feet are 1.15 * cos(0.42) = 1.05 below the centre; the
+/// boom that puts them at five sixths of the frame's half height is 1.05 / 0.577 * 1.2 = 2.2. Under it his feet leave the
+/// frame (at 1.48 at Pewter's Gym door RED filled it; at 0.54 on Route 3 his head did).
+pub(super) const MIN_BOOM: f32 = 2.2;
+/// The eye never drops under this above RED's head (a slope behind him, a short boom).
+pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
-/// that it cannot sit inside buildings. Past the map's edge the neighbour's trees and walls count too (S3, SW-9).
+/// that it cannot sit inside buildings (past the map's edge the neighbour's trees and walls count too, S3, SW-9).
 pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
@@ -2234,12 +2233,36 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
     }
     distance
 }
-/// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z), and
-/// lifted a little when the boom is short (close_camera).
+
+/// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
+pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
+    Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
+}
+
+/// The steepest the camera is lifted over what stands behind the player (nearly straight above him).
+const PITCH_MOST: f32 = 1.4;
+
+/// The camera's pitch and boom behind the player, one rule on every map: his own pitch while the boom is free to MIN_BOOM;
+/// where something that does not fade stands nearer, the camera is lifted over it, by the least that gives MIN_BOOM (a wall
+/// right behind him: looking down on him from over the wall's edge), so he is whole in the frame and nothing is in front.
+pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32) -> (f32, f32) {
+    const STEPS: usize = 14;
+    for k in 0..=STEPS {
+        let lifted = pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32;
+        let boom = clear_boom(world, map, scenery, letsgo, target, boom_direction(angle, lifted));
+        if boom >= MIN_BOOM {
+            return (lifted, boom);
+        }
+    }
+    (pitch.max(PITCH_MOST), MIN_BOOM)
+}
+
+/// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
+/// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
     let mut eye = target + direction * boom;
     eye.y = eye.y.max(ground_at(eye.x, eye.z) + 0.6);
-    eye.y += close_camera(boom).0;
+    eye.y = eye.y.max(target.y + EYE_ABOVE_HEAD);
     eye
 }
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
@@ -2539,7 +2562,7 @@ pub(super) fn animate(
         With<SceneCamera>,
     >,
     time: Res<Time>,
-    mut rig: Local<(Option<Vec3>, f32, String)>,
+    mut rig: Local<(Option<Vec3>, f32, String, f32)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -2604,7 +2627,6 @@ pub(super) fn animate(
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
         return;
     }
-    let mut near = false;
     let m = s.world.map(&s.game.map);
     if p.third_person {
         // Third-person rig: the look-at point trails the player slightly, the boom
@@ -2635,29 +2657,21 @@ pub(super) fn animate(
         let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
         rig.0 = Some(target);
         rig.2 = s.game.map.clone();
-        let direction = Vec3::new(
-            p.angle.sin() * p.pitch.cos(),
-            p.pitch.sin(),
-            p.angle.cos() * p.pitch.cos(),
-        );
-        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings (clear_boom).
-        let distance = clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction);
+        // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, p.angle, p.pitch);
+        let lift = lifted - p.pitch;
+        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
+        let direction = boom_direction(p.angle, p.pitch + rig.3);
+        // While it is still being lifted the boom is what that way gives.
+        let distance = distance.min(clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
         rig.1 = boom;
-        // Ride over Let's Go terrain instead of collapsing into the player on slopes; pushed in against a tree or a wall: rise
-        // over RED, and stop drawing him before the view is inside him.
-        let mut eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
-        // S-12: on a Let's Go outdoor map (where the fade runs) the ground never pulls the eye under a minimum height above
-        // RED's head; elsewhere (rooms, kit maps) the camera is what it was.
-        if p.letsgo_scenery && !m.indoor && scenery.scenes.contains_key(s.game.map.as_str()) {
-            eye.y = eye.y.max(target.y + 0.25);
-        }
-        let hide = close_camera(boom).1;
-        near = hide;
-        if close.0 != near {
-            close.0 = near;
+        // Ride over Let's Go terrain instead of collapsing into the player on slopes; RED is never hidden by the camera.
+        let eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+        if close.0 {
+            close.0 = false;
         }
         *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection {
@@ -2667,8 +2681,8 @@ pub(super) fn animate(
         });
         return;
     }
-    if close.0 != near {
-        close.0 = near;
+    if close.0 {
+        close.0 = false;
     }
     if !matches!(&*camera.1, Projection::Orthographic(_)) {
         *camera.1 = Projection::Orthographic(OrthographicProjection::default_3d());
@@ -2747,16 +2761,34 @@ mod tests {
         assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::new(0.4, 1., 0.4), "both, past a half: counted, height kept");
     }
 
+    /// What stands behind him never pulls the camera under the floor that keeps him whole in the frame: it is lifted over it
+    /// (a tree row right behind him, Pewter City's south edge), and only as far as that needs; a free view is his own pitch.
     #[test]
-    fn a_short_boom_hides_red_before_the_view_is_inside_him() {
-        assert_eq!(close_camera(4.6), (0., false));
-        assert_eq!(close_camera(CLOSE_FROM), (0., false));
-        let (lift, hide) = close_camera(1.2);
-        assert!(lift > 0.05 && !hide, "at 1.2 the eye is lifted a little and RED is still drawn: {lift} {hide}");
-        let (lift, hide) = close_camera(0.25);
-        assert!(lift < 0.4 && hide, "at the shortest boom he is hidden and the eye stays under the leaves: {lift} {hide}");
-        // The lift never jumps: it grows evenly as the boom shortens.
-        let steps: Vec<f32> = (0..=20).map(|i| close_camera(CLOSE_FROM - i as f32 * 0.05).0).collect();
-        assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.05), "{steps:?}");
+    fn the_camera_is_lifted_over_what_stands_behind_him() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scenery = models::Scenery::default();
+        // The trees of Pewter City's south-east corner (row 24) stand right behind a player on row 23, column 45.
+        let target = Vec3::new(45., 0., 23.) + Vec3::Y * 1.15;
+        assert!(clear_boom(&world, "pewter", &scenery, true, target, boom_direction(0., 0.42)) < MIN_BOOM);
+        let (pitch, boom) = clear_view(&world, "pewter", &scenery, true, target, 0., 0.42);
+        let direction = boom_direction(0., pitch);
+        assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
+        assert!(clear_boom(&world, "pewter", &scenery, true, target, direction) >= MIN_BOOM, "the lifted way is clear");
+        // Every cell one can stand on, the four ways round: the camera keeps the floor.
+        for map in ["pewter", "viridian", "route3", "viridian_center"] {
+            let m = world.map(map);
+            for at in (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.walkable(*c)) {
+                for k in 0..4 {
+                    let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+                    let (_, boom) = clear_view(&world, map, &scenery, true, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42);
+                    assert!((MIN_BOOM..=4.6).contains(&boom), "{map} {at:?} {k}: {boom}");
+                }
+            }
+        }
+        // The floor keeps his feet inside the frame: 1.05 below its centre against half a height of 0.577 * the boom.
+        assert!(MIN_BOOM * 30f32.to_radians().tan() >= 1.15 * 0.42f32.cos() * 1.19);
+        // His eye is over his head, always.
+        let eye = eye_of(target, direction, MIN_BOOM, |_, _| 5.);
+        assert!(eye.y >= target.y + EYE_ABOVE_HEAD, "{eye:?}");
     }
 }

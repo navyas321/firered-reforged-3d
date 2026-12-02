@@ -1268,7 +1268,7 @@ fn main() {
                 (at(3).unwrap_or_default(), Cell(num(4), num(5)), Cell(num(6), num(7)))
             });
             let dir = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| at(2).map_or_else(|| base.join("script-walk"), PathBuf::from));
-            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), base.join("roam-smoke-result.json"))
+            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), at(8).as_deref() == Some("stand"), base.join("roam-smoke-result.json"))
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))

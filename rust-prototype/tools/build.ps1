@@ -13,10 +13,10 @@ try {
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
     cargo test --lib --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
-    # Controller mapping/prompt and display (fullscreen, render size) unit tests (binary crate).
-    if ($Release) { cargo test --release --bin firered-native-prototype --locked -- gamepad:: display:: music:: sound_device:: }
-    else { cargo test --bin firered-native-prototype --locked -- gamepad:: display:: music:: sound_device:: }
-    if ($LASTEXITCODE) { throw 'Controller and display unit tests failed' }
+    # The game's own tests (binary crate): every one, none filtered out. Until 0.10.7 four modules of them ran here and the others nowhere.
+    if ($Release) { cargo test --release --bin firered-native-prototype --locked }
+    else { cargo test --bin firered-native-prototype --locked }
+    if ($LASTEXITCODE) { throw 'The game''s own tests failed' }
     if ($TestsOnly) { return }
     if ($Release) { cargo build --release --locked; $profile='release' }
     else { cargo build --locked; $profile='debug' }
