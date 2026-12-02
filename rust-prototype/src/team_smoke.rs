@@ -1755,10 +1755,10 @@ pub(super) fn drive(
                 let last = director.player.shown.last().cloned().unwrap_or_default();
                 let stills: [(u32, &str, bool); 6] = [
                     (1, "a-appeared", last.starts_with("Wild ") && director.player.fx.is_none()),
-                    (2, "b-menu", last.starts_with("What will the")),
-                    (4, "c-throw", matches!(director.player.ball, Some(Ball::Held)) || director.player.throw_t[0].is_some_and(|t| t > 0.05)),
-                    (8, "d-flight", matches!(director.player.ball, Some(Ball::Flying(k)) if k > 0.4)),
-                    (16, "e-rest", matches!(director.player.ball, Some(Ball::Resting(_)))),
+                    (2, "b-menu", fight.demo.as_ref().is_some_and(|d| d.highlight) && fight.bag.is_none() && last.starts_with("What will the")),
+                    (4, "c-bag", fight.bag.as_ref().is_some_and(|b| b.pocket == 2 && b.cursors[2] == 0) && fight.demo.is_some()),
+                    (8, "d-throw", matches!(director.player.ball, Some(Ball::Flying(k)) if k > 0.4)),
+                    (16, "e-close-shot", director.player.view == Some(super::battle_director::View::Ball) && matches!(director.player.ball, Some(Ball::Resting(_)))),
                     (32, "f-gotcha", last.starts_with("Gotcha!")),
                 ];
                 for (bit, name, now) in stills {

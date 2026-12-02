@@ -27,8 +27,8 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
-    /// The old man's lesson is playing (old_man_lesson.rs): a battle the player takes no part in.
-    pub demo: Option<super::old_man_lesson::Lesson>,
+    /// A scripted battle is playing (scripted_battle.rs): a battle the player takes no part in.
+    pub demo: Option<super::scripted_battle::Scene>,
     /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
     /// (people-models.json draws both; `foe_specs` lists them in that order).
     pub trainer_pic: Option<String>,
@@ -1193,7 +1193,11 @@ pub(super) fn draw(
     // The BAG's list, and a PP item's move (0.10.0 S-7), shown while the buttons are up.
     let bagging = if screen.integrated && director.choosing() { screen.bag.clone() } else { None };
     let moving = if screen.integrated && director.choosing() { screen.item_move.clone() } else { None };
-    let bag_list = bagging.as_ref().map_or_else(Vec::new, |b| battle_items(&session, b.pocket));
+    // A scripted battle's BAG holds its own items: the player's bag is never read.
+    let bag_list = bagging.as_ref().map_or_else(Vec::new, |b| match &screen.demo {
+        Some(scene) => scene.items(&session.data, b.pocket),
+        None => battle_items(&session, b.pocket),
+    });
     let bag_start = bagging.as_ref().map_or(0, |b| b.cursor().min(bag_list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE);
     // The ball button (CH-4, CH-5): the selected ball, its count, and whether more than one kind is carried.
     let (ball, ball_count, several) = ball_button(&session);
@@ -1255,7 +1259,12 @@ pub(super) fn draw(
     if screen.active {
         for (action, _, _, mut node) in &mut button_vis {
             let arrows = !matches!(action, Action::BallPrev | Action::BallNext) || several;
-            let want = if arrows && button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()) { Display::Flex } else { Display::None };
+            // The old man's menu: FIGHT, BAG, POKeMON and RUN as FireRed draws them; his moves are not the player's.
+            let exists = match &screen.demo {
+                Some(_) => matches!(action, Action::Bag | Action::Team | Action::Run),
+                None => button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()),
+            };
+            let want = if arrows && exists { Display::Flex } else { Display::None };
             if node.display != want {
                 node.display = want;
             }
@@ -1277,6 +1286,13 @@ pub(super) fn draw(
             let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
             if *v != want {
                 *v = want;
+            }
+            // A scripted menu's highlight, which moves by itself.
+            if let (Action::Bag, Some(scene)) = (action, &screen.demo) {
+                let c = if scene.highlight && bagging.is_none() { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
             }
             // The chooser's cursor.
             if let (Action::Slot(slot), Some(team)) = (action, &picking) {

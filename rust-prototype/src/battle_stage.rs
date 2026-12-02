@@ -806,7 +806,7 @@ pub(super) fn hud_style(
     }
     // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
     let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
-    // The old man's lesson (old_man_lesson.rs) has no Pokemon of the player's: its card is not drawn at all.
+    // A scripted battle (scripted_battle.rs) has no Pokemon of the player's: its card is not drawn at all.
     let lesson = screen.active && screen.demo.is_some();
     if (cut, lesson) != *cards_hidden {
         *cards_hidden = (cut, lesson);

@@ -505,6 +505,11 @@ pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
 /// After a choice: the turn's events as beats, then the buttons again, or (the battle over) the return. `foe` and
 /// `to_team` say where a caught Pokemon went (the line after "Gotcha!").
 pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: bool) -> Vec<Beat> {
+    beats_of(events, over, foe, Some(to_team))
+}
+
+/// `turn_beats`, where `to_team` None says the caught Pokemon goes nowhere (a scripted battle's): no line follows "Gotcha!".
+fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) -> Vec<Beat> {
     let mut beats: Vec<Beat> = Vec::new();
     let mut clicked = false;
     for e in events {
@@ -522,7 +527,7 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
                 beats.push(if waits { Beat::Page(text.clone()) } else { Beat::Line(text.clone()) });
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
-                if std::mem::take(&mut clicked) {
+                if let (true, Some(to_team)) = (std::mem::take(&mut clicked), to_team) {
                     let name = foe.to_uppercase();
                     beats.push(Beat::Line(if to_team { format!("{name} was added to your team.") } else { format!("{name} was sent to the PC.") }));
                 }
@@ -694,7 +699,7 @@ pub(super) struct Player {
     pub speed: f32,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
-    /// The old man's lesson (old_man_lesson.rs): the battle takes no choice of the player's; its buttons are never up.
+    /// A scripted battle (scripted_battle.rs): the battle takes no choice of the player's, though its buttons are drawn.
     pub demo: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
     pub exp_bar: Option<(u32, u32)>,
@@ -1293,7 +1298,7 @@ pub(super) struct Director {
 impl Director {
     /// A world battle's buttons are up (actions are taken only then).
     pub fn choosing(&self) -> bool {
-        self.directing && self.player.choosing() && !self.player.demo
+        self.directing && self.player.choosing()
     }
     /// Directing a world battle (start, turns, ending).
     pub fn directing(&self) -> bool {
@@ -1361,10 +1366,14 @@ pub(super) fn run(
             Vec::new()
         };
         let trainer = opening.len() > 1;
+        // The person who stands in a scripted battle: the row's first picture the models have, else the next (never RED).
+        if let Some(scene) = screen.demo.as_mut() {
+            scene.man = super::scripted_battle::stands(scene.row, &catalog);
+        }
         let lesson = screen.demo.as_ref();
         let man = lesson.and_then(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs(), lesson.map(|_| man));
-        d.player.begin(if lesson.is_some() { super::old_man_lesson::beats(&foe) } else { start_beats_staged(&opening, &own, &after, on[0] && on[1]) });
+        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { start_beats_staged(&opening, &own, &after, on[0] && on[1]) });
         d.player.release = release_times(&catalog, &screen.foe_specs(), on, man);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
@@ -1392,11 +1401,8 @@ pub(super) fn run(
             // A caught Pokemon joins the team if there is room (the field adds it after the battle).
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();
-            let mut beats = turn_beats(&new, over, &foe, to_team);
-            // The lesson's Pokemon is not kept: no line says where it went.
-            if screen.demo.is_some() {
-                beats.retain(|b| !matches!(b, Beat::Line(l) if l.ends_with("was added to your team.") || l.ends_with("was sent to the PC.")));
-            }
+            // A scripted battle's Pokemon is not kept (no givecaughtmon): the line saying where it went is never made.
+            let beats = beats_of(&new, over, &foe, (screen.demo.is_none()).then_some(to_team));
             d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {
             // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
@@ -1446,7 +1452,8 @@ pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str],
 fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str], lesson: Option<Option<&str>>) -> [bool; 2] {
     let stage = super::battle_stage::enabled(p, stages);
     let own = match lesson {
-        Some(man) => p.trainer_models && man.is_some_and(|k| catalog.has(k)),
+        // FireRed draws the old man's back picture whatever the people's models setting says: so does this.
+        Some(man) => man.is_some_and(|k| catalog.has(k)),
         None => p.red_model && catalog.has("red"),
     };
     [stage && own, stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]

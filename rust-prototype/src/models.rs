@@ -108,6 +108,13 @@ struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+impl Catalog {
+    /// A catalog that holds no model (a test with no assets: nobody is drawn).
+    #[cfg(test)]
+    pub(super) fn empty(server: AssetServer) -> Self {
+        Catalog(HashMap::new(), server)
+    }
+}
 /// A model file that is never there (a kind the catalog does not hold, or --break-model).
 const MISSING: &str = "models/missing/missing.glb";
 
@@ -1181,7 +1188,7 @@ pub(super) fn update(
     let foe_trainer: Option<&str> = foe_trainer_key(&catalog, &battle.foe_specs());
     // The player's own trainer on the stage: RED, or in the old man's lesson the old man (never RED).
     let own_trainer: Option<&str> = match &battle.demo {
-        Some(lesson) => lesson.man.filter(|_| p.trainer_models),
+        Some(lesson) => lesson.man,
         None => Some("red").filter(|_| p.red_model),
     };
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {

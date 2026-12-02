@@ -58,7 +58,7 @@ pub(super) struct Field {
     vm: Option<Vm>,
     before: Option<State>,
     name: String,
-    waiting: Option<Host>,
+    pub(super) waiting: Option<Host>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
     choice: Option<ChoiceList>,
     /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
@@ -2637,9 +2637,14 @@ pub(super) fn update(
                         }
                         // StartOldManTutorialBattle (battle_setup.c 301): the old man's lesson, a battle the script waits for.
                         "StartOldManTutorialBattle" => {
-                            super::old_man_lesson::start(&mut battle, &session)?;
-                            field.waiting = Some(Host::OldManLesson);
-                            return Ok(());
+                            // A lesson that cannot be set up is skipped and the script goes on: it always ends.
+                            match super::scripted_battle::start(&mut battle, &session, &super::scripted_battle::OLD_MAN) {
+                                Ok(()) => {
+                                    field.waiting = Some(Host::OldManLesson);
+                                    return Ok(());
+                                }
+                                Err(e) => eprintln!("[scripted-battle] not started: {e}"),
+                            }
                         }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
