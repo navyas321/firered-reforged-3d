@@ -176,6 +176,13 @@ def letsgo_files():
 TOP_IMPORTERS = ('import_battle_art.py', 'import_music.py', 'import_sound.py')   # the importers that sit beside tools/letsgo
 
 
+# The room importer's tables, which lie in rust-prototype itself. room-plans-released.json (the released rooms as they
+# shipped, RC-24) was missing from 0.10.5's package: its import of the Let's Go models failed for every player.
+ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-released.json')
+# Every table Setup stages from rust-prototype itself (tools/test_payload_importers.py holds the importers to it).
+PROTO_DATA = ('people-models.json',) + ROOM_DATA
+
+
 def letsgo_released_files():
     """The importer as released (tools/letsgo_released), which tools/letsgo/import_letsgo_field.py runs for the maps
     already released: git's list of its files. Without it Setup's scenery import fails on every player's PC."""
@@ -208,7 +215,7 @@ def stage_import_tools():
     # The people importer takes who is drawn by which Let's Go pack from the people table (BL-3109, PM-2).
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
     # The room importer reads the rooms built and the kind table (design 0.9.0 C-1, FA-5).
-    for name in ('rooms.json', 'room-kinds.json', 'room-plans.json'):
+    for name in ROOM_DATA:
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)

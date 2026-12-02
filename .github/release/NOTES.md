@@ -6,7 +6,35 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.10.5: fixes from playing, and two more routes in Let's Go's look
+### What's new in 0.10.6: the update works again
+
+**Fixed:**
+- **Updating to 0.10.5 could not make the Let's Go models.** Setup stopped with "Setup couldn't build the Let's Go models from your game files" and left the game with its previous look. That was a fault in Setup, not in your files: one file the room builder needs was missing from it. 0.10.6 has it. Everything new in 0.10.5 (below) arrives with this update.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes again only what this version makes differently. Coming from 0.10.4 or 0.10.5 that is most of it: the scenery, the people, the rooms and the Pokémon. Expect it to take about as long as your first setup.
+
+**Known problems, fixed next:**
+- The camera can still sink behind a wall or a tree in a few tight spots.
+- In the close shot of a catch, the resting ball's lower edge sits behind the text box.
+- Route 4 runs slower than it should: the new fade costs too much there.
+- Viridian City, Route 2, Viridian Forest, Pewter City and Route 3 still wear FireRed's own squares outdoors.
+- Twelve rooms from Pallet Town to Route 4 are still FireRed's plain blocks, among them OAK's lab and the Pewter Museum.
+- Moves in a battle still look plain. Let's Go's own look for every move is the next big version.
+- CUT trees, the move tutors, Viridian City's old man and a few others still say "not in the game yet".
+
+**Not yet:**
+- The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
+- The other rooms from Pallet Town to Route 4, and Let's Go's scenery in Viridian City, Pewter City and the routes between them.
+- The other abilities in their modern form.
+- Each move's own animation and sound.
+- Giving a Pokémon an item to hold, and berries in battle.
+- The TOWN MAP.
+- Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
+- A 3D model for every Pokémon in BOXES and the POKéDEX: today BOXES shows it only when one of its kind is in your team, and the POKéDEX only for a Pokémon you have caught.
+- The gas of GASTLY, KOFFING and WEEZING.
+- FireRed's female and male signs in the two NIDORAN's names.
+
+### In 0.10.5: fixes from playing, and two more routes in Let's Go's look
 
 **Fixed, from playing 0.10.3 and 0.10.4:**
 - **Far more wild Pokémon in the grass, and they step out of it more.** About one for every eight grass squares, never fewer than two on a small patch. They never close a way through and never stand in a trainer's line of sight.
@@ -32,27 +60,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **HP numbers in a battle arrive together with the level,** as one box.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes again only what this version makes differently. This time that is most of it: the music, the scenery, the people, the rooms and the Pokémon. Expect it to take about as long as your first setup.
-
-**Known problems, fixed next:**
-- The camera can still sink behind a wall or a tree in a few tight spots.
-- In the close shot of a catch, the resting ball's lower edge sits behind the text box.
-- Route 4 runs slower than it should: the new fade costs too much there.
-- Viridian City, Route 2, Viridian Forest, Pewter City and Route 3 still wear FireRed's own squares outdoors.
-- Twelve rooms from Pallet Town to Route 4 are still FireRed's plain blocks, among them OAK's lab and the Pewter Museum.
-- Moves in a battle still look plain. Let's Go's own look for every move is the next big version.
-- CUT trees, the move tutors, Viridian City's old man and a few others still say "not in the game yet".
-
-**Not yet:**
-- The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
-- The other rooms from Pallet Town to Route 4, and Let's Go's scenery in Viridian City, Pewter City and the routes between them.
-- The other abilities in their modern form.
-- Each move's own animation and sound.
-- Giving a Pokémon an item to hold, and berries in battle.
-- The TOWN MAP.
-- Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
-- A 3D model for every Pokémon in BOXES and the POKéDEX: today BOXES shows it only when one of its kind is in your team, and the POKéDEX only for a Pokémon you have caught.
-- The gas of GASTLY, KOFFING and WEEZING.
-- FireRed's female and male signs in the two NIDORAN's names.
 
 ### In 0.10.4: a battle at its own pace, a healing scene, and the gift starters
 
