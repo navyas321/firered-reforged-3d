@@ -926,7 +926,7 @@ mod tests {
             assert!(to_ball.dot((aim - eye).normalize()) > 0.99, "looks at the ball");
             assert!(eye.y > ball.y - BALL_RADIUS, "above the ground");
             let away = Vec3::new(eye.x - ball.x, 0., eye.z - ball.z);
-            assert!((away.length() - (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt()).abs() < 1e-4, "the shot's distance");
+            assert!((away.length() - (CATCH_BACK * CATCH_BACK + CATCH_SIDE * CATCH_SIDE).sqrt()).abs() < 2e-3, "the shot's distance (f32 at the stage, 4000 m from the origin, steps by 0.00024)");
             assert!(away.dot(Vec3::new(camera_at.x - ball.x, 0., camera_at.z - ball.z)) > 0., "on the player's camera's side");
         }
     }
