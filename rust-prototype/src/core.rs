@@ -23,6 +23,13 @@ pub struct Species {
     #[serde(default)]
     pub evolutions: Vec<(String, u16, u16)>,
 }
+/// PlayTrainerEncounterMusic's switch (battle_setup.c), as imported: the song of each kind of encounter music.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct EncounterSongs {
+    pub kinds: HashMap<String, u16>,
+    pub default: u16,
+}
+
 /// A FireRed trainer (trainers.h, trainer_parties.h; BL-2951): class and name as the battle text shows
 /// them, single or double battle, the prize's base, and the party: kind, level, IV (0-255), held item,
 /// moves (empty: the kind's default level-up moves).
@@ -37,6 +44,9 @@ pub struct Trainer {
     pub double: bool,
     pub female: bool,
     pub money: u16,
+    /// FireRed's encounterMusic_gender kind (TRAINER_ENCOUNTER_MUSIC_MALE): which song he plays when he spots the player.
+    #[serde(default)]
+    pub encounter: String,
     pub party: Vec<(u16, u8, u8, u16, Vec<u16>)>,
 }
 impl Trainer {
@@ -120,6 +130,9 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// PlayTrainerEncounterMusic's switch (battle_setup.c): the song of each kind of encounter music, and the default.
+    #[serde(default)]
+    pub encounter_songs: EncounterSongs,
     /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
     #[serde(default)]
     pub tm_moves: Vec<u16>,
@@ -195,8 +208,14 @@ impl Data {
         let ups = u16::from((pp_bonuses >> (2 * slot)) & 3);
         (base + base * 20 * ups / 100) as u8
     }
+    /// The song a trainer plays when he spots the player (battle_setup.c PlayTrainerEncounterMusic): the song of his kind of
+    /// encounter music, FireRed's default for a kind the switch does not name. None for a trainer the data does not hold.
+    pub fn encounter_song(&self, trainer: u16) -> Option<u16> {
+        let t = self.trainers.get(&trainer.to_string())?;
+        Some(self.encounter_songs.kinds.get(&t.encounter).copied().unwrap_or(self.encounter_songs.default))
+    }
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
+        let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/core.json"))).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
         crate::added_moves::add_to(&mut data).expect("Modern's added moves");
         data
@@ -1362,7 +1381,39 @@ pub struct FieldPoison {
 pub const DEFAULT_PLAYER_NAME: &str = "RED"; // name-source: FireRed's default player name
 pub const DEFAULT_RIVAL_NAME: &str = "BLUE"; // name-source: FireRed's default rival name
 
+/// A screen the player works in of his own, inside a script (the boxes, the item storage, a shop, the naming screen): what it
+/// changes of his own things is his work, and an abandoned script does not undo it (`State::keep_players_work`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayersScreen {
+    /// The boxes: the party and the boxes.
+    Boxes,
+    /// The item storage: the BAG and the PC's items.
+    ItemStorage,
+    /// A shop: the BAG and the money.
+    Shop,
+    /// The naming screen: the party's names.
+    Naming,
+}
+
 impl State {
+    /// `self` is the snapshot taken when a script began (what an abandoned script goes back to); `now` is the game as a screen
+    /// of the player's own inside that script has just left it. The things that screen works on are taken into the snapshot,
+    /// so going back to it can neither lose the player's work nor undo it twice; everything the script's own commands changed
+    /// (flags, vars, people, items it gave or took) still goes back.
+    pub fn keep_players_work(&mut self, now: &State, screen: PlayersScreen) {
+        match screen {
+            PlayersScreen::Boxes => {
+                self.party = now.party.clone();
+                self.storage = now.storage.clone();
+            }
+            PlayersScreen::ItemStorage => self.bag = now.bag.clone(),
+            PlayersScreen::Shop => {
+                self.bag = now.bag.clone();
+                self.money = now.money;
+            }
+            PlayersScreen::Naming => self.party = now.party.clone(),
+        }
+    }
     /// A map has been loaded (a warp, a door, a crossing from one area to the next) or a save has: FireRed's
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
     pub fn map_loaded(&mut self) {
@@ -2606,5 +2657,40 @@ mod box_name_tests {
         }
         assert!(found.is_empty(), "a box's name built outside PokemonStorage::name: {found:?}");
         assert_eq!(super::PokemonStorage::default().name(0), "BOX1");
+    }
+}
+
+#[cfg(test)]
+mod players_work_tests {
+    use super::*;
+
+    /// An abandoned script goes back to the snapshot from when it began, but what the player did in a screen of his own inside it
+    /// is kept: a Pokemon moved to a box stays there, and an item the script gave (its flag not yet set) is not kept.
+    #[test]
+    fn an_abandoned_script_keeps_the_players_screen_work_and_undoes_the_scripts() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_RATTATA"], 5, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        state.party.push(mon.clone());
+        state.party.push(mon);
+        let snapshot = state.clone();
+        let mut snapshot_kept = snapshot.clone();
+        // The script: gives an item, sets a flag a moment later and, between, opens the boxes: the player moves one to box 1.
+        let potion = data.ids["ITEM_POTION"];
+        let before = state.bag.pockets[0].iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>();
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, potion, 3));
+        let moved = state.party.pop().unwrap();
+        state.storage.boxes[0][0] = Some(moved.into());
+        state.events.flag_set(0x2a0);
+        // The boxes close: his work goes into the snapshot. Then the player is stuck and the script is abandoned.
+        snapshot_kept.keep_players_work(&state, PlayersScreen::Boxes);
+        let abandoned = snapshot_kept;
+        assert_eq!(abandoned.party.len(), 1, "the Pokemon he moved stays moved");
+        assert!(abandoned.storage.boxes[0][0].is_some(), "and is in the box");
+        assert!(!abandoned.events.flag_get(0x2a0), "what the script did is undone");
+        assert_eq!(abandoned.bag.pockets[0].iter().filter(|s| s.item == potion).map(|s| s.quantity).sum::<u16>(), before, "the item the script gave is not kept");
+        // Without the keep, the move would have been lost.
+        assert_eq!(snapshot.party.len(), 2);
     }
 }

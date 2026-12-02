@@ -69,7 +69,7 @@ pub(super) struct Materials {
     cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
-    /// How many shared materials have been made (the hidden run logs it beside a slow frame).
+    /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it; it is also logged beside a slow frame).
     pub made: u32,
 }
 
@@ -81,19 +81,20 @@ impl Materials {
     /// The shared material for a picture (None: plain), its sheet `frame`, additive light or alpha (`add`), a colour and an opacity
     /// (None when the opacity steps to nothing: it is not drawn).
     pub fn get(&mut self, assets: &mut Assets<StandardMaterial>, kit: &Kit, picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Handle<StandardMaterial>> {
-        let a = (alpha.clamp(0., 1.) * 12.).round() as u8;
-        if a == 0 {
-            return None;
-        }
-        let q = |c: f32| (c.clamp(0., 1.) * 15.).round() as u8;
-        let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n)).map_or(255, |i| i as u8);
-        let key = (which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]);
+        let key = key_of(picture, frame, add, rgb, alpha)?;
+        Some(self.ensure(assets, kit, key))
+    }
+    /// The shared material of a key, made when it is not there (the warm-up makes every key the rows can ask for, so a look never does).
+    pub fn ensure(&mut self, assets: &mut Assets<StandardMaterial>, kit: &Kit, key: Key) -> Handle<StandardMaterial> {
         if let Some(h) = self.cache.get(&key) {
-            return Some(h.clone());
+            return h.clone();
         }
-        let frames = PICTURES.iter().find(|(p, _)| Some(*p) == picture).map_or(1, |(_, f)| *f).max(1);
+        let (which, frame, add, a, c) = key;
+        let picture = PICTURES.get(usize::from(which)).map(|(n, _)| *n);
+        let frames = picture.and_then(|n| PICTURES.iter().find(|(p, _)| *p == n)).map_or(1, |(_, f)| *f).max(1);
+        let frame = u32::from(frame);
         let handle = assets.add(StandardMaterial {
-            base_color: Color::srgba(f32::from(key.4[0]) / 15., f32::from(key.4[1]) / 15., f32::from(key.4[2]) / 15., f32::from(a) / 12.),
+            base_color: Color::srgba(f32::from(c[0]) / COLOUR_STEPS, f32::from(c[1]) / COLOUR_STEPS, f32::from(c[2]) / COLOUR_STEPS, f32::from(a) / ALPHA_STEPS),
             base_color_texture: picture.map(|p| kit.picture(p)),
             uv_transform: bevy::math::Affine2::from_scale_angle_translation(Vec2::new(1. / frames as f32, 1.), 0., Vec2::new((frame.min(frames - 1)) as f32 / frames as f32, 0.)),
             unlit: true,
@@ -106,8 +107,25 @@ impl Materials {
         });
         self.made += 1;
         self.cache.insert(key, handle.clone());
-        Some(handle)
+        handle
     }
+}
+
+/// A shared material's identity: picture (255 none), sheet frame, additive, opacity step, colour steps.
+pub(super) type Key = (u8, u8, bool, u8, [u8; 3]);
+/// Colour to 2 bits a channel (0 to 3 thirds) and opacity to sixths: a small closed set (all of it made at a battle's start).
+const COLOUR_STEPS: f32 = 3.;
+const ALPHA_STEPS: f32 = 6.;
+
+/// The key of a picture, frame, blend, colour and opacity (None when the opacity steps to nothing: it is not drawn).
+pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Key> {
+    let a = (alpha.clamp(0., 1.) * ALPHA_STEPS).round() as u8;
+    if a == 0 {
+        return None;
+    }
+    let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
+    let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n)).map_or(255, |i| i as u8);
+    Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
 }
 
 /// A crescent in the XY plane, a claw's mark: an arc of 130 degrees, thick in the middle and sharp at both ends.

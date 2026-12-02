@@ -293,8 +293,8 @@ def all_moves(modern, showdown_rows):
 # `size`[0] to `size`[1] and fading `alpha`[0] to [1], coloured along the type's ramp, wearing a kit picture (`type` takes the
 # type's own) of `frames` sheet frames; `trail` leaves them where the point was (a ribbon); `dense` marks the ones a particle
 # library may take over (L7's seam). (A model's shake, tint and the like are FireRed's screen tasks, step L4's, not the kit's.)
-# Sizes are fractions of the height of the model `ref` names (floored at half the larger model's, so a 0.35 m Pokemon's shot is
-# seen); `lift` is how far a mesh rises over its life (times the row's `dir`), `plane` where a ring or glow faces, `count` copies
+# Sizes are fractions of the height of the model `ref` names (what a Pokemon shoots by its own height, what lands on the target by
+# the target's, never under 0.3 m and never under a width on screen: the game's); `lift` is how far a mesh rises over its life (times the row's `dir`), `plane` where a ring or glow faces, `count` copies
 # of a mesh `lag` of the look apart, `white` how much the type's colour is washed to white, `tail` a streak's length behind its head.
 def mesh(shape, frm, to, t0, t1, r, ref='user', grow=(1, 1), alpha=(1, 1), **kw):
     p = {'kind': 'mesh', 'shape': shape, 'from': frm, 'to': to, 't0': t0, 't1': t1, 'r': r, 'ref': ref, 'grow': list(grow), 'alpha': list(alpha)}
@@ -334,6 +334,8 @@ PARTS = {
         mesh('streak', 'start', 'end', 0.10, 0.90, 0.16, tail=1.0, alpha=(1, 0.0), pulse=True, white=0.2),
         mesh('glow', 'start', 'start', 0.05, 0.60, 0.15, grow=(0.5, 1.2), alpha=(0.9, 0), white=0.3),
         mesh('glow', 'end', 'end', 0.40, 1.0, 0.50, ref='target', grow=(0.4, 1.4), alpha=(1, 0), white=0.5),
+        # Rings run down the ray (seen end-on, along the camera's own axis, a ray is a disc: the rings show it runs away).
+        mesh('ring', 'start', 'end', 0.10, 0.85, 0.20, grow=(1.0, 1.0), alpha=(0.9, 0.2), plane='path', count=4, lag=0.07, white=0.1),
         emitter('end', 'end', 0.42, 0.85, 22, 0.22, 1.6, 160, (0.1, 0.02), gravity=1.5, picture='spark'),
         emitter('start', 'end', 0.12, 0.50, 14, 0.25, 0.2, 25, (0.12, 0.02), ref='user', aim='path', trail=True, white=0.3),
     ],
@@ -597,6 +599,24 @@ def specialise(parts, size, type_name=None, recipe=None):
                 q['ramp'] = type_material(TYPE_COLOURS[type_name])['ramp']
                 q['dense_kind'], q['dense'], q['blend'] = dense_of(q['picture'], type_name)
         out.append(q)
+    # A glow that starts or ends a streak is never wider than the streak (its radius times its growth at most the streak's own radius)
+    # and never brighter (its opacity under the streak's): the streak reads as a streak, not as a ball at its mouth.
+    streaks = [q for q in out if q['kind'] == 'mesh' and q['shape'] == 'streak']
+    if streaks:
+        width = max(q['r'] for q in streaks)
+        for q in out:
+            if q['kind'] == 'mesh' and q['shape'] == 'glow':
+                grow = max(q['grow'])
+                if q['r'] * grow > width:
+                    q['r'] = round(width / grow, 4)
+                q['alpha'] = [round(v * 0.6, 3) for v in q['alpha']]
+    # What lands on a target is at most the target's own height across (a radius of half its height, grown): a 0.4 m Pokemon is not
+    # hit by a 1 m flash.
+    for q in out:
+        if q['kind'] == 'mesh' and q['ref'] == 'target' and q['from'] == 'end' and q['to'] == 'end':
+            grow = max(q['grow'])
+            if q['r'] * grow > 0.5:
+                q['r'] = round(0.5 / grow, 4)
     return out
 
 

@@ -5,6 +5,7 @@ use super::ui_icons::{Icon, Icons};
 use super::ui_tokens::{self as t, Accent, Fonts, Type};
 use bevy::prelude::*;
 use bevy::ui::{RepeatedGridTrack, UiTransform, Val2};
+use firered_native_prototype::list_move::{Shape, YES_NO};
 
 /// What every part needs to draw itself.
 pub struct Kit<'a> {
@@ -372,6 +373,22 @@ pub fn menu_button_with(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, ic
     });
 }
 
+/// The box that holds a set of choices, laid out as the set's shape says (the same value that moves the highlight,
+/// list_move.rs): a row side by side, a column one under the other, a grid in its columns.
+pub fn choice_node(shape: Shape) -> Node {
+    match shape {
+        Shape::Row => Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() },
+        Shape::Column => Node { flex_direction: FlexDirection::Column, row_gap: px(t::GAP_PANEL_BUTTONS), ..default() },
+        Shape::Grid(columns) => Node {
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::flex(columns.max(1) as u16, 1.),
+            column_gap: px(t::GAP_PANEL_BUTTONS),
+            row_gap: px(t::GAP_PANEL_BUTTONS),
+            ..default()
+        },
+    }
+}
+
 /// A button inside a panel (SUMMARY, SWITCH, Yes, No).
 pub fn panel_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, selected: bool, accent: Accent) {
     panel_button_with(p, kit, label, selected, accent, ());
@@ -687,8 +704,11 @@ pub fn box_slot(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrai
     });
 }
 
-/// The help line above the prompt bar.
+/// The help line above the prompt bar. A text box is never drawn empty (BL-3245): with nothing to say there is no line.
 pub fn help_line(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
     p.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -789,7 +809,7 @@ pub fn dialog(p: &mut ChildSpawnerCommands, kit: &Kit, question: &str, yes_selec
                     step(s, "+");
                 });
             }
-            d.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+            d.spawn(choice_node(YES_NO)).with_children(|r| {
                 panel_button_with(r, kit, if stepper.is_some() { "TOSS" } else { "YES" }, yes_selected, accent, (Button, DialogAnswer(true)));
                 panel_button_with(r, kit, if stepper.is_some() { "CANCEL" } else { "NO" }, !yes_selected, accent, (Button, DialogAnswer(false)));
             });

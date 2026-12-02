@@ -14,6 +14,9 @@ mod boxes_screen;
 mod bag_screen;
 mod choice_screen;
 mod choice_smoke;
+mod bill_smoke;
+mod pc_smoke;
+mod teleporter_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod sound_proof;
@@ -28,7 +31,10 @@ mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod scripted_battle;
 mod heal_screen;
+mod pc_screen;
+mod exhibit;
 mod field_hud;
 mod field_screen;
 mod gamepad;
@@ -63,10 +69,12 @@ mod grass_smoke;
 mod roaming;
 mod roam_smoke;
 mod walk_stills;
+mod script_stills;
 mod talk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
+mod walk_check;
 mod world_shots;
 mod world_fill;
 mod portraits;
@@ -77,6 +85,7 @@ mod ui_parts;
 mod ui_tokens;
 mod name_entry;
 mod mon_pic;
+mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
 mod welcome;
 mod stage_scale;
@@ -95,6 +104,7 @@ mod shop_draw;
 mod shop_screen;
 mod shop_smoke;
 mod own_smoke;
+mod exhibit_smoke;
 mod smoke_report;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -370,6 +380,8 @@ struct SpeakerChip;
 struct SpeakerText;
 /// The text box's text colour, and the grey of a fainted Pokemon's line.
 // The text box's ink (step L7: the parts' colours).
+/// The colour behind the field (the sky where the dome does not reach); black in a cave (SF-10, letsgo_material::sky).
+const FIELD_SKY: Color = Color::srgb(137. / 255., 201. / 255., 225. / 255.);
 const HUD_TEXT: Color = ui_tokens::INK;
 const HUD_GREY: Color = ui_tokens::INK_SOFT;
 /// The corner badge shown while the game runs faster than 1x (D-24), and its text.
@@ -410,14 +422,21 @@ fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) 
     option_screen::set_story(story);
 }
 
-fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
+/// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
+/// waits for an effect has none up (FireRed's closemessage and the message box exist only while a message is printed).
+fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, _field: &field_screen::Field) -> bool {
     p.menu
         || s.game.dialogue.is_some()
-        || (field.active() && !field.effect_playing())
         || slice_start::needs_starter(p, session)
         || !session.error.is_empty()
         || p.speed_hint.left > 0.
         || session.notice.is_some()
+}
+/// The field is free: no script runs and nothing is in the box. The controls bar, the hint and the calm moments of
+/// loading belong to a free field; a script that walks the player, plays an effect or waits has none of them, and no
+/// empty box either (FireRed shows neither during a scene).
+fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
+    !field.active() && !text_box_needed(p, s, session, field)
 }
 impl Simulation {
     /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
@@ -445,11 +464,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 24] = [
+const TEST_FLAGS: [&str; 27] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--own-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -457,6 +476,11 @@ fn test_run(args: &[String]) -> bool {
     args.iter().any(|a| TEST_FLAGS.contains(&a.as_str()) || a.starts_with("--battle"))
 }
 
+/// The height the player is drawn at: the ground the map draws at his place and what lifts him there (a jump's arc,
+/// free movement's own height). The one answer for a played step, a grid step and a script's step.
+fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
+    rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
+}
 fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
@@ -597,8 +621,14 @@ fn main() {
     let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
     // 0.12.0 (own scenes): a Story game's gift from the girl in Cerulean City, see own_smoke.
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
+    // 0.10.5: the Pewter Museum's fossil exhibits read as a player reads them, see exhibit_smoke.
+    let exhibit_smoke = args.iter().any(|a| a == "--exhibit-smoke");
     // 0.10.1 (LP-14): FireRed's own scripts ask for lists, the one part draws and the keys answer them.
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
+    // Bill's scene in the Sea Cottage, see bill_smoke.
+    let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
+    // The Center's PC, see pc_smoke.
+    let pc_smoke = args.iter().any(|a| a == "--pc-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
@@ -747,7 +777,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !own_smoke && !choice_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -779,6 +809,11 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+    }
+    if roam_mode == roam_smoke::Mode::ScriptWalk {
+        // The way the game is played: the third-person camera and free movement.
+        prefs.third_person = true;
+        prefs.free_move = true;
     }
     if team_smoke {
         // Grid movement, nothing to start a battle meanwhile.
@@ -812,9 +847,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || own_smoke {
+    if shop_smoke || choice_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if choice_smoke { "choice-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -822,6 +857,8 @@ fn main() {
         prefs.wild_encounters = false;
         prefs.roaming = false;
         prefs.hud_hidden = false;
+        // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
+        prefs.third_person = bill_smoke || pc_smoke;
     }
     if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
@@ -1050,7 +1087,7 @@ fn main() {
             diagonal_smoke,
             free_smoke,
         ))
-        .insert_resource(ClearColor(Color::srgb_u8(137, 201, 225)))
+        .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
@@ -1069,7 +1106,8 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "FireRed Reforged 3D".into(),
-                        resolution: (1280, 720).into(),
+                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540).
+                        resolution: if std::env::args().any(|a| a == "--narrow") { (960, 540) } else { (1280, 720) }.into(),
                         mode: start_mode,
                         // `--no-vsync` (hidden): frames not held to the display's refresh, so a frame-time
                         // measurement sees the real cost (the look sheet's `--crowd`).
@@ -1101,7 +1139,10 @@ fn main() {
                                 && !service_smoke
                                 && !shop_smoke
                                 && !own_smoke
+                                && !exhibit_smoke
                                 && !choice_smoke
+                                && !bill_smoke
+                                && !pc_smoke
                                 && !launcher_smoke),
                         ..default()
                     }),
@@ -1162,6 +1203,7 @@ fn main() {
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
+        .init_resource::<letsgo_material::FadeBuffer>()
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
@@ -1186,6 +1228,7 @@ fn main() {
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
+        .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1198,6 +1241,7 @@ fn main() {
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
         .add_systems(PostUpdate, motion_probe::record)
+        .add_plugins(money_sign::MoneySignPlugin)
         .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, grass_mode, base.join("grass-smoke-result.json")))
         .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
         .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
@@ -1208,17 +1252,33 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .insert_resource({
+            // --roam-smoke script-walk <dir> <map> <x> <y> <dx> <dy>
+            let at = |n: usize| args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + n)).cloned();
+            let place = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| {
+                let num = |n: usize| at(n).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                (at(3).unwrap_or_default(), Cell(num(4), num(5)), Cell(num(6), num(7)))
+            });
+            let dir = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| at(2).map_or_else(|| base.join("script-walk"), PathBuf::from));
+            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), base.join("roam-smoke-result.json"))
+        })
+        .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
+        .add_systems(Update, script_stills::capture.after(models::update))
         .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, talk_stills::drive.after(gamepad::translate))
         .add_systems(Update, talk_stills::capture.after(models::update))
+        .init_resource::<exhibit::View>()
+        .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
+        .init_resource::<pc_screen::PcDraw>()
+        .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
@@ -1226,6 +1286,9 @@ fn main() {
         .insert_resource(world_shots::WorldShots::from_args(&args))
         .init_resource::<world_shots::ViewOverride>()
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
+        // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
+        .insert_resource(walk_check::Walk::from_args(&args))
+        .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
@@ -1249,8 +1312,16 @@ fn main() {
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .insert_resource(own_smoke::OwnSmoke::new(own_smoke, base.join("own-smoke-result.json")))
         .add_systems(PreUpdate, own_smoke::drive.after(gamepad::translate))
+        .insert_resource(exhibit_smoke::ExhibitSmoke::new(exhibit_smoke, base.join("exhibit-smoke-result.json")))
+        .add_systems(PreUpdate, exhibit_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
+        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
+        .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
+        .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
+        .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
+        .init_resource::<teleporter_screen::TeleporterDraw>()
+        .add_systems(Update, teleporter_screen::update.after(models::update))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1274,7 +1345,7 @@ fn main() {
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade).chain())
         .add_systems(
             Update,
             (
@@ -1283,7 +1354,7 @@ fn main() {
                 field_screen::replay,
                 (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1296,9 +1367,10 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
+                    font_safe_spans,
                     // After every system that shows or hides UI panels, before the capture.
                     screenshot_without_ui.run_if(|| std::env::args().any(|a| a == "--no-hud")),
                     capture_frame,
@@ -1330,7 +1402,7 @@ fn input(
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
-        if save {
+        if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
         }
@@ -1341,7 +1413,7 @@ fn input(
     // A save that fails keeps the game open, with the reason shown.
     if let Some(launcher::Act::Leave { save }) = title_screen.pending {
         title_screen.pending = None;
-        match if save { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
+        match if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
@@ -1414,7 +1486,7 @@ fn input(
     }
     // F1 (View on a controller) hides or shows the text box while exploring. It has no effect
     // while the box is needed (a dialogue, a choice, settings), which always show it.
-    if keys.just_pressed(KeyCode::F1) && !text_box_needed(&p, &s, &session, &field) {
+    if keys.just_pressed(KeyCode::F1) && field_free(&p, &s, &session, &field) {
         p.hud_hidden = !p.hud_hidden;
     }
     // A script is running, or a map is being entered (its entry scripts and scenes not yet looked at): the player's keys
@@ -1461,7 +1533,7 @@ fn input(
     if p.speed_hint.left > 0. {
         p.speed_hint.left -= time.delta_secs();
     }
-    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
+    if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active && field_screen::field_takes_keys(&field, &s.game) {
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
@@ -1486,7 +1558,7 @@ fn input(
     };
     // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
-    if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
+    if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
             session.notice = Some((line, 4.));
@@ -1666,10 +1738,10 @@ fn input(
         }
         if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
             p.menu = false;
-            title_screen.ask_return();
+            title_screen.ask_return(field_screen::may_save(&field, &s.game, battle.active, director.returning()));
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
-            field.abandon(&mut s);
+            field.abandon(&mut s, &mut session.state);
             let (map, cell) = s.world.respawn(session.state.respawn);
             let home = map == "home";
             s.place(&map, cell, (!home).then_some(Cell(0, -1)));
@@ -1800,14 +1872,13 @@ fn advance(
             }
             _ => now,
         };
-        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, x, z);
-        s.displayed = Vec3::new(x, height + ground, z);
+        s.displayed = Vec3::new(x, drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, x, z, height), z);
         s.moving = s.free.moving;
         return;
     }
     s.moving = s.game.busy();
     s.displayed = cell_position(s.game.position);
-    s.displayed.y += scenery.ground(p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z);
+    s.displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z, 0.);
     if let Some(m) = &s.game.motion {
         if m.target_map == s.game.map {
             let t = match between {
@@ -1819,10 +1890,7 @@ fn advance(
             } else {
                 cell_position(m.to)
             };
-            if m.jump {
-                displayed.y = (t * std::f32::consts::PI).sin() * 0.6;
-            }
-            displayed.y += scenery.ground(p.letsgo_scenery, &s.game.map, displayed.x, displayed.z);
+            displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, displayed.x, displayed.z, firered_native_prototype::jump_rise(m.jump, t));
             s.displayed = displayed;
         }
     }
@@ -1977,7 +2045,7 @@ fn hud(
     // The Team screen's slots and PC line follow, each in its own colour.
     let lines: Vec<(String, bool)> = Vec::new();
     for (line, mut span, mut color) in &mut spans {
-        let (want, grey) = lines.get(line.0).map_or((String::new(), false), |(t, g)| (format!("\n{t}"), *g));
+        let (want, grey) = lines.get(line.0).map_or((String::new(), false), |(t, g)| (font_safe(&format!("\n{t}")), *g));
         if span.0 != want {
             span.0 = want;
         }
@@ -2050,9 +2118,19 @@ fn speed_badge(
     }
 }
 /// The bundled UI font has no accented glyphs; show "Pokemon" instead of a missing box.
+fn font_safe_spans(mut q: Query<&mut TextSpan, Changed<TextSpan>>) {
+    for mut t in &mut q {
+        if t.0.contains(['\u{2640}', '\u{2642}']) {
+            let fixed = font_safe(&t.0);
+            if fixed != t.0 {
+                t.0 = fixed;
+            }
+        }
+    }
+}
 fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
     for mut t in &mut q {
-        if t.0.contains(['¥', '\u{2640}', '\u{2642}']) {
+        if t.0.contains(['\u{2640}', '\u{2642}']) {
             let fixed = font_safe(&t.0);
             if fixed != t.0 {
                 t.0 = fixed;
@@ -2067,8 +2145,6 @@ fn font_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
-            // Money in the original texts reads like the game's own (D-43, see money()).
-            '¥' => out.push('$'),
             // No glyph in Poppins: "NIDORAN F", "NIDORAN M".
             '\u{2640}' => out.push_str(" F"),
             '\u{2642}' => out.push_str(" M"),
@@ -2198,8 +2274,12 @@ mod font_safe_tests {
         let mut bad: std::collections::BTreeMap<char, String> = Default::default();
         let bold = ttf_parser::Face::parse(super::ui_tokens::POPPINS_BOLD, 0).unwrap();
         let medium = ttf_parser::Face::parse(super::ui_tokens::POPPINS_MEDIUM, 0).unwrap();
+        // The sign is a glyph of the signs fonts (money_sign.rs), in both weights.
+        let signs_bold = ttf_parser::Face::parse(super::money_sign::SIGNS_BOLD, 0).unwrap();
+        let signs_medium = ttf_parser::Face::parse(super::money_sign::SIGNS_MEDIUM, 0).unwrap();
+        assert!(signs_bold.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some() && signs_medium.glyph_index(firered_native_prototype::POKE_DOLLAR).is_some());
         let mut check = |text: &str, from: &str| {
-            let lacks = |c: &char| !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
+            let lacks = |c: &char| *c != firered_native_prototype::POKE_DOLLAR && !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
             for c in super::font_safe(text).chars().filter(lacks) {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
@@ -2274,7 +2354,7 @@ mod font_safe_tests {
         assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKé BALLS.");
         assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKéMON and Pokémon…");
         assert_eq!(super::font_safe("“Hi” ‘there’"), "“Hi” ‘there’");
-        assert_eq!(super::font_safe("It cost ¥500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost $500! NIDORAN F and NIDORAN M");
+        assert_eq!(super::font_safe("It cost 500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost 500! NIDORAN F and NIDORAN M");
     }
 }
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the
@@ -2310,9 +2390,9 @@ fn max_fps(cap: Res<MaxFps>, mut last: Local<Option<std::time::Instant>>) {
     *last = Some(std::time::Instant::now());
 }
 
-fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>) {
-    // With --shots the capture folder takes a sheet of pictures (world_shots), not the one picture.
-    if c.path.is_none() || shots.active() {
+fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>, walk: Res<walk_check::Walk>) {
+    // With --shots the capture folder takes a sheet of pictures (world_shots), with --walk the walk's log, not the one picture.
+    if c.path.is_none() || shots.active() || walk.active() {
         return;
     }
     c.frame += 1;
