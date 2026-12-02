@@ -40,7 +40,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge, door_rule  # noqa: E402
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -696,8 +696,19 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     for md in md_list:
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
+    placed_buildings = []
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
+        # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
+        # entry whose own door is on a building already placed uses that building's door, and no second copy (a smaller
+        # one, with its own door slab beside the first's) stands over it.
+        if own is not None:
+            theirs = building_of(models, *own)
+            if any(rec_p is own[0] and theirs & keep_p for rec_p, keep_p in placed_buildings):
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
+                report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
+                                                shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
+                continue
         cands = candidates(models, md_list, e, own, fm)
         pl = place_building(models, cands, e, fm, ground_final, log) if cands else None
         if pl is None:
@@ -719,6 +730,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         b = dict(tile=list(e['at']), kind=e['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
         report['buildings'].append(b)
+        placed_buildings.append((rec, set(pl['keep'])))
         if not mine:
             report['standins'].append(b)
         if rec['name'] in {m2['row']['model'] for m2 in md_list}:
@@ -945,7 +957,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         return sources
 
     fills_path = os.path.join(out, '%s_fills.glb' % mid)
-    sources = place_fills(set())
+    # BL-3283: an entry with no Let's Go building has FireRed's building drawn behind its door by the game (kit pieces): no
+    # fill (a Let's Go tree) stands through it.
+    kit_body = door_rule.kit_body_cells(fm, maps, report.get('no_building', []))
+    sources = place_fills(kit_body)
     if sources:
         # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
@@ -957,7 +972,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:
                     f['dropped'] = True
-            sources = place_fills(dropped)
+            sources = place_fills(dropped | kit_body)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
             glb_merge.merge(sources, fills_path)

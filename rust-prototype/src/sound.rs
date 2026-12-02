@@ -195,6 +195,11 @@ impl Clip {
     }
 }
 
+/// The two sides' gains of a pan (-64 left to 63 right): equal power, so the middle is full on both sides.
+fn pan_gains(pan: i32) -> (f32, f32) {
+    let x = (pan.clamp(-64, 63) + 64) as f32 / 128.0 * std::f32::consts::FRAC_PI_2;
+    ((x.cos() * std::f32::consts::SQRT_2).min(1.0), (x.sin() * std::f32::consts::SQRT_2).min(1.0))
+}
 /// What kind of sound a voice is (the fanfare rule and the music turning down read it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -227,6 +232,8 @@ struct Head {
 struct Voice {
     key: u32,
     kind: Kind,
+    /// The gain it started with (a pan slide recomputes the two sides from it).
+    gain: f32,
     clip: Arc<Clip>,
     heads: Vec<Head>,
     left: f32,
@@ -311,6 +318,15 @@ impl Mixer {
     pub fn hold_song(&mut self, held: bool) {
         self.song_held = held;
     }
+    /// Moves every voice of one sound to a pan (-64 left to 63 right), as FireRed's SE12PanpotControl slides a sound across the
+    /// stage (the same equal-power law a start uses).
+    pub fn set_pan_key(&mut self, key: u32, pan: i32) {
+        let (left, right) = pan_gains(pan);
+        for v in self.voices.iter_mut().filter(|v| v.key == key) {
+            v.left = left * v.gain;
+            v.right = right * v.gain;
+        }
+    }
     /// Stops every voice of one sound (m4aSongNumStop).
     pub fn stop_key(&mut self, key: u32) {
         self.voices.retain(|v| v.key != key);
@@ -343,14 +359,13 @@ impl Mixer {
         if let Some(c) = p.chorus {
             heads.push(head(c));
         }
-        // Equal-power pan, so the middle is full on both sides.
-        let x = (p.pan.clamp(-64, 63) + 64) as f32 / 128.0 * std::f32::consts::FRAC_PI_2;
-        let (left, right) = ((x.cos() * std::f32::consts::SQRT_2).min(1.0), (x.sin() * std::f32::consts::SQRT_2).min(1.0));
+        let (left, right) = pan_gains(p.pan);
         let frames_per_sixtieth = f64::from(OUT_RATE) / f64::from(FRAMES_PER_SECOND);
         self.started += 1;
         self.voices.push(Voice {
             key: p.key,
             kind: p.kind,
+            gain: p.gain,
             clip: p.clip,
             heads,
             left: left * p.gain,
@@ -540,6 +555,10 @@ pub struct Sounds {
     pub music_volume: u8,
     pub sound_volume: u8,
     log: Vec<Request>,
+    /// The pan of every effect started with `effect_number_at`, in order (the request log keeps none), for the hidden runs' proofs.
+    pans: Vec<(u16, i32)>,
+    /// The effects asked for whose file is not in the installed set (only counted when the set is there at all), each said once.
+    missing: std::collections::BTreeSet<u16>,
     /// Sounds to start later (the Pokemon Center's heal): when, in `frames60`, and what.
     scheduled: Vec<(u64, Request)>,
     heal_active: bool,
@@ -566,6 +585,8 @@ impl Sounds {
             music_volume: 10,
             sound_volume: 10,
             log: Vec::new(),
+            pans: Vec::new(),
+            missing: std::collections::BTreeSet::new(),
             scheduled: Vec::new(),
             heal_active: false,
             heal_started: 0,
@@ -613,10 +634,32 @@ impl Sounds {
     /// An effect at a pan (-64 left to 63 right): PlaySE12WithPanning, a battle sound on its side.
     pub fn effect_number_at(&mut self, number: u16, pan: i32) {
         self.note(Request::Effect(number));
+        if self.pans.len() < LOG_CAP {
+            self.pans.push((number, pan));
+        }
         if let Some(clip) = self.bank.effect(number) {
             let gain = volume_gain(self.sound_volume);
             self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
+        } else if self.bank.has_files() && self.missing.insert(number) {
+            // The installed sounds are Setup's rendering: one without a file is a gap in it, said once, never a silence nobody hears.
+            eprintln!("sound: {} ({number}) is asked for but not in the installed set", song_name(number).unwrap_or("?"));
         }
+    }
+    /// The effects asked for whose file is not in the installed set, each once (empty when no set is installed at all).
+    pub fn missing_sounds(&self) -> &std::collections::BTreeSet<u16> {
+        &self.missing
+    }
+    /// SE12PanpotControl: a sound already sounding moves to a pan (a move's sound sliding from the user to the target). Asked for
+    /// in the pan log only (nothing else changes for the proofs); a sound that is not sounding is left alone.
+    pub fn set_effect_pan(&mut self, number: u16, pan: i32) {
+        if self.pans.len() < LOG_CAP {
+            self.pans.push((number, pan));
+        }
+        self.mixer.set_pan_key(u32::from(number), pan);
+    }
+    /// The pan of each effect started at a pan or slid, in order (number, pan).
+    pub fn effect_pans(&self) -> &[(u16, i32)] {
+        &self.pans
     }
     /// m4aSongNumStop: an effect by FireRed's name stops (the low-HP beep when the HP bar leaves red).
     pub fn stop_effect(&mut self, name: &str) {
@@ -1016,6 +1059,24 @@ mod tests {
         // The second voice of ENCOUNTER sits above the first.
         assert!(cry_semitones(15600, Some(20)) > cry_semitones(15600, None));
         assert!(cry_semitones(15800, None) > 0.0);
+    }
+
+    /// A sound asked for whose file is not in the installed set is counted once (and said once); with no set installed at all
+    /// nothing is a gap; a sound with its file is not counted; a pan slide of a sound that is not sounding changes nothing.
+    #[test]
+    fn a_sound_with_no_file_in_an_installed_set_is_counted_once() {
+        let (mut s, dir) = sounds_with(&[("se-5.wav", vec![1000; 64], 8000)]);
+        s.effect_number_at(5, 0);
+        s.effect_number_at(6, -64);
+        s.effect_number_at(6, 63);
+        s.effect_number_at(7, 0);
+        assert_eq!(s.missing_sounds().iter().copied().collect::<Vec<_>>(), [6, 7]);
+        s.set_effect_pan(6, 10);
+        assert_eq!(s.requests().len(), 4, "every ask is logged");
+        let _ = std::fs::remove_dir_all(dir);
+        let mut none = Sounds::new(None);
+        none.effect_number_at(6, 0);
+        assert!(none.missing_sounds().is_empty(), "no set installed: no gap to count");
     }
 
     fn sounds_with(files: &[(&str, Vec<i16>, u32)]) -> (Sounds, PathBuf) {

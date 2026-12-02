@@ -409,6 +409,8 @@ jobs:
           # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
           python -I tools/test_script_coverage.py
           if ($LASTEXITCODE) { throw 'a covered script uses a command, special or movement action the runner lacks (test_script_coverage.py)' }
+          python -I tools/test_script_songs.py
+          if ($LASTEXITCODE) { throw 'a script asks for a song Setup does not render (test_script_songs.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
           # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
           python -I tools/test_walkable_unchanged.py
@@ -420,9 +422,21 @@ jobs:
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
+          # ML-11: the Let's Go timeline and particle readers on hand-made bytes, the effects importer's rules, and the table of
+          # shipped moves it reads. The tests on Let's Go's own files are skipped here (CI has no game files).
+          python -I tools/letsgo/test_lg_effects.py
+          if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
           if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
+          # ML-7, ML-12, ML-13 (step L4's tool half): each move's own screen tasks as FireRed's scripts read them; the checked-in
+          # data/move-screen-tasks.json must be what the tool makes (its pairing of the added moves is read from move-sounds.json).
+          python -I tools/test_move_tasks.py
+          if ($LASTEXITCODE) { throw 'move_tasks.py tests failed, or data/move-screen-tasks.json differs from what the tool makes' }
+          # ML-3: every shipped move has exactly one look row, the recipes' sorting on known moves, and the checked-in
+          # move-looks.json is what the generator makes from this run's data (this test FAILS, never skips, when CI is set).
+          python -I tools/test_gen_move_looks.py
+          if ($LASTEXITCODE) { throw 'test_gen_move_looks.py failed, or move-looks.json differs from what tools/gen_move_looks.py makes' }
           # Setup's payload stages every file an importer imports or runs (the released scenery importer included).
           python -I tools/test_payload_importers.py
           if ($LASTEXITCODE) { throw 'an importer needs a file Setup does not stage (test_payload_importers.py)' }

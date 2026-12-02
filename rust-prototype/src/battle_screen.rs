@@ -28,6 +28,10 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
+    /// The after-catch screen that is open (after_catch.rs), and the nickname the player gave the Pokemon just caught (the field puts it on
+    /// the Pokemon when it gives it to the team or a box).
+    pub after: Option<super::after_catch::Flow>,
+    pub caught_nick: Option<String>,
     /// A scripted battle is playing (scripted_battle.rs): a battle the player takes no part in.
     pub demo: Option<super::scripted_battle::Scene>,
     /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
@@ -258,6 +262,8 @@ impl Screen {
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            after: None,
+            caught_nick: None,
             demo: None,
             trainer_pic: None,
             modern: false,
@@ -499,6 +505,12 @@ impl Screen {
         self.team = None;
         self.item_move = None;
         self.error.clear();
+        // FireRed's first battle: OAK's lesson on the first POTION, said before the item's own lines (CompleteWhenChoseItem,
+        // battle_controller_oak_old_man.c 385-395: FIRST_BATTLE_MSG_FLAG_HP_RESTORE, 0x4, set once).
+        if self.battle.first_battle && self.battle.flags & 4 == 0 && data.ids.get("ITEM_POTION") == Some(&item) {
+            self.battle.flags |= 4;
+            firered_native_prototype::engine::say_oak(&mut self.battle, "gText_KeepAnEyeOnHP", state.player_name());
+        }
         self.battle.log.extend(lines);
         if let Err(e) = self.battle.use_item(&self.data) {
             self.error = e;
@@ -1096,7 +1108,10 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
 pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize) -> bool {
     match action {
         Action::Move(slot) => slot < own_moves,
-        Action::Catch | Action::Run | Action::BallPrev | Action::BallNext => is_wild,
+        // CT-5: a ball may be thrown at a trainer's Pokemon too, as FireRed's BAG lets it (the battle says why it is no use: "The TRAINER
+        // blocked the BALL!" and "Don't be a thief!"); running is for a wild one.
+        Action::Catch | Action::BallPrev | Action::BallNext => is_wild || integrated,
+        Action::Run => is_wild,
         Action::Team => integrated,
         Action::Reset | Action::Close => !integrated,
         // The chooser has a button for each Pokémon in the team, and no empty ones.
@@ -2263,10 +2278,10 @@ mod tests {
         for choice in super::CHOICES {
             assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
         }
-        // A trainer battle in the world: no ball, no running.
+        // A trainer battle in the world: a ball (FireRed's lines say why it is no use), no running.
         let trainer = |a| button_exists(a, 4, false, true, 6);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
-        assert!(!trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
+        assert!(trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
         // The rival's own battle screen: its two keys, and nothing it cannot do.
         let rival = |a| button_exists(a, 2, false, false, 1);
         assert!(rival(Action::Reset) && rival(Action::Close));
@@ -2452,6 +2467,33 @@ mod tests {
         assert_eq!(held(&s, "ITEM_POTION"), potions - 1);
         assert!(screen.battle.mons[0].hp > 1 && screen.bag.is_none(), "healed, and the BAG closed");
         assert!(screen.battle.log.iter().any(|l| l.contains("HP was restored")), "{:?}", screen.battle.log);
+    }
+
+    /// OAK's "Keep your eyes on your POKeMON's HP." (gText_KeepAnEyeOnHP): FireRed's first battle says it at the first POTION, before the
+    /// potion's own lines, once (FIRST_BATTLE_MSG_FLAG_HP_RESTORE); an ordinary battle never.
+    #[test]
+    fn oak_says_keep_an_eye_on_hp_at_the_first_potion_of_the_first_battle_only() {
+        let oak = |s: &Sess| firered_native_prototype::engine::string_pages("gText_KeepAnEyeOnHP", s.state.player_name())[0].clone();
+        for first in [true, false] {
+            let mut s = session(Some(0));
+            carry(&mut s, &[("ITEM_POTION", 3)]);
+            let mut screen = wild_screen(&s, true);
+            screen.battle.first_battle = first;
+            screen.battle.flags = if first { 0 } else { 3 };
+            screen.battle.mons[0].hp = 1;
+            let potion = s.data.ids["ITEM_POTION"];
+            let said = oak(&s);
+            screen.use_item_now(potion, 0, 0, &mut s);
+            let at = screen.battle.log.iter().position(|l| *l == said);
+            let healed = screen.battle.log.iter().position(|l| l.contains("HP was restored"));
+            assert_eq!(at.is_some(), first, "{:?}", screen.battle.log);
+            if let (Some(at), Some(healed)) = (at, healed) {
+                assert!(at < healed, "OAK first, then the potion's line");
+            }
+            screen.battle.mons[0].hp = 1;
+            screen.use_item_now(potion, 0, 0, &mut s);
+            assert!(screen.battle.log.iter().filter(|l| **l == said).count() <= usize::from(first), "once: {:?}", screen.battle.log);
+        }
     }
 
     /// CH-2, CH-3, CH-11 (c): with the team and every box full, FireRed's line is shown in the BAG, the BAG stays open,

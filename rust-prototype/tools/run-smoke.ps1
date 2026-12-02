@@ -242,7 +242,7 @@ if ($InPlace) {
 }
 
 $names = @{ 'smoke' = 'smoke-result.json'; 'diagonal-smoke' = 'smoke-result.json'; 'free-smoke' = 'smoke-result.json' }
-$pictures = @{ 'team-smoke' = 'team-*.png'; 'service-smoke' = 'service-*.png'; 'shop-smoke' = 'shop-*.png'; 'choice-smoke' = 'choice-*.png'; 'bill-smoke' = 'bill-*.png'; 'pc-smoke' = 'pc-*.png'; 'exhibit-smoke' = 'exhibit-*.png'; 'own-smoke' = 'own-*.png'; 'battle-flow-smoke' = 'battle-flow-*.png'; 'pad-smoke' = 'pad-smoke-*.png'; 'smoke' = 'smoke-grid-*.png'; 'diagonal-smoke' = 'smoke-diagonal-*.png'; 'free-smoke' = 'smoke-free-*.png' }
+$pictures = @{ 'team-smoke' = 'team-*.png'; 'service-smoke' = 'service-*.png'; 'shop-smoke' = 'shop-*.png'; 'choice-smoke' = 'choice-*.png'; 'bill-smoke' = 'bill-*.png'; 'pc-smoke' = 'pc-*.png'; 'exhibit-smoke' = 'exhibit-*.png'; 'own-smoke' = 'own-*.png'; 'battle-flow-smoke' = 'battle-flow-*.png'; 'battle-looks-smoke' = 'looks-*.png'; 'pad-smoke' = 'pad-smoke-*.png'; 'smoke' = 'smoke-grid-*.png'; 'diagonal-smoke' = 'smoke-diagonal-*.png'; 'free-smoke' = 'smoke-free-*.png' }
 $Result = $null
 if (!$NoResult) {
     $Result = Join-Path $dir $(if ($names.ContainsKey($Mode)) { $names[$Mode] } else { "$Mode-result.json" })

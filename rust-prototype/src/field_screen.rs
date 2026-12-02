@@ -47,6 +47,13 @@ pub(super) fn white_out(
 }
 
 
+/// What a line the field shows waits for (Field::text_wait).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextWait {
+    Button,
+    Nothing,
+}
+
 /// Whether a script stopped at `waiting` is waiting for the player's button.
 fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
@@ -69,6 +76,11 @@ pub(super) struct Field {
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
+    /// What the line in the box waits for: a button (the default: the wait mark and the Continue prompt show, #255) or
+    /// nothing (fishing's dots: neither shows).
+    pub(super) text_wait: TextWait,
+    /// The wild battle about to start is a fished one: on water, for the conditions that ask (the DIVE BALL under MODERN).
+    pub(super) wild_on_water: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
     /// multiple choice that follows (cleared by closemessage).
     last_page: String,
@@ -154,6 +166,8 @@ pub(super) struct Field {
     shift_pending: bool,
     /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
+    /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
+    pub(super) fade: super::script_music::ScriptFade,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
@@ -168,7 +182,7 @@ impl Field {
     /// movement, a sound) waits for no button: the wait mark and the Continue prompt are not shown (FireRed's waitmessage
     /// is not a button wait).
     pub(super) fn waits_for_button(&self) -> bool {
-        button_wait(self.waiting.as_ref())
+        self.text_wait == TextWait::Button && button_wait(self.waiting.as_ref())
     }
     /// PlayTrainerEncounterMusic, the one place that decides song or none for a trainer who spotted the player and one who was
     /// talked to alike: his song begins, unless the battle's mode (the one his own `trainerbattle` names) is one of FireRed's two that
@@ -183,6 +197,26 @@ impl Field {
     pub(super) fn selected_person(&self) -> u16 {
         self.selected
     }
+    /// Every trainer a map's objects make that can see a player (its script starts with the trainer's battle, as
+    /// `first_seeing` reads it), by the game's own data and not by who stands there now: its hide flag clear, where it
+    /// stands, the lines it looks along (one for a trainer that faces one way, all four for one that turns or walks)
+    /// and how far, and its trainer number. The story smoke's training rule reads it (0.12.0 G-2).
+    pub(super) fn stands_on(&self, map: &str, state: &State) -> Vec<Stand> {
+        use firered_native_prototype::{actors, EAST, NORTH, SOUTH, WEST};
+        let Some(m) = self.actor_data.maps.get(map) else { return Vec::new() };
+        m.objects
+            .iter()
+            .filter(|o| o.flag == 0 || !state.events.flag_get(o.flag))
+            .filter_map(|o| {
+                let trainer = Vm::start(&self.data, &o.script).ok()?.peek_trainer(&self.data)?;
+                let looks = match actors::kind(o.movement) {
+                    actors::Kind::Stand => vec![actors::facing(o.movement)],
+                    _ => vec![NORTH, SOUTH, WEST, EAST],
+                };
+                Some(Stand { script: o.script.clone(), trainer, at: o.at, looks, sight: o.trainer_sight })
+            })
+            .collect()
+    }
     pub fn new(seed: u16) -> Self {
         Self {
             data: Data::source(),
@@ -196,6 +230,8 @@ impl Field {
             buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
+            text_wait: TextWait::Button,
+            wild_on_water: false,
             last_page: String::new(),
             comparison: 0,
             actors: Actors::default(),
@@ -243,6 +279,7 @@ impl Field {
             trainer_label: String::new(),
             shift_pending: false,
             pc: Default::default(),
+            fade: Default::default(),
             teleporter: Default::default(),
         }
     }
@@ -327,6 +364,8 @@ impl Field {
         // What a script lit or opened ends with it, in this one place (an end, an early end, "I'm stuck"): the PC's screen goes dark.
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
+        // A fade that was still going stops at once, and a colour it held is gone.
+        self.fade.abandon();
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
     /// script waits can act again after the move.
@@ -1380,8 +1419,8 @@ fn wild_catch_context(
         // FireRed has no underwater map type, so Dive Ball remains x1.
         underwater: false,
         target_previously_caught: state.pokedex.caught(species),
-        // CT-6i: "on the water" is false until the game has water to meet a Pokemon on (no surfing or fishing
-        // encounter exists yet); the DIVE BALL's Modern condition waits for it.
+        // CT-6i: "on the water": false here; a fished battle sets it (begin_wild_battle, Field::wild_on_water) and a surfing
+        // one will; the DIVE BALL's Modern condition reads it.
         on_water: false,
         // CT-6d: the kinds caught, from the POKeDEX (the National list), for the critical capture's chance.
         kinds_caught: state.pokedex.count(true, true),
@@ -1437,7 +1476,10 @@ pub(super) fn begin_wild_battle(
         .ok_or("Missing source catch rate")?
         .parse::<u16>()
         .map_err(|_| "Invalid source catch rate")?;
-    let catch_context = wild_catch_context(data, state, wild.species)?;
+    // FireRed's StartWildBattle sets nothing for a fished battle (the terrain is the player's own tile as ever); the newest
+    // games' DIVE BALL asks whether the battle is on water, which a fished one is.
+    let mut catch_context = wild_catch_context(data, state, wild.species)?;
+    catch_context.on_water = std::mem::take(&mut field.wild_on_water);
     state.pokedex.set_seen(wild.species, wild.personality)?;
     state.meet_here(&simulation.game.map, wild.species);
     battle.battle = firered_native_prototype::battle::Battle::wild(
@@ -1472,6 +1514,15 @@ pub(super) fn begin_wild_battle(
     battle.switch_to = None;
     field.waiting = Some(Host::WildBattle);
     Ok(())
+}
+
+/// A trainer as a map's own data places it (`Field::stands_on`).
+pub(super) struct Stand {
+    pub script: String,
+    pub trainer: u16,
+    pub at: firered_native_prototype::Cell,
+    pub looks: Vec<firered_native_prototype::Cell>,
+    pub sight: u8,
 }
 
 /// A trainer that has seen the player (TRAINERS-who-see-you.md T-b, trainer_see.c): the "!" over it for a second,
@@ -1698,6 +1749,7 @@ pub(super) fn update(
     mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
+    mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     scenery: Option<Res<super::models::Scenery>>,
 ) {
@@ -1706,6 +1758,11 @@ pub(super) fn update(
     // battle (a trainer who could not battle) leaves none playing.
     if field.encounter.is_some() && (battle.active || (field.vm.is_none() && field.sighting.is_none() && simulation.game.pending_script.is_none())) {
         field.encounter = None;
+    }
+    // The song a map load (and the return from a battle) starts: the saved one, else the location's own (script_music.rs).
+    {
+        let default = simulation.world.map(&simulation.game.map).music;
+        script_music.sync(&simulation.game.map.clone(), default, battle.active, session.state.saved_music);
     }
     // Y-6: the scripts' texts say the save's names.
     if field.names[0] != session.state.player_name() || field.names[1] != session.state.rival_name() {
@@ -1810,6 +1867,10 @@ pub(super) fn update(
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
     field.actor_time += delta;
+    // The frames that went by, for the music's fades and the screen's (a script waits for them as FireRed's does).
+    let frames = (delta * firered_native_prototype::TICK_HZ) as f32;
+    script_music.tick(frames, sound.sounds.fanfare_waiting());
+    field.fade.tick(frames);
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
@@ -1862,6 +1923,10 @@ pub(super) fn update(
                 if battle.battle.caught {
                     if let Some(mut captured) = field.wild_mon.take() {
                         battle.battle.mons[1].sync_to_pokemon(&mut captured);
+                        // CT-3: the nickname the player gave it after the catch.
+                        if let Some(nick) = battle.caught_nick.take() {
+                            captured.nickname = Some(nick);
+                        }
                         let caught_species = captured.species;
                         let caught_personality = captured.personality;
                         match state.give_mon(core_data, captured) {
@@ -1876,18 +1941,16 @@ pub(super) fn update(
                                 box_id,
                                 ..
                             }) => {
-                                // The box's own name (PokemonStorage::name), read before the save's error may be set.
-                                let box_name = state.storage.name(usize::from(box_id)).to_string();
+                                // Where it went is said in FireRed's words while the battle is still on screen (the director,
+                                // from the same rule); the once-per-box flag that message sets is set here, as FireRed's does.
+                                let name = super::team_screen::species_name(core_data, caught_species);
+                                let strings = firered_native_prototype::engine::active();
+                                let _ = state.sent_to_pc_pages(box_id, &name, &|id| strings.and_then(|b| b.strings.get(id).cloned()));
                                 if let Err(e) =
                                     state.pokedex.set_caught(caught_species, caught_personality)
                                 {
                                     session.error = format!("Pokédex update unavailable: {e}");
                                 }
-                                simulation.game.dialogue = Some((
-                                    "Pokémon Storage".into(),
-                                    vec![format!("The caught Pokémon was transferred to {box_name}.")],
-                                    0,
-                                ));
                             }
                             Ok(firered_native_prototype::core::GiveMonResult::Full) => {
                                 session.error =
@@ -2238,6 +2301,18 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // `fadeoutbgm`: until the song is paused or stopped (scrcmd.c IsBGMPausedOrStopped).
+                Host::WaitMusicPause => {
+                    if !script_music.paused_or_stopped() {
+                        return Ok(());
+                    }
+                }
+                // `fadescreen`: until the palette fade is over (IsPaletteNotActive).
+                Host::WaitScreenFade => {
+                    if field.fade.active() {
+                        return Ok(());
+                    }
+                }
                 // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
                 // The PC's storage (the boxes) is open: the script waits for it to close (`waitstate`).
                 Host::Special { ref name, .. } if name == "ShowPokemonStorageSystemPC" => {
@@ -2290,6 +2365,8 @@ pub(super) fn update(
                     if std::mem::take(&mut field.transition) {
                         field.actors.make_from_templates(&session.state);
                         simulation.dirty = true;
+                        // The map's song is picked after its OnTransition script (a `savebgm` there decides it).
+                        script_music.settle();
                     }
                     field.stop();
                     // The player stays held while a map's entry scripts and scenes are still to be looked at.
@@ -2517,6 +2594,26 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {}
+                    // Waits the field makes itself after the two below; the script never asks for them.
+                    Host::WaitMusicPause | Host::WaitScreenFade => {}
+                    // The music a script asks for (script_music.rs): at the command, through the one path every song takes.
+                    Host::Music(cmd) => {
+                        let default = simulation.world.map(&simulation.game.map).music;
+                        script_music.command(cmd, default);
+                        // The saved song is the save's (gSaveBlock1.savedMusic).
+                        session.state.saved_music = script_music.saved();
+                        eprintln!("{}", script_music.log.last().map_or("", String::as_str));
+                        if matches!(cmd, firered_native_prototype::field::MusicCmd::FadeOut(_)) {
+                            field.waiting = Some(Host::WaitMusicPause);
+                            return Ok(());
+                        }
+                    }
+                    Host::FadeScreen { mode, delay } => {
+                        field.fade.start(mode, delay);
+                        eprintln!("{}", field.fade.log.last().map_or("", String::as_str));
+                        field.waiting = Some(Host::WaitScreenFade);
+                        return Ok(());
+                    }
                     Host::Warp {
                         map: number,
                         warp_id: _,
@@ -2542,7 +2639,10 @@ pub(super) fn update(
                             )?;
                         }
                         field.actors.sync(&mut simulation.world, &session.state);
+                        // A screen held white goes on into the map: it lifts from white (fade.rs), not from black.
+                        let white = field.fade.white_now();
                         field.stop();
+                        field.fade.hand_white_to_warp(white);
                         // A warp a script makes enters the map as any warp does: its map scripts run (OnTransition
                         // first), and then its people are made (FireRed's LoadMapFromWarp).
                         field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
@@ -2848,6 +2948,10 @@ pub(super) fn update(
     if let Err(error) = result {
         end_early(&mut field, &session, &mut simulation.game, &error);
     }
+    // A fade to black or white keeps the screen that colour until a fade from it, or until the script is over.
+    if field.vm.is_none() && field.waiting.is_none() {
+        field.fade.release();
+    }
     if field.actors.fixture {
         // Words with no script (story scripts off): the person spoken to turns to the player.
         if simulation.game.dialogue.is_some() && field.vm.is_none() {
@@ -3074,6 +3178,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
+    .init_resource::<super::script_music::ScriptMusic>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
     .insert_resource(ButtonInput::<KeyCode>::default())
@@ -4734,6 +4839,7 @@ mod scripted_walk_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -4905,6 +5011,7 @@ mod trainer_music_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -5248,6 +5355,7 @@ mod exhibit_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
         .init_resource::<super::super::exhibit::View>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -5350,6 +5458,322 @@ mod exhibit_tests {
             frame(&mut app, k, 8);
             assert!(app.world().resource::<Field>().exhibit().is_none() && app.world().resource::<super::super::exhibit::View>().closeup.is_none(), "frame {k}");
         }
+    }
+}
+
+#[cfg(test)]
+mod script_music_tests {
+    use super::*;
+    use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
+
+    /// An app with the field's own update system for `map` (the stand-in for the whole game: the world, a saved game, the actors),
+    /// whose clock the test moves one FireRed frame at a time.
+    fn script_app(world: &firered_native_prototype::World, map: &str) -> App {
+        let mut game = Game::new(world, map);
+        game.map = map.into();
+        let mut session = Session::open(Default::default(), false, &mut game, world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = true;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        // The sound player's clock runs (a fanfare's wait ends), as in the game.
+        .add_systems(Update, (crate::sound_device::advance, update).chain());
+        app
+    }
+
+    /// One FireRed frame: the clock moves by it, A is pressed when a line waits for it (every fourth frame, as a player taps).
+    fn frame(app: &mut App, press: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / firered_native_prototype::TICK_HZ));
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            if press {
+                keys.press(KeyCode::Space);
+            }
+        }
+        app.update();
+    }
+
+    /// The scripts' music and fades through the real update (BL-3335 STUBS "the scripts' music and fades"): Pewter's singing
+    /// JIGGLYPUFF (`fadeoutbgm 0`, `playbgm MUS_JIGGLYPUFF`, `delay 455`, `playbgm MUS_POKE_CENTER, 1`) asks its songs at its
+    /// commands, waits the 64 frames of the pause fade, and leaves the Center's song saved; Cerulean's Rocket grunt fades the
+    /// screen to black and back (`fadescreen FADE_TO_BLACK`, `FADE_FROM_BLACK`) in FireRed's 23 frames each, the script waiting.
+    #[test]
+    fn a_scripts_songs_and_fades_come_at_their_commands_and_last_firereds_frames() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        // -- the song
+        let mut app = script_app(&world, "pewter_center");
+        app.world_mut().resource_mut::<Simulation>().game.pending_script = Some(("PewterCity_PokemonCenter_1F_EventScript_Jigglypuff".into(), String::new()));
+        let (mut asked, mut at) = (Vec::new(), 0usize);
+        for n in 0..1500 {
+            let waiting = app.world().resource::<Simulation>().game.dialogue.is_some();
+            frame(&mut app, waiting && n % 4 == 0);
+            let log = &app.world().resource::<crate::script_music::ScriptMusic>().log;
+            while at < log.len() {
+                asked.push((n, log[at].clone()));
+                at += 1;
+            }
+            if asked.iter().any(|(_, l)| l.contains("Save") || l.contains("save: true")) && !app.world().resource::<Field>().active() {
+                break;
+            }
+        }
+        let lines: Vec<&str> = asked.iter().map(|(_, l)| l.as_str()).collect();
+        assert!(lines[0].contains("FadeOut(0)") && lines[1].contains("Play { song: 276, save: false }") && lines[2].contains("Play { song: 303, save: true }"), "{asked:?}");
+        let fade_wait = asked[1].0 - asked[0].0;
+        assert!((64..=66).contains(&fade_wait), "the pause fade is 64 frames, the script waits for it: {fade_wait}");
+        let sung = asked[2].0 - asked[1].0;
+        assert!(sung >= 455, "`delay 455` after the song starts: {sung}");
+        let music = app.world().resource::<crate::script_music::ScriptMusic>();
+        assert_eq!((music.saved(), music.field_song(0)), (303, (303, true)), "the Center's song is the saved one");
+        // -- the fade
+        let mut app = script_app(&world, "cerulean");
+        app.world_mut().resource_mut::<Simulation>().game.pending_script = Some(("CeruleanCity_EventScript_GruntDefeated".into(), String::new()));
+        let (mut started, mut ended, mut frames_seen) = (Vec::new(), Vec::new(), 0u32);
+        let mut was_active = false;
+        for n in 0..3000 {
+            let waiting = app.world().resource::<Simulation>().game.dialogue.is_some();
+            frame(&mut app, waiting && n % 4 == 0);
+            let fade = &app.world().resource::<Field>().fade;
+            if fade.count as usize > started.len() {
+                started.push(n);
+            }
+            if was_active && !fade.active() {
+                ended.push(n);
+            }
+            was_active = fade.active();
+            frames_seen = n;
+            if started.len() == 2 && ended.len() == 1 {
+                break;
+            }
+        }
+        let (field, game) = (app.world().resource::<Field>(), &app.world().resource::<Simulation>().game);
+        assert_eq!((started.len(), ended.len()), (2, 1), "two fades in {frames_seen} frames; the script {:?} waits on {}; line {:?}; error {:?}", field.script_label, field.waiting_on(), game.dialogue.as_ref().map(|d| d.1.clone()), app.world().resource::<Session>().error);
+        // The first fade ends in the very update the script goes on with the second (nothing takes a frame between them: removeobject).
+        assert_eq!(started[1] - started[0], 23, "to black: BeginNormalPaletteFade 0 to 16 at delay 0 is 23 frames");
+        assert_eq!(ended[0] - started[1], 23, "and back from black: 23 frames");
+    }
+}
+
+/// The scripts' songs reach the music itself (BL-3335): the real field update, then the real music system, from the player's A (or
+/// from the map's own entry); what is asserted is the song the game WANTS (`Music::wanted`) and the volume, not the script music's own
+/// state. No window, no sound: the music is silent, its choice is kept for the tests.
+#[cfg(test)]
+mod songs_reach_the_music_tests {
+    use super::*;
+    use crate::music::{Music, MAP_SONGS};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).
+    fn songs(tag: &str, skip: &[&str]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("fr3d-songs-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        for f in MAP_SONGS.iter().map(|(_, f)| *f).chain(["battle_trainer", "battle_wild", "victory_trainer", "victory_wild", "caught"]) {
+            if !skip.contains(&f) {
+                std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+            }
+        }
+        dir
+    }
+
+    fn app(world: &firered_native_prototype::World, map: &str, at: Cell, facing: Cell, dir: &std::path::Path, vars: &[(u16, u16)], battles: bool) -> App {
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut game = Game::new(world, map);
+        game.position = at;
+        game.facing = facing;
+        let mut session = Session::new_game_as(Default::default(), &mut game, world, firered_native_prototype::core::Play::Story);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        for (var, value) in vars {
+            session.state.events.var_set(*var, *value).unwrap();
+        }
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = true;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(battles, Default::default(), false))
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .init_resource::<crate::battle_director::Director>()
+        .init_resource::<crate::evolution_screen::Evolution>()
+        .insert_resource(crate::welcome_screen::WelcomeScreen::new(intro))
+        .insert_resource(Music::new(dir.to_path_buf(), true))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, (crate::sound_device::advance, update, crate::music::update).chain());
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        app
+    }
+
+    /// One FireRed frame; A pressed when asked.
+    fn frame(app: &mut App, press: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / firered_native_prototype::TICK_HZ));
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            if press {
+                keys.press(KeyCode::Space);
+            }
+        }
+        app.update();
+    }
+
+    fn wanted(app: &App) -> &'static str {
+        app.world().resource::<Music>().wanted.unwrap_or("(none)")
+    }
+
+    fn volume(app: &App) -> f32 {
+        app.world().resource::<crate::script_music::ScriptMusic>().volume()
+    }
+
+    /// Plays frames, A on the first and on every fourth frame a line waits; the songs wanted in their order (a repeat is one), each with
+    /// the frame it began and the lowest volume it had; ends when `done` says so or after `limit` frames.
+    fn play(app: &mut App, limit: u32, done: impl Fn(&App) -> bool) -> Vec<(&'static str, u32, f32)> {
+        let mut seen: Vec<(&'static str, u32, f32)> = Vec::new();
+        let mut ended: Option<u32> = None;
+        for n in 0..limit {
+            // A every fourth frame, as a player taps: it starts the talk (once the map's entry is over) and reads the lines on.
+            frame(app, n % 4 == 0 && ended.is_none());
+            let (song, vol) = (wanted(app), volume(app));
+            match seen.last_mut() {
+                Some(last) if last.0 == song => last.2 = last.2.min(vol),
+                _ => seen.push((song, n, vol)),
+            }
+            if ended.is_none() && n > 20 && done(app) {
+                ended = Some(n);
+            }
+            // After the script, long enough for a fade it started to finish (fadedefaultbgm: 128 frames).
+            if ended.is_some_and(|e| n >= e + 200) {
+                break;
+            }
+        }
+        seen
+    }
+
+    fn jigglypuff(world: &firered_native_prototype::World, dir: &std::path::Path) -> App {
+        // Where A reaches it: the cell below it, facing up (the singer stands at (2, 2)).
+        app(world, "pewter_center", Cell(2, 3), Cell(0, -1), dir, &[], false)
+    }
+
+    /// Pewter's singing JIGGLYPUFF, from A on it: the Center's song falls to nothing in the 64 frames the script waits (`fadeoutbgm 0`),
+    /// its own song then sounds at full volume for the 455 frames of `delay`, and the Center's song comes back (and is the one the
+    /// save keeps). The song the game wants is what is asserted.
+    #[test]
+    fn jigglypuffs_song_reaches_the_music_and_the_centers_song_is_kept_in_the_save() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let dir = songs("jiggly", &[]);
+        let mut a = jigglypuff(&world, &dir);
+        let seen = play(&mut a, 2500, |a| a.world().resource::<Session>().state.saved_music == 303 && !a.world().resource::<Field>().active());
+        let order: Vec<&str> = seen.iter().map(|s| s.0).collect();
+        assert_eq!(order, ["song-303", "song-276", "song-303"], "the Center's, JIGGLYPUFF's, the Center's again: {seen:?}");
+        assert_eq!(seen[0].2, 0., "the Center's song fell to silence before the next began (fadeoutbgm)");
+        assert_eq!(seen[1].2, 1., "JIGGLYPUFF's song at full volume");
+        let sung = seen[2].1 - seen[1].1;
+        assert!(sung >= 455, "`delay 455` after the song starts: {sung}");
+        assert_eq!(a.world().resource::<Session>().state.saved_music, 303, "the save keeps the Center's song");
+        let _ = std::fs::remove_dir_all(dir);
+        // The same without the song's file: silence for its whole stretch, one line and one number.
+        let dir = songs("jiggly-missing", &["song-276"]);
+        let mut a = jigglypuff(&world, &dir);
+        let seen = play(&mut a, 2500, |a| a.world().resource::<Session>().state.saved_music == 303 && !a.world().resource::<Field>().active());
+        let order: Vec<&str> = seen.iter().map(|s| s.0).collect();
+        assert_eq!(order, ["song-303", "", "song-303"], "silence where JIGGLYPUFF's song is missing: {seen:?}");
+        assert_eq!(a.world().resource::<crate::script_music::ScriptMusic>().unrendered, [276], "named once");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// OAK's lab as the story enters it (the scene variable at 1): the map's OnTransition script saves OAK's song, and the lab plays it
+    /// from the first frame of the entry, not the lab's own; it is the save's.
+    #[test]
+    fn oaks_lab_plays_oaks_song_as_the_story_enters_it() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let dir = songs("lab", &[]);
+        // VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB = 1: OAK walked his player in.
+        let mut a = app(&world, "lab", Cell(6, 12), Cell(0, -1), &dir, &[(0x4055, 1)], false);
+        let seen = play(&mut a, 60, |_| false);
+        assert_eq!(seen.first().map(|s| s.0), Some("song-302"), "OAK's song from the entry: {seen:?}");
+        assert_eq!(a.world().resource::<Session>().state.saved_music, 302);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The early rival on Route 22 (`playbgm MUS_ENCOUNTER_RIVAL`, the battle, `playbgm MUS_RIVAL_EXIT`, `fadedefaultbgm`): the songs
+    /// the game wants, in FireRed's order, the battle's song fading out for 80 frames after the battle before the map's starts.
+    #[test]
+    fn the_rivals_entrance_asks_the_songs_in_firereds_order() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let dir = songs("rival", &[]);
+        // VAR_MAP_SCENE_ROUTE22 = 1; the player arrives on the rival's trigger (33, 5).
+        let mut a = app(&world, "route22", Cell(33, 5), Cell(1, 0), &dir, &[(0x4054, 1)], true);
+        let seen = play(&mut a, 6000, |a| a.world().resource::<Session>().state.events.var_get(0x4054) == Ok(2) && !a.world().resource::<Field>().active());
+        // (The map's own song may not have been heard before the entry's trigger began the rival's.)
+        let order: Vec<&str> = seen.iter().map(|s| s.0).filter(|s| !s.starts_with("victory")).skip_while(|s| *s == "song-293").collect();
+        assert_eq!(order, ["song-315", "battle_trainer", "song-293", "song-316", "song-293"], "{seen:?}");
+        // The battle's song fell for 80 frames before the map's came (battle_trainer lasts through them).
+        let fight = seen.iter().position(|s| s.0 == "battle_trainer").unwrap();
+        assert!(seen[fight].2 < 0.1, "the battle's song faded out after the battle: {seen:?}");
+        assert!(seen[fight + 1].1 - seen[fight].1 >= 80, "...for at least 80 frames: {seen:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

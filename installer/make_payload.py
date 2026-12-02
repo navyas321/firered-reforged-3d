@@ -43,7 +43,7 @@ STRIP = GCC.parent / 'strip.exe'
 GAME_EXE = 'FireRed Native 3D Prototype.exe'
 INSTALLED_EXE = 'FireRed Reforged 3D.exe'
 # Folders that only ever hold files made from the player's own games: never packed.
-PRIVATE_ASSETS = {'battle', 'music', 'letsgo', 'models'}
+PRIVATE_ASSETS = {'battle', 'music', 'letsgo', 'letsgo_effects', 'models'}
 # The only asset folders a release carries (an allowlist, so nothing else slips in).
 SHIPPED_ASSETS = {'shaders', 'textures'}
 DEFAULT_CONFIG = ('[Prototype]\nbattle_slice=1\nsource_textures=1\nmusic=0\nfree_movement=1\nthird_person=1\n'
