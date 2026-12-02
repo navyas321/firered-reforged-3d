@@ -703,6 +703,8 @@ pub(super) struct Player {
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
     pub body: [Vec3; 2],
+    /// The view the battle had when the look began: one rule gives it back whatever ends the look (its end, a cut, the battle's end).
+    look_view: Option<Option<View>>,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -1038,6 +1040,9 @@ impl Player {
             }
         }
         let Some(beat) = self.current.clone() else {
+            if let Some(v) = self.look_view.take() {
+                self.view = v;
+            }
             self.black = 0.;
             self.white = 0.;
             self.fx = None;
@@ -1061,6 +1066,7 @@ impl Player {
             // drawn for the row's length; the look is gone the frame the beat ends.
             Beat::MoveLook { side, target, move_id, class, at_self, charging, turn, .. } => {
                 if !was_looking {
+                    self.look_view = Some(self.view);
                     self.apply(Beat::Act(Act::Attack { side: *side, class: *class, at_self: *at_self, move_id: move_id.clone() }));
                     // The camera is the row's (ML-5): a look on the user alone keeps the view the attack had on its side (set by the
                     // apply above); one that travels to or lands on the target uses the view that holds both. The view the battle had
@@ -1287,6 +1293,12 @@ impl Player {
                 }
             }
         };
+        // Whatever ends a look (its end, a cut by another beat) gives back the view the battle had before it.
+        if self.look.is_none() {
+            if let Some(v) = self.look_view.take() {
+                self.view = v;
+            }
+        }
         if done {
             match &beat {
                 Beat::LineOut(_, side) => {
@@ -2608,6 +2620,36 @@ mod tests {
         p.step(0.6, false, false);
         p.step(0.01, false, false);
         assert!(p.choosing());
+    }
+
+    /// The camera is the row's (ML-5) and what ends a look gives back the view the battle had: a look on the user alone keeps the attack's
+    /// side view while it plays and, cut by another beat (a switch, here) or ended, the view returns; a look that lands on the target
+    /// holds both Pokemon and the view returns the same way.
+    #[test]
+    fn a_look_gives_back_the_view_when_it_ends_or_is_cut() {
+        let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false };
+        // HARDEN is on the user alone: the side view while it plays; a switch cuts it; the view is back.
+        let mut p = Player::default();
+        p.begin(vec![look("MOVE_HARDEN"), Beat::Line("after".into()), Beat::Choose]);
+        p.view = Some(View::Main);
+        p.step(0.05, false, false);
+        assert!(p.look.is_some() && p.view == Some(View::Side(0)), "{:?}", p.view);
+        p.current = Some(Beat::Recall(0, 4));
+        p.step(0.05, false, false);
+        assert_eq!(p.view, Some(View::Main), "the cut gave the view back");
+        // The same look played to its end gives it back too.
+        let mut p = Player::default();
+        p.begin(vec![look("MOVE_HARDEN"), Beat::Line("after".into()), Beat::Choose]);
+        p.view = Some(View::Main);
+        for _ in 0..300 {
+            p.step(0.02, false, false);
+        }
+        assert!(p.look.is_none() && p.view == Some(View::Main), "{:?}", p.view);
+        // A look that lands on the target holds both Pokemon (the main view) while it plays.
+        let mut p = Player::default();
+        p.begin(vec![Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false }, Beat::Choose]);
+        p.step(0.05, false, false);
+        assert_eq!(p.view, Some(View::Main));
     }
 
     /// WS-3: each kind of event becomes the beat its rule names; a miss or a move with no effect shows no clip.

@@ -87,7 +87,12 @@ pub(super) struct LooksSmoke {
     worst_ms: BTreeMap<String, f32>,
     /// Every frame over 50 ms while a look played: the move, the frame's number in its look, how long it took.
     slow: Vec<String>,
+    /// Frames over 50 ms in which the game built nothing (no shared material, no piece): reported as outside, they do not fail.
+    outside: Vec<String>,
     look_frame: u32,
+    made_start: u32,
+    made_seen: u32,
+    made_now: u32,
     move_worst: f32,
     real_look: Option<String>,
     failures: Vec<String>,
@@ -168,6 +173,7 @@ pub(super) fn drive(
     real: Res<Time<Real>>,
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
+    mats: Res<super::move_kit::Materials>,
     characters: Query<(&models::Character, &Transform)>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -178,6 +184,7 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
+    sm.made_now = mats.made;
     sm.missing = sound.sounds.missing_sounds().len() as u32;
     sm.installed = sound.sounds.has_files();
     keys.release(KeyCode::Digit1);
@@ -186,6 +193,9 @@ pub(super) fn drive(
         let mut failures = sm.failures.clone();
         if !session.error.is_empty() {
             failures.push(format!("the game said: {}", session.error));
+        }
+        if sm.phase == Phase::Moves && sm.made_now != sm.made_start {
+            failures.push(format!("{} shared materials were made while looks played (the battle's start must make every one)", sm.made_now - sm.made_start));
         }
         if !sm.slow.is_empty() {
             failures.push(format!("{} frames over {SLOW_FRAME_MS} ms during a look, the first: {}", sm.slow.len(), sm.slow[0]));
@@ -208,6 +218,8 @@ pub(super) fn drive(
             "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
             "slow_frames": sm.slow,
+            "stalls_outside_the_kit": sm.outside,
+            "materials_made_during_looks": sm.made_now.saturating_sub(sm.made_start),
             "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
             "worst_frame_ms_by_move": if sm.pictures { serde_json::json!(sm.worst_ms) } else { serde_json::Value::Null },
             "real_turn_look": sm.real_look,
@@ -306,6 +318,9 @@ pub(super) fn drive(
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
                 time.set_relative_speed(if sm.pictures { 0.15 } else { 6. });
+                // From here no shared material may be made: the battle's start made every one the rows can ask for.
+                sm.made_start = mats.made;
+                sm.made_seen = mats.made;
                 sm.phase = Phase::Moves;
                 sm.phase_frames = 0;
             }
@@ -377,8 +392,14 @@ pub(super) fn drive(
                 let ms = real.delta_secs() * 1000.;
                 sm.move_worst = sm.move_worst.max(ms);
                 sm.look_frame += 1;
+                let made = mats.made - sm.made_seen;
+                sm.made_seen = mats.made;
                 if ms > SLOW_FRAME_MS && !sm.pictures {
-                    sm.slow.push(format!("{id} frame {} of its look: {ms:.0} ms", sm.look_frame));
+                    // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
+                    // built: the stall is outside the kit, reported and not failed.
+                    let built = made > 0 || sm.look_frame == 1;
+                    let line = format!("{id} frame {} of its look: {ms:.0} ms ({made} shared materials made, {} parts; the look's first frame: {})", sm.look_frame, parts.iter().count(), sm.look_frame == 1);
+                    if built { sm.slow.push(line) } else { sm.outside.push(line) }
                 }
             }
             if let Some(l) = &director.player.look {

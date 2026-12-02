@@ -43,12 +43,69 @@ pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut image
     c.insert_resource(kit);
 }
 
-/// A tiny piece drawn once at a battle's start for each shape, each picture and each blend the kit can draw.
+/// A tiny piece drawn once at a battle's start for each pipeline variant (shape, picture, blend) the rows can ask for.
 #[derive(Component)]
 pub(super) struct Warm;
 
-/// Warms the kit when a battle begins (the opening takes seconds): each shape with each picture in each blend, nearly clear and
-/// nearly nothing in size, in front of the battle camera, taken away a few frames later.
+/// What the rows can ask for, by enumerating them (never a typed list): every (mesh shape, picture, additive) a piece is drawn
+/// in, and every shared-material key (picture, sheet frame, blend, colour step, opacity step) a mesh part or a particle of any
+/// row, or of the charge turn, passes through over its life. A recipe or a type added to the file is in it with no change here.
+pub(super) struct WarmSet {
+    pub variants: Vec<(Option<Shape>, Option<String>, bool)>,
+    pub keys: Vec<move_kit::Key>,
+}
+
+pub(super) fn warm_set() -> &'static WarmSet {
+    static SET: std::sync::OnceLock<WarmSet> = std::sync::OnceLock::new();
+    SET.get_or_init(|| {
+        let looks = move_looks::looks();
+        let mut variants: Vec<(Option<Shape>, Option<String>, bool)> = Vec::new();
+        let mut keys: std::collections::HashSet<move_kit::Key> = std::collections::HashSet::new();
+        let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
+        rows.push(("NORMAL", looks.charge_turn.parts.as_slice()));
+        for (kind, parts) in rows {
+            let ramp = move_looks::type_ramp(kind);
+            for piece in parts {
+                match piece {
+                    Piece::Mesh(m) => {
+                        let picture = (m.shape == Shape::Glow).then_some("soft");
+                        let v = (Some(m.shape), picture.map(str::to_string), true);
+                        if !variants.contains(&v) {
+                            variants.push(v);
+                        }
+                        let k = m.white.clamp(0., 1.);
+                        let rgb = [ramp[1][0] + (1. - ramp[1][0]) * k, ramp[1][1] + (1. - ramp[1][1]) * k, ramp[1][2] + (1. - ramp[1][2]) * k];
+                        for i in 0..=100 {
+                            let w = i as f32 / 100.;
+                            let alpha = mesh_alpha(m, w);
+                            keys.extend(move_kit::key_of(picture, 0, true, rgb, alpha));
+                        }
+                    }
+                    Piece::Emitter(e) => {
+                        let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
+                        let v = (None, Some(e.picture.clone()), e.blend != "alpha");
+                        if !variants.contains(&v) {
+                            variants.push(v);
+                        }
+                        let ramp = e.ramp.map_or(ramp, |r| r.map(|c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]));
+                        for i in 0..=200 {
+                            let age = i as f32 / 200.;
+                            let alpha = (e.alpha[0] + (e.alpha[1] - e.alpha[0]) * age).clamp(0., 1.) * (age / 0.08).min(1.);
+                            let rgb = move_kit::ramp_colour(&ramp, age, e.white);
+                            let frame = ((age * frames as f32) as u32).min(frames.saturating_sub(1));
+                            keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, e.blend != "alpha", rgb, alpha));
+                        }
+                    }
+                }
+            }
+        }
+        WarmSet { variants, keys: keys.into_iter().collect() }
+    })
+}
+
+/// Warms the kit when a battle begins (the opening takes seconds): every shared material the rows can ask for is made, and each
+/// pipeline variant is drawn once, nearly clear and nearly nothing in size, in front of the battle camera. The pieces are taken
+/// away a few frames later, and at once when the battle's screen goes (a battle that ends in under 12 frames leaves none).
 pub(super) fn warm(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
@@ -59,24 +116,32 @@ pub(super) fn warm(
     mut state: Local<(bool, u32)>,
 ) {
     if !screen.active {
+        for e in &warm {
+            c.entity(e).despawn();
+        }
         *state = (false, 0);
         return;
     }
     if !state.0 {
         state.0 = true;
         state.1 = 0;
+        let set = warm_set();
+        for key in &set.keys {
+            mats.ensure(&mut assets, &kit, *key);
+        }
         let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
-        let shapes = [kit.sphere.clone(), kit.cone.clone(), kit.ring.clone(), kit.cylinder.clone(), kit.slash.clone(), kit.quad.clone()];
-        let mut pictures: Vec<Option<&str>> = vec![None];
-        pictures.extend(move_kit::PICTURES.iter().map(|(name, _)| Some(*name)));
-        for mesh in shapes {
-            for picture in &pictures {
-                for add in [true, false] {
-                    // A step of opacity that is drawn (not clear), so the pipeline is made.
-                    let Some(material) = mats.get(&mut assets, &kit, *picture, 0, add, [1., 1., 1.], 0.1) else { continue };
-                    c.spawn((Warm, Mesh3d(mesh.clone()), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
-                }
-            }
+        for (shape, picture, add) in &set.variants {
+            let mesh = match shape {
+                Some(Shape::Sphere) => kit.sphere.clone(),
+                Some(Shape::Cone) => kit.cone.clone(),
+                Some(Shape::Ring) => kit.ring.clone(),
+                Some(Shape::Streak | Shape::Cylinder) => kit.cylinder.clone(),
+                Some(Shape::Slash) => kit.slash.clone(),
+                Some(Shape::Glow) | None => kit.quad.clone(),
+            };
+            // A step of opacity that is drawn (not clear), so the pipeline is made.
+            let Some(material) = mats.get(&mut assets, &kit, picture.as_deref(), 0, *add, [1., 1., 1.], 0.5) else { continue };
+            c.spawn((Warm, Mesh3d(mesh), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
     state.1 += 1;
@@ -85,6 +150,11 @@ pub(super) fn warm(
             c.entity(e).despawn();
         }
     }
+}
+
+/// A mesh part's opacity at `w` (0 to 1 of its life).
+fn mesh_alpha(part: &Part, w: f32) -> f32 {
+    if part.pulse { part.alpha[0].max(part.alpha[1]) * (std::f32::consts::PI * w).sin() } else { part.alpha[0] + (part.alpha[1] - part.alpha[0]) * w }
 }
 
 /// One drawn piece of a look: its piece's number in the row and which copy or particle of it. Its material is a shared one.
@@ -399,7 +469,7 @@ fn draw_mesh(
     let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
     let r = wanted.max(floor(from.lerp(to, w))).min(1.8);
     // Colour and opacity.
-    let alpha = if part.pulse { part.alpha[0].max(part.alpha[1]) * (std::f32::consts::PI * w).sin() } else { part.alpha[0] + (part.alpha[1] - part.alpha[0]) * w };
+    let alpha = mesh_alpha(part, w);
     let k = part.white.clamp(0., 1.);
     let rgb = [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k];
     let picture = (part.shape == Shape::Glow).then_some("soft");
@@ -488,6 +558,25 @@ mod tests {
 #[cfg(test)]
 mod spawn_tests {
     use super::*;
+
+    /// The warm-up's set is closed and small, and it is the rows' own: every picture a row's emitter wears, in the blend the row says,
+    /// is in it for every sheet frame; a stepped colour or opacity a mesh part passes through is in it.
+    #[test]
+    fn the_warm_up_set_is_enumerated_from_the_rows_and_closed() {
+        let set = warm_set();
+        assert!(!set.keys.is_empty() && set.keys.len() < 6000, "{} keys", set.keys.len());
+        for row in move_looks::looks().moves.values() {
+            for piece in &row.parts {
+                if let Piece::Emitter(e) = piece {
+                    let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
+                    assert!(set.variants.contains(&(None, Some(e.picture.clone()), e.blend != "alpha")), "{}", e.picture);
+                    for f in 0..frames {
+                        assert!(set.keys.iter().any(|k| usize::from(k.0) < move_kit::PICTURES.len() && move_kit::PICTURES[usize::from(k.0)].0 == e.picture && u32::from(k.1) == f && k.2 == (e.blend != "alpha")), "{} frame {f}", e.picture);
+                    }
+                }
+            }
+        }
+    }
 
     /// The real path of a look through `draw` (the one system that makes and takes off the pieces): a look's pieces are made, a new
     /// look (a new serial) replaces them, a cut (the look gone), and the screen going inactive each leave not one piece, and no
