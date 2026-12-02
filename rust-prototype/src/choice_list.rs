@@ -95,6 +95,8 @@ pub enum Request {
     ListMenu { id: u16 },
     /// `special ReturnToListMenu`: the suspended list takes its input again.
     ReturnToListMenu,
+    /// `special CreatePCMenu`: the PC's list, whose rows the flags decide (pc_menu.rs); the field makes it.
+    PcMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,6 +253,7 @@ impl ChoiceList {
                 }))
             }
             Request::ReturnToListMenu => Err("ReturnToListMenu has no list of its own".into()),
+            Request::PcMenu => Err("the PC's list is made by the field (pc_menu.rs)".into()),
         }
     }
 
@@ -495,9 +498,9 @@ mod tests {
         }
         let row = |set: u8, i: usize| lists.set(set).unwrap().rows[i].clone();
         assert_eq!(row(0, 0), Row { left: "YES".into(), right: String::new() });
-        assert_eq!(row(13, 0), Row { left: "BICYCLE".into(), right: "\u{a5}1,000,000".into() });
+        assert_eq!(row(13, 0), Row { left: "BICYCLE".into(), right: "\u{e000}1,000,000".into() });
         assert_eq!(row(14, 4), Row { left: "PORYGON".into(), right: "9,999 COINS".into() });
-        assert_eq!(row(27, 0), Row { left: "50 COINS".into(), right: "\u{a5}1,000".into() });
+        assert_eq!(row(27, 0), Row { left: "50 COINS".into(), right: "\u{e000}1,000".into() });
         assert_eq!(lists.menu(5).unwrap().rows[0], Row { left: "ENERGYPOWDER".into(), right: "50".into() });
         for text in lists.multichoice.iter().flat_map(|s| &s.rows).chain(lists.list_menu.iter().flat_map(|m| &m.rows)) {
             for part in [&text.left, &text.right] {
