@@ -1862,6 +1862,10 @@ pub(super) fn update(
                 if battle.battle.caught {
                     if let Some(mut captured) = field.wild_mon.take() {
                         battle.battle.mons[1].sync_to_pokemon(&mut captured);
+                        // CT-3: the nickname the player gave it after the catch.
+                        if let Some(nick) = battle.caught_nick.take() {
+                            captured.nickname = Some(nick);
+                        }
                         let caught_species = captured.species;
                         let caught_personality = captured.personality;
                         match state.give_mon(core_data, captured) {
@@ -1876,18 +1880,16 @@ pub(super) fn update(
                                 box_id,
                                 ..
                             }) => {
-                                // The box's own name (PokemonStorage::name), read before the save's error may be set.
-                                let box_name = state.storage.name(usize::from(box_id)).to_string();
+                                // Where it went is said in FireRed's words while the battle is still on screen (the director,
+                                // from the same rule); the once-per-box flag that message sets is set here, as FireRed's does.
+                                let name = super::team_screen::species_name(core_data, caught_species);
+                                let strings = firered_native_prototype::engine::active();
+                                let _ = state.sent_to_pc_pages(box_id, &name, &|id| strings.and_then(|b| b.strings.get(id).cloned()));
                                 if let Err(e) =
                                     state.pokedex.set_caught(caught_species, caught_personality)
                                 {
                                     session.error = format!("Pokédex update unavailable: {e}");
                                 }
-                                simulation.game.dialogue = Some((
-                                    "Pokémon Storage".into(),
-                                    vec![format!("The caught Pokémon was transferred to {box_name}.")],
-                                    0,
-                                ));
                             }
                             Ok(firered_native_prototype::core::GiveMonResult::Full) => {
                                 session.error =

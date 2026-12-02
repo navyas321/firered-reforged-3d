@@ -31,6 +31,7 @@ mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod after_catch;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
@@ -1222,6 +1223,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<evolution_screen::Evolution>()
+        .add_systems(Update, after_catch::draw)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
@@ -1354,7 +1356,7 @@ fn main() {
                 field_screen::replay,
                 (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1665,6 +1667,12 @@ fn input(
         if pick == Some(KeyCode::F28) {
             let mut r = session.state.rules();
             r.poison_field = Some(!r.poison_in_field());
+            session.state.rules = Some(r);
+        }
+        // NICKNAME AFTER A CATCH (CT-3): FireRed's question after every catch, or none.
+        if pick == Some(KeyCode::F30) {
+            let mut r = session.state.rules();
+            r.nickname_catch = Some(!r.nickname_after_catch());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
