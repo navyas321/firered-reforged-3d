@@ -222,6 +222,16 @@ pub(super) struct BallModel {
     key: &'static str,
     /// Its animation player has the clips (they load after the scene).
     ready: bool,
+    /// The model file's own handle, held for as long as the model stands: a `Gltf` asset nobody holds is unloaded as soon
+    /// as it is loaded (a scene's handle keeps only the scene), so asking for it afresh each frame never found it, the
+    /// clips never came in and the drawn stand-in ball (a sphere with no lid) was shown for every opening (BL-3242).
+    gltf: Handle<bevy::gltf::Gltf>,
+}
+impl BallModel {
+    /// The model is drawn: its clips are in and it is not hidden (the hidden run checks that an opening shows it, BL-3242).
+    pub(super) fn is_shown(&self, visibility: &Visibility) -> bool {
+        self.ready && *visibility != Visibility::Hidden
+    }
 }
 /// On the model's animation player: the graph's node of each clip, and the clip posed now.
 #[derive(Component)]
@@ -267,12 +277,13 @@ pub(super) fn ball_model(
         }
     }
     let Ok((parent, mut parent_at)) = parent.single_mut() else { return };
-    // The model is brought in the first time its ball is shown.
-    if on && has && !models.iter().any(|(_, m, _)| m.key == key) {
+    // The model is brought in as the battle's stage is up, hidden, so its scene is loaded and its clips are in by the time the
+    // first ball is shown (a ball first asked for at its opening showed the drawn stand-in, which has no lid to open).
+    if state.spawned && has && !models.iter().any(|(_, m, _)| m.key == key) {
         let scene = catalog.scene(key);
         c.entity(parent).with_children(|p| {
             p.spawn((
-                BallModel { key, ready: false },
+                BallModel { key, ready: false, gltf: catalog.gltf(key) },
                 SceneRoot(scene),
                 Transform::from_translation(Vec3::NEG_Y * BALL_RADIUS).with_scale(Vec3::splat(BALL_SCALE)),
                 Visibility::Hidden,
@@ -284,7 +295,7 @@ pub(super) fn ball_model(
     for (entity, mut model, mut visibility) in &mut models {
         if !model.ready {
             // Its clips: the glTF's named animations, once the file and its scene are both there.
-            let Some(gltf) = gltfs.get(&catalog.gltf(model.key)) else {
+            let Some(gltf) = gltfs.get(&model.gltf) else {
                 if std::env::args().any(|a| a == "--battle-flow-ball-close") {
                     ball_log("gltf not loaded");
                 }

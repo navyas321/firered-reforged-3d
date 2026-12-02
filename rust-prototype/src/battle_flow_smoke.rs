@@ -240,6 +240,11 @@ pub(super) struct BattleFlowSmoke {
     /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
     ball_key: String,
     ball_shots: u32,
+    /// The ball model of a Let's Go ball is in the install, a ball opened, and the opening drew that model (not the stand-in
+    /// sphere, which has no lid): a model whose clips never came in showed the stand-in for every opening (BL-3242).
+    ball_model_exists: bool,
+    ball_opening_seen: bool,
+    ball_model_drawn: bool,
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
@@ -285,11 +290,17 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
+    ball_models: Query<(&battle_stage::BallModel, &Visibility)>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
+    }
+    sm.ball_model_exists |= !ball_models.is_empty();
+    if matches!(director.player.ball, Some(battle_director::Ball::Opening(k)) if k > 0.3) {
+        sm.ball_opening_seen = true;
+        sm.ball_model_drawn |= ball_models.iter().any(|(m, v)| m.is_shown(v));
     }
     // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
     // field enters a battle (the beat log below shows what it does to the battle's pace).
@@ -379,6 +390,9 @@ pub(super) fn drive(
     }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
+        if sm.ball_model_exists && sm.ball_opening_seen && !sm.ball_model_drawn {
+            sm.failures.push("a ball opened, and the ball's model was not what was drawn (its clips never came in)".into());
+        }
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
         let json = serde_json::json!({
             "passed": passed,
