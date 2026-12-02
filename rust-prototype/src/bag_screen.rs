@@ -156,7 +156,7 @@ pub(super) const NOT_YET: &str = "This can't be used yet.";
 /// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
     // An item for a Pokemon (medicine, PP, RARE CANDY, stones, SACRED ASH) opens the chooser: no line (item_flow.rs).
-    if matches!(firered_native_prototype::item_use::field_use(data, id), firered_native_prototype::item_use::FieldUse::Party | firered_native_prototype::item_use::FieldUse::Pouch(_)) {
+    if matches!(firered_native_prototype::item_use::field_use(data, id), firered_native_prototype::item_use::FieldUse::Party | firered_native_prototype::item_use::FieldUse::Pouch(_) | firered_native_prototype::item_use::FieldUse::TownMap) {
         return String::new();
     }
     match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
@@ -266,6 +266,7 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    (mut town, sim): (ResMut<super::town_map_screen::TownMapScreen>, Res<super::Simulation>),
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -308,7 +309,11 @@ pub(super) fn controls(
         }
         if let (Effect::Choose, Some((id, _))) = (effect, current) {
             // The POKéMON screen opens as the chooser; the BAG waits behind it (item_flow.rs).
-            if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
+            if firered_native_prototype::item_use::field_use(&session.data, id) == firered_native_prototype::item_use::FieldUse::TownMap {
+                // FieldUseFunc_TownMap: the map opens; the BAG waits behind it and is back when it closes (town_map_screen.rs).
+                town.open_at(&sim, false);
+                bag.hidden = true;
+            } else if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
                 // The TM CASE and the BERRY POUCH open their own list (FieldUseFunc_TmCase, _BerryPouch).
                 bag.pocket = pouch;
                 bag.mode = Mode::List;
@@ -379,6 +384,7 @@ mod tests {
         let data = Data::source();
         assert_eq!(use_line(&data, data.ids["ITEM_POKE_BALL"], "RED"), "OAK: RED! This isn't the time to use that!");
         assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), "", "a POTION opens the POKéMON screen to choose who");
+        assert_eq!(use_line(&data, data.ids["ITEM_TOWN_MAP"], "RED"), "", "the TOWN MAP opens the map (FieldUseFunc_TownMap)");
         assert_eq!(use_line(&data, data.ids["ITEM_REPEL"], "RED"), NOT_YET);
         let mut b = BagScreen::default();
         b.open_bag();

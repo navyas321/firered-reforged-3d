@@ -101,11 +101,12 @@ pub(super) fn draw(
     mut c: Commands,
     mut hud: ResMut<FieldHud>,
     (p, s, session, field, pad): (Res<Preferences>, Res<Simulation>, Res<super::persistence::Session>, Res<super::field_screen::Field>, Res<Pad>),
-    (menu, team, bag, card, dex, battle, boxes): (
+    (menu, team, bag, card, town, dex, battle, boxes): (
         Res<super::start_menu::StartMenu>,
         Res<super::team_screen::Team>,
         Res<super::bag_screen::BagScreen>,
         Res<super::trainer_card::TrainerCard>,
+        Res<super::town_map_screen::TownMapScreen>,
         Res<super::pokedex_screen::PokedexScreen>,
         Res<super::battle_screen::Screen>,
         Res<super::boxes_screen::BoxesScreen>,
@@ -118,7 +119,7 @@ pub(super) fn draw(
         hud.map = s.game.map.clone();
         hud.entered = time.elapsed_secs();
     }
-    let screen_over = p.menu || p.title || menu.open || team.open || bag.open || card.open || dex.open || battle.active || boxes.open || shop.shop.open;
+    let screen_over = p.menu || p.title || menu.open || team.open || bag.open || card.open || town.open || dex.open || battle.active || boxes.open || shop.shop.open;
     let visible = !screen_over && !p.hud_hidden;
     let free = super::field_free(&p, &s, &session, &field);
     let pad_ui = pad.shows_pad();

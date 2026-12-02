@@ -65,6 +65,7 @@ mod roam_smoke;
 mod walk_stills;
 mod script_stills;
 mod talk_stills;
+mod town_map_screen;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -1201,6 +1202,7 @@ fn main() {
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
+        .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
@@ -1209,7 +1211,7 @@ fn main() {
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, town_map_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
         .add_systems(Update, battle_stage::track_safe_bottom)
@@ -1323,7 +1325,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, town_map_screen::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
@@ -1366,7 +1368,7 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, mut menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
+    (team, mut menu, bag, card, dex, evo, boxes, mut report_screen, town): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<town_map_screen::TownMapScreen>),
     (mut title_screen, mut welcome): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
@@ -1445,7 +1447,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || report_screen.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || report_screen.blocks_field() || town.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

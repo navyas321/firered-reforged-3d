@@ -1651,6 +1651,7 @@ pub(super) fn update(
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     scenery: Option<Res<super::models::Scenery>>,
+    mut town: ResMut<super::town_map_screen::TownMapScreen>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -1665,7 +1666,7 @@ pub(super) fn update(
     if simulation.game.player_name != session.state.player_name() {
         simulation.game.player_name = session.state.player_name().into();
     }
-    if prefs.menu || team.open {
+    if prefs.menu || team.open || town.open {
         return;
     }
     // battle_setup.c resets immunity when entering any battle.
@@ -2628,6 +2629,12 @@ pub(super) fn update(
                         // ChoosePartyMon (party_menu_specials.c:14, PARTY_ACTION_CHOOSE_AND_CLOSE) opens the party screen as a
                         // chooser and the script waits (`waitstate`): the team screen's Choose mode answers in VAR_0x8004
                         // (the slot, or SLOT_CANCEL: team_screen::answer_choice) when it closes, and the script goes on.
+                        // ShowTownMap (field_specials.c): the Pokemon Center's wall map opens as the type WALL (no switch, no
+                        // preview); the script waits (`waitstate`) while it is open and goes on when it closes.
+                        "ShowTownMap" => {
+                            town.open_at(&simulation, true);
+                            return Ok(());
+                        }
                         "ChoosePartyMon" => {
                             if session.state.party.is_empty() {
                                 session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
@@ -2968,6 +2975,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
+    .init_resource::<super::town_map_screen::TownMapScreen>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
@@ -4461,6 +4469,7 @@ mod chooser_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<Team>()
+        .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -4587,6 +4596,7 @@ mod scripted_walk_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -4757,6 +4767,7 @@ mod trainer_music_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -4869,6 +4880,7 @@ mod exhibit_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::exhibit::View>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -4971,5 +4983,118 @@ mod exhibit_tests {
             frame(&mut app, k, 8);
             assert!(app.world().resource::<Field>().exhibit().is_none() && app.world().resource::<super::super::exhibit::View>().closeup.is_none(), "frame {k}");
         }
+    }
+}
+
+#[cfg(test)]
+mod town_map_tests {
+    use super::*;
+    use super::super::town_map_screen::{self, TownMapScreen};
+
+    /// The Pokemon Center's wall map through the real path (FireRed's EventScript_WallTownMap, field_control_avatar.c 521): A in
+    /// front of the wall tile runs the script, `special ShowTownMap` opens the map with the cursor on the player's place (the
+    /// door's outside: Viridian City's cell (4, 8) from inside its Center) and the script waits; B closes it and the script ends.
+    #[test]
+    fn the_wall_map_opens_at_the_players_place_and_closes_with_b() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_center");
+        game.map = "viridian_center".into();
+        game.position = firered_native_prototype::Cell(12, 2);
+        game.facing = firered_native_prototype::Cell(0, -1);
+        let session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.music = false;
+        prefs.quick_start = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(true, Default::default(), true))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<TownMapScreen>()
+        .init_resource::<super::super::hand_back::HandBack>()
+        .init_resource::<super::super::bag_screen::BagScreen>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, (update, town_map_screen::controls).chain());
+        for _ in 0..600 {
+            app.update();
+            if !app.world().resource::<Field>().entering() {
+                break;
+            }
+        }
+        // A in front of the wall map (the player's own key press, as game.interact takes it).
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let Simulation { game, world, .. } = &mut *sim;
+            game.interact(world);
+            assert!(game.pending_script.is_some(), "A at the wall map starts a script");
+        }
+        let mut opened = false;
+        for frame in 0..4000 {
+            if app.world().resource::<Simulation>().game.dialogue.is_some() && frame % 8 == 0 {
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+            }
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            if app.world().resource::<TownMapScreen>().open {
+                opened = true;
+                break;
+            }
+        }
+        assert!(opened, "the script's `special ShowTownMap` opens the map");
+        let data = firered_native_prototype::townmap::Data::source();
+        {
+            let town = app.world().resource::<TownMapScreen>();
+            assert!(app.world().resource::<Field>().active(), "the script waits while the map is open");
+            let id = data.section_at(false, town.shown_cursor().0, town.shown_cursor().1);
+            assert_eq!((town.shown_cursor(), id.map(|i| data.name(i))), ((4, 8), Some("VIRIDIAN CITY")));
+        }
+        // The cursor moves a cell by FireRed's grid; B closes the map and the script goes on to its end.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ArrowDown);
+        app.update();
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::ArrowDown);
+            keys.clear();
+        }
+        assert_eq!(app.world().resource::<TownMapScreen>().shown_cursor(), (4, 9), "one cell down is Route 1");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        assert!(!app.world().resource::<TownMapScreen>().open);
+        let mut ended = false;
+        for _ in 0..600 {
+            app.update();
+            if !app.world().resource::<Field>().active() {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "the script ends once the map is closed (releaseall)");
     }
 }

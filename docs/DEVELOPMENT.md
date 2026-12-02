@@ -22,7 +22,7 @@ cd rust-prototype
 .\tools\setup.ps1             # Rust GNU toolchain, installed into tools\
 .\tools\fetch-reference.ps1   # pinned pret/pokefirered decompilation
 .\tools\fetch-modern.ps1      # Pokemon Showdown's base data at its pinned commit (Modern's numbers)
-foreach ($s in 'world','art','actors','field','core','encounters','battle','intro','shops') { python "tools\import_$s.py" }
+foreach ($s in 'world','art','actors','field','core','encounters','battle','intro','shops','townmap') { python "tools\import_$s.py" }
 python -I tools\import_modern.py   # data\modern.json: the game is built with it (the split's categories)
 python tools\check_battle_source.py
 .\tools\build.ps1 -Release    # add -CI to skip the in-game checks (no ROM files / no GPU)

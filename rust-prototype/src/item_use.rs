@@ -643,6 +643,8 @@ pub enum FieldUse {
     Party,
     /// The TM CASE or the BERRY POUCH (a key item): its own list, the BAG's pocket 3 or 4.
     Pouch(usize),
+    /// FieldUseFunc_TownMap: the TOWN MAP opens (type NORMAL), and the BAG is back when it closes.
+    TownMap,
     /// Not this family.
     Other,
 }
@@ -653,6 +655,7 @@ pub fn field_use(data: &Data, item: u16) -> FieldUse {
         Some("FieldUseFunc_Medicine" | "FieldUseFunc_Ether" | "FieldUseFunc_PpUp" | "FieldUseFunc_RareCandy" | "FieldUseFunc_EvoItem" | "FieldUseFunc_SacredAsh") => FieldUse::Party,
         Some("FieldUseFunc_TmCase") => FieldUse::Pouch(3),
         Some("FieldUseFunc_BerryPouch") => FieldUse::Pouch(4),
+        Some("FieldUseFunc_TownMap") => FieldUse::TownMap,
         // A TM or HM (the TM CASE's pocket) is taught to a Pokemon (ItemUseCB_TMHM).
         _ if data.tm_hm_move(item).is_some() => FieldUse::Party,
         _ => FieldUse::Other,

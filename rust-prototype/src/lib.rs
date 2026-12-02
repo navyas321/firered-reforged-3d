@@ -27,6 +27,7 @@ pub mod ma0;
 pub mod roam;
 pub mod shops;
 pub mod talk;
+pub mod townmap;
 pub mod tm_case;
 pub mod route;
 pub mod show;
@@ -132,6 +133,8 @@ pub fn money(amount: u32) -> String {
 pub const MB_COUNTER: u16 = 0x80;
 /// A PC (metatile_behaviors.h MB_PC): A in front of it boots it up (BL-3011).
 pub const MB_PC: u16 = 0x83;
+/// A wall map (metatile_behaviors.h MB_REGION_MAP): A in front of it runs EventScript_WallTownMap (field_control_avatar.c).
+pub const MB_REGION_MAP: u16 = 0x85;
 
 /// How a way through inside a building is marked (BL-3015, design BL-2859 V-2): FireRed's own warp tiles
 /// (metatile_behaviors.h), drawn by the game because today's rooms only paint them on the floor.
@@ -1037,6 +1040,10 @@ impl Game {
             }
         } else if m.behavior(q) == MB_PC {
             self.pending_pc = true;
+        } else if m.behavior(q) == MB_REGION_MAP {
+            // GetInteractedMetatileScript: a wall map's own script, with or without the story's scripts (as a PC is).
+            self.pending_script = Some(("EventScript_WallTownMap".into(), String::new()));
+            self.script_locked = true;
         }
     }
     pub fn cancel_dialogue(&mut self) {
