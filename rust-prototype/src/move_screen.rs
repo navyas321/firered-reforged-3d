@@ -202,7 +202,7 @@ mod tests {
         };
         // DIG's charge: it sinks out of sight during its look, and stays gone after it.
         let charge = run(&mut p, event(0, "MOVE_DIG", true, 0));
-        assert!(charge.iter().any(|s| s.1.offset[1] < -0.05 && s.1.visible > 0.5), "it sinks first");
+        assert!(charge.iter().any(|s| s.1.offset[1] < -0.05 && s.1.visible > 0.5), "it sinks first: {} samples, every 8th (t, y, visible) {:?}", charge.len(), charge.iter().step_by(8).map(|s| (s.0, s.1.offset[1], s.1.visible)).collect::<Vec<_>>());
         assert!(charge.iter().any(|s| s.1.visible < 0.5), "it is gone in its look");
         assert_eq!(p.held_gone, [true, false]);
         assert_eq!(p.mon_pose[0], move_tasks::Pose::GONE, "and it is still gone between the turns");
