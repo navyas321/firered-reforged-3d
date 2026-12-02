@@ -631,7 +631,13 @@ pub fn plans_json(world: &crate::World) -> String {
                     if matches!(side, Side::South | Side::North) { [w, d] } else { [d, w] }
                 };
                 let round = |v: f32| (v * 1000.).round() / 1000.;
-                let size = frame(&p.rect);
+                let mut size = frame(&p.rect);
+                // RC-31: a way between floors is its piece and its own first step (the warp cell beside it, drawn as the stairs' step):
+                // the importer fits the stairs along both, not along the one cell the piece stands on (a room released before it keeps its plan as shipped).
+                if p.stairs.is_some() && (!r.released || r.turned) {
+                    let steps = stair_steps(m, &plan).iter().filter(|(c, _)| p.cells.iter().any(|q| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| q.offset(*d) == *c))).count();
+                    size[1] += steps as f32;
+                }
                 serde_json::json!({
                     "kind": p.kind,
                     "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
@@ -792,7 +798,7 @@ mod tests {
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
         // RC-24: the rooms the newest release (0.10.5) shipped as built are built whatever a later rule says.
-        // The flag is on exactly these fifteen and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // The flag is on exactly these seventeen and on no other room, so it cannot be put on one to dodge the bound; the set grows
         // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
@@ -807,8 +813,10 @@ mod tests {
                 "PewterCity_House1",
                 "PewterCity_House2",
                 "PewterCity_Mart",
+                "PewterCity_PokemonCenter_1F",
                 "Route22_NorthEntrance",
                 "Route2_House",
+                "Route4_PokemonCenter_1F",
                 "ViridianCity_Gym",
                 "ViridianCity_House",
                 "ViridianCity_Mart",
@@ -831,12 +839,14 @@ mod tests {
                 "PewterCity_House2",
                 "PewterCity_Mart",
                 "PewterCity_Museum_2F",
+                "PewterCity_PokemonCenter_1F",
                 "PewterCity_PokemonCenter_2F",
                 "Route22_NorthEntrance",
                 "Route2_EastBuilding",
                 "Route2_House",
                 "Route2_ViridianForest_NorthEntrance",
                 "Route2_ViridianForest_SouthEntrance",
+                "Route4_PokemonCenter_1F",
                 "Route4_PokemonCenter_2F",
                 "ViridianCity_Gym",
                 "ViridianCity_House",
@@ -996,7 +1006,8 @@ mod tests {
         let mut inside = Vec::new();
         for m in built_maps(&w) {
             let p = plan(m);
-            for n in m.npcs.iter().filter(|n| !n.invisible) {
+            // (a newspaper or clipboard is an object lying on its table, not a person standing in it)
+            for n in m.npcs.iter().filter(|n| !n.invisible && n.graphics != "OBJ_EVENT_GFX_CLIPBOARD") {
                 for q in p.pieces.iter().filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none()) {
                     if q.rect.covers(n.at) > 0.02 {
                         inside.push(format!("{}: {} at {:?} stands in the {} at {:?}", m.source, n.name, n.at, q.kind, q.cells));

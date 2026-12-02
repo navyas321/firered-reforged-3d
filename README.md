@@ -23,7 +23,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (MODERN BATTLES: today's battle rules, the type chart with FAIRY, today's numbers and Let's Go's newer moves; EXP. SHARE for the whole team; the PC's boxes from the menu; forgotten moves learned again; an autosave) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's own model of every person, each walking in step with the ground, and Let's Go's scenery where it has been fitted, made from your own copy of the game.
-- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, Professor Oak's lab, the houses of Viridian City, Pewter City and Route 2, Viridian City's school and Pokémon Center, the Marts of Viridian City and Pewter City, Pewter's Gym, Viridian City's Gym, the Pewter Museum's upper floor, the Route 22 gate, Route 2's three gates and the Pokémon Centers' upper floors. The rest are still being built; the table below says how many of each area's are done.
+- **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, Professor Oak's lab, the houses of Viridian City, Pewter City and Route 2, Viridian City's school, Pokémon Center and Gym, the Marts of Viridian City and Pewter City, Pewter's Gym, the Pewter Museum's upper floor, the Route 22 gate, Route 2's three gates, the Pokémon Centers' upper floors, and the ground floors of Pewter City's and Route 4's Centers. The rest are still being built; the table below says how many of each area's are done.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick. It stays back: a wall behind you, it rises over it; a tree behind you fades so you still see yourself.
 - **A team that grows.** Catch Pokémon with the ball you choose, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
@@ -62,10 +62,10 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 22 | Done | Your rival | Yes | All 1 | Yes |
 | Route 2 | Partly done | Yes | Not yet | All 4 | Yes |
 | Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
-| Pewter City | Partly done | Brock and the BOULDERBADGE | Yes | 6 of 8 | No wild Pokémon |
+| Pewter City | Partly done | Brock and the BOULDERBADGE | Yes | 7 of 8 | No wild Pokémon |
 | Route 3 | Partly done | Not yet | Yes | No buildings | Yes |
 | Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
-| Route 4 | Partly done | Not yet | Yes | 1 of 2 | Yes |
+| Route 4 | Partly done | Not yet | Yes | All 2 | Yes |
 | The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
