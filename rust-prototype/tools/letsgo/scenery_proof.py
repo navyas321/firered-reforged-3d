@@ -114,7 +114,15 @@ def counts(out, mid, entry, maps):
                 shrunk=sum(1 for b in fit.get('buildings', []) if b.get('shrunk')),
                 standing_cells=[(c, max(what[c], key=what[c].get)) for c in standing],
                 no_door=[e['at'] for e in entries if tuple(e['at']) not in doored],
-                cliff_faces=cliff_face_cells(out, entry, fm), floating_props=floating_props(out, entry, hj, ground))
+                cliff_faces=cliff_face_cells(out, entry, fm), floating_props=floating_props(out, entry, hj, ground),
+                risers=risers(fm, hj))
+
+
+def risers(fm, hj):
+    """S-31: the pairs of side-by-side walkable cells (no ledge, wall or water) whose ground stands more than a step
+    apart: a riser between two cells FireRed puts on one level. Must be 0 in every area."""
+    import import_letsgo_field
+    return import_letsgo_field.riser_pairs(fm, hj['grid'], hj['res'])
 
 
 # The README's areas (tests/readme_facts.rs AREAS): which rows a map's scenery answers for.
@@ -155,14 +163,14 @@ def main(argv):
     import import_letsgo_field
     print('| Map | Models | Entries with door on / all | Buildings scaled down | Standing on walkable cells | '
           'Blocking cells under half covered / all (left bare after fills) | Unclassified materials | '
-          'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Drawn by the game (MAPS) | README says |')
-    print('|---|---|---|---|---|---|---|---|---|---|---|---|')
+          'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Walkable-to-walkable risers | Drawn by the game (MAPS) | README says |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|---|---|')
     detail = []
     bad = False
     for mid in want:
         c = counts(out, mid, manifest[mid], maps)
         print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['shrunk']} | {c['standing_on_walkable']} | "
-              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | {len(c['cliff_faces'])} | {len(c['floating_props'])} | "
+              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | {len(c['cliff_faces'])} | {len(c['floating_props'])} | {len(c['risers'])} | "
               f"{'Yes' if mid in import_letsgo_field.MAPS or mid in import_letsgo_field.UPCOMING else 'No'} | {says(readme, mid)} |")
         for cell, (scene, kind, node) in c['standing_cells']:
             detail.append(f'- {mid} cell {list(cell)}: {kind} {node} ({scene})')
@@ -172,6 +180,9 @@ def main(argv):
             detail.append(f'- {mid} cell {list(cell)}: a cliff face drawn on a cell one walks on')
         for x, z, d in c['floating_props']:
             detail.append(f'- {mid} prop at {x}, {z}: its base is {d} tiles from the ground')
+        for a, b2, d in c['risers'][:8]:
+            detail.append(f'- {mid} cells {list(a)} and {list(b2)}: a riser of {d} between two walkable cells')
+        bad |= bool(c['risers'])
         bad |= bool(c['cliff_faces']) or bool(c['floating_props'])
         bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
     if detail:

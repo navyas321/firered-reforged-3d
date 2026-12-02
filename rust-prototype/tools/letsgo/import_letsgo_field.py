@@ -220,6 +220,98 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
     return eased
 
 
+def riser_pairs(fm, grid, res, cap=CENTRE_STEP):
+    """S-31: the pairs of side-by-side cells one walks on (no ledge, no wall, no water) whose centres stand more than
+    `cap` apart: each pair is a riser (a step with a vertical face) between two cells FireRed puts on one level.
+    Returns [((x, z), (x2, z2), height difference)]; the import proof counts it per area and it must be 0."""
+    tiles = fm['tiles']
+    H, W = len(tiles), len(tiles[0])
+    on = lambda x, z: tiles[z][x] not in 'XWL'
+    found = []
+    for z in range(H):
+        for x in range(W):
+            if not on(x, z):
+                continue
+            for x2, z2 in ((x + 1, z), (x, z + 1)):
+                if x2 < W and z2 < H and on(x2, z2):
+                    d = abs(terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x2, z2))
+                    if d > cap + 0.01:
+                        found.append(((x, z), (x2, z2), round(d, 3)))
+    return found
+
+
+def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print):
+    """S-31 (see _level_once): repeated, since spreading the change between the centres moves a centre a little less than its
+    share, until `riser_pairs` finds none (or a few rounds have passed); returns the cells moved in the first round."""
+    first = 0
+    free = set()      # border cells that could not both be held (two of them a riser apart): they move too
+    for n in range(8):
+        moved = _level_once(fm, grid, res, cap, log if n == 0 else (lambda *_: None), free)
+        first = first or moved
+        left = riser_pairs(fm, grid, res, cap)
+        if not left:
+            break
+        free |= {c for a, b, _ in left for c in (a, b)}
+    return first
+
+
+def _level_once(fm, grid, res, cap, log, free=()):
+    """S-31: two walkable cells side by side that FireRed puts on one level (no ledge, wall or water between) never
+    stand more than `cap` apart at their centres, in every area: no riser, whose vertical face would wear the cliff
+    picture (the Gym's striped plateau). The heights at the cells' centres are eased toward each other (each moves half
+    of the excess; a cell on a border another map meets is held, so the seams stay level) until none is over `cap`, and the
+    change is spread over the ground smoothly (bilinear between the centres), so the ground is a slope in the ground's own
+    picture. Changes `grid` in place; returns the cells moved."""
+    tiles = fm['tiles']
+    H, W = len(tiles), len(tiles[0])
+    on = lambda x, z: tiles[z][x] not in 'XWL'
+    pairs = [((x, z), n) for z in range(H) for x in range(W) if on(x, z)
+             for n in ((x + 1, z), (x, z + 1)) if n[0] < W and n[1] < H and on(*n)]
+    base = {(x, z): terrain.sample(res, grid, x, z) for z in range(H) for x in range(W) if on(x, z)}
+    t = dict(base)
+    sides = {c['direction'] for c in fm['connections']}      # only a border another map meets is held
+    held = lambda c: c not in free and ((c[1] == 0 and 'up' in sides) or (c[1] == H - 1 and 'down' in sides)
+                      or (c[0] == 0 and 'left' in sides) or (c[0] == W - 1 and 'right' in sides))
+    for _ in range(2000):
+        worst = 0.0
+        for a, b in pairs:
+            d = t[a] - t[b]
+            if abs(d) > cap:
+                worst = max(worst, abs(d) - cap)
+                ex = abs(d) - cap
+                s = -1.0 if d > 0 else 1.0           # a moves toward b
+                if held(a) and held(b):
+                    continue
+                if held(a):
+                    t[b] -= s * ex
+                elif held(b):
+                    t[a] += s * ex
+                else:
+                    t[a] += s * ex / 2
+                    t[b] -= s * ex / 2
+        if worst < 0.002:
+            break
+    delta = {c: t[c] - base[c] for c in base if abs(t[c] - base[c]) > 1e-6}
+    if not delta:
+        return 0
+    def D(i, j):
+        return delta.get((i, j), 0.0) if 0 <= i < W and 0 <= j < H else 0.0
+    gh, gw = len(grid), len(grid[0])
+    for j in range(gh):
+        z = (j + 0.5) / res - 0.5
+        j0 = int(math.floor(z))
+        fz = z - j0
+        for i in range(gw):
+            x = (i + 0.5) / res - 0.5
+            i0 = int(math.floor(x))
+            fx = x - i0
+            v = (D(i0, j0) * (1 - fx) + D(i0 + 1, j0) * fx) * (1 - fz) + (D(i0, j0 + 1) * (1 - fx) + D(i0 + 1, j0 + 1) * fx) * fz
+            if v:
+                grid[j][i] = round(grid[j][i] + v, 3)
+    log(f"{fm['id']}: {len(delta)} walkable cell(s) eased so no two walkable neighbours stand more than {cap} apart (no riser)")
+    return len(delta)
+
+
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
@@ -632,6 +724,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         new = [[round(v + offset, 3) for v in row] for row in new]
         blend_edges(fm, new, res, residuals)
         soften_edges(fm, new, res, maps, made, log=log)
+        level_walkable(fm, new, res, log=log)
         grid = new
         ledge_ground(fm, grid, res, log)
     else:
@@ -644,6 +737,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         level = [row[:] for row in grid]
         blend_edges(fm, grid, res, residuals)
         soften_edges(fm, grid, res, maps, made, log=log)
+        level_walkable(fm, grid, res, log=log)
         ledge_ground(fm, grid, res, log)
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
         if any(any(r) for r in diff):
