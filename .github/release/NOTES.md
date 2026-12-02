@@ -16,7 +16,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Coming from 0.10.9, Setup makes the new scenery and rooms once.
 
 **Still to come:**
-- The Pewter Museum's ground floor is still FireRed's plain blocks; it moves to 0.11.0 after missing this release's feature freeze.
+- The Pewter Museum's ground floor is still FireRed's plain blocks; it is next up for 0.10.11.
 - The story after the BOULDERBADGE, the rooms in the rest of Kanto, and the field moves that open FireRed's blocked paths.
 - A battle's attacks, hits and sounds in FireRed's script order, with real Poké Ball clips, blinking eyes and drifting gas; each move's own effect comes later.
 - Held items, berries and the TOWN MAP; the Pokémon Tower and Safari Zone's battles; Mega Evolution and Alolan forms.
