@@ -86,10 +86,6 @@ NOT_YET_GROUPS = {
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
     },
     "Bill's teleporter": {
-        'AnimateTeleporterCable': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
-        'AnimateTeleporterHousing': "Bill's teleporter scene (Route 25's SEA COTTAGE, after the CASCADEBADGE)",
-        'SpawnCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
-        'RemoveCameraObject': "Bill's teleporter scene (Route 25's SEA COTTAGE): the camera object",
     },
     'berry powder': {
         'DisplayBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
