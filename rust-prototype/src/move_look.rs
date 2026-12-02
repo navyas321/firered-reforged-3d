@@ -199,7 +199,7 @@ pub(super) fn update(
         }
     }
     // The bodies (ML-15 a): the user's own way to the target and back, the target's push.
-    let u = (look.t / look.length).clamp(0., 1.);
+    let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
     let spots = [battle_stage::spot(look.side), battle_stage::spot(target_side)];
     let (mine, theirs) = body_offsets(&row, look.at_self, spots[0], spots[1], [user.height, target.height], u);
     let mut body = [Vec3::ZERO; 2];

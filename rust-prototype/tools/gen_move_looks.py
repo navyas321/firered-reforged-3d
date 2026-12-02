@@ -300,11 +300,33 @@ PARTS = {
 }
 
 
-def build(modern, showdown_rows):
+# L4: where FireRed's own script moves the user's body (data/move-screen-tasks.json: the user slides, lunges, dips, runs an ellipse, winds
+# up and lunges, hops), THAT is the movement and the recipe's lunge or step is not also played: the row says `own`. A move whose
+# script has none (and an added move whose paired move has none) keeps the recipe's. Nothing is decided at play time.
+POSITIONAL_HOWS = {'slide_to_offset', 'slide_to_offset_and_back', 'lunge', 'dip', 'ellipse', 'wind_up_lunge', 'helping_hand_lunges',
+                   'extreme_speed_impact', 'water_spout_launch', 'splash_hops', 'slide_off_screen'}
+
+
+def own_motion_moves(screen_tasks):
+    """The ids of the moves whose FireRed script moves the user's body (any turn)."""
+    out = set()
+    for mid, row in screen_tasks['moves'].items():
+        for turn in row['turns']:
+            for t in turn['tasks']:
+                if t['kind'] in ('body_move', 'battler_move') and t.get('who') == 'attacker' and t.get('how') in POSITIONAL_HOWS:
+                    out.add(mid)
+    return out
+
+
+def build(modern, showdown_rows, screen_tasks=None):
     moves = all_moves(modern, showdown_rows)
     if len(moves) != len({mid for mid, _ in moves}):
         sys.exit('a move is in the tables twice')
     rows = {mid: row_of(m) for mid, m in moves}
+    if screen_tasks is not None:
+        for mid in own_motion_moves(screen_tasks):
+            if mid in rows and rows[mid]['body'] in ('lunge', 'step'):
+                rows[mid]['body'] = 'own'
     for mid, r in rows.items():
         if r['recipe'] not in RECIPES:
             sys.exit(f'{mid}: {r["recipe"]} is not a recipe')
@@ -326,7 +348,9 @@ def main(argv):
     out = Path(argv[3] if len(argv) > 3 else 'move-looks.json')
     modern = json.loads(modern_path.read_text(encoding='utf-8'))
     showdown_rows = im.rows((src / 'data/moves.ts').read_text(encoding='utf-8'))
-    doc = build(modern, showdown_rows)
+    tasks_path = modern_path.parent / 'move-screen-tasks.json'
+    screen_tasks = json.loads(tasks_path.read_text(encoding='utf-8')) if tasks_path.exists() else None
+    doc = build(modern, showdown_rows, screen_tasks)
     out.write_text(json.dumps(doc, indent=1, sort_keys=False) + '\n', encoding='utf-8', newline='\n')
     counts = {}
     for r in doc['moves'].values():

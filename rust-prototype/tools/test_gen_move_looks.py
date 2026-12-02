@@ -99,13 +99,23 @@ class Shipped(unittest.TestCase):
     def test_every_shipped_move_has_exactly_one_row_and_the_checked_in_file_is_the_generator_s_output(self):
         modern = json.loads((HERE.parent / 'data/modern.json').read_text(encoding='utf-8'))
         rows = g.im.rows((HERE.parent / 'reference/pokemon-showdown/data/moves.ts').read_text(encoding='utf-8'))
-        doc = g.build(modern, rows)
+        tasks = json.loads((HERE.parent / 'data/move-screen-tasks.json').read_text(encoding='utf-8'))
+        doc = g.build(modern, rows, tasks)
         want = set(modern['moves']) | set(modern['added_moves'])
         self.assertEqual(set(doc['moves']), want)
         self.assertEqual(len(want), 536)
         checked = json.loads((HERE.parent / 'move-looks.json').read_text(encoding='utf-8'))
         self.assertEqual(checked, doc, 'move-looks.json is not what tools/gen_move_looks.py writes: run it again')
 
+
+
+class OwnMotion(unittest.TestCase):
+    def test_a_move_whose_script_moves_the_user_has_that_motion_and_not_the_recipes(self):
+        tasks = {'moves': {
+            'MOVE_A': {'turns': [{'tasks': [{'kind': 'body_move', 'who': 'attacker', 'how': 'slide_to_offset'}]}]},
+            'MOVE_B': {'turns': [{'tasks': [{'kind': 'body_move', 'who': 'target', 'how': 'slide_to_offset'}]}]},
+            'MOVE_C': {'turns': [{'tasks': [{'kind': 'body_move', 'who': 'attacker', 'how': 'deep_inhale'}]}]}}}
+        self.assertEqual(g.own_motion_moves(tasks), {'MOVE_A'})
 
 if __name__ == '__main__':
     unittest.main()

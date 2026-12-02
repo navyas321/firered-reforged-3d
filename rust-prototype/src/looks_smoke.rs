@@ -94,6 +94,7 @@ pub(super) struct LooksSmoke {
     /// The tasks the looks played, by kind (the director's count), and each side's rest scale before the case.
     tasks_played: BTreeMap<String, u32>,
     tasks_inexact: u32,
+    tasks_not_ours: u32,
     rest_scale: [f32; 2],
     shots: Vec<String>,
     done: bool,
@@ -161,7 +162,7 @@ pub(super) fn drive(
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
-    tint: Query<&BackgroundColor, With<move_screen::Tint>>,
+    tint: Query<&Visibility, With<move_screen::TintQuad>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -173,6 +174,7 @@ pub(super) fn drive(
     sm.phase_frames += 1;
     sm.tasks_played = director.player.tasks_played.clone();
     sm.tasks_inexact = director.player.tasks_inexact;
+    sm.tasks_not_ours = director.player.tasks_not_ours;
     sm.missing = sound.sounds.missing_sounds().len() as u32;
     sm.installed = sound.sounds.has_files();
     keys.release(KeyCode::Digit1);
@@ -198,6 +200,7 @@ pub(super) fn drive(
             "sound_cues_asked": sm.cues_total,
             "screen_tasks_played": sm.tasks_played,
             "screen_tasks_inexact": sm.tasks_inexact,
+            "screen_tasks_not_ours": sm.tasks_not_ours,
             "sound_set_installed": sm.installed,
             "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
@@ -363,6 +366,7 @@ pub(super) fn drive(
                 return;
             }
             sm.move_frames += 1;
+            let mut force_main = false;
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {
                     sm.serials.push(l.serial);
@@ -384,8 +388,10 @@ pub(super) fn drive(
                 sm.max_t = sm.max_t.max(l.t);
                 sm.parts_max = sm.parts_max.max(parts.iter().count());
                 if sm.pictures {
+                    // Both models in frame: the pictures are all taken from the main view.
+                    force_main = true;
                     let u = (l.t / l.length).clamp(0., 1.);
-                    let hit = row.hit as f32 / row.length as f32;
+                    let hit = l.hit_secs / l.length;
                     while sm.stills < STILLS.len() && u >= if STILLS[sm.stills] == 0. { hit } else { STILLS[sm.stills] } {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
@@ -399,6 +405,9 @@ pub(super) fn drive(
                     director.player.begin(vec![battle_director::Beat::Choose]);
                     return;
                 }
+            }
+            if force_main {
+                director.player.view = Some(battle_director::View::Main);
             }
             let expected = match kind {
                 Kind::Plain | Kind::Cut => 1,
@@ -466,7 +475,7 @@ pub(super) fn drive(
                 if director.player.mon_pose != [firered_native_prototype::move_tasks::Pose::REST; 2] || director.player.screen_fx != battle_director::ScreenFx::default() || director.player.held_gone != [false; 2] {
                     sm.failures.push(format!("{name}: a pose, tint, shake or hold is left after the look"));
                 }
-                if tint.iter().any(|t| t.0 != Color::NONE) {
+                if tint.iter().any(|v| *v == Visibility::Visible) {
                     sm.failures.push(format!("{name}: the window's tint is left after the look"));
                 }
                 sm.sub += 1;

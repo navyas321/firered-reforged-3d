@@ -89,6 +89,8 @@ pub enum ShowEvent {
     BallRock,
     BallClick,
     BallBreakOut,
+    /// The engine's own state: the side is away from the stage (semi-invulnerable: FLY, DIG, DIVE, BOUNCE) or back.
+    AwayChanged { side: u8, away: bool },
 }
 
 impl ShowEvent {
@@ -113,7 +115,7 @@ impl ShowEvent {
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
-            Self::ExpBar { .. } => return None,
+            Self::ExpBar { .. } | Self::AwayChanged { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut => return None,
         })
     }

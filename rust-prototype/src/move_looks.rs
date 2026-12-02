@@ -108,7 +108,8 @@ pub struct Row {
     pub start: String,
     pub end: String,
     /// ML-15 (a): how the user's own body moves: "lunge" (crosses to the target and back), "step" (a step from its spot),
-    /// "spot" (done from where it stands). Other words are step L4's (leaving the field, recoil, self-destruct).
+    /// "spot" (done from where it stands), "own" (FireRed's script moves the body itself: the screen tasks of step L4 play it).
+    /// Other words are step L4's (leaving the field, recoil, self-destruct).
     pub body: String,
     /// ML-16: the rule key of the user's own attack motion (`Looks::motions` gives the names to ask the model for).
     pub motion: String,

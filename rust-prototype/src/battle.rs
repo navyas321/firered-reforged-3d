@@ -2079,6 +2079,8 @@ pub struct Battle {
     /// How many of the log's lines `events` already holds as `Line` events.
     #[serde(skip)]
     pub events_synced: usize,
+    /// Which side the show last said is away from the stage (semi-invulnerable: FLY, DIG, DIVE, BOUNCE), so an event says each change.
+    pub away: [bool; 2],
     /// A test's record of every show command the scripts ran, by name (the events must name the same ones).
     #[serde(skip)]
     pub show_trace: Option<Vec<&'static str>>,
@@ -2477,6 +2479,7 @@ impl Battle {
             log_starts: 0,
             events: Vec::new(),
             events_synced: 0,
+            away: [false; 2],
             show_trace: None,
             split: false,
             modern_formula: false,
@@ -2612,6 +2615,7 @@ impl Battle {
             log_starts: 0,
             events: Vec::new(),
             events_synced: 0,
+            away: [false; 2],
             show_trace: None,
             split: false,
             modern_formula: false,
@@ -2734,6 +2738,7 @@ impl Battle {
             log_starts: 0,
             events: Vec::new(),
             events_synced: 0,
+            away: [false; 2],
             show_trace: None,
             split: false,
             modern_formula: false,
@@ -3645,7 +3650,20 @@ impl Battle {
     /// A show command ran: the lines said before it first, then its event.
     pub fn show(&mut self, event: crate::show::ShowEvent) {
         self.note_line(None);
+        self.sync_away();
         self.events.push(event);
+    }
+    /// Says, as an event, each change of a side's semi-invulnerable state (the engine's own: a charge turn sets it, the release clears it,
+    /// and a cancelled release (full paralysis, sleep, a flinch, confusion: `cancel_multi_turn`) clears it with nothing else said), so the
+    /// show shows the Pokemon again exactly when the engine says it is back.
+    pub fn sync_away(&mut self) {
+        for side in 0..2 {
+            let now = self.mons[side].status3 & SEMI_INVULNERABLE != 0;
+            if now != self.away[side] {
+                self.away[side] = now;
+                self.events.push(crate::show::ShowEvent::AwayChanged { side: side as u8, away: now });
+            }
+        }
     }
     /// How many entries `show_events` has.
     pub fn show_len(&self) -> usize {
