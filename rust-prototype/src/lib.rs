@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod fishing;
 pub mod added_moves;
 pub mod battle;
 pub mod battle_data;
@@ -291,6 +292,10 @@ pub struct Map {
     pub tiles: Vec<String>,
     pub cells: Vec<u16>,
     pub behaviors: Vec<u16>,
+    /// Each cell's terrain from its metatile's attributes (0 normal, 1 grass, 2 water, 3 waterfall); empty in an import from
+    /// before the terrain was kept (then [`Map::water`] reads the behaviours).
+    #[serde(default)]
+    pub terrains: Vec<u8>,
     pub encounter_types: Vec<u8>,
     pub indoor: bool,
     /// FireRed's map type (MAP_TYPE_TOWN, ROUTE, UNDERGROUND, INDOOR...): the battle's rule ground reads it
@@ -441,7 +446,26 @@ impl World {
         target.in_bounds(p).then_some((c.map.clone(), p))
     }
 }
+/// sBehaviorSurfable (metatile_behavior.c 5-17): POND, FAST, DEEP water, WATERFALL, OCEAN, UNUSED, CYCLING ROAD water and the
+/// four currents. The one list of what a player may surf on (and the battle's ground reads).
+pub fn surfable_behavior(b: u16) -> bool {
+    matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53)
+}
+/// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
+pub const MB_WATERFALL: u16 = 0x13;
+
 impl Map {
+    /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
+    /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
+    pub fn water(&self, p: Cell) -> bool {
+        if !self.in_bounds(p) || self.behavior(p) == MB_WATERFALL {
+            return false;
+        }
+        match self.terrains.get(self.index(p)) {
+            Some(t) => t & 2 != 0,
+            None => surfable_behavior(self.behavior(p)),
+        }
+    }
     pub fn encounter_type(&self, p: Cell) -> u8 {
         if self.in_bounds(p) {
             self.encounter_types[self.index(p)]
@@ -494,7 +518,7 @@ impl Map {
         const MB_CYCLING_ROAD_PULL_DOWN_GRASS: u16 = 0xD1;
         // sBehaviorSurfable (metatile_behavior.c 5-17): POND, FAST, DEEP water, WATERFALL, OCEAN, UNUSED, CYCLING
         // ROAD water and the four currents.
-        let surfable = matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53);
+        let surfable = surfable_behavior(b);
         if b == MB_TALL_GRASS || b == MB_CYCLING_ROAD_PULL_DOWN_GRASS {
             return GRASS;
         }
@@ -577,6 +601,7 @@ impl Map {
             tiles: vec![".".repeat(width); height],
             cells: vec![0; width * height],
             behaviors: vec![0; width * height],
+            terrains: vec![],
             encounter_types,
             indoor: false,
             map_type: String::new(),
