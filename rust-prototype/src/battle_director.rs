@@ -527,6 +527,11 @@ pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
 /// After a choice: the turn's events as beats, then the buttons again, or (the battle over) the return. `foe` and
 /// `to_team` say where a caught Pokemon went (the line after "Gotcha!").
 pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: bool) -> Vec<Beat> {
+    beats_of(events, over, foe, Some(to_team))
+}
+
+/// `turn_beats`, where `to_team` None says the caught Pokemon goes nowhere (a scripted battle's): no line follows "Gotcha!".
+fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) -> Vec<Beat> {
     let mut beats: Vec<Beat> = Vec::new();
     let mut clicked = false;
     for e in events {
@@ -544,7 +549,7 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
                 beats.push(if waits { Beat::Page(text.clone()) } else { Beat::Line(text.clone()) });
                 // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
-                if std::mem::take(&mut clicked) {
+                if let (true, Some(to_team)) = (std::mem::take(&mut clicked), to_team) {
                     let name = foe.to_uppercase();
                     beats.push(Beat::Line(if to_team { format!("{name} was added to your team.") } else { format!("{name} was sent to the PC.") }));
                 }
@@ -735,6 +740,8 @@ pub(super) struct Player {
     pub speed: f32,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
+    /// A scripted battle (scripted_battle.rs): the battle takes no choice of the player's, though its buttons are drawn.
+    pub demo: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
     pub exp_bar: Option<(u32, u32)>,
 }
@@ -1460,13 +1467,24 @@ pub(super) fn run(
             Vec::new()
         };
         let trainer = opening.len() > 1;
-        let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs());
-        d.player.begin(start_beats_staged(&opening, &own, &after, on[0] && on[1]));
-        d.player.release = release_times(&catalog, &screen.foe_specs(), on);
+        // The person who stands in a scripted battle: the row's first picture the models have, else the next (never RED).
+        if let Some(scene) = screen.demo.as_mut() {
+            scene.man = super::scripted_battle::stands(scene.row, &catalog);
+        }
+        let lesson = screen.demo.as_ref();
+        let man = lesson.and_then(|l| l.man);
+        let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs(), lesson.map(|_| man));
+        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { start_beats_staged(&opening, &own, &after, on[0] && on[1]) });
+        d.player.release = release_times(&catalog, &screen.foe_specs(), on, man);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         d.player.inside = [1., if trainer { 1. } else { 0. }];
+        // The lesson has no Pokemon of the player's on the stage (the old man stands there) and takes no choice.
+        if lesson.is_some() {
+            d.player.demo = true;
+            d.player.gone[0] = true;
+        }
     } else if !screen.active && d.directing && !d.player.fading_in {
         // The battle ended some other way (a whiteout test, a reset): stop directing.
         d.directing = false;
@@ -1484,13 +1502,16 @@ pub(super) fn run(
             // A caught Pokemon joins the team if there is room (the field adds it after the battle).
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();
-            d.player.chosen(turn_beats(&new, over, &foe, to_team));
+            // A scripted battle's Pokemon is not kept (no givecaughtmon): the line saying where it went is never made.
+            let beats = beats_of(&new, over, &foe, (screen.demo.is_none()).then_some(to_team));
+            d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {
             // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
-        d.player.release = release_times(&catalog, &screen.foe_specs(), trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs()));
+        let lesson = screen.demo.as_ref().map(|l| l.man);
+        d.player.release = release_times(&catalog, &screen.foe_specs(), trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs(), lesson), lesson.flatten());
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
@@ -1521,16 +1542,22 @@ pub(super) fn run(
 /// the battle is with for the foe's); a model with no Throw clip, or none at all, takes RED's, and with none of that the
 /// ball leaves at once.
 /// A side whose trainer is not on the stage with a model (`on`) has no hand to wait for: its ball leaves at once.
-pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str], on: [bool; 2]) -> [f32; 2] {
-    let red = catalog.throw_release("red");
+pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str], on: [bool; 2], own: Option<&str>) -> [f32; 2] {
+    let red = catalog.throw_release(own.unwrap_or("red"));
     let foe = super::models::foe_trainer_key(catalog, foe_spec).and_then(|k| catalog.throw_release(k));
     [if on[0] { red.unwrap_or(0.) } else { 0. }, if on[1] { foe.or(red).unwrap_or(0.) } else { 0. }]
 }
 /// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
 /// battle has a model, both only on the 3D stage.
-fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str]) -> [bool; 2] {
+/// The lesson (`lesson`: Some, with the old man's model key if he has one) puts the old man where RED stands.
+fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str], lesson: Option<Option<&str>>) -> [bool; 2] {
     let stage = super::battle_stage::enabled(p, stages);
-    [stage && p.red_model && catalog.has("red"), stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
+    let own = match lesson {
+        // FireRed draws the old man's back picture whatever the people's models setting says: so does this.
+        Some(man) => man.is_some_and(|k| catalog.has(k)),
+        None => p.red_model && catalog.has("red"),
+    };
+    [stage && own, stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
 }
 
 /// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.

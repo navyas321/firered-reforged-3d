@@ -358,7 +358,7 @@ pub(super) fn drive(
         // RETURN TO TITLE, answering NO to FireRed's save question (steps 3, 7 and 9 alike).
         3 | 7 | 9 => {
             if sm.t == 20 {
-                title.ask_return();
+                title.ask_return(true);
             } else if sm.t == 40 {
                 keys.press(KeyCode::ArrowRight);
             } else if sm.t == 60 {
