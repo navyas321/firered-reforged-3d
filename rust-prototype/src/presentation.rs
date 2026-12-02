@@ -1162,7 +1162,11 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
-            let k = if rise > STEEP { 2 } else { 0 };
+            // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
+            // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
+            let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
+            let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
+            let k = if rise > STEEP && !walked { 2 } else { 0 };
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1234,6 +1238,32 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
 /// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
 /// this ground's finer steps at a ledge: there the line of sight went out under the fill at a shallow angle.
+/// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
+/// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
+/// ground's faces (spawn_ground).
+fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights) {
+    for (level, cells) in &g.ponds {
+        let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        for &(x, z) in cells {
+            let first = pos.len() as u32;
+            for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                pos.push([x as f32 + dx, *level, z as f32 + dz]);
+                nrm.push([0., 1., 0.]);
+                uv.push([x as f32 + dx, z as f32 + dz]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        if idx.is_empty() {
+            continue;
+        }
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    }
+}
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
@@ -1300,6 +1330,9 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         _ => m.props.iter().filter(|p| ["house", "lab"].contains(&p.kind.as_str()))
             .map(|p| [p.at.0 as f32 - 0.5, (p.at.0 + p.size.0) as f32 - 0.5, p.at.1 as f32 - 0.5, (p.at.1 + p.size.1) as f32 - 0.5]).collect(),
     };
+    // SF-6, S-15: where the import fills the blocking cells its models leave bare with the area's own Let's Go things (the
+    // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
+    // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
     for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
@@ -1333,13 +1366,15 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
 /// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
 /// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
 /// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
-fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>) {
+fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, drawn: &[Cell]) {
     /// The opening's width and height, the frame's post and lintel (tiles).
     const WIDE: f32 = 0.8;
     const HIGH: f32 = 1.1;
     const POST: f32 = 0.1;
     const DEEP: f32 = 0.16;
-    let doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
+    let mut doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
+    // SF-4: an entry a Let's Go building stands on has that building's own door.
+    doors.retain(|d| !d.span.iter().chain(d.members.iter()).any(|c| drawn.contains(c)));
     // WR-16: an open entry tile is the building's porch: a wall of the building's height on each free side face
     // (world_fill::porch_walls), from the building's face to the doorway, inside the tile's edge.
     const THICK: f32 = 0.12;
@@ -1533,6 +1568,10 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let terrain = ground.is_some();
     let lift = |x: f32, z: f32| ground.map_or(0., |g| g.at(x, z));
     let lg_tree_near = |x: f32, z: f32| ground.is_some_and(|g| g.trees.iter().any(|t| t.distance(Vec2::new(x, z)) < 1.6));
+    // SF-6, SF-8: an import that names what fills each bare blocking cell leaves the kit no tree, stone or fence to
+    // place; one that names the tall-grass cells without Let's Go grass gets the kit's grass on those alone.
+    let lg_fills = ground.is_some_and(|g| g.fills.is_some());
+    let kit_grass_at = |x: i32, z: i32| ground.and_then(|g| g.grass_missing.as_ref()).map_or(true, |cells| cells.contains(&(x, z)));
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
@@ -1632,7 +1671,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 });
                 // A tree by the tileset its number belongs to (W2: 0x2aa is no tree in Cerulean City's).
                 let tree_tile = super::world_fill::is_tree(m, mid);
-                if tree_tile && !covered {
+                if lg_fills && tile == b'X' {
+                    // spawn_fillers stands the area's own thing here (SF-6).
+                } else if tree_tile && !covered {
                     // Dressed with the kit (on Let's Go's ground or its own), a tree stands over the blocked cells of
                     // its block, not over FireRed's walkable tree tops (WR-4); otherwise in the middle of the block.
                     if let Some((tx, tz)) = super::world_fill::tree_spot(m, x as i32, z as i32, terrain || kit) {
@@ -1690,7 +1731,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         BARK,
                     );
                 }
-                if tile == b'g' && kit {
+                if tile == b'g' && kit && !kit_grass_at(x as i32, z as i32) {
+                    // Let's Go's own encounter grass is drawn here (SF-8).
+                } else if tile == b'g' && kit {
                     piece(c, &a.kit_grass_piece, p + Vec3::Y * lift(p.x, p.z), x * 7 + z * 13, 1., 0.07);
                 } else if tile == b'g' {
                     for dx in [-0.28, 0., 0.28] {
@@ -1738,7 +1781,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     }
     // FireRed's fence runs outdoors, as Let's Go's white fence (LS-5): whole sections, each stretched by
     // the same factor so they start and end with the run (scenery_fit::spans), standing on the ground.
-    if let (true, Some((fence, len))) = (kit, &a.kit_fence) {
+    if let (true, false, Some((fence, len))) = (kit, lg_fills, &a.kit_fence) {
         for run in super::scenery_fit::runs(m) {
             let (factor, starts) = super::scenery_fit::spans(*len, &run);
             let (from, to) = run.edges();
@@ -2139,22 +2182,21 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 /// (offset of the previous map in the current map's frame, previous map id)
 #[derive(Resource, Default)]
 pub(super) struct WorldShift(pub Vec3, pub String);
-/// The third-person camera has been pushed so close to RED that it would look into him: he is not drawn
-/// this frame (owner, 2026-11-29: "clipping into red when too close to camera").
+/// RED is hidden by the camera: never (0.10.4, BL-3243 follow-up): the boom is never under `MIN_BOOM`, far from the
+/// distance at which his head filled the view (owner, 2026-11-29: "clipping into red when too close to camera"); this
+/// stays false, for the models that read it.
 #[derive(Resource, Default)]
 pub(super) struct CameraClose(pub bool);
-/// Below this boom length the camera starts to rise a little, by `CLOSE_LIFT` per unit. Only a little:
-/// what pushes the camera in is usually a tree, and a camera lifted over RED's head sits in its leaves.
-const CLOSE_FROM: f32 = 1.8;
-const CLOSE_LIFT: f32 = 0.2;
-/// Below this boom length RED is not drawn: at this distance his head fills the view.
-const CLOSE_HIDE: f32 = 0.95;
-/// What a short boom does: how far the eye rises, and whether RED is hidden. A full boom changes nothing.
-pub(super) fn close_camera(boom: f32) -> (f32, bool) {
-    ((CLOSE_FROM - boom).max(0.) * CLOSE_LIFT, boom < CLOSE_HIDE)
-}
+/// The least the camera's boom is, on every map, whatever stands behind him: 2.2. It is what keeps RED whole in the frame.
+/// The lens is 60 degrees tall (half a height of boom * tan 30 = 0.577 * boom); the frame is centred on his head, 1.15 above
+/// his feet, which the camera looks down on at 0.42 rad, so his feet are 1.15 * cos(0.42) = 1.05 below the centre; the
+/// boom that puts them at five sixths of the frame's half height is 1.05 / 0.577 * 1.2 = 2.2. Under it his feet leave the
+/// frame (at 1.48 at Pewter's Gym door RED filled it; at 0.54 on Route 3 his head did).
+pub(super) const MIN_BOOM: f32 = 2.2;
+/// The eye never drops under this above RED's head (a slope behind him, a short boom).
+pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
-/// that it cannot sit inside buildings. Past the map's edge the neighbour's trees and walls count too (S3, SW-9).
+/// that it cannot sit inside buildings (past the map's edge the neighbour's trees and walls count too, S3, SW-9).
 pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
@@ -2177,19 +2219,50 @@ pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, sce
         // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
         let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
         let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else { 3.6 };
-        if building || solid {
+        // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
+        // and the camera keeps its distance.
+        // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
+        // cell), not nearer the eye than the fade starts (the last tenth of the way); anything else (a kit stand-in, the
+        // game's filler) pulls the camera in as it always did.
+        let faded = letsgo && !m.indoor && t < 4.6 * 0.9
+            && scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5);
+        if (building || solid) && !faded {
             distance = (t - 0.25).max(0.25);
             break;
         }
     }
     distance
 }
-/// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z), and
-/// lifted a little when the boom is short (close_camera).
+
+/// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
+pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
+    Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
+}
+
+/// The steepest the camera is lifted over what stands behind the player (nearly straight above him).
+const PITCH_MOST: f32 = 1.4;
+
+/// The camera's pitch and boom behind the player, one rule on every map: his own pitch while the boom is free to MIN_BOOM;
+/// where something that does not fade stands nearer, the camera is lifted over it, by the least that gives MIN_BOOM (a wall
+/// right behind him: looking down on him from over the wall's edge), so he is whole in the frame and nothing is in front.
+pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32) -> (f32, f32) {
+    const STEPS: usize = 14;
+    for k in 0..=STEPS {
+        let lifted = pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32;
+        let boom = clear_boom(world, map, scenery, letsgo, target, boom_direction(angle, lifted));
+        if boom >= MIN_BOOM {
+            return (lifted, boom);
+        }
+    }
+    (pitch.max(PITCH_MOST), MIN_BOOM)
+}
+
+/// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
+/// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
     let mut eye = target + direction * boom;
     eye.y = eye.y.max(ground_at(eye.x, eye.z) + 0.6);
-    eye.y += close_camera(boom).0;
+    eye.y = eye.y.max(target.y + EYE_ABOVE_HEAD);
     eye
 }
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
@@ -2354,13 +2427,14 @@ pub(super) fn rebuild(
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
-                spawn_kit_doors(&mut c, &a, map, &s.world, ground);
+                spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery.doors.get(id.as_str()).map_or(&[], |v| v.as_slice()));
             }
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
             if lg && kit.ready {
                 if let Some(g) = ground {
                     spawn_floor(&mut c, &a, &mut meshes, map, g, own);
+                    spawn_ponds(&mut c, &a, &mut meshes, g);
                 }
                 if let (false, Some(g)) = (overlay, ground) {
                     // The ground of the map beside this one at a point of this map's frame.
@@ -2372,7 +2446,15 @@ pub(super) fn rebuild(
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay);
-                if let (true, Some(g)) = (own, ground) {
+                if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
+                    // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
+                    for &(x, z) in cells {
+                        let p = Vec3::new(x as f32, ground.map_or(0., |g| g.at(x as f32, z as f32)), z as f32);
+                        piece(&mut c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
+                    }
+                }
+                // (a map made before the new importer keeps its old rule: lips only on its own ground)
+                if let Some(g) = ground.filter(|g| own || g.walked_ground) {
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
             }
@@ -2404,7 +2486,7 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it and no outdoor sun colour (the map's own
     // indoor mark decides, FireRed's MAP_TYPE_INDOOR).
     let built = m.indoor;
-    clear.0 = if built { Color::BLACK } else { Color::srgb_u8(137, 201, 225) };
+    clear.0 = super::letsgo_material::outside(built, false);
     for mut sun in &mut sun {
         sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };
     }
@@ -2480,7 +2562,7 @@ pub(super) fn animate(
         With<SceneCamera>,
     >,
     time: Res<Time>,
-    mut rig: Local<(Option<Vec3>, f32, String)>,
+    mut rig: Local<(Option<Vec3>, f32, String, f32)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -2540,12 +2622,11 @@ pub(super) fn animate(
     }
     // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
     // again the frame after (nothing is kept).
-    if let Some(look) = exhibit.closeup {
+    if let Some(look) = exhibit.closeup.or(exhibit.framed) {
         *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
         return;
     }
-    let mut near = false;
     let m = s.world.map(&s.game.map);
     if p.third_person {
         // Third-person rig: the look-at point trails the player slightly, the boom
@@ -2576,24 +2657,21 @@ pub(super) fn animate(
         let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
         rig.0 = Some(target);
         rig.2 = s.game.map.clone();
-        let direction = Vec3::new(
-            p.angle.sin() * p.pitch.cos(),
-            p.pitch.sin(),
-            p.angle.cos() * p.pitch.cos(),
-        );
-        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings (clear_boom).
-        let distance = clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction);
+        // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, p.angle, p.pitch);
+        let lift = lifted - p.pitch;
+        rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
+        let direction = boom_direction(p.angle, p.pitch + rig.3);
+        // While it is still being lifted the boom is what that way gives.
+        let distance = distance.min(clear_boom(&s.world, &s.game.map, &scenery, p.letsgo_scenery, target, direction).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
         rig.1 = boom;
-        // Ride over Let's Go terrain instead of collapsing into the player on slopes; pushed in against a tree or a wall: rise
-        // over RED, and stop drawing him before the view is inside him.
+        // Ride over Let's Go terrain instead of collapsing into the player on slopes; RED is never hidden by the camera.
         let eye = eye_of(target, direction, boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
-        let hide = close_camera(boom).1;
-        near = hide;
-        if close.0 != near {
-            close.0 = near;
+        if close.0 {
+            close.0 = false;
         }
         *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection {
@@ -2603,8 +2681,8 @@ pub(super) fn animate(
         });
         return;
     }
-    if close.0 != near {
-        close.0 = near;
+    if close.0 {
+        close.0 = false;
     }
     if !matches!(&*camera.1, Projection::Orthographic(_)) {
         *camera.1 = Projection::Orthographic(OrthographicProjection::default_3d());
@@ -2683,16 +2761,34 @@ mod tests {
         assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::new(0.4, 1., 0.4), "both, past a half: counted, height kept");
     }
 
+    /// What stands behind him never pulls the camera under the floor that keeps him whole in the frame: it is lifted over it
+    /// (a tree row right behind him, Pewter City's south edge), and only as far as that needs; a free view is his own pitch.
     #[test]
-    fn a_short_boom_hides_red_before_the_view_is_inside_him() {
-        assert_eq!(close_camera(4.6), (0., false));
-        assert_eq!(close_camera(CLOSE_FROM), (0., false));
-        let (lift, hide) = close_camera(1.2);
-        assert!(lift > 0.05 && !hide, "at 1.2 the eye is lifted a little and RED is still drawn: {lift} {hide}");
-        let (lift, hide) = close_camera(0.25);
-        assert!(lift < 0.4 && hide, "at the shortest boom he is hidden and the eye stays under the leaves: {lift} {hide}");
-        // The lift never jumps: it grows evenly as the boom shortens.
-        let steps: Vec<f32> = (0..=20).map(|i| close_camera(CLOSE_FROM - i as f32 * 0.05).0).collect();
-        assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.05), "{steps:?}");
+    fn the_camera_is_lifted_over_what_stands_behind_him() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scenery = models::Scenery::default();
+        // The trees of Pewter City's south-east corner (row 24) stand right behind a player on row 23, column 45.
+        let target = Vec3::new(45., 0., 23.) + Vec3::Y * 1.15;
+        assert!(clear_boom(&world, "pewter", &scenery, true, target, boom_direction(0., 0.42)) < MIN_BOOM);
+        let (pitch, boom) = clear_view(&world, "pewter", &scenery, true, target, 0., 0.42);
+        let direction = boom_direction(0., pitch);
+        assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
+        assert!(clear_boom(&world, "pewter", &scenery, true, target, direction) >= MIN_BOOM, "the lifted way is clear");
+        // Every cell one can stand on, the four ways round: the camera keeps the floor.
+        for map in ["pewter", "viridian", "route3", "viridian_center"] {
+            let m = world.map(map);
+            for at in (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.walkable(*c)) {
+                for k in 0..4 {
+                    let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+                    let (_, boom) = clear_view(&world, map, &scenery, true, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42);
+                    assert!((MIN_BOOM..=4.6).contains(&boom), "{map} {at:?} {k}: {boom}");
+                }
+            }
+        }
+        // The floor keeps his feet inside the frame: 1.05 below its centre against half a height of 0.577 * the boom.
+        assert!(MIN_BOOM * 30f32.to_radians().tan() >= 1.15 * 0.42f32.cos() * 1.19);
+        // His eye is over his head, always.
+        let eye = eye_of(target, direction, MIN_BOOM, |_, _| 5.);
+        assert!(eye.y >= target.y + EYE_ABOVE_HEAD, "{eye:?}");
     }
 }

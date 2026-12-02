@@ -89,7 +89,7 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.t += 1;
-    for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ShiftLeft] {
+    for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ShiftLeft] {
         keys.release(k);
     }
     if let Some((_, pages, i)) = &s.game.dialogue {
@@ -218,7 +218,7 @@ pub(super) fn drive(
                     }
                     180 => {
                         sm.check("B from the list: FireRed's question again", sh.mode == "menu" && sh.line == "Is there anything else I can do?", format!("{:?}", sh.line));
-                        press(&mut keys, KeyCode::ArrowDown);
+                        press(&mut keys, KeyCode::ArrowRight);
                     }
                     192 => press(&mut keys, KeyCode::Space),
                     204 => {
@@ -244,8 +244,8 @@ pub(super) fn drive(
                     280 => shot(sm, &mut c, "shop-sold"),
                     288 => press(&mut keys, KeyCode::Space),
                     300 => press(&mut keys, KeyCode::ShiftLeft),
-                    312 => press(&mut keys, KeyCode::ArrowDown),
-                    324 => press(&mut keys, KeyCode::ArrowDown),
+                    312 => press(&mut keys, KeyCode::ArrowRight),
+                    324 => press(&mut keys, KeyCode::ArrowRight),
                     336 => press(&mut keys, KeyCode::Space),
                     348 => sm.check("SEE YA! closes the shop (a ball and the money for one: no net)", !shop.open && in_bag(&session.data, &session.state, ball) == 0, format!("open {}", shop.open)),
                     // The script goes on to its own closing line.
