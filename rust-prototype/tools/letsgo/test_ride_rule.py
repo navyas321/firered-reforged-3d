@@ -94,6 +94,7 @@ def test_real_packs_eighteen_kinds_have_their_riders():
     named = anim_names.resolve(files, gfpak.name_hashes(hero))
     riders = {dex for (dex, kind) in ride_rule.ride_clips(files, named) if kind == 'Walk'}
     assert kinds <= riders and len(kinds) == 18, (sorted(kinds), sorted(riders))
+    assert (85, 'Jump') in ride_rule.ride_clips(files, named), 'the rider has the jump of DODRIO'
 
 
 if __name__ == '__main__':

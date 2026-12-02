@@ -44,7 +44,8 @@ def ride_clips(files, named, dex=None):
         for m in re.finditer(rb'[A-Za-z0-9_./]{3,}', d):
             parts = m.group(0).decode().split('/')
             hit = RIDE_CLIP.match(parts[-1])
-            if hit and any(RIDE_STATE.match(p) for p in parts[:-1]) and parts[-1] in named:
+            # A jump is a state of its own (the clip's own name) in the player's config.
+            if hit and (any(RIDE_STATE.match(p) for p in parts[:-1]) or RIDE_STATE.match(parts[-1])) and parts[-1] in named:
                 n = int(hit.group(1))
                 if dex is None or n == dex:
                     out[(n, KIND_NAME[hit.group(2)])] = named[parts[-1]]
