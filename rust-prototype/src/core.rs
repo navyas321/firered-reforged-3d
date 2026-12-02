@@ -916,6 +916,12 @@ pub struct Slot {
     pub item: u16,
     pub quantity: u16,
 }
+impl Slot {
+    /// The slot holds an item with a count: the one test every list of a BAG's or the PC's slots is built by.
+    pub fn holds(&self) -> bool {
+        self.item != 0 && self.quantity > 0
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Bag {
     pub pockets: Vec<Vec<Slot>>,
@@ -1433,7 +1439,7 @@ impl State {
     }
     /// CountItemsInPC (item.c 353).
     pub fn pc_count(&self) -> usize {
-        self.pc_items.iter().filter(|s| s.item != 0).count()
+        self.pc_items.iter().filter(|s| s.holds()).count()
     }
     /// AddPCItem (item.c 385): onto the stack of the same item (up to 999), else the first empty slot.
     pub fn pc_add(&mut self, item: u16, count: u16) -> bool {
@@ -1462,7 +1468,7 @@ impl State {
     }
     /// ItemPcCompaction (item.c 439): the filled slots first, in their order.
     pub fn pc_compact(&mut self) {
-        let (mut full, empty): (Vec<Slot>, Vec<Slot>) = self.pc_items.drain(..).partition(|s| s.item != 0);
+        let (mut full, empty): (Vec<Slot>, Vec<Slot>) = self.pc_items.drain(..).partition(Slot::holds);
         full.extend(empty);
         self.pc_items = full;
     }

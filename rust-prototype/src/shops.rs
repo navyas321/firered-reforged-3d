@@ -318,7 +318,7 @@ impl Shop {
     }
     /// A pocket's items as (item, quantity), in the bag's order.
     pub fn sell_items(&self, state: &State, pocket: usize) -> Vec<(u16, u16)> {
-        state.bag.pockets.get(pocket).map(|slots| slots.iter().filter(|s| s.item != 0 && s.quantity > 0).map(|s| (s.item, s.quantity)).collect()).unwrap_or_default()
+        state.bag.pockets.get(pocket).map(|slots| slots.iter().filter(|s| s.holds()).map(|s| (s.item, s.quantity)).collect()).unwrap_or_default()
     }
     pub fn sell_item(&self, state: &State) -> Option<(u16, u16)> {
         let list = self.sell_items(state, self.pocket);

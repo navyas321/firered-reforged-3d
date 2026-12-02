@@ -1,13 +1,19 @@
 //! The player's PC (0.12.0, B-17, part 2): the item storage of the bedroom's PC and of a Center's {PLAYER}'s PC, as FireRed has it
 //! (src/player_pc.c, item_pc.c, item_menu.c 1955-2020): the top menu (ITEM STORAGE, MAILBOX, TURN OFF), the storage menu (WITHDRAW
-//! ITEM, DEPOSIT ITEM, CANCEL, each with its description), the list of what the PC holds (WITHDRAW, CANCEL; the quantity asked
-//! when there is more than one: "Withdraw how many POTION(s)?", up and down by one round, right and left by ten) and the BAG's
-//! list to deposit from (the same asks). The rules are this file; boxes_screen.rs draws and presses it. The store is `State::pc_items`
-//! (30 slots, in the save). The mailbox answers "There's no MAIL here.": the game has no mail.
+//! ITEM, DEPOSIT ITEM, CANCEL, each with its description), the list of what the PC holds (an item picked: WITHDRAW or CANCEL; the
+//! quantity asked when there is more than one: "Withdraw how many POTION(s)?", up and down by one round, right and left by ten) and
+//! the BAG's ITEMS list to deposit from (the same ask). The rules are this file; every list it asks is the field's own list part
+//! (choice_list.rs, drawn and read by choice_screen.rs: the arrows, a held key's repeat, the mouse), its lines are the field's text
+//! box, and the quantity is the text box too. The store is `State::pc_items` (30 slots, in the save). The mailbox answers
+//! "There's no MAIL here.": the game has no mail.
 //!
-//! Where it differs from FireRed, said plainly: the list has no GIVE (an item from the PC to a Pokemon: the BAG does that), and
+//! What the deposit lists: FireRed opens the BAG at OPEN_BAG_ITEMS with `pocketSwitchMode = 1` (item_menu.c 327-328), which takes
+//! pocket switching away (775 draws no arrows, 1127 reads no L, R or left and right): only the ITEMS pocket is there to deposit from.
+//!
+//! Where it differs from FireRed, said plainly: the PC's list has no GIVE (an item to a Pokemon: it comes with the held items) and
 //! nothing is tossed (FireRed's PC has no TOSS; the BAG's own toss is the BAG's).
-use crate::core::{Data, State, Slot};
+use crate::choice_list::Row;
+use crate::core::{Data, Slot, State};
 use crate::shops::item_name;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,16 +43,16 @@ pub enum Way {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
-    Top(usize),
+    Top,
     Message(String, Next),
     Storage(usize),
     /// The PC's list, the cursor's row (the last row is CANCEL).
     Withdraw(usize),
     /// An item picked in the PC's list: WITHDRAW or CANCEL.
-    WithdrawMenu { from: usize, at: usize },
+    WithdrawMenu { from: usize },
     /// The quantity asked: the way, the list row it came from, the item, the amount and the most there is.
     Ask { way: Way, from: usize, item: u16, n: u16, max: u16 },
-    /// The BAG's list, the cursor's row (the last row is CANCEL).
+    /// The BAG's ITEMS list, the cursor's row (the last row is CANCEL).
     Deposit(usize),
     /// TURN OFF (or B on the top menu): the screen is left.
     Done,
@@ -59,190 +65,165 @@ pub struct Flow {
     pub phase: Phase,
 }
 
-/// What a screen shows of the flow.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct View {
-    pub heading: String,
-    pub rows: Vec<String>,
-    pub cursor: usize,
-    /// The rows are an item list (a name at the left, its count at the right: `rows` hold "NAME\u{1}×N").
-    pub line: String,
-    /// The quantity box: its question and the amount.
-    pub ask: Option<(String, u16)>,
-    /// The first row shown of a long list.
-    pub top: usize,
-    /// An item picked in the list: WITHDRAW / CANCEL beside it, and the one the cursor is on.
-    pub submenu: Vec<String>,
-    pub sub_cursor: usize,
+/// A list the field asks: its rows (a name, and at the right the count of an item list), where the cursor starts, whether it scrolls
+/// (an item list does, with arrows at its ends), what B answers, and the line the text box shows under it, one for each row where
+/// FireRed describes the row under the cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub rows: Vec<Row>,
+    pub start: usize,
+    pub scrolls: bool,
+    pub back: Option<u16>,
+    pub lines: Vec<String>,
 }
 
-/// Rows shown at once of an item list.
+/// What the player is shown now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Out {
+    List(Listing),
+    Message(String),
+    /// The quantity box: its question and the amount (the text box says both).
+    Ask { question: String, n: u16 },
+    Done,
+}
+
+/// Rows of an item list shown at once.
 pub const SHOWN: usize = 7;
 
 const DESCRIPTIONS: [&str; 3] = ["Take out items from the PC.", "Store items in the PC.", "Go back to the\nprevious menu."];
 
 impl Flow {
     pub fn new(bedroom: bool) -> Self {
-        Self { bedroom, phase: Phase::Top(0) }
+        Self { bedroom, phase: Phase::Top }
     }
     pub fn done(&self) -> bool {
         self.phase == Phase::Done
     }
 
-    /// The PC's items in their order (the list FireRed builds from pcItems), and the BAG's to deposit from: the ITEMS, KEY ITEMS and
-    /// POKe BALLS pockets (the pocket switch of the PC's BAG, item_menu.c 327).
-    fn pc_list(state: &State) -> Vec<Slot> {
-        state.pc_items.iter().filter(|s| s.item != 0).cloned().collect()
+    /// The PC's items in their order (the list FireRed builds from pcItems), and the BAG's to deposit from: its ITEMS pocket alone.
+    /// Both are built from the slots that hold a count (`Slot::holds`).
+    pub fn pc_list(state: &State) -> Vec<Slot> {
+        state.pc_items.iter().filter(|s| s.holds()).cloned().collect()
     }
-    fn bag_list(state: &State) -> Vec<Slot> {
-        state.bag.pockets.iter().take(3).flatten().filter(|s| s.item != 0 && s.quantity > 0).cloned().collect()
+    pub fn bag_list(state: &State) -> Vec<Slot> {
+        state.bag.pockets.first().map_or(Vec::new(), |items| items.iter().filter(|s| s.holds()).cloned().collect())
     }
 
-    pub fn view(&self, data: &Data, state: &State) -> View {
-        let names = |slots: &[Slot]| -> Vec<String> {
-            slots.iter().map(|s| format!("{}\u{1}\u{d7}{}", item_name(data, s.item), s.quantity)).chain(std::iter::once("CANCEL".to_string())).collect()
+    pub fn out(&self, data: &Data, state: &State) -> Out {
+        let row = |s: &str| Row { left: s.to_string(), right: String::new() };
+        let menu = |rows: &[&str], start: usize, back: usize, lines: Vec<String>| {
+            Out::List(Listing { rows: rows.iter().map(|r| row(r)).collect(), start, scrolls: false, back: Some(back as u16), lines })
         };
-        let windowed = |mut v: View| {
-            v.top = v.cursor.saturating_sub(SHOWN - 1).min(v.rows.len().saturating_sub(SHOWN));
-            v
+        let items = |slots: &[Slot], start: usize, line: &str| {
+            let mut rows: Vec<Row> = slots.iter().map(|s| Row { left: item_name(data, s.item), right: format!("\u{d7}{}", s.quantity) }).collect();
+            rows.push(row("CANCEL"));
+            let back = rows.len() as u16 - 1;
+            Out::List(Listing { rows, start, scrolls: true, back: Some(back), lines: vec![line.to_string()] })
         };
-        let plain = |heading: &str, rows: &[&str], cursor: usize, line: &str| View {
-            heading: heading.into(),
-            rows: rows.iter().map(|r| r.to_string()).collect(),
-            cursor,
-            line: line.into(),
-            ..View::default()
-        };
-        let top = ["ITEM STORAGE", "MAILBOX", "TURN OFF"];
         match &self.phase {
-            Phase::Top(c) => plain("PC", &top, *c, "What would you like to do?"),
-            Phase::Message(line, _) => View { heading: "PC".into(), line: line.clone(), ..View::default() },
-            Phase::Storage(c) => plain("ITEM STORAGE", &["WITHDRAW ITEM", "DEPOSIT ITEM", "CANCEL"], *c, DESCRIPTIONS[*c.min(&2)]),
-            Phase::Withdraw(c) => windowed(View { heading: "WITHDRAW ITEM".into(), rows: names(&Self::pc_list(state)), cursor: *c, line: "WITHDRAW\nITEM".into(), ..View::default() }),
-            Phase::WithdrawMenu { from, at } => {
-                let list = Self::pc_list(state);
-                let name = list.get(*from).map_or(String::new(), |s| item_name(data, s.item));
-                let mut v = windowed(View { heading: "WITHDRAW ITEM".into(), rows: names(&list), cursor: *from, line: format!("{name} is\nselected."), ..View::default() });
-                v.submenu = vec!["WITHDRAW".into(), "CANCEL".into()];
-                v.sub_cursor = *at;
-                v
+            Phase::Top => menu(&["ITEM STORAGE", "MAILBOX", "TURN OFF"], 0, 2, vec!["What would you like to do?".into()]),
+            Phase::Message(line, _) => Out::Message(line.clone()),
+            Phase::Storage(c) => menu(&["WITHDRAW ITEM", "DEPOSIT ITEM", "CANCEL"], *c, 2, DESCRIPTIONS.iter().map(|d| d.to_string()).collect()),
+            Phase::Withdraw(c) => items(&Self::pc_list(state), *c, "WITHDRAW\nITEM"),
+            Phase::WithdrawMenu { from } => {
+                let name = Self::pc_list(state).get(*from).map_or(String::new(), |s| item_name(data, s.item));
+                menu(&["WITHDRAW", "CANCEL"], 0, 1, vec![format!("{name} is\nselected.")])
             }
-            Phase::Ask { way, from, item, n, .. } => {
-                let (list, heading) = match way {
-                    Way::Withdraw => (Self::pc_list(state), "WITHDRAW ITEM"),
-                    Way::Deposit => (Self::bag_list(state), "DEPOSIT ITEM"),
-                };
+            Phase::Ask { way, item, n, .. } => {
                 let name = item_name(data, *item);
                 let question = match way {
                     Way::Withdraw => format!("Withdraw how many\n{name}(s)?"),
                     Way::Deposit => format!("Deposit how many\n{name}(s)?"),
                 };
-                let mut v = windowed(View { heading: heading.into(), rows: names(&list), cursor: *from, line: question.clone(), ..View::default() });
-                v.ask = Some((question, *n));
-                v
+                Out::Ask { question, n: *n }
             }
-            Phase::Deposit(c) => windowed(View { heading: "DEPOSIT ITEM".into(), rows: names(&Self::bag_list(state)), cursor: *c, line: "Choose an item to store.".into(), ..View::default() }),
-            Phase::Done => View::default(),
+            Phase::Deposit(c) => items(&Self::bag_list(state), *c, "Choose an item to store."),
+            Phase::Done => Out::Done,
         }
     }
 
-    /// One press. The BAG and the PC's items change in `state` as the lines say.
-    pub fn press(&mut self, press: Press, data: &Data, state: &mut State) {
-        let step = |c: usize, up: bool, len: usize| if up { c.saturating_sub(1) } else { (c + 1).min(len.saturating_sub(1)) };
+    /// A list was answered with its row (or what B answers).
+    pub fn answer(&mut self, value: u16, data: &Data, state: &mut State) {
+        let row = usize::from(value);
         match self.phase.clone() {
-            Phase::Top(c) => match press {
-                Press::Up | Press::Down => self.phase = Phase::Top(step(c, press == Press::Up, 3)),
-                Press::A => {
-                    self.phase = match c {
-                        0 => Phase::Storage(0),
-                        1 => Phase::Message("There's no MAIL here.".into(), Next::Top),
-                        _ => Phase::Done,
-                    }
-                }
-                Press::B => self.phase = Phase::Done,
-                _ => {}
-            },
-            Phase::Message(_, next) => {
-                if matches!(press, Press::A | Press::B) {
-                    self.phase = match next {
-                        Next::Top => Phase::Top(0),
-                        Next::Storage(c) => Phase::Storage(c),
-                        Next::Withdraw(c) => Phase::Withdraw(c.min(Self::pc_list(state).len())),
-                        Next::Deposit(c) => Phase::Deposit(c.min(Self::bag_list(state).len())),
-                    };
+            Phase::Top => {
+                self.phase = match row {
+                    0 => Phase::Storage(0),
+                    1 => Phase::Message("There's no MAIL here.".into(), Next::Top),
+                    _ => Phase::Done,
                 }
             }
-            Phase::Storage(c) => match press {
-                Press::Up | Press::Down => self.phase = Phase::Storage(step(c, press == Press::Up, 3)),
-                Press::A => {
-                    self.phase = match c {
-                        0 if state.pc_count() == 0 => Phase::Message("There are no items.".into(), Next::Storage(0)),
-                        0 => Phase::Withdraw(0),
-                        1 => Phase::Deposit(0),
-                        _ => Phase::Top(0),
-                    }
-                }
-                Press::B => self.phase = Phase::Top(0),
-                _ => {}
-            },
-            Phase::Withdraw(c) => {
-                let list = Self::pc_list(state);
-                match press {
-                    Press::Up | Press::Down => self.phase = Phase::Withdraw(step(c, press == Press::Up, list.len() + 1)),
-                    Press::A if c < list.len() => self.phase = Phase::WithdrawMenu { from: c, at: 0 },
-                    Press::A | Press::B => self.phase = Phase::Storage(0),
-                    _ => {}
+            Phase::Storage(_) => {
+                self.phase = match row {
+                    0 if state.pc_count() == 0 => Phase::Message("There are no items.".into(), Next::Storage(0)),
+                    0 => Phase::Withdraw(0),
+                    1 => Phase::Deposit(0),
+                    _ => Phase::Top,
                 }
             }
-            Phase::WithdrawMenu { from, at } => match press {
-                Press::Up | Press::Down => self.phase = Phase::WithdrawMenu { from, at: step(at, press == Press::Up, 2) },
-                Press::A if at == 0 => {
-                    let Some(slot) = Self::pc_list(state).get(from).cloned() else { return };
-                    if slot.quantity == 1 {
-                        self.transfer(Way::Withdraw, from, slot.item, 1, data, state);
-                    } else {
-                        self.phase = Phase::Ask { way: Way::Withdraw, from, item: slot.item, n: 1, max: slot.quantity };
-                    }
+            Phase::Withdraw(_) => {
+                let len = Self::pc_list(state).len();
+                self.phase = if row < len { Phase::WithdrawMenu { from: row } } else { Phase::Storage(0) };
+            }
+            Phase::WithdrawMenu { from } => {
+                if row != 0 {
+                    self.phase = Phase::Withdraw(from);
+                    return;
                 }
-                Press::A | Press::B => self.phase = Phase::Withdraw(from),
-                _ => {}
-            },
-            Phase::Deposit(c) => {
+                let Some(slot) = Self::pc_list(state).get(from).cloned() else { return };
+                if slot.quantity == 1 {
+                    self.transfer(Way::Withdraw, from, slot.item, 1, data, state);
+                } else {
+                    self.phase = Phase::Ask { way: Way::Withdraw, from, item: slot.item, n: 1, max: slot.quantity };
+                }
+            }
+            Phase::Deposit(_) => {
                 let list = Self::bag_list(state);
-                match press {
-                    Press::Up | Press::Down => self.phase = Phase::Deposit(step(c, press == Press::Up, list.len() + 1)),
-                    Press::A if c < list.len() => {
-                        let slot = list[c].clone();
-                        if slot.quantity == 1 {
-                            self.transfer(Way::Deposit, c, slot.item, 1, data, state);
-                        } else {
-                            self.phase = Phase::Ask { way: Way::Deposit, from: c, item: slot.item, n: 1, max: slot.quantity };
-                        }
-                    }
-                    Press::A | Press::B => self.phase = Phase::Storage(1),
-                    _ => {}
+                if row >= list.len() {
+                    self.phase = Phase::Storage(1);
+                    return;
+                }
+                let slot = list[row].clone();
+                if slot.quantity == 1 {
+                    self.transfer(Way::Deposit, row, slot.item, 1, data, state);
+                } else {
+                    self.phase = Phase::Ask { way: Way::Deposit, from: row, item: slot.item, n: 1, max: slot.quantity };
                 }
             }
-            Phase::Ask { way, from, item, n, max } => {
-                // AdjustQuantityAccordingToDPadInput (menu_helpers.c 169-240).
-                let n = match press {
-                    Press::Up => if n + 1 > max { 1 } else { n + 1 },
-                    Press::Down => if n <= 1 { max } else { n - 1 },
-                    Press::Right => (n + 10).min(max),
-                    Press::Left => if n <= 10 { 1 } else { n - 10 },
-                    Press::A => return self.transfer(way, from, item, n, data, state),
-                    Press::B => {
-                        self.phase = match way {
-                            Way::Withdraw => Phase::WithdrawMenu { from, at: 0 },
-                            Way::Deposit => Phase::Deposit(from),
-                        };
-                        return;
-                    }
-                };
-                self.phase = Phase::Ask { way, from, item, n, max };
-            }
-            Phase::Done => {}
+            _ => {}
         }
+    }
+
+    /// A read line is done with.
+    pub fn ack(&mut self, state: &State) {
+        if let Phase::Message(_, next) = self.phase.clone() {
+            self.phase = match next {
+                Next::Top => Phase::Top,
+                Next::Storage(c) => Phase::Storage(c),
+                Next::Withdraw(c) => Phase::Withdraw(c.min(Self::pc_list(state).len())),
+                Next::Deposit(c) => Phase::Deposit(c.min(Self::bag_list(state).len())),
+            };
+        }
+    }
+
+    /// A press while the quantity is asked: AdjustQuantityAccordingToDPadInput (menu_helpers.c 169-240); A takes it, B goes back.
+    pub fn ask_press(&mut self, press: Press, data: &Data, state: &mut State) {
+        let Phase::Ask { way, from, item, n, max } = self.phase.clone() else { return };
+        let n = match press {
+            Press::Up => if n + 1 > max { 1 } else { n + 1 },
+            Press::Down => if n <= 1 { max } else { n - 1 },
+            Press::Right => (n + 10).min(max),
+            Press::Left => if n <= 10 { 1 } else { n - 10 },
+            Press::A => return self.transfer(way, from, item, n, data, state),
+            Press::B => {
+                self.phase = match way {
+                    Way::Withdraw => Phase::WithdrawMenu { from },
+                    Way::Deposit => Phase::Deposit(from),
+                };
+                return;
+            }
+        };
+        self.phase = Phase::Ask { way, from, item, n, max };
     }
 
     /// The quantity is chosen: the item goes between the BAG and the PC, or a line says why not (Task_TryDoItemDeposit, item_pc.c
@@ -278,40 +259,47 @@ mod tests {
     use super::*;
     use crate::core::{Data as CoreData, State};
     use crate::field::{Data as Field, Host, Step, Vm};
-    use Press::{A, B, Down, Up};
+    use Press::{Down, Up};
 
     fn potions(state: &State, data: &CoreData) -> (u16, u16) {
         let id = data.ids["ITEM_POTION"];
         let held = |slots: &[Slot]| slots.iter().filter(|s| s.item == id).map(|s| s.quantity).sum::<u16>();
         (held(&state.bag.pockets[0]), held(&state.pc_items))
     }
+    fn answer(flow: &mut Flow, row: u16, data: &CoreData, state: &mut State) {
+        flow.answer(row, data, state);
+    }
 
     /// The quantity prompt and the PC's lists, FireRed's way: from the BAG, two of five POTIONs are deposited (up once, A); the lines
-    /// are FireRed's; with the PC full or the BAG full a line says so and nothing moves.
+    /// are FireRed's; with the PC full or the BAG full a line says so and nothing moves; and only the ITEMS pocket is offered.
     #[test]
     fn two_of_five_are_deposited_with_the_count_prompt_and_a_full_store_refuses() {
         let data = CoreData::source();
-        assert_eq!(ITEM_POTION_ID_CHECK, data.ids["ITEM_POTION"], "the starting POTION is ITEM_POTION");
+        assert_eq!(crate::core::ITEM_POTION_ID, data.ids["ITEM_POTION"], "the starting POTION is ITEM_POTION");
         let mut state = State::new(&data, 42, 1234);
         state.pc_items = vec![Slot::default(); crate::core::PC_ITEMS_COUNT];
         let State { bag, events, .. } = &mut state;
         assert!(bag.add(&data, events, data.ids["ITEM_POTION"], 5));
+        // A key item and a ball are in the BAG too: the deposit list shows neither (pocket switching is off in FireRed's PC).
+        assert!(bag.add(&data, events, data.ids["ITEM_POKE_BALL"], 3));
+        assert!(bag.add(&data, events, data.ids["ITEM_BICYCLE"], 1));
+        assert_eq!(Flow::bag_list(&state).len(), 1, "only the ITEMS pocket");
         let mut flow = Flow::new(true);
-        for p in [A, Down, A] {
-            flow.press(p, &data, &mut state);
+        for row in [0, 1, 0] {
+            answer(&mut flow, row, &data, &mut state);
         }
         assert_eq!(flow.phase, Phase::Deposit(0));
-        flow.press(A, &data, &mut state);
+        answer(&mut flow, 0, &data, &mut state);
         assert!(matches!(flow.phase, Phase::Ask { n: 1, max: 5, way: Way::Deposit, .. }), "{:?}", flow.phase);
-        assert_eq!(flow.view(&data, &state).ask.map(|a| a.0), Some("Deposit how many\nPOTION(s)?".to_string()));
-        flow.press(Up, &data, &mut state);
-        flow.press(A, &data, &mut state);
+        assert!(matches!(flow.out(&data, &state), Out::Ask { ref question, n: 1 } if question == "Deposit how many\nPOTION(s)?"));
+        flow.ask_press(Up, &data, &mut state);
+        flow.ask_press(Press::A, &data, &mut state);
         assert_eq!(flow.phase, Phase::Message("Deposited 2\nPOTION(s).".into(), Next::Deposit(0)));
         assert_eq!(potions(&state, &data), (3, 2));
         // The ask wraps: down from 1 is the most, up from the most is 1; ten at a time, clamped.
         let mut ask = Flow { bedroom: true, phase: Phase::Ask { way: Way::Deposit, from: 0, item: data.ids["ITEM_POTION"], n: 1, max: 25 } };
         for (p, n) in [(Down, 25), (Up, 1), (Press::Right, 11), (Press::Right, 21), (Press::Right, 25), (Press::Left, 15)] {
-            ask.press(p, &data, &mut state);
+            ask.ask_press(p, &data, &mut state);
             assert!(matches!(ask.phase, Phase::Ask { n: m, .. } if m == n), "{p:?} -> {n}: {:?}", ask.phase);
         }
         // A full PC refuses (FireRed's line), the BAG is unchanged.
@@ -320,8 +308,8 @@ mod tests {
             *s = Slot { item: 20 + i as u16, quantity: 1 };
         }
         let mut flow = Flow { bedroom: true, phase: Phase::Deposit(0) };
-        flow.press(A, &data, &mut full);
-        flow.press(A, &data, &mut full);
+        answer(&mut flow, 0, &data, &mut full);
+        flow.ask_press(Press::A, &data, &mut full);
         assert_eq!(flow.phase, Phase::Message("There's no room to\nstore items.".into(), Next::Deposit(0)));
         assert_eq!(potions(&full, &data).0, 3);
         // A full BAG refuses a withdrawal.
@@ -330,55 +318,50 @@ mod tests {
         for (slot, item) in crowded.bag.pockets[0].iter_mut().zip(fillers) {
             *slot = Slot { item, quantity: 1 };
         }
-        let mut flow = Flow { bedroom: true, phase: Phase::WithdrawMenu { from: 0, at: 0 } };
-        flow.press(A, &data, &mut crowded);
+        let mut flow = Flow { bedroom: true, phase: Phase::WithdrawMenu { from: 0 } };
+        answer(&mut flow, 0, &data, &mut crowded);
         assert_eq!(flow.phase, Phase::Message("There is no more\nroom in the BAG.".into(), Next::Withdraw(0)));
         assert_eq!(crowded.pc_count(), 1, "the POTION stays in the PC");
     }
-    const ITEM_POTION_ID_CHECK: u16 = crate::core::ITEM_POTION_ID;
 
-    /// A on the bedroom's PC, through the real path: FireRed's script runs (the screen on, "booted up the PC", BedroomPC), the
-    /// storage's WITHDRAW takes the POTION it starts with: it is in the BAG and gone from the PC; TURN OFF runs the bedroom's own
-    /// shut-down script. Then the game is saved and loaded: the BAG keeps it, the PC stays empty; and a save from before the storage
-    /// worked (no list in it) loads with the POTION in the PC, as a new game has it.
+    /// The rules through FireRed's own script, headless: A on the bedroom's PC runs the script, the storage's WITHDRAW takes the
+    /// POTION the PC starts with (in the BAG, gone from the PC), TURN OFF runs the bedroom's shut-down script. Then saved and loaded,
+    /// and a save from before the storage worked (no list in it) loads with the POTION in the PC. (The proof from the player's keys,
+    /// in the running game, is pc_smoke.rs.)
     #[test]
     fn the_bedroom_pc_gives_its_potion_and_the_game_saves_it() {
         let (field, data) = (Field::source(), CoreData::source());
         let mut state = State::new(&data, 42, 1234);
         assert_eq!(potions(&state, &data), (0, 1), "a new game's PC holds one POTION");
         let mut vm = Vm::start(&field, "PalletTown_PlayersHouse_2F_EventScript_PC").unwrap();
-        let mut flow = None;
         let mut log = Vec::new();
-        let mut presses = vec![A, A, A, A, A, B, B, B].into_iter();
         'script: loop {
             match vm.run(&field, &data, &mut state, 64).unwrap() {
                 Step::End => break,
                 Step::Budget => {}
                 Step::Host(Host::Special { name, destination }) => {
                     log.push(name.clone());
-                    match name.as_str() {
-                        "BedroomPC" => {
-                            // The screen: every press of the player, until it is left by TURN OFF (B).
-                            let mut f = Flow::new(true);
-                            while !f.done() {
-                                f.press(presses.next().expect("a press"), &data, &mut state);
+                    if name == "BedroomPC" {
+                        let mut f = Flow::new(true);
+                        // ITEM STORAGE, WITHDRAW ITEM, the POTION, WITHDRAW (one: at once), the line read, CANCEL, CANCEL, TURN OFF.
+                        for (i, step) in [Some(0), Some(0), Some(0), Some(0), None, Some(1), Some(2), Some(2)].into_iter().enumerate() {
+                            match step {
+                                Some(row) => f.answer(row, &data, &mut state),
+                                None => f.ack(&state),
                             }
-                            flow = Some(f);
-                            // The bedroom's own shut-down script takes over (player_pc.c Task_PlayerPcTurnOff).
-                            vm = Vm::start(&field, "EventScript_PalletTown_PlayersHouse_2F_ShutDownPC").unwrap();
-                            continue 'script;
+                            let _ = i;
                         }
-                        _ => {
-                            if let Some(d) = destination {
-                                state.events.var_set(d, 0).unwrap();
-                            }
-                        }
+                        assert!(f.done());
+                        vm = Vm::start(&field, "EventScript_PalletTown_PlayersHouse_2F_ShutDownPC").unwrap();
+                        continue 'script;
+                    }
+                    if let Some(d) = destination {
+                        state.events.var_set(d, 0).unwrap();
                     }
                 }
                 Step::Host(_) => {}
             }
         }
-        assert!(flow.is_some_and(|f| f.done()));
         assert!(log.contains(&"AnimatePcTurnOn".to_string()) && log.contains(&"AnimatePcTurnOff".to_string()), "{log:?}");
         assert_eq!(potions(&state, &data), (1, 0), "in the BAG, gone from the PC");
         let saved = serde_json::to_string(&state).unwrap();
@@ -390,27 +373,45 @@ mod tests {
         assert_eq!(potions(&old, &data).1, 1, "a save from before the storage worked starts with the POTION in the PC");
     }
 
+    /// The item lists scroll as FireRed's list menus do (the field's list part): the cursor starts where it was, never goes round.
+    #[test]
+    fn an_item_list_scrolls_and_starts_on_its_row() {
+        use crate::choice_list::{ChoiceList, Outcome, Press as P};
+        let rows: Vec<Row> = (0..10).map(|i| Row { left: format!("ITEM{i}"), right: format!("x{i}") }).collect();
+        let mut list = ChoiceList::scrolling(rows, 9, Some(9), SHOWN, (7, 1));
+        assert_eq!((list.cursor(), list.window()), (9, (3, 7)), "row 9 is the last of seven shown");
+        assert_eq!(list.arrows(), (true, false));
+        assert_eq!(list.press(P::Down, false), Outcome::Nothing);
+        assert_eq!(list.cursor(), 9, "it never goes round");
+        list.press(P::Up, false);
+        assert_eq!(list.cursor(), 8);
+        assert_eq!(list.press(P::Confirm, false), Outcome::Answer { value: 8, closes: true });
+        assert_eq!(ChoiceList::scrolling(vec![Row::default(); 3], 0, None, SHOWN, (7, 1)).window(), (0, 3), "a short list shows all its rows");
+    }
+
     /// The top menu and the storage menu as FireRed has them: the mailbox answers with no mail and comes back to the menu; with nothing
-    /// in the PC, WITHDRAW says so and stays; B on the top menu is TURN OFF.
+    /// in the PC, WITHDRAW says so and stays; B (CANCEL's row) goes back; a slot with no count is not a row.
     #[test]
     fn the_menus_answer_as_firered_does() {
         let data = CoreData::source();
         let mut state = State::new(&data, 42, 1234);
         state.pc_items = vec![Slot::default(); crate::core::PC_ITEMS_COUNT];
+        state.pc_items[3] = Slot { item: data.ids["ITEM_POTION"], quantity: 0 };
+        assert_eq!(state.pc_count(), 0, "an item with no count is not held");
         let mut f = Flow::new(false);
-        f.press(Down, &data, &mut state);
-        f.press(A, &data, &mut state);
+        answer(&mut f, 1, &data, &mut state);
         assert_eq!(f.phase, Phase::Message("There's no MAIL here.".into(), Next::Top));
-        f.press(A, &data, &mut state);
-        assert_eq!(f.phase, Phase::Top(0));
-        f.press(A, &data, &mut state);
-        assert_eq!(f.view(&data, &state).line, "Take out items from the PC.");
-        f.press(A, &data, &mut state);
+        f.ack(&state);
+        assert_eq!(f.phase, Phase::Top);
+        answer(&mut f, 0, &data, &mut state);
+        let Out::List(l) = f.out(&data, &state) else { panic!("a list") };
+        assert_eq!(l.lines[0], "Take out items from the PC.");
+        answer(&mut f, 0, &data, &mut state);
         assert_eq!(f.phase, Phase::Message("There are no items.".into(), Next::Storage(0)));
-        f.press(B, &data, &mut state);
-        assert_eq!(f.phase, Phase::Storage(0));
-        f.press(B, &data, &mut state);
-        f.press(B, &data, &mut state);
-        assert!(f.done(), "B on the top menu turns it off");
+        f.ack(&state);
+        answer(&mut f, 2, &data, &mut state);
+        assert_eq!(f.phase, Phase::Top);
+        answer(&mut f, 2, &data, &mut state);
+        assert!(f.done(), "TURN OFF (and B) ends it");
     }
 }
