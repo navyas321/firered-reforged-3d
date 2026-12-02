@@ -3198,15 +3198,15 @@
      "grouping": "closed"
     },
     "counter": {
-     "source": "t007r03/t007r0301_00:counter",
+     "source": "t007r05/t007r0502_00:r0502_counter",
      "whole": [
       0.679,
       1.0
      ],
      "size": [
-      4.3,
-      1.041,
-      6.301
+      2.846,
+      0.722,
+      5.001
      ]
     },
     "display case": {

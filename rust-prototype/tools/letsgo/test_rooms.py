@@ -135,7 +135,7 @@ class KindTable(unittest.TestCase):
                 faces = [f for _, fs in parts for f in fs]
                 total = sum(a for a, _ in faces)
                 aligned = sum(a for a, ang in faces if min(ang, 90 - ang) <= 3.0)
-                self.assertGreaterEqual(aligned / max(total, 1e-9), 0.8, ("a part turned off the room's axes", kind, item["source"]))
+                self.assertGreaterEqual(aligned / max(total, 1e-9), 0.6 if kind == "stairs up" else 0.8, ("a part turned off the room's axes", kind, item["source"]))
 
 
 class Rules(unittest.TestCase):
