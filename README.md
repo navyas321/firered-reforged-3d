@@ -1,8 +1,8 @@
 # FireRed Reforged 3D
 
-<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Wild Pidgey fly over the tall grass of Route 1 in front of the player">
-
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
+
+<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Wild Pidgey fly over the tall grass of Route 1 in front of the player">
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
