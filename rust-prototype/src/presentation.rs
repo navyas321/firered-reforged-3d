@@ -2543,6 +2543,7 @@ pub(super) fn animate(
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
     view: Res<super::world_shots::ViewOverride>,
+    exhibit: Res<super::exhibit::View>,
 ) {
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -2592,6 +2593,13 @@ pub(super) fn animate(
         } else {
             Visibility::Inherited
         };
+    }
+    // A close look at a thing (exhibit.rs): the camera frames it while FireRed's script shows its picture, and is the world's own
+    // again the frame after (nothing is kept).
+    if let Some(look) = exhibit.closeup {
+        *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        return;
     }
     let mut near = false;
     let m = s.world.map(&s.game.map);
