@@ -67,6 +67,9 @@ pub struct Emitter {
     pub path: PathKind,
     #[serde(default)]
     pub bend: f32,
+    /// The least a particle's width is on screen, as a part of the frame's height.
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// The seam for step L7's particle library: an emitter marked dense is asked of `move_kit::dense_or_own`, which today always
     /// answers the kit's own emitter. `dense_kind` (fire, smoke, spray, sparks) and `blend` are what a library asks for; the rest of
     /// what it needs (a ramp over life, sizes, rate from count and life, speed, spread, gravity, a picture) is above.
@@ -136,6 +139,9 @@ pub struct Part {
     pub offy: f32,
     #[serde(default)]
     pub roll: f32,
+    /// The least this piece's width is on screen, as a part of the frame's height (the readability rule: the generator's).
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// How it gets from `from` to `to`.
     #[serde(default)]
     pub path: PathKind,
@@ -147,6 +153,9 @@ pub struct Part {
 /// The projectile mover: straight, in an arc, or homing (a swing that closes on the joint, which is read every frame).
 fn one() -> u32 {
     1
+}
+fn floor_default() -> f32 {
+    0.015
 }
 fn add() -> String {
     "add".into()

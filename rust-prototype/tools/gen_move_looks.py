@@ -218,7 +218,7 @@ def row_of(m):
         hit, length = round(hit * 0.6), round(length * 0.6)
     boosts = m['boosts']
     down = bool(boosts) and all(v < 0 for v in boosts.values())
-    parts = specialise(PARTS[recipe], size, m['type'])
+    parts = specialise(PARTS[recipe], size, m['type'], recipe)
     # A thrown thing (a physical move that does not touch) flies in an arc: what travels from the start to the end bends.
     if body_of(m) == 'step':
         for p in parts:
@@ -453,7 +453,7 @@ NEW_PARTS = {
     ],
     # Weather: the whole field is washed, and things fall or drift across it.
     'weather': [
-        mesh('glow', 'mid', 'mid', 0.05, 1.0, 1.4, ref='target', alpha=(0.0, 0.25), pulse=True, white=0.3),
+        mesh('glow', 'mid', 'mid', 0.05, 1.0, 1.4, ref='target', alpha=(0.0, 0.5), pulse=True, white=0.1),
         emitter('over', 'over', 0.05, 0.95, 40, 0.40, 1.2, 12, (0.05, 0.05), ref='target', aim='down', gravity=0.5, picture='streak', area=2.2, white=0.2),
     ],
     # A hazard is thrown and lies at the target's feet.
@@ -529,7 +529,8 @@ TYPE_PICTURES = {
 
 
 def type_material(rgb):
-    hot = [round(c + (255 - c) * 0.55) for c in rgb]
+    # The hot end of the ramp is the type's colour a quarter of the way to white (not half: fire reads orange and red, not a pale streak).
+    hot = [round(c + (255 - c) * 0.25) for c in rgb]
     dark = [round(c * 0.35) for c in rgb]
     return {'ramp': [hot, list(rgb), dark]}
 
@@ -552,12 +553,37 @@ def dense_of(picture, type_name):
     return kind, kind != 'sparks', 'alpha' if kind == 'smoke' else 'add'
 
 
-def specialise(parts, size, type_name=None):
-    """A recipe's parts for a row of `size`, by rule: radii by the size, the emitters' counts and speeds with it."""
+# THE READABILITY RULE (at the battle's own view, where the frame is about 6 m high): a piece is never narrower on screen than
+# its `min_screen`, its WIDTH as a part of the frame's height: a streak (a beam, a thrown ball's trail, a bolt) a fortieth (0.025) all
+# along its run; a blast or a burst's sphere a tenth (0.10); a big flash or a slash a sixteenth (0.06); a stream's and any other
+# particle a fiftieth (0.02); anything else about a sixty-sixth (0.015); the weather's wash most of the frame (0.7). The colour
+# is the type's at full strength: no piece is washed to white by more than WHITE_MAX, and the ramp's hot end is a quarter white.
+WHITE_MAX = 0.2
+
+
+def min_screen(q, recipe):
+    if q['kind'] == 'emitter':
+        return 0.025 if recipe == 'weather' else 0.02
+    if recipe == 'weather' and q['shape'] == 'glow':
+        return 0.7
+    if q['shape'] == 'streak':
+        return 0.025
+    if q['shape'] == 'sphere' and recipe in ('burst', 'blast', 'punch', 'protect'):
+        return 0.10
+    if q['shape'] in ('slash', 'glow') and q['r'] >= 0.3:
+        return 0.06
+    return 0.015
+
+
+def specialise(parts, size, type_name=None, recipe=None):
+    """A recipe's parts for a row of `size`, by rule: radii by the size, the emitters' counts and speeds with it, the readability
+    floors and the colour at full strength."""
     k = SIZES[size]
     out = []
     for p in parts:
         q = json.loads(json.dumps(p))
+        q['min_screen'] = min_screen(q, recipe)
+        q['white'] = min(q.get('white', 0.0), WHITE_MAX)
         if q['kind'] == 'mesh':
             q['r'] = round(q['r'] * k, 4)
         elif q['kind'] == 'emitter':
@@ -592,7 +618,7 @@ def build(modern, showdown_rows):
                  "the row's size (the kit, L3). `recipes` holds each recipe's base parts, `types` the eighteen type materials: "
                  "an effect is data.",
         'sizes': SIZES, 'joints': JOINTS, 'motions': MOTIONS,
-        'charge_turn': dict(CHARGE_TURN, view='user', push=0.0, parts=specialise(CHARGE_PARTS, 'small', 'NORMAL')),
+        'charge_turn': dict(CHARGE_TURN, view='user', push=0.0, parts=specialise(CHARGE_PARTS, 'small', 'NORMAL', 'charge')),
         'types': {t: dict(type_material(rgb), picture=TYPE_PICTURES[t]) for t, rgb in TYPE_COLOURS.items()},
         'recipes': {k: {'parts': PARTS[k]} for k in RECIPES + ['charge']}, 'moves': rows,
     }

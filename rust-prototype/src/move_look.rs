@@ -8,7 +8,7 @@
 //!
 //! SIZES (ML-8, ML-10): a piece is measured on the model its row says (`ref`: what a Pokemon shoots by its own height, what
 //! lands on the target by the target's, a ring on the ground by the Pokemon that makes it), never under `MIN_HEIGHT_M`, and
-//! never under about one and a half hundredths of the frame's height on screen at the battle's camera (`FLOOR_OF_FRAME`); meshes
+//! never narrower on screen than the piece's `min_screen` (the generator's readability rule: its width as a part of the frame's height at the battle's camera); meshes
 //! and particles are clamped alike. The three sizes by power are in the row's parts.
 //!
 //! DRAW ORDER: effects are things in the world. They are depth-tested against the models and the trainers (RED in the
@@ -30,7 +30,6 @@ use std::collections::HashMap;
 /// The frame's height as a part of the distance from the battle's camera (2 tan of half its 42 degrees), and the floor of a part's
 /// size as a part of the frame's height.
 const FRAME_PER_DISTANCE: f32 = 0.7679;
-const FLOOR_OF_FRAME: f32 = 0.015;
 /// The frames the warm pieces stay (the graphics card makes what they need in that time).
 const WARM_FRAMES: u32 = 90;
 /// A model counts as at least this tall (metres) when a piece is measured on it.
@@ -42,6 +41,7 @@ const UNKNOWN_HEIGHT_M: f32 = 0.7;
 pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
     let kit = Kit::new(&mut meshes, &mut images);
     c.insert_resource(Materials::new(&mut assets));
+    c.insert_resource(DrawStats::default());
     c.insert_resource(kit);
 }
 
@@ -68,20 +68,20 @@ pub(super) fn warm(
         state.0 = true;
         state.1 = 0;
         let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.02));
-        let shapes = [kit.sphere.clone(), kit.cone.clone(), kit.ring.clone(), kit.cylinder.clone(), kit.slash.clone(), kit.quad.clone()];
-        // Every picture with every frame of its sheet, in both blends, on every shape that wears a picture; the plain ones too.
-        let mut pictures: Vec<(Option<&str>, u32)> = vec![(None, 0)];
-        for (name, frames) in move_kit::PICTURES {
-            pictures.extend((0..frames).map(|f| (Some(name), f)));
-        }
-        for mesh in shapes {
-            for (picture, frame) in &pictures {
-                for add in [true, false] {
-                    // A step of opacity that is drawn (not clear), so the pipeline is made.
-                    let Some(material) = mats.get(&mut assets, &kit, *picture, *frame, add, [1., 1., 1.], 0.2) else { continue };
-                    c.spawn((Warm, Mesh3d(mesh.clone()), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
-                }
-            }
+        // Every variant any row can ask for, by enumerating the rows (and the charge turn): its shape, its picture, its sheet frame and
+        // its blend. Nothing here is a typed list: a recipe added to the file is warmed with it.
+        for (shape, picture, frame, add) in variants() {
+            let mesh = match shape {
+                Some(Shape::Sphere) => kit.sphere.clone(),
+                Some(Shape::Cone) => kit.cone.clone(),
+                Some(Shape::Ring) => kit.ring.clone(),
+                Some(Shape::Streak | Shape::Cylinder) => kit.cylinder.clone(),
+                Some(Shape::Slash) => kit.slash.clone(),
+                Some(Shape::Glow) | None => kit.quad.clone(),
+            };
+            // A step of opacity that is drawn (not clear), so the pipeline is made.
+            let Some(material) = mats.get(&mut assets, &kit, picture.as_deref(), frame, add, [1., 1., 1.], 0.2) else { continue };
+            c.spawn((Warm, Mesh3d(mesh), MeshMaterial3d(material), at, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
     state.1 += 1;
@@ -90,6 +90,43 @@ pub(super) fn warm(
             c.entity(e).despawn();
         }
     }
+}
+
+/// What `draw` did in the frame it last ran: how long it took, whether it made the look's pieces, how many it drew, and the
+/// first-time things it met (a recipe not drawn before, a shared material made). The hidden run logs it beside a slow frame.
+#[derive(Resource, Default)]
+pub(super) struct DrawStats {
+    pub ms: f32,
+    pub spawned: bool,
+    pub drawn: u32,
+    pub recipe: String,
+    pub charging: bool,
+    pub seen_recipe: bool,
+}
+
+/// Every (mesh shape, picture, sheet frame, additive blend) any row of the file (or its charge turn) can ask for. An emitter is a quad
+/// (None for the shape); a plain mesh wears no picture and a glow wears the soft one.
+fn variants() -> Vec<(Option<Shape>, Option<String>, u32, bool)> {
+    let looks = move_looks::looks();
+    let mut seen: Vec<(Option<Shape>, Option<String>, u32, bool)> = Vec::new();
+    let mut add = |v: (Option<Shape>, Option<String>, u32, bool)| {
+        if !seen.contains(&v) {
+            seen.push(v);
+        }
+    };
+    let pieces = looks.moves.values().flat_map(|r| r.parts.iter()).chain(looks.charge_turn.parts.iter());
+    for piece in pieces {
+        match piece {
+            Piece::Mesh(m) => add((Some(m.shape), (m.shape == Shape::Glow).then(|| "soft".to_string()), 0, true)),
+            Piece::Emitter(e) => {
+                let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
+                for f in 0..frames {
+                    add((None, Some(e.picture.clone()), f, e.blend != "alpha"));
+                }
+            }
+        }
+    }
+    seen
 }
 
 /// One drawn piece of a look: its piece's number in the row and which copy or particle of it. Its material is a shared one.
@@ -269,9 +306,17 @@ pub(super) fn draw(
     mut assets: ResMut<Assets<StandardMaterial>>,
     mut live: Local<Option<u32>>,
     mut last: Local<[f32; 2]>,
+    mut stats: ResMut<DrawStats>,
+    mut seen: Local<std::collections::HashSet<(String, bool)>>,
+    mut off: Local<Option<bool>>,
 ) {
-    let look = director.player.look.clone().filter(|_| screen.active);
+    let began = std::time::Instant::now();
+    // `--battle-looks-kit-off` (the hidden run's control: the same frames with no piece drawn at all).
+    let kit_off = *off.get_or_insert_with(|| std::env::args().any(|a| a == "--battle-looks-kit-off"));
+    let look = director.player.look.clone().filter(|_| screen.active && !kit_off);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
+    stats.spawned = false;
+    stats.drawn = 0;
     let (Some(look), Some(row)) = (look, row) else {
         // No look (it ended, was cut, or the screen went): nothing of one is left.
         if live.take().is_some() || !ids.is_empty() {
@@ -302,6 +347,11 @@ pub(super) fn draw(
         clear_pieces(&mut c, &ids);
         *live = Some(look.serial);
         spawn_pieces(&mut c, &kit, &mats.clear, &row.parts);
+        stats.spawned = true;
+        stats.recipe = row.recipe.clone();
+        stats.charging = look.charging;
+        stats.seen_recipe = !seen.insert((row.recipe.clone(), look.charging));
+        stats.ms = began.elapsed().as_secs_f32() * 1000.;
         // (They are drawn from the next frame on.)
         return;
     }
@@ -318,7 +368,7 @@ pub(super) fn draw(
     let eye = camera.iter().next().map_or(Vec3::ZERO, |g| g.translation());
     // The floor of a part's size: never under about one and a half hundredths of the frame's height on screen (the frame is
     // 2 tan(21 degrees) of the distance high at the battle's camera), so a small part is seen in the wide frame.
-    let floor = |p: Vec3| FLOOR_OF_FRAME * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
+    let floor = |p: Vec3, min_screen: f32| min_screen * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
     // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
     // lands on the target by the target's.
     let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
@@ -338,7 +388,7 @@ pub(super) fn draw(
                 let (from, to) = (at(e.from), at(e.to));
                 let origin = |p: f32| move_kit::path_point(e.path, e.bend, from, to, p);
                 let scene = move_kit::Scene { origin: &origin, way: to - from, height, secs, dir: f32::from(row.dir), serial: look.serial, piece: lp.piece as u32 };
-                move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos), (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
+                move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos, e.min_screen), (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
             }
             Piece::Mesh(part) => {
                 let delay = lp.copy as f32 * part.lag;
@@ -352,6 +402,7 @@ pub(super) fn draw(
         };
         match want {
             Some((transform, material)) => {
+                stats.drawn += 1;
                 *tr = transform;
                 *global = GlobalTransform::from(transform);
                 if handle.0 != material {
@@ -368,6 +419,7 @@ pub(super) fn draw(
             }
         }
     }
+    stats.ms = began.elapsed().as_secs_f32() * 1000.;
 }
 
 /// One particle: its place and size (clamped like a mesh, under the floor it is the floor) and the shared material for its
@@ -386,7 +438,7 @@ fn draw_particle(
     let rgb = move_kit::ramp_colour(&ramp, pt.age, e.white);
     let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
     let material = mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), e.blend != "alpha", rgb, pt.alpha)?;
-    let radius = pt.radius.max(floor).min(1.8);
+    let radius = pt.radius.max(floor).min(1.8f32.max(floor));
     Some((Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * radius)), material))
 }
 
@@ -399,7 +451,7 @@ fn draw_mesh(
     row: &move_looks::Row,
     at: &dyn Fn(Place) -> Vec3,
     (user_feet, height): (Vec3, f32),
-    floor: &dyn Fn(Vec3) -> f32,
+    floor: &dyn Fn(Vec3, f32) -> f32,
     tint: [f32; 3],
     facing: Quat,
     (kit, mats, assets): (&Kit, &mut Materials, &mut Assets<StandardMaterial>),
@@ -407,7 +459,8 @@ fn draw_mesh(
     let (from, to) = (at(part.from), at(part.to));
     let reach = to - from;
     let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
-    let r = wanted.max(floor(from.lerp(to, w))).min(1.8);
+    let least = floor(from.lerp(to, w), part.min_screen);
+    let r = wanted.max(least).min(1.8f32.max(least));
     // Colour and opacity.
     let alpha = if part.pulse { part.alpha[0].max(part.alpha[1]) * (std::f32::consts::PI * w).sin() } else { part.alpha[0] + (part.alpha[1] - part.alpha[0]) * w };
     let k = part.white.clamp(0., 1.);
@@ -514,6 +567,7 @@ mod spawn_tests {
             let mut assets = world.remove_resource::<Assets<StandardMaterial>>().unwrap();
             let kit = Kit::new(&mut meshes, &mut images);
             world.insert_resource(Materials::new(&mut assets));
+            world.insert_resource(DrawStats::default());
             world.insert_resource(kit);
             world.insert_resource(meshes);
             world.insert_resource(images);

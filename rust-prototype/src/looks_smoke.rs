@@ -121,7 +121,9 @@ impl LooksSmoke {
             _ => AttackClass::Status,
         };
         let looks = move_looks::looks();
-        let ids: Vec<String> = match named.as_ref().filter(|_| !sheet) {
+        // `--battle-looks-only A,B`: just these moves, all their cases, no stills (the stall hunt).
+        let only = after("--battle-looks-only");
+        let ids: Vec<String> = match named.as_ref().filter(|_| !sheet).or(only.as_ref()) {
             Some(list) => list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
             None => {
                 let mut v: Vec<String> = looks_ids();
@@ -174,6 +176,7 @@ pub(super) fn drive(
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
     mats: Res<super::move_kit::Materials>,
+    draw: Res<move_look::DrawStats>,
     characters: Query<(&models::Character, &Transform)>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -386,7 +389,10 @@ pub(super) fn drive(
                 let made = mats.made - sm.made_seen;
                 sm.made_seen = mats.made;
                 if ms > SLOW_FRAME_MS && !sm.pictures {
-                    sm.slow.push(format!("{id} frame {} of its look: {ms:.0} ms ({made} shared materials made this frame, {} parts)", sm.look_frame, parts.iter().count()));
+                    sm.slow.push(format!(
+                        "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {})",
+                        sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
+                    ));
                 }
             }
             if let Some(l) = &director.player.look {

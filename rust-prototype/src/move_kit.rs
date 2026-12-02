@@ -326,6 +326,7 @@ mod tests {
             dense_kind: String::new(),
             blend: "add".into(),
             ramp: None,
+            min_screen: 0.02,
         }
     }
     fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {
