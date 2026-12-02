@@ -523,6 +523,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         colr = list(colr)
         n_old = len(pos)
         ground_near = None
+        col_ext = []              # the colour of each vertex added after the mesh's own
         if flat is not None:
             per_unit = _picture_per_unit(m, mesh, cols)
             for pi, poly in enumerate(mesh['polys']):
@@ -546,18 +547,62 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             pos.append(pos[v])
                             nrm.append((0.0, 1.0, 0.0))
                             colr.append(colr[v])
+                            col_ext.append((1.0, 1.0, 1.0, 1.0))
                             uv = (cols[0][v][0] * per_unit, cols[0][v][2] * per_unit)
                             for k in uv_ext:
                                 uv_ext[k].append(uv)
                         if ground_near is None:
                             ground_near = _ground_lookup(m, mesh, cols, colr[:n_old])
                         flagged[(pi, t)] = (tuple(ids), ground_near(info[0], info[1]))
+        # S-24: where a ground face's grass/soil weight crosses one half inside it, the face is CUT along that line (the corners
+        # there are new vertices, their position, normal, pictures and colour taken between the two ends), each piece wearing the
+        # picture of its own side: never the whole face one picture or the other, which drew sawtooth wedges along the edge.
+        cuts = {}
+        src_cols = {k: cols.get(k) for k in (1, 3, 4, 7)}
+        def _between(v0, v1, tt):
+            i = len(pos)
+            pos.append(tuple(pos[v0][q] + tt * (pos[v1][q] - pos[v0][q]) for q in range(3)))
+            nv = tuple(nrm[v0][q] + tt * (nrm[v1][q] - nrm[v0][q]) for q in range(3))
+            ln = math.sqrt(sum(x * x for x in nv)) or 1.0
+            nrm.append(tuple(x / ln for x in nv))
+            colr.append(0.5)
+            for k in uv_ext:
+                tab = src_cols[k] or src_cols[3]
+                if tab:
+                    u0, u1_ = tab[v0], tab[v1]
+                    uv_ext[k].append((u0[0] + tt * (u1_[0] - u0[0]), u0[1] + tt * (u1_[1] - u0[1])))
+                else:
+                    uv_ext[k].append((0.0, 0.0))
+            if src_cols[7]:
+                c0, c1 = src_cols[7][v0], src_cols[7][v1]
+                col_ext.append(tuple((c0[q] + tt * (c1[q] - c0[q])) / 255.0 for q in range(4)))
+            else:
+                col_ext.append((1.0, 1.0, 1.0, 1.0))
+            return i
+        for pi, poly in enumerate(mesh['polys']):
+            if not (m['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader'):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                tri = (f[t], f[t + 1], f[t + 2])
+                if tri[0] in gone or (pi, t) in flagged:
+                    continue
+                w = [colr[v] for v in tri]
+                hi = [x > 0.5 for x in w]
+                if all(hi) or not any(hi):
+                    continue
+                lone = next(q for q in range(3) if hi.count(hi[q]) == 1)
+                a, b2, c = tri[lone], tri[(lone + 1) % 3], tri[(lone + 2) % 3]
+                cut = lambda u, v: _between(u, v, (0.5 - colr[u]) / (colr[v] - colr[u]))
+                e1, e2 = cut(a, b2), cut(a, c)
+                side = 1.0 if hi[lone] else 0.0
+                cuts[(pi, t)] = [((a, e1, e2), side), ((e1, b2, c), 1.0 - side), ((e1, c, e2), 1.0 - side)]
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
         colours = [tuple(x / 255.0 for x in c) for c in cols[7]] if 7 in cols else ([(1.0, 1.0, 1.0, 1.0)] * n if mask else None)
         if colours is not None and len(pos) > n_old:
-            colours = colours + [colours[v] for v in range(n_old)][:0] + [(1.0, 1.0, 1.0, 1.0)] * (len(pos) - n_old)
+            colours = colours + col_ext
         if mask:
             colours = [(c[0] * mask.get(v, 1.0), c[1] * mask.get(v, 1.0), c[2] * mask.get(v, 1.0), c[3]) for v, c in enumerate(colours)]
         ca = g.acc(colours, 'VEC4') if colours is not None else None
@@ -587,6 +632,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                                                    (cols[0][c][0], cols[0][c][2])))):
                     continue
                 mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
+                if (pi, t) in cuts:
+                    for (ca_, cb_, cc_), side in cuts[(pi, t)]:
+                        s, uvt = choose(shader_t, mat_t, m, 1.0, side)
+                        prims.setdefault((mi_t, s, uvt), []).extend((ca_, cb_, cc_))
+                    continue
                 if (pi, t) in flagged:
                     (a, b2, c), near = flagged[(pi, t)]
                     if near:

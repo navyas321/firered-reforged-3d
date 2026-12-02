@@ -275,7 +275,9 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
     dy = ground(dst_face[0], dst_face[1]) - k * low
     samples = {}
     for p in parts:
-        for _, tri in p['tris']:
+        for n, tri in p['tris']:
+            if scenery_kinds.kind(n) == 'walk':
+                continue        # S-22: a light-table sheet lies on the ground it is over: floor, not a wall
             t = [(dst_face[0] + k * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * (v[2] - src_face[1])) for v in tri]
             cx, cz = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
             for sx, sz in world_fit.low_samples(t, ground(cx, cz)):

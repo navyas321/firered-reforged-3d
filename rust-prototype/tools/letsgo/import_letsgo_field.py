@@ -518,7 +518,7 @@ def place_building(models, cands, entry, fm, ground, log=print):
             yield from sorted(cands[1:], key=lambda c: building_area(models, c[0], c[1]))
         else:
             yield from cands[1:]
-    tried = []
+    tried, best = [], None
     for cand in order():
         rec, d = cand[0], cand[1]
         keep = building_of(models, rec, d)
@@ -534,6 +534,12 @@ def place_building(models, cands, entry, fm, ground, log=print):
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
             if not cells:
                 return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+            if own and cand is cands[0] and (best is None or len(cells) < len(best['cells'])):
+                best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False)
+        if best is not None and len(best['cells']) <= 1 and not landmark(entry):
+            # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
+            # kept before any other building is tried: the kind's stand-in stood over the path itself.
+            return best
     if not tried or not landmark(entry):
         # S-4: never smaller than the smallest scale of a quarter: a way in no building fits keeps the kind's
         # stand-in (the game's own door), not a building scaled down to a toy.
