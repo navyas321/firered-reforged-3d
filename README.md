@@ -39,8 +39,10 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 
 | | |
 |---|---|
-| ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 22](docs/screenshots/reforged-route22.jpg) |
-| *Pallet Town, laid out exactly as FireRed's map.* | *Route 22 in Let's Go's scenery.* |
+| ![Viridian City](docs/screenshots/reforged-viridian-city.jpg) | ![Pewter City](docs/screenshots/reforged-pewter-city.jpg) |
+| *Viridian City in Let's Go's scenery.* | *Pewter City, on the way to Brock's Gym.* |
+| ![Route 2](docs/screenshots/reforged-route2.jpg) | ![Viridian Forest](docs/screenshots/reforged-viridian-forest.jpg) |
+| *Route 2, between Viridian City and the forest.* | *Viridian Forest, with its trees and grass.* |
 | ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) | ![A catch](docs/screenshots/reforged-ball.jpg) |
 | *A trainer's battle opens face to face, as in Let's Go.* | *A catch, with Let's Go's own ball at its true size.* |
 | ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) |
@@ -74,7 +76,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 ## What's coming
 
-- **A real world:** the other rooms built like the first twenty, and Let's Go's scenery in Viridian City, Pewter City and the routes between them.
+- **A real world:** the other rooms built like the first twenty; the Museum's ground floor in Pewter City is still to come.
 - **The story goes on** after the BOULDERBADGE.
 - **Battles worth watching:** move animations and each move's own sound, Mega Evolution and Alolan forms.
 
