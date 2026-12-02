@@ -285,6 +285,12 @@ impl Vm {
         vm.pc = Some(address);
         Ok(vm)
     }
+    /// The battle mode of the `trainerbattle` the script stands at (the byte after the command): a trainer who sees the player is
+    /// fought in the mode his own command names.
+    pub fn peek_battle_mode(&self, data: &Data) -> Option<u8> {
+        self.peek_trainer(data)?;
+        data.bytes.get(self.pc? as usize + 1).copied()
+    }
     pub fn peek_trainer(&self, data: &Data) -> Option<u16> {
         let pc = self.pc? as usize;
         let opcode = data.bytes.get(pc)?;
