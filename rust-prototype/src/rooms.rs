@@ -631,7 +631,13 @@ pub fn plans_json(world: &crate::World) -> String {
                     if matches!(side, Side::South | Side::North) { [w, d] } else { [d, w] }
                 };
                 let round = |v: f32| (v * 1000.).round() / 1000.;
-                let size = frame(&p.rect);
+                let mut size = frame(&p.rect);
+                // RC-31: a way between floors is its piece and its own first step (the warp cell beside it, drawn as the stairs' step):
+                // the importer fits the stairs along both, not along the one cell the piece stands on (a released room keeps its plan as shipped).
+                if p.stairs.is_some() && !r.released {
+                    let steps = stair_steps(m, &plan).iter().filter(|(c, _)| p.cells.iter().any(|q| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| q.offset(*d) == *c))).count();
+                    size[1] += steps as f32;
+                }
                 serde_json::json!({
                     "kind": p.kind,
                     "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
