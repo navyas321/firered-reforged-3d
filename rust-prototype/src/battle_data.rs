@@ -190,7 +190,7 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
 
 impl BattleData {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = crate::made(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
     /// MB-2 (D-303, EM-13a): this data with Modern's numbers for every move (power, accuracy, PP, type, priority:
