@@ -2563,7 +2563,10 @@ pub(super) fn update(
                             return Ok(());
                         }
                     }
-                    Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),
+                    Host::ShowMonPic { species, .. } => {
+                        field.mon_pic = Some(species);
+                        mon_pic_cry(&mut sound, species);
+                    }
                     Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
                     Host::SetMetatile { x, y, metatile, impassable } => {
@@ -3842,6 +3845,31 @@ pub(super) fn replay(
 /// The checks the game runs at its start with `--check` (and Setup's installed-game test runs on CI) build their own small
 /// app around `update`; a resource `update` asks for that they do not insert panics there, not in a test of `update`
 /// itself. This runs them in the whole test set, so such a miss is found before CI.
+/// ScrCmd_showmonpic shows the picture and plays that kind's cry (scrcmd.c: PlayCry_Script(species, CRY_MODE_NORMAL)):
+/// each of OAK's three balls, shown with its own kind in PLAYER_STARTER_SPECIES, sounds its own cry (BL-3278).
+fn mon_pic_cry(sound: &mut SoundPlayer, species: u16) {
+    sound.sounds.cry(species, firered_native_prototype::sound::CryMode::Normal, 0);
+}
+
+#[cfg(test)]
+mod mon_pic_cry_tests {
+    use super::*;
+    use firered_native_prototype::sound::{CryMode, Request};
+
+    #[test]
+    fn each_starter_shown_in_the_lab_plays_its_own_cry() {
+        let mut sound = SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true);
+        let data = firered_native_prototype::core::Data::source();
+        let starters = ["SPECIES_BULBASAUR", "SPECIES_SQUIRTLE", "SPECIES_CHARMANDER"].map(|k| data.ids[k]);
+        for species in starters {
+            mon_pic_cry(&mut sound, species);
+        }
+        let want: Vec<Request> = starters.iter().map(|&species| Request::Cry { species, mode: CryMode::Normal, pan: 0 }).collect();
+        assert_eq!(sound.sounds.requests(), &want[..], "one cry per ball, each its own kind, never the same one three times");
+        assert!(want.windows(2).all(|w| w[0] != w[1]));
+    }
+}
+
 #[cfg(test)]
 mod startup_check_tests {
     #[test]
