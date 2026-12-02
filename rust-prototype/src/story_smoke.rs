@@ -821,7 +821,11 @@ pub(super) fn drive(
             sm.talk_spot = None;
             if s.game.map != map {
                 sm.grass = None;
-                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                let first = route(&s.world, &at, map, None).and_then(|way| way.first().copied());
+                if sm.act_t % 600 == 1 {
+                    sm.note(format!("training on {map}: walking there from {} {:?}, first step {first:?} (busy {busy}, entering {}, facing {:?})", at.map, at.cell, field.entering(), s.game.facing));
+                }
+                if let Some(d) = first {
                     keys.press(arrow(d, &p));
                 }
                 return;
