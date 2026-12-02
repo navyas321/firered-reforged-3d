@@ -9,7 +9,7 @@
   {"map": "ViridianCity_Mart", "letsgo": "t002fs01/t002fs01_00", "building": "mart", "released": true, "turned": true},
   {"map": "ViridianCity_School", "letsgo": "t002r01/t002r0101_00", "building": "house", "released": true},
   {"map": "ViridianCity_House", "letsgo": "t002r02/t002r0201_00", "building": "house", "released": true},
-  {"map": "ViridianCity_Gym", "letsgo": "t002gym/t002gym01_00", "building": "gym", "status": "its spin arrows read as stripes with no direction: the arrows' design is a later piece"},
+  {"map": "ViridianCity_Gym", "letsgo": "t002gym/t002gym01_00", "building": "gym", "released": true, "turned": true},
   {"map": "PewterCity_Museum_1F", "letsgo": "t003r01/t003r0101_00", "building": "house", "status": "the pictures show faults: the reception counter with its plant is drawn at 0.16 of its width, the display cases at 0.23, the computers stand scattered on their desks and the bookshelf is one small book (0.43 wide): not built (2026-12-01)"},
   {"map": "PewterCity_PokemonCenter_1F", "letsgo": "t003pc01/t003pc01_00", "building": "center", "status": "RC-19: its escalator up would be squeezed to 0.35, below the bound; follows in 0.10.4"},
   {"map": "PewterCity_Mart", "letsgo": "t003fs01/t003fs01_00", "building": "mart", "released": true, "turned": true},
