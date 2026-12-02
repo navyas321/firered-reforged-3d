@@ -4442,7 +4442,7 @@ mod chooser_tests {
 
     /// The number of a script's flag (the decomp's constant).
     fn flag(name: &str) -> u16 {
-        firered_native_prototype::field::term(name).unwrap().0 as u16
+        firered_native_prototype::own_scenes::term(name).unwrap().0 as u16
     }
 
     /// What the player does at the chooser.
@@ -4464,8 +4464,8 @@ mod chooser_tests {
             let mon = Pokemon::create(&session.data, &mut session.state.rng, id, *level, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
             session.state.party.push(mon);
         }
-        for flag in flags {
-            session.state.events.flag_set(flag(flag));
+        for name in flags {
+            session.state.events.flag_set(flag(name));
         }
         for (var, value) in vars {
             session.state.events.var_set(*var, *value).unwrap();
