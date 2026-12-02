@@ -537,6 +537,8 @@ pub(super) fn drive(
         Stage::Cut => {
             // The frames of the scene (sixtieths) the strip's six pictures are taken at (a picture lands a few frames later).
             const STRIP: [u32; 6] = [4, 20, 38, 56, 72, 100];
+            // The pictures look at the tree and the player close (the fixed camera, as the heal strip's).
+            view.frame = (1..=3).contains(&sm.cut).then(|| (Vec3::new(19.3, 0.4, 24.6), 4.2));
             match sm.cut {
                 0 => {
                     if sm.t < 10 {

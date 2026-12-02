@@ -1813,13 +1813,13 @@ mod tests {
         state.party[0].moves[1] = core.ids["MOVE_CUT"];
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no badge: {:?}", v.lines);
-        assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"], "FireRed's one refusal");
+        assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace("\\n", " ").replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"], "FireRed's one refusal");
         // With the badge but no Pokemon that knows CUT: the same refusal.
         let (mut state, mut actors, mut game) = start();
         state.events.flag_set(0x821);
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no move: {:?}", v.lines);
-        assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"]);
+        assert_eq!(v.lines.iter().map(|l| l.trim_end_matches('$').replace("\\n", " ").replace('\n', " ")).collect::<Vec<_>>(), ["This tree looks like it can be CUT down!"]);
         // With both: the question, the effect for party slot 0, the cut and the tree gone, its cell open.
         let (mut state, mut actors, mut game) = start();
         state.events.flag_set(0x821);
