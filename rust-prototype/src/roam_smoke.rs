@@ -34,7 +34,8 @@ fn fish_args() -> &'static Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let a: Vec<String> = std::env::args().collect();
-        a.iter().position(|x| x == "--roam-smoke").and_then(|i| a.get(i + 2)).map(PathBuf::from)
+        // The pictures go where the run was told, else beside the game (the smoke set's run folder).
+        a.iter().position(|x| x == "--roam-smoke").and_then(|i| a.get(i + 2)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("fish-stills"))))
     })
 }
 static COUNT_ARGS: std::sync::OnceLock<(String, bool, Option<PathBuf>)> = std::sync::OnceLock::new();
