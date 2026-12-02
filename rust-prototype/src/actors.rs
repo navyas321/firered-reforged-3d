@@ -424,6 +424,9 @@ pub struct Actor {
     pub present: bool,
     pub original: Cell,
     pub emote: u16,
+    /// How many times a script's movement has made this person bow (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN, 0x5b): the model plays
+    /// its Bow clip once for each, for anyone whose movement FireRed's scripts end in that action.
+    pub bows: u32,
     task: Option<Task>,
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
@@ -432,7 +435,7 @@ pub struct Actor {
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, walk: Walk::default() }
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, bows: 0, walk: Walk::default() }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -457,6 +460,9 @@ impl Actor {
             || self.walk.step.as_ref().is_some_and(|s| s.from == c || s.to == c)
     }
 }
+/// MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN: the one bowing action of FireRed's movement scripts (`nurse_joy_bow`, used by
+/// Movement_Bow: the Pokemon Center's nurse and the white-out's).
+pub const BOW_ACTION: u8 = 0x5b;
 #[derive(Clone)]
 struct Task {
     pc: u32,
@@ -618,6 +624,10 @@ impl Actors {
                 movement: a.object.movement,
             })
             .collect()
+    }
+    /// How many bows a script's movement has made this person take (0 for nobody).
+    pub fn bows_of(&self, id: u16) -> u32 {
+        self.actors.iter().find(|a| a.object.local_id == id).map_or(0, |a| a.bows)
     }
     pub fn object(&mut self, id: u16) -> Option<&mut Actor> {
         self.actors.iter_mut().find(|a| a.object.local_id == id)
@@ -869,6 +879,9 @@ impl Actors {
                 }
                 if t.remaining == 0 {
                     let next = byte(data, t.pc)?;
+                    if next == BOW_ACTION {
+                        a.bows += 1;
+                    }
                     if next == 0x60 {
                         a.visible = false;
                     } else if next == 0x61 {
@@ -1018,7 +1031,7 @@ fn step(
             *face = original;
             (None, 1, false)
         }
-        0x5b => (Some(0), 16, false),
+        BOW_ACTION => (Some(0), 16, false),
         0x60 | 0x61 | 0x67 => (None, 1, false),
         _ => return Err(format!("Unported original movement action {action:#x}")),
     };
@@ -1330,6 +1343,30 @@ mod tests {
             }
             assert_ne!(actors.actors[lady].at, from, "hold {hold:?}: the person a script moves stood still");
         }
+    }
+
+    /// The bow (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN, the action of FireRed's Movement_Bow) is counted for the person a script's movement
+    /// makes bow, whoever they are: the model plays its Bow clip once for each (models.rs). The real path: the script's own movement
+    /// label applied to a person, ticked as the game ticks, until it ends.
+    #[test]
+    fn a_script_movement_that_bows_is_counted_for_the_person_who_bows() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let lady = actors.actors.iter().find(|a| a.object.script == "PalletTown_EventScript_SignLady").unwrap().object.local_id;
+        let bow = scripts.labels["Movement_Bow"];
+        assert_eq!(actors.bows_of(lady), 0);
+        actors.apply(lady, bow, &game);
+        let around = Around { world: &world, frozen: true, selected: lady };
+        for _ in 0..200 {
+            actors.tick(&scripts, &mut game, &around).unwrap();
+        }
+        assert!(actors.finished(lady), "the movement ends");
+        assert_eq!(actors.bows_of(lady), 1, "one bow for one Movement_Bow");
+        assert_eq!(BOW_ACTION, 0x5b);
     }
 
     /// S-4 (Oak at the grass, PalletTown_EventScript_OakTrigger): a script's emote_exclamation_mark on the player

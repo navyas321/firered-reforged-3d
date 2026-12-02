@@ -46,6 +46,10 @@ pub(super) struct ServiceSmoke {
     shot_taken: bool,
     /// The healing scene (BL-3194): the strip's pictures taken, the team healed while it still played, and the scene's frames seen.
     heal_shots: usize,
+    /// The bows seen (the nurse's Movement_Bow), the frame the last began and the pictures taken of it (her Bow clip, 0.4 s).
+    bows_shot: u32,
+    bow_from: Option<u32>,
+    bow_taken: u32,
     healed_in_scene: bool,
     /// FireRed's line stayed in the box through the effect, and its picture (taken with the panels shown) was taken.
     line_up: bool,
@@ -221,6 +225,20 @@ pub(super) fn drive(
                     c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("heal-{}.png", sm.heal_shots))));
                     sm.shots.push(format!("heal-{}.png", sm.heal_shots));
                     sm.heal_shots += 1;
+                }
+            }
+            // Her bow: a picture every six frames from its beginning (bow-N-K.png).
+            if heal.seen.bows > sm.bows_shot {
+                sm.bows_shot = heal.seen.bows;
+                sm.bow_from = Some(sm.t);
+                sm.bow_taken = 0;
+            }
+            if let Some(from) = sm.bow_from {
+                if sm.bow_taken < 6 && sm.t >= from + 6 * sm.bow_taken {
+                    let name = format!("bow-{}-{}.png", sm.bows_shot, sm.bow_taken);
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(name.clone())));
+                    sm.shots.push(name);
+                    sm.bow_taken += 1;
                 }
             }
             // The text after the heal stays up until its picture is taken.

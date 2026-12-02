@@ -9,21 +9,16 @@ use bevy::prelude::*;
 use firered_native_prototype::heal_scene::{self, Machine, Timeline};
 use firered_native_prototype::{Cell, Service};
 
-/// The ball model is 8.5 cm across at its own size: drawn as large as the battle stage draws it (battle_stage.rs).
-const BALL_SCALE: f32 = 3.0;
-/// The ball's radius at that scale.
-const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
+/// A ball on the machine is the one size a ball is in the whole game (battle_stage.rs `BALL_SCALE`: Let's Go's own, 8.5 cm
+/// across); the machine's cups take it as it is. No second number: the places are fractions of the machine's own rectangle
+/// (`heal_scene::places`), so nothing of the machine asks the ball to be larger; the glow and the pulse scale with the radius.
+use super::battle_stage::{BALL_RADIUS, BALL_SCALE};
 /// A ball is put down over this many frames (it grows from nothing to its size).
 const POP: f32 = 6.;
 /// How far above the machine's top a Let's Go ball stands (a hair, so it never sinks into it).
 const LIFT: f32 = 0.004;
 /// Where the top of the machine lies when it is only FireRed's picture on the floor (a Center not drawn from Let's Go's things).
 const FLAT_TOP: f32 = 0.03;
-/// The bow: a quarter of a second down, held a moment, and up, tipping from the hip.
-const BOW_DOWN: f32 = 0.28;
-const BOW_HOLD: f32 = 0.22;
-const BOW_ANGLE: f32 = 0.5;
-const HIP: f32 = 0.5;
 /// The warm colour of the glow.
 const WARM: [f32; 3] = [1.0, 0.86, 0.35];
 
@@ -91,7 +86,6 @@ pub(super) struct Heal {
     scene: Option<Show>,
     /// The bows seen so far and the one under way: the nurse and when it began (seconds).
     bows_seen: u32,
-    bow: Option<(u16, f32)>,
     /// The ball models of the team, asked for ahead in a map with a nurse so they are in when the first one is put down.
     warm: (String, Vec<u16>, Vec<Handle<Scene>>),
     /// The scene of the effect under way has been made (or found not to be: no machine): once for each effect.
@@ -114,7 +108,7 @@ pub(super) fn update(
     field: Res<Field>,
     sound: Res<SoundPlayer>,
     session: Res<Session>,
-    (s, p, rooms, catalog, time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
+    (s, p, rooms, catalog, _time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut placed: Query<(&mut Transform, &mut Visibility), (With<HealPart>, Without<models::Character>)>,
     mut lights: Query<&mut PointLight, With<HealPart>>,
@@ -234,48 +228,19 @@ pub(super) fn update(
             l.intensity = 260_000. * (pulse * 0.6 + lit * 0.5).min(1.);
         }
     }
-    // A bow of the nurse's (Movement_Bow) begins when her script asks for it.
-    let now = time.elapsed_secs();
+    // The nurse's bow (Movement_Bow) is her model's own Bow clip, played where her script's movement makes her bow (models.rs: the
+    // action 0x5b, for anyone); here it is only counted, for the run that checks the scene.
     if field.bows != heal.bows_seen {
         heal.bows_seen = field.bows;
         heal.seen.bows += 1;
-        heal.bow = Some((field.selected_person(), now));
     }
-    if heal.bow.is_some_and(|(_, at)| now - at > 2. * BOW_DOWN + BOW_HOLD) {
-        heal.bow = None;
-    }
-    // The nurse: turned to the machine while it works, and bowing; her own model, put over what the people's update drew.
+    // The nurse: turned to the machine while it works; her own model, put over what the people's update drew.
     let turned = heal.scene.as_ref().filter(|_| frame.is_some()).map(|sc| (sc.nurse, sc.face));
-    let bow = heal.bow.map(|(id, at)| (id, bow_pitch(now - at)));
-    for id in [turned.map(|t| t.0), bow.map(|b| b.0)].into_iter().flatten().collect::<std::collections::BTreeSet<u16>>() {
-        let Some((_, mut t)) = people.iter_mut().find(|(who, _)| who.is_person(id)) else { continue };
-        let facing = match turned.filter(|t| t.0 == id) {
-            Some((_, face)) => Some(face),
-            None => field.actors.displayed(id).map(|(_, facing)| facing),
-        };
+    if let Some((id, face)) = turned {
+        let Some((_, mut t)) = people.iter_mut().find(|(who, _)| who.is_person(id)) else { return };
         heal.seen.person = true;
-        let Some(facing) = facing else { continue };
-        heal.seen.turned |= turned.is_some_and(|t| t.0 == id);
-        let yaw = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
-        let pitch = Quat::from_rotation_x(bow.filter(|b| b.0 == id).map_or(0., |b| b.1));
-        let hip = Vec3::Y * HIP;
-        t.rotation = yaw * pitch;
-        t.translation += yaw * (hip - pitch * hip);
-    }
-}
-
-/// How far she has tipped forward `t` seconds into a bow: down, held, up (an ease in and out).
-pub(super) fn bow_pitch(t: f32) -> f32 {
-    let ease = |x: f32| {
-        let x = x.clamp(0., 1.);
-        x * x * (3. - 2. * x)
-    };
-    if t < BOW_DOWN {
-        BOW_ANGLE * ease(t / BOW_DOWN)
-    } else if t < BOW_DOWN + BOW_HOLD {
-        BOW_ANGLE
-    } else {
-        BOW_ANGLE * (1. - ease((t - BOW_DOWN - BOW_HOLD) / BOW_DOWN))
+        heal.seen.turned = true;
+        t.rotation = Quat::from_rotation_y((face.0 as f32).atan2(face.1 as f32));
     }
 }
 
@@ -299,10 +264,4 @@ mod tests {
         assert!(ball_models(&[], &all).is_empty());
     }
 
-    #[test]
-    fn the_bow_goes_down_holds_and_comes_back_up() {
-        assert_eq!(bow_pitch(0.), 0.);
-        assert!((bow_pitch(BOW_DOWN) - BOW_ANGLE).abs() < 1e-6 && (bow_pitch(BOW_DOWN + BOW_HOLD / 2.) - BOW_ANGLE).abs() < 1e-6);
-        assert!(bow_pitch(2. * BOW_DOWN + BOW_HOLD).abs() < 1e-6 && bow_pitch(5.).abs() < 1e-6);
-    }
 }

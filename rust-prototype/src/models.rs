@@ -66,6 +66,8 @@ pub(super) struct Character {
     /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
     throw_seen: u32,
     beaten_shown: bool,
+    /// A person: the bows its script movement has made it take that were played (the Bow clip, once each).
+    bows_seen: u32,
 }
 struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -832,10 +834,15 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 12],
+    clips: [AnimationNodeIndex; 13],
     current: usize,
 }
-const MOTIONS: [&str; 12] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk"];
+const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow"];
+/// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
+/// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
+const BOW: usize = 12;
+/// The most a bow is given: its clip is 25 frames of 60 a second; it ends by itself (`finished`), or at this limit.
+const BOW_LIMIT_SECS: f32 = 0.8;
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
@@ -881,7 +888,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, bows_seen: 0 },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -1050,7 +1057,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 12])>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 13])>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1101,6 +1108,7 @@ fn attach_clips(
                 named("Lose").or_else(|| named("LoseStart")).unwrap_or_else(|| base[0].clone()),
                 named("BattlePose").unwrap_or_else(|| base[0].clone()),
                 named("Talk").unwrap_or_else(|| base[0].clone()),
+                named("Bow").unwrap_or_else(|| base[0].clone()),
             ];
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
             let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
@@ -1386,6 +1394,17 @@ pub(super) fn update(
         if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
             root.motion = TALK;
         }
+        // A person bows (the Bow clip, once) for each bow a script's movement made them take: the action 0x5b of FireRed's movement
+        // scripts, for anyone, not the nurse alone. The nurse's own Movement_Bow is also counted when no actors are loaded.
+        if let Role::Npc(id) = root.role {
+            let total = field.actors.bows_of(id) + if field.selected_person() == id { field.bows } else { 0 };
+            if total > root.bows_seen {
+                root.bows_seen = total;
+                if thing.is_none() && enabled && p.character_animation && !still && !battle.active {
+                    root.action = Some((BOW, time.elapsed_secs() + BOW_LIMIT_SECS));
+                }
+            }
+        }
         if let Some((clip, until)) = root.action {
             if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
         }
@@ -1421,7 +1440,7 @@ pub(super) fn update(
         }
         // A trainer's throw and the start of its defeat play once; the throw is posed at the director's own moment of the
         // send-out while it plays, so the hand and the ball agree at any speed, and plays on by itself after it.
-        if matches!(playback.current, THROW | LOSE_START) && root.motion == playback.current && over() {
+        if matches!(playback.current, THROW | LOSE_START | BOW) && root.motion == playback.current && over() {
             finished.push(playback.owner);
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
@@ -1466,7 +1485,7 @@ pub(super) fn update(
             // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
             // back to the idle; a faint stays down.
             root.acting = false;
-            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW)) {
+            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6 | THROW | BOW)) {
                 root.action = None;
             }
             // A trainer's defeat goes on from its start into its loop.

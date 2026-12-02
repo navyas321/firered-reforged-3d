@@ -204,7 +204,7 @@ pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1"
 /// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m), the size Let's Go draws it at. The stage
 /// draws every ball at that size, in the metres the people and the Pokemon stand in (1): the catch is read from the close shot
 /// below (`CATCH_EYE`). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
-const BALL_SCALE: f32 = 1.0;
+pub(super) const BALL_SCALE: f32 = 1.0;
 /// Where the catch's close camera stands from the ball, by a rule (metres): this far towards the side the player's camera is on,
 /// this far to the side of that line, this far above the ball's centre; and its lens.
 const CATCH_BACK: f32 = 0.40;
@@ -222,7 +222,7 @@ pub(super) fn catch_view(ball: Vec3, camera_at: Vec3) -> (Vec3, Vec3) {
     (ball + toward * CATCH_BACK + side * CATCH_SIDE + Vec3::Y * CATCH_UP, ball + Vec3::Y * BALL_RADIUS * 0.3)
 }
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
-const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
+pub(super) const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
 /// A ball model standing in the stage's ball, for one ball key.
 #[derive(Component)]
