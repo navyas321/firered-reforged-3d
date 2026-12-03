@@ -851,8 +851,20 @@ pub(super) struct SceneResidency {
     /// The ring maps still to load, nearest first: one at a time, each once the ones before it have loaded, so the
     /// decoding of many maps' meshes and textures never happens at once (BL-3287: the peak was every map's at once).
     pub queue: Vec<String>,
+    /// The root glTF of every file a held map draws (BL-3287): while one is held, a request for any of the file's parts
+    /// (a scene, a mesh, a material, a texture) is answered from what it loaded, never by reading the file again.
+    pub roots: HashMap<String, Vec<Handle<bevy::gltf::Gltf>>>,
 }
 impl SceneResidency {
+    /// Holds the root glTF of each file of each held map, and lets go of the rest.
+    pub fn hold_roots(&mut self, paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<bevy::gltf::Gltf>) {
+        self.roots.retain(|id, _| self.handles.contains_key(id));
+        for id in self.handles.keys() {
+            if let (false, Some(files)) = (self.roots.contains_key(id), paths.get(id)) {
+                self.roots.insert(id.clone(), files.iter().map(|f| load(f)).collect());
+            }
+        }
+    }
     /// Holds exactly the `now` maps' scenes and the `ring` maps' (those that have any) and lets go of the rest. The `now`
     /// maps (drawn) are loaded at once; the ring maps wait in the queue for `step`.
     pub fn keep(&mut self, now: &[String], ring: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {

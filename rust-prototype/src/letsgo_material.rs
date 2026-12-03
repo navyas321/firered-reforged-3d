@@ -204,6 +204,27 @@ pub(super) struct LgImages {
     seen: HashSet<AssetId<Image>>,
     /// Textures already made GPU-only (BL-3287).
     gpu: HashSet<AssetId<Image>>,
+    /// Every texture of each map scene's glTF file, held while the map is resident (BL-3287). A texture only a field
+    /// material's extras name has no other handle once its file has loaded, so each request for one read and parsed the whole
+    /// file again (the 200 MB fills file about fourteen times in the first seconds: 27 GB at the peak). All of a file's
+    /// textures are asked for together, once, and kept.
+    files: HashMap<String, Vec<Handle<Image>>>,
+}
+
+/// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
+fn glb_texture_count(path: &std::path::Path) -> usize {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return 0 };
+    let mut head = [0u8; 20];
+    if f.read_exact(&mut head).is_err() || &head[0..4] != b"glTF" {
+        return 0;
+    }
+    let len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
+    let mut json = vec![0u8; len];
+    if f.read_exact(&mut json).is_err() {
+        return 0;
+    }
+    serde_json::from_slice::<serde_json::Value>(&json).ok().and_then(|v| v["textures"].as_array().map(|a| a.len())).unwrap_or(0)
 }
 
 fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
@@ -223,14 +244,18 @@ pub(super) fn swap(
     mut lg_images: ResMut<LgImages>,
     fade_buffer: Res<FadeBuffer>,
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
+    residency: Res<crate::models::SceneResidency>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
     mut tick: Local<u32>,
 ) {
     // A scene let go (BL-3287) takes its glTF materials with it; the field material made from one is let go with it, or
     // its textures would stay.
     *tick += 1;
+    // The map scenes held now: their files' textures are held with them, and let go with them.
+    let resident: HashSet<String> = residency.handles.values().flatten().filter_map(|h| h.path().map(|p| p.without_label().to_string())).collect();
     if *tick % 120 == 0 {
         cache.retain(|id, _| standard.get(*id).is_some());
+        lg_images.files.retain(|path, _| resident.contains(path));
     }
     for (entity, material, extras, material_name) in &meshes {
         if let Some((handle, kind)) = cache.get(&material.0.id()) {
@@ -265,8 +290,15 @@ pub(super) fn swap(
         let (Some(path), Some(base)) = (path, standard.get(&material.0)) else { continue };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
+        let key = path.to_string();
+        if resident.contains(&key) && !lg_images.files.contains_key(&key) {
+            let count = glb_texture_count(&super::models::asset_root().join(key.replace('\\', "/")));
+            let all = (0..count).map(|i| server.load(GltfAssetLabel::Texture(i).from_asset(path.clone()))).collect();
+            lg_images.files.insert(key.clone(), all);
+        }
+        let held = lg_images.files.get(&key).cloned().unwrap_or_default();
         let load = |i: i64| -> Option<Handle<Image>> {
-            (i >= 0).then(|| server.load(GltfAssetLabel::Texture(i as usize).from_asset(path.clone())))
+            (i >= 0).then(|| held.get(i as usize).cloned().unwrap_or_else(|| server.load(GltfAssetLabel::Texture(i as usize).from_asset(path.clone()))))
         };
         let tex: Vec<Option<Handle<Image>>> = (0..6).map(|i| load(*slots.get(i).unwrap_or(&-1))).collect();
         let cloud = load(lg["cloud"].as_i64().unwrap_or(-1));
@@ -676,5 +708,23 @@ mod tests {
     fn a_tree_is_lit_from_a_ramp_unless_the_importer_says_its_picture_is_no_ramp() {
         assert!(uses_ramp(None) && uses_ramp(Some("ramp")));
         assert!(!uses_ramp(Some("picture")));
+    }
+}
+#[cfg(test)]
+mod texture_count_tests {
+    #[test]
+    fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
+        let json = br#"{"asset":{"version":"2.0"},"textures":[{},{},{}]}   "#;
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(json);
+        let path = std::env::temp_dir().join("fr3d_texture_count_test.glb");
+        std::fs::write(&path, &glb).unwrap();
+        assert_eq!(super::glb_texture_count(&path), 3);
+        assert_eq!(super::glb_texture_count(&path.with_extension("missing")), 0);
+        let _ = std::fs::remove_file(&path);
     }
 }

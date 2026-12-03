@@ -2411,6 +2411,7 @@ pub(super) fn keep_scenes(
         }
     }
     held.step(&scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+    held.hold_roots(&scenery.scenes, &|p: &str| server.load(p.to_owned()));
 }
 pub(super) fn rebuild(
     mut c: Commands,
