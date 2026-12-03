@@ -504,11 +504,11 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    (catalog, mut ride): (Res<super::models::Catalog>, ResMut<super::ride_field::RideAsk>),
+    (catalog, mut ride): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>),
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
-    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), &session.state.party, team.cursor);
+    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() {
         return;
@@ -610,7 +610,7 @@ pub(super) fn controls(
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
         // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
-        team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), &session.state.party, team.cursor);
+        team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
             Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),
@@ -627,7 +627,7 @@ pub(super) fn controls(
     }
     team.cursor = team.cursor.min(len.saturating_sub(1));
     // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY; RIDE or GET OFF before CANCEL).
-    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), &session.state.party, team.cursor);
+    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
     let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry)).unwrap_or_default();
     if team.actions != listed {
         team.actions = listed;

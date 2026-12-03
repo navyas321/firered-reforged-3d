@@ -5291,6 +5291,7 @@ mod no_save_tests {
         .init_resource::<super::super::report::ReportScreen>()
         .init_resource::<super::super::launcher::Launcher>()
         .init_resource::<super::super::hand_back::HandBack>()
+        .init_resource::<super::super::ride_field::RideAsk>()
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
         .add_message::<AppExit>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
