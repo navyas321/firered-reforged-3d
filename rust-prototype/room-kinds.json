@@ -49,6 +49,10 @@
    "first": 640,
    "count": 46
   },
+  "secondary/sea_cottage": {
+   "first": 640,
+   "count": 59
+  },
   "secondary/viridian_gym": {
    "first": 640,
    "count": 84
@@ -572,6 +576,12 @@
    "class": "piece",
    "letsgo": [
     "truck"
+   ]
+  },
+  "cable": {
+   "class": "piece",
+   "letsgo": [
+    "cable"
    ]
   },
   "unclear": {
@@ -2593,6 +2603,120 @@
    ],
    "kind": "gym statue",
    "note": "statue at the entrance"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "281",
+    "282",
+    "283",
+    "28a",
+    "292",
+    "295",
+    "296",
+    "297",
+    "286",
+    "287",
+    "28e",
+    "28f",
+    "289",
+    "291",
+    "28b",
+    "293"
+   ],
+   "kind": "teleporter",
+   "note": "Bill's machine: 3x4 central unit and two 1x2 pods"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "284",
+    "299",
+    "2a1"
+   ],
+   "kind": "wall",
+   "note": "walls"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "285",
+    "2b4"
+   ],
+   "kind": "cable",
+   "note": "the cable between the two machines"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "28c",
+    "29c",
+    "2a4",
+    "2af"
+   ],
+   "kind": "cupboard",
+   "note": "blue cabinet against the side wall"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "28d",
+    "2b0",
+    "2b3"
+   ],
+   "kind": "machine",
+   "note": "a monitor box with gauges"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "298",
+    "2a0"
+   ],
+   "kind": "computer",
+   "note": "computer with blinking lights"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "29a",
+    "2a2"
+   ],
+   "kind": "blueprints",
+   "note": "plans on the wall"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "29e"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "2a3"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "2a5",
+    "2a6"
+   ],
+   "kind": "computer",
+   "note": "2x1 desk with a monitor and a tower"
+  },
+  {
+   "tileset": "secondary/sea_cottage",
+   "ids": [
+    "2b2"
+   ],
+   "kind": "cupboard",
+   "note": "yellow box cupboard"
   },
   {
    "tileset": "secondary/bike_shop",

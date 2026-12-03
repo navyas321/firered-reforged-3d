@@ -202,6 +202,34 @@ def _masked_blend_texture(m, mat, texdir):
     return name
 
 
+def _cut_card_texture(m, mat, texdir):
+    """BL-3289: a cut card (FieldGrassShader01/02 with the discard switch and no blend: the little flowers and tufts laid on the
+    ground, the fringes of grass) takes its shape from the alpha of its 'green_hikari' atlas, indexed by the model's second
+    coordinates, which count from the picture's bottom. Its grass picture has no alpha, so without the atlas every card was a
+    whole opaque quad: unseen on grass, a flat bright-green square on dirt. Bake one picture: the grass picture's mean colour,
+    shaded by the atlas's own light and dark, with the atlas's alpha, upside down so the second coordinates read it as they
+    are. None when the material has no such pair (a card whose own picture already has its shape stays as it is)."""
+    base_n, shape_n = tex_name(m, mat, 'TextureMap01'), tex_name(m, mat, 'green_hikari')
+    if not base_n or not shape_n or not all(os.path.exists(os.path.join(texdir, n + '.png')) for n in (base_n, shape_n)):
+        return None
+    from PIL import Image
+    base = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGBA')
+    shape = Image.open(os.path.join(texdir, shape_n + '.png')).convert('RGBA')
+    if base.getchannel('A').getextrema()[0] < 255 or shape.getchannel('A').getextrema()[0] == 255:
+        return None
+    name = '%s__%s__cards' % (base_n, shape_n)
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.exists(path):
+        mean = base.convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
+        green = shape.convert('RGB').getchannel('G')
+        top = green.getextrema()[1] or 1
+        lum = green.point(lambda v: int(255 * (0.55 + 0.45 * min(1.0, v / top))))
+        out = Image.merge('RGB', [lum.point(lambda v, c=c: v * c // 255) for c in mean])
+        out.putalpha(shape.getchannel('A'))
+        out.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+    return name
+
+
 def decoration_texture(m, mat, texdir):
     """S-18: a card (a grass tuft lying on the ground) whose shape is a picture of its own: Let's Go's grass-decoration shader
     cuts the card out of the alpha of its 'alpha01' picture (an atlas of tufts, indexed by the model's second coordinates) and
@@ -210,6 +238,10 @@ def decoration_texture(m, mat, texdir):
     has no such picture (every other material is untouched)."""
     if (mat['shader'] or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5:
         return _masked_blend_texture(m, mat, texdir)
+    values = mat.get('values', {})
+    if (mat['shader'] or '') in ('FieldGrassShader01', 'FieldGrassShader02') and mat.get('switches', {}).get('DiscardEnable') \
+            and values.get('BlendMode', 0) == 0 and values.get('UVSet01') == 1:
+        return _cut_card_texture(m, mat, texdir)
     ta, tb = tex_name(m, mat, 'alpha01'), tex_name(m, mat, 'TextureMap01')
     if not ta or not tb or (mat['shader'] or '') != 'FieldGrassShader05':
         return None
@@ -700,6 +732,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
             decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
+            if decor and decor.endswith('__cards') and 4 not in cols:
+                decor = None                               # BL-3289: no second coordinates to read the atlas by
             if decor:
                 tn = decor
             # BlendMode 5 = alpha cut-outs (battle backdrop cards, foliage); render as MASK

@@ -75,3 +75,24 @@ def test_a_blended_card_takes_its_shape_from_its_mask_picture_and_its_colour_fro
     assert out.getpixel((3, 3))[:3] == (200, 160, 90)
     assert gf2glb.decoration_texture(m, dict(mat, values=dict(BlendMode=0)), d) is None      # only the soft-edged kind
 
+
+def test_bl3289_a_cut_card_takes_its_shape_from_its_atlas_counted_from_the_bottom():
+    d = tempfile.mkdtemp()
+    Image.new('RGBA', (8, 8), (100, 180, 60, 255)).save(os.path.join(d, 'grass.png'))
+    atlas = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    for x in range(8):
+        atlas.putpixel((x, 1), (255, 255, 255, 255))             # one row of the shape, near the picture's top
+    atlas.save(os.path.join(d, 'flowers.png'))
+    m = dict(textures=['flowers', 'grass'])
+    mat = dict(shader='FieldGrassShader02', switches=dict(DiscardEnable=True), values=dict(BlendMode=0, UVSet01=1),
+               maps=[('green_hikari', 0), ('TextureMap01', 1)])
+    for shader in ('FieldGrassShader01', 'FieldGrassShader02'):
+        assert gf2glb.decoration_texture(m, dict(mat, shader=shader), d) == 'grass__flowers__cards'
+    out = Image.open(os.path.join(d, 'grass__flowers__cards.png'))
+    assert out.getpixel((3, 6)) == (100, 180, 60, 255)           # the atlas upside down, in the grass's colour
+    assert out.getpixel((3, 1))[3] == 0                          # and clear where the card has no shape
+    assert gf2glb.decoration_texture(m, dict(mat, switches={}), d) is None
+    assert gf2glb.decoration_texture(m, dict(mat, shader='FieldGroundShader01'), d) is None
+    # A card whose own picture has its shape keeps it.
+    Image.new('RGBA', (8, 8), (100, 180, 60, 0)).save(os.path.join(d, 'grass.png'))
+    assert gf2glb.decoration_texture(m, mat, d) is None
