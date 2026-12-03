@@ -6,6 +6,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
+### What's new in 0.11.1
+
+- **Setup makes 0.11.0's new scene songs:** updating to 0.11.0 stopped at the music on a short tune (JIGGLYPUFF's song). Open the new setup and click **Update**; your saves and settings are kept.
+
 ### What's new in 0.11.0: battles worth watching
 
 - **Every move has its own look and sound.** Each of FireRed's moves plays its own beat: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's sound cues, screen shakes and flashes at FireRed's frames.
