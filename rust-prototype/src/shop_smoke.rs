@@ -357,15 +357,17 @@ pub(super) fn drive(
                         battle.battle.winner = Some(0);
                         battle.active = false;
                     }
-                } else if !sm.talked && sm.t % 12 == 0 {
-                    // The trainer's first line, and the pages after it, until his battle begins.
+                } else if sm.t % 12 == 0 {
+                    // The trainer's first line, and the pages after it, until his battle begins; and, once he is beaten, his
+                    // words after it (the script waits for a button at each, as FireRed's does) until the map's song is back
+                    // (`fadedefaultbgm` follows the last of them).
                     keys.press(KeyCode::Space);
                 }
                 let ended = sm.talked && !battle.active;
                 if ended && sm.open_t.is_none() {
                     sm.open_t = Some(sm.t);
                 }
-                if sm.open_t.is_some_and(|at| sm.t > at + 90) || sm.t > 6000 {
+                if sm.open_t.is_some_and(|at| sm.t > at + 600) || sm.t > 6000 {
                     let line: Vec<&str> = music.timeline.iter().map(|(_, t)| t.as_str()).collect();
                     let spotted = line.iter().position(|t| t.starts_with("encounter song-28"));
                     let fights = line.iter().position(|t| *t == "theme battle_trainer");
