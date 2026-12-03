@@ -1694,9 +1694,8 @@ pub(super) fn draw(
             // The one message being said now (FireRed's printstring clears the window for each message: battle_message.c
             // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
             // A page FireRed's text waits on shows the button in the box's corner (main.rs panel_cue, BL-3226).
-            let shown = &director.player.shown;
-            let text = shown.last().cloned().unwrap_or_default();
-            text
+            // (A flow screen's question clears the box: BL-3288.)
+            director.player.box_line()
         } else {
             screen.battle.log.join("\n")
         };

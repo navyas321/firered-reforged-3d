@@ -969,7 +969,7 @@ pub(super) fn hud_style(
     cards: Query<(&battle_screen::MonImage, &ChildOf)>,
 ) {
     // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
-    let empty = screen.active && director.opening() && !director.player.showing_line();
+    let empty = screen.active && ((director.opening() && !director.player.showing_line()) || director.player.line_cleared);
     for mut v in &mut log_vis {
         let want = if empty { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
