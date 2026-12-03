@@ -220,7 +220,9 @@ mod tests {
             n
         };
         let (mut a, mut b) = (fresh(Some(Ask::Bicycle)), fresh(None));
-        assert_eq!((turn_wait(&mut a), turn_wait(&mut b)), (0, 7), "a bike's turn is one frame; on foot seven ticks");
+        let (bike_turn, foot_turn) = (turn_wait(&mut a), turn_wait(&mut b));
+        // The first tick after a placement may be spent by the field (0.13.0's door rules): the turn itself is what is compared.
+        assert!(bike_turn <= 1 && foot_turn - bike_turn == 7, "a bike's turn takes no wait; on foot seven ticks ({bike_turn}, {foot_turn})");
 
         // A ledge is jumped in 32 ticks as on foot.
         let ledge = (1..height - 1).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| route.behavior(*c) == 0x3b).expect("Route 1 has a south ledge");
