@@ -116,6 +116,8 @@ pub(super) struct Field {
     before_actors: Option<Actors>,
     actor_time: f64,
     pub(super) script_label: String,
+    /// The song a shown text ends with ({PLAY_BGM}{MUS_x}): played when its last page is on the screen (`note_text_song`).
+    text_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
@@ -253,6 +255,7 @@ impl Field {
             before_actors: None,
             actor_time: 0.,
             script_label: String::new(),
+            text_song: None,
             money_box: false,
             exhibit: None,
             sighting: None,
@@ -573,7 +576,45 @@ impl Field {
             let line = firered_native_prototype::own_words::fill(line, &|name| self.buttons.get(name).cloned())?;
             return decode_pages(&line, &vm.strings, &self.names);
         }
-        decode_pages(self.data.text(address)?, &vm.strings, &self.names)
+        let (raw, _) = split_text_song(self.data.text(address)?);
+        decode_pages(&raw, &vm.strings, &self.names)
+    }
+    /// The song the original text at `address` starts as it ends ({PLAY_BGM}{MUS_x}, a gym leader's intro), if it has one.
+    fn song_of_text(&self, address: u32) -> Option<u16> {
+        self.data.text(address).ok().and_then(|t| split_text_song(t).1)
+    }
+}
+
+/// FireRed's text control {PLAY_BGM}{MUS_x} (the text printer's EXT_CTRL_CODE_PLAY_BGM: PlayBGM of the song, with nothing saved; one
+/// text spells it {PLAY_BGM MUS_x}): the words without it, and the song's number. A gym leader's intro ends with it
+/// (`MUS_ENCOUNTER_GYM_LEADER`), which is why his script says NO_MUSIC: the song is the text's. A name the song table does not know
+/// is left in the text (not ported, an error as every control not ported is).
+fn split_text_song(raw: &str) -> (String, Option<u16>) {
+    let whole = |raw: &str| (raw.to_string(), None);
+    let Some(at) = raw.find("{PLAY_BGM") else { return whole(raw) };
+    let after = &raw[at + "{PLAY_BGM".len()..];
+    let (name, end) = if let Some(rest) = after.strip_prefix("}{") {
+        let Some(close) = rest.find('}') else { return whole(raw) };
+        (&rest[..close], at + "{PLAY_BGM}{".len() + close + 1)
+    } else if let Some(rest) = after.strip_prefix(' ') {
+        let Some(close) = rest.find('}') else { return whole(raw) };
+        (&rest[..close], at + "{PLAY_BGM ".len() + close + 1)
+    } else {
+        return whole(raw);
+    };
+    let Some(song) = firered_native_prototype::sound::song_number(name) else { return whole(raw) };
+    (format!("{}{}", &raw[..at], &raw[end..]), Some(song))
+}
+
+/// A shown text's song starts when its last page is on the screen (FireRed's printer reaches the control as it prints the end), or
+/// when the box is gone.
+fn note_text_song(field: &mut Field, simulation: &Simulation, script_music: &mut super::script_music::ScriptMusic) {
+    let Some(song) = field.text_song else { return };
+    let on_last = simulation.game.dialogue.as_ref().is_none_or(|(_, pages, at)| *at + 1 >= pages.len());
+    if on_last {
+        field.text_song = None;
+        let default = simulation.world.map(&simulation.game.map).music;
+        script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);
     }
 }
 
@@ -611,7 +652,15 @@ fn strip_look_controls(text: &str) -> String {
 }
 
 fn is_look_control(inner: &str) -> bool {
-    inner.starts_with("FONT_") && !inner.contains(' ') || inner.starts_with("COLOR ") || inner.starts_with("SHADOW ")
+    // {KUN} is FireRed's empty string in English (gExpandedPlaceholder_Kun); {PAUSE n}, {PAUSE_MUSIC} and {RESUME_MUSIC} are the
+    // printer's waits and the song's pause (the game shows its pages at once, so they leave nothing in the words).
+    inner.starts_with("FONT_") && !inner.contains(' ')
+        || inner.starts_with("COLOR ")
+        || inner.starts_with("SHADOW ")
+        || inner == "KUN"
+        || inner == "PAUSE_MUSIC"
+        || inner == "RESUME_MUSIC"
+        || inner.strip_prefix("PAUSE 0x").is_some_and(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// An original text as the field shows it: split into pages, line breaks, the player's and rival's
@@ -1799,6 +1848,7 @@ pub(super) fn update(
             simulation.game.pending_script = Some((script, name));
         }
     }
+    note_text_song(&mut field, &simulation, &mut script_music);
     // A shop clerk with story scripts off (BL-2861 T6, D-41): Poke Balls topped up to 10, free.
     if let Some(name) = simulation.game.pending_clerk.take() {
         let lines = top_up_balls(&mut session);
@@ -2490,6 +2540,7 @@ pub(super) fn update(
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
+                        field.text_song = field.song_of_text(address);
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                         field.message_ack = false;
                     }
@@ -6092,6 +6143,23 @@ mod gym_leader_text_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// {PLAY_BGM}{MUS_x} (and Erika's {PLAY_BGM MUS_x}) is the song of the text's end and leaves the words; the pauses and {KUN} leave
+    /// nothing; a control not known stays an error.
+    #[test]
+    fn a_text_s_song_and_pauses_leave_the_words() {
+        let (words, song) = split_text_song("Hi.\p{PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}$");
+        assert_eq!((words.as_str(), song), ("Hi.\p$", firered_native_prototype::sound::song_number("MUS_ENCOUNTER_GYM_LEADER")));
+        let (words, song) = split_text_song("Fine.{PLAY_BGM MUS_ENCOUNTER_GYM_LEADER}$");
+        assert_eq!((words.as_str(), song.is_some()), ("Fine.$", true));
+        assert_eq!(split_text_song("Hi{PLAY_BGM}{MUS_NOT_A_SONG}$"), ("Hi{PLAY_BGM}{MUS_NOT_A_SONG}$".to_string(), None));
+        let names = ["RED".to_string(), "BLUE".to_string()];
+        let said = decode_pages("{PLAYER}{KUN}!{PAUSE_MUSIC}{PLAY_BGM}{MUS_OBTAIN_BADGE}{PAUSE 0xFE}{RESUME_MUSIC}$", &[], &names);
+        assert!(said.is_err(), "a song inside a text that is not split first stays an error: {said:?}");
+        let said = decode_pages("{PLAYER}{KUN}!{PAUSE_MUSIC}{PAUSE 0xFE}{PAUSE 0x56}{RESUME_MUSIC}$", &[], &names).unwrap();
+        assert_eq!(said, ["RED!"]);
+        assert!(decode_pages("A {PLUS} B$", &[], &names).is_err());
+    }
+
     #[test]
     fn brock_can_be_fought() {
         talk_to("pewter_gym", "PewterCity_Gym_EventScript_Brock", "TRAINER_LEADER_BROCK");
@@ -6119,7 +6187,8 @@ mod gym_leader_text_tests {
         labels.sort();
         for (label, at) in labels {
             let Some(raw) = data.texts.get(at) else { continue };
-            if !prefixes.iter().any(|p| label.starts_with(p)) {
+            // (The Dodrio berry-picking game's text is no map's script: its {PLUS} is not a story text.)
+            if !prefixes.iter().any(|p| label.starts_with(p)) || label == "Text_DodrioBerryPickingInfo" {
                 continue;
             }
             checked += 1;
