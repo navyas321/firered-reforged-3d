@@ -1664,7 +1664,7 @@ pub(super) const STORY_END_LINE: &str =
     "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
 
 /// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
-/// BOULDERBADGE, 2 the CASCADEBADGE), the map whose arrival says the line, the game's own flag that remembers it was
+/// BOULDERBADGE, 2 the CASCADEBADGE, 3 the THUNDERBADGE), the map whose arrival says the line, the game's own flag that remembers it was
 /// said, the line, and whether the stretch is in the game. Only the furthest built row is said, once, in a Story game;
 /// FireRed's own blocked ways do the rest.
 pub(super) struct StoryEnd {
@@ -1674,12 +1674,19 @@ pub(super) struct StoryEnd {
     pub line: &'static str,
     pub built: bool,
 }
-pub(super) const STORY_ENDS: [StoryEnd; 2] = [
+pub(super) const STORY_ENDS: [StoryEnd; 3] = [
     // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
     StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
     // 0.12.0 (G-4): the story plays on to the CASCADEBADGE and Bill's scene (his S.S. TICKET), so the line moves to the first
     // step onto Route 5, the first map only the ticket opens (Cerulean's south exit); Route 3's row is no longer said.
     StoryEnd { badge: 2, place: "route5", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: true },
+    // 0.13.0 (T-8): the story plays on through Route 5, the Underground Path, Route 6, Vermilion with the S.S. ANNE and its Gym to
+    // the THUNDERBADGE, so Route 5's row is no longer said. The world of this stretch ends where its way on starts: Route 9,
+    // the first map east of Cerulean City (the road to Rock Tunnel and Lavender Town). Its first CUT tree stands at (2, 8), two
+    // cells in from the west edge, which a player holding HM01 (the S.S. ANNE's gift) and the CASCADEBADGE can cut: the way on is open, the story
+    // after it is not in the game. The other way out, Route 11's east end onto Route 12, is FireRed's own blocked way (the
+    // sleeping SNORLAX at its (14, 70), which only the POKe FLUTE of a later stretch wakes), so it needs no line.
+    StoryEnd { badge: 3, place: "route9", said: "FLAG_GAME_STORY_END_SAID_THUNDER", line: STORY_END_LINE, built: true },
 ];
 
 /// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
@@ -4401,32 +4408,36 @@ mod map_load_tests {
 mod trainer_battle_tests {
     use super::*;
 
-    /// S-9 (Y-12), moved by G-4: the end-for-now line is due on Route 5 in a Story game with the CASCADEBADGE, once; not before the
-    /// badge, not elsewhere (not on Route 3 with the BOULDERBADGE, not in Bill's cottage), not in Free play.
+    /// S-9 (Y-12), moved by G-4 and again by T-8: the end-for-now line is due on Route 9 in a Story game with the THUNDERBADGE, once;
+    /// not before the badge, not elsewhere (not on Route 3 with the BOULDERBADGE, not on Route 5 with the CASCADEBADGE, not in
+    /// Bill's cottage), not in Free play.
     #[test]
     fn the_story_says_where_it_ends_for_now_once() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE");
-        assert!(story_ends_here("route5", st).is_none(), "not before the badge");
+        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER");
+        assert!(story_ends_here("route9", st).is_none(), "not before the badge");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_ends_here("route3", st).is_none(), "not on Route 3 any more");
-        assert!(story_ends_here("route5", st).is_none(), "not before the CASCADEBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert!(story_ends_here("route5", st).is_some(), "today's end: Route 5");
+        assert!(story_ends_here("route3", st).is_none(), "not on Route 3 any more");
+        assert!(story_ends_here("route5", st).is_none(), "nor on Route 5 any more");
+        assert!(story_ends_here("route9", st).is_none(), "not before the THUNDERBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
+        assert!(story_ends_here("route9", st).is_some(), "today's end: Route 9");
+        assert!(story_ends_here("route5", st).is_none(), "Route 5 says nothing once the THUNDERBADGE's stretch is in");
+        assert!(story_ends_here("route12", st).is_none(), "Route 12 is FireRed's own blocked way: no line");
         assert!(story_ends_here("route25_sea_cottage", st).is_none(), "not said in the cottage");
-        assert!(story_ends_here("route3", st).is_none(), "nor on Route 3");
         st.events.flag_set(said);
-        assert!(story_ends_here("route5", st).is_none(), "once");
+        assert!(story_ends_here("route9", st).is_none(), "once");
         st.play = Some(firered_native_prototype::core::Play::Free);
         st.events.flag_clear(said);
-        assert!(story_ends_here("route5", st).is_none(), "not in Free play");
+        assert!(story_ends_here("route9", st).is_none(), "not in Free play");
     }
 
-    /// G-4: the story's end is the table's furthest built row. With the CASCADEBADGE's stretch built, Route 3 says
-    /// nothing any more and Route 5 says the line after the second badge, once; every row's flag is the game's own.
+    /// G-4: the story's end is the table's furthest built row. With the THUNDERBADGE's stretch built, Route 3 and Route 5 say
+    /// nothing any more and Route 9 says the line after the third badge, once; every row's flag is the game's own.
     #[test]
     fn only_the_furthest_built_stretch_says_where_the_story_ends() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -4434,16 +4445,23 @@ mod trainer_battle_tests {
             assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
             let _ = firered_native_prototype::game_flags::id(row.said);
         }
-        // The built rows are the table's first ones, so exactly one is the furthest built; today it is the CASCADEBADGE's
-        // row, Route 5 (the first map only Bill's S.S. TICKET opens).
+        // The built rows are the table's first ones, so exactly one is the furthest built; today it is the THUNDERBADGE's
+        // row, Route 9 (the first map east of Cerulean City, past the stretch's way on).
         let built = STORY_ENDS.iter().take_while(|r| r.built).count();
         assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
-        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route5"), "today's end: Route 5");
+        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"), "today's end: Route 9");
+        // With every row built the furthest one speaks; with the THUNDERBADGE's stretch not built (the CASCADEBADGE's row last) Route 5 does.
         let both = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
+            StoryEnd { built: true, ..STORY_ENDS[2] },
         ];
-        assert_eq!(both.iter().rev().find(|r| r.built).map(|r| r.place), Some("route5"));
+        let without_thunder = [
+            StoryEnd { built: true, ..STORY_ENDS[0] },
+            StoryEnd { built: true, ..STORY_ENDS[1] },
+            StoryEnd { built: false, ..STORY_ENDS[2] },
+        ];
+        assert_eq!(both.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"));
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
@@ -4452,9 +4470,13 @@ mod trainer_battle_tests {
         assert!(story_end_in(&both, "route5", st).is_none(), "not before the CASCADEBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
         assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not said in the cottage");
-        assert_eq!(story_end_in(&both, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"));
-        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE"));
-        assert!(story_end_in(&both, "route5", st).is_none(), "once");
+        assert!(story_end_in(&both, "route5", st).is_none(), "Route 5's row is no longer said once the THUNDERBADGE's is built");
+        assert_eq!(story_end_in(&without_thunder, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"), "0.12.0's end, while the stretch is not built");
+        assert!(story_end_in(&both, "route9", st).is_none(), "not before the THUNDERBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
+        assert_eq!(story_end_in(&both, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"));
+        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER"));
+        assert!(story_end_in(&both, "route9", st).is_none(), "once");
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
