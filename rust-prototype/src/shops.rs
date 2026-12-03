@@ -8,6 +8,7 @@
 //! question, FireRed's lines, the money and the bag. The screens (shop_screen.rs, shop_draw.rs) turn keys into
 //! `Press`es and draw what `Shop` holds.
 use crate::core::{Data, State};
+use crate::list_move::{Shape, Wrap, YES_NO, answer};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -160,6 +161,17 @@ pub enum BuyError {
 /// shop.c BuyMenuTryMakePurchase and BuyMenuSubtractMoney: the item goes into the bag, and only then does the money
 /// leave. Nothing changes when the bag refuses.
 pub fn buy(data: &Data, state: &mut State, item: u16, n: u16) -> Result<u32, BuyError> {
+    buy_counted(data, state, item, n).map(|(total, _)| total)
+}
+
+/// The PREMIER BALLS a purchase throws in (BL-3276): under the FREE PREMIER BALL rule (Modern's; FireRed's shop.c adds only what
+/// was bought), one for every ten POKé BALLS bought in one purchase.
+pub fn throw_in(data: &Data, state: &State, item: u16, n: u16) -> u16 {
+    if state.rules().premier_ball_bonus() && data.ids.get("ITEM_POKE_BALL") == Some(&item) { n / 10 } else { 0 }
+}
+
+/// `buy`, and how many PREMIER BALLS were thrown in with it (none when the bag has no room for them: the purchase stands).
+pub fn buy_counted(data: &Data, state: &mut State, item: u16, n: u16) -> Result<(u32, u16), BuyError> {
     let total = price(data, item).saturating_mul(u32::from(n));
     if n == 0 || state.money < total {
         return Err(BuyError::NoMoney);
@@ -169,8 +181,19 @@ pub fn buy(data: &Data, state: &mut State, item: u16, n: u16) -> Result<u32, Buy
         return Err(BuyError::NoRoom);
     }
     state.remove_money(total);
-    Ok(total)
+    let extra = throw_in(data, state, item, n);
+    let mut given = 0;
+    if let (true, Some(&premier)) = (extra > 0, data.ids.get("ITEM_PREMIER_BALL")) {
+        let State { bag, events, .. } = &mut *state;
+        if bag.add(data, events, premier, extra) {
+            given = extra;
+        }
+    }
+    Ok((total, given))
 }
+
+/// The clerk's line for the free PREMIER BALL (today's games').
+pub const THROW_IN_LINE: &str = "I'll throw in a PREMIER BALL, too.";
 
 /// Why a sale did not happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,9 +252,31 @@ pub enum Press {
     NextTab,
 }
 
+crate::directional_press!(Press);
+
+/// BUY, SELL and EXIT are drawn side by side.
+pub const MENU_SHAPE: Shape = Shape::Row;
+
+impl Shop {
+    /// The shape of what is on screen to choose from, when the shop is open.
+    pub fn shape(&self) -> Option<Shape> {
+        if !self.open {
+            return None;
+        }
+        match self.mode {
+            Mode::Menu => Some(MENU_SHAPE),
+            Mode::BuyConfirm { .. } | Mode::SellConfirm { .. } => Some(YES_NO),
+            Mode::Buy | Mode::Sell => Some(Shape::Column),
+            _ => None,
+        }
+    }
+}
+
 /// Where a message goes when it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
+    /// The free PREMIER BALL's line follows (BL-3276).
+    ThrowIn,
     Menu,
     Buy,
     Sell,
@@ -354,8 +399,12 @@ impl Shop {
         let wrap = |c: usize, len: usize, back: bool| if len == 0 { 0 } else if back { (c + len - 1) % len } else { (c + 1) % len };
         match self.mode.clone() {
             Mode::Menu => match press {
-                Press::Up => self.menu_cursor = self.menu_cursor.saturating_sub(1),
-                Press::Down => self.menu_cursor = (self.menu_cursor + 1).min(MENU.len() - 1),
+                // BUY, SELL and EXIT are drawn side by side: left and right move them (BL-3244).
+                Press::Up | Press::Down | Press::Left | Press::Right => {
+                    if let Some(d) = press.dir() {
+                        self.menu_cursor = MENU_SHAPE.step(self.menu_cursor, MENU.len(), d, Wrap::Stops);
+                    }
+                }
                 Press::Confirm => match self.menu_cursor {
                     0 => {
                         self.buy_cursor = 0;
@@ -391,14 +440,14 @@ impl Shop {
                 _ => {}
             },
             Mode::BuyConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: !yes },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: press.dir().map_or(yes, |d| answer(yes, d)) },
                 Press::Confirm if yes => {
-                    self.mode = match buy(data, state, item, n) {
-                        Ok(_) => {
+                    self.mode = match buy_counted(data, state, item, n) {
+                        Ok((_, given)) => {
                             self.bought += u32::from(n);
                             // shop.c 999: the clerk's thanks, when the money has changed hands.
                             crate::sound::ask("shop");
-                            Mode::Message(shops.say("gText_HereYouGoThankYou", &[]), Then::Buy)
+                            Mode::Message(shops.say("gText_HereYouGoThankYou", &[]), if given > 0 { Then::ThrowIn } else { Then::Buy })
                         }
                         Err(BuyError::NoRoom) => {
                             Mode::Message(shops.say("gText_NoMoreRoomForThis", &[]), Then::Buy)
@@ -439,7 +488,7 @@ impl Shop {
                 _ => {}
             },
             Mode::SellConfirm { item, n, yes } => match press {
-                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: !yes },
+                Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::SellConfirm { item, n, yes: press.dir().map_or(yes, |d| answer(yes, d)) },
                 Press::Confirm if yes => {
                     self.mode = match sell(data, shops, state, item, n) {
                         Ok(pay) => {
@@ -464,6 +513,7 @@ impl Shop {
             Mode::Message(_, then) => {
                 if matches!(press, Press::Confirm | Press::Back) {
                     match then {
+                        Then::ThrowIn => self.mode = Mode::Message(THROW_IN_LINE.into(), Then::Buy),
                         Then::Menu => self.again(shops),
                         Then::Buy => self.mode = Mode::Buy,
                         Then::Sell => self.mode = Mode::Sell,
@@ -614,7 +664,7 @@ mod tests {
         assert_eq!(shop.mode, Mode::BuyConfirm { item: potion, n: 3, yes: true });
         assert_eq!(say(&shop, &shops, &data), "POTION, and you want 3.\nThat will be \u{e000}900. Okay?");
         // NO goes back to the list and spends nothing.
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!((shop.mode.clone(), st.money, bag_count(&data, &st, "ITEM_POTION")), (Mode::Buy, 3000, 0));
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Up, Confirm, Confirm]);
@@ -628,7 +678,7 @@ mod tests {
         // B leaves the list for the menu with FireRed's question; SEE YA! closes.
         keys(&mut shop, &shops, &data, &mut st, &[Back]);
         assert_eq!((shop.mode.clone(), shop.line.as_str()), (Mode::Menu, "Is there anything else I can do?"));
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Right, Confirm]);
         assert!(!shop.open && shop.just_closed && shop.blocks_field());
     }
 
@@ -669,6 +719,7 @@ mod tests {
     fn ten_poke_balls_are_ten_poke_balls_and_nothing_else() {
         let data = Data::source();
         let mut st = state(&data);
+        st.rules = Some(crate::core::Rules::firered());
         st.money = 10_000;
         let (ball, premier) = (data.ids["ITEM_POKE_BALL"], data.ids["ITEM_PREMIER_BALL"]);
         let before: Vec<_> = st.bag.pockets.iter().map(|p| p.iter().filter(|s| s.item != 0).count()).collect();
@@ -676,6 +727,41 @@ mod tests {
         assert_eq!((in_bag(&data, &st, ball), in_bag(&data, &st, premier), st.money), (10, 0, 8000));
         let after: Vec<_> = st.bag.pockets.iter().map(|p| p.iter().filter(|s| s.item != 0).count()).collect();
         assert_eq!(after.iter().sum::<usize>(), before.iter().sum::<usize>() + 1, "one stack more, no other item");
+    }
+
+    /// BL-3276, Modern's rule (the FREE PREMIER BALL row, on in Modern): ten POKé BALLS in one purchase throw in one PREMIER BALL,
+    /// twenty two, nine none; the money is the POKé BALLS' alone; the clerk says so in her own line.
+    #[test]
+    fn modern_throws_in_a_premier_ball_for_every_ten_poke_balls() {
+        let data = Data::source();
+        let (ball, premier) = (data.ids["ITEM_POKE_BALL"], data.ids["ITEM_PREMIER_BALL"]);
+        let mut st = state(&data);
+        st.rules = Some(crate::core::Rules::modern());
+        st.money = 100_000;
+        assert_eq!(buy_counted(&data, &mut st, ball, 9), Ok((1800, 0)));
+        assert_eq!(in_bag(&data, &st, premier), 0, "nine: none");
+        assert_eq!(buy_counted(&data, &mut st, ball, 10), Ok((2000, 1)));
+        assert_eq!((in_bag(&data, &st, ball), in_bag(&data, &st, premier), st.money), (19, 1, 96_200), "ten: one, paid for the ten alone");
+        assert_eq!(buy_counted(&data, &mut st, ball, 25), Ok((5000, 2)));
+        assert_eq!(in_bag(&data, &st, premier), 3);
+        // Another item is not a POKé BALL.
+        assert_eq!(throw_in(&data, &st, data.ids["ITEM_GREAT_BALL"], 10), 0);
+        // The row off is FireRed's purchase.
+        st.rules = Some(crate::core::Rules { premier_bonus: Some(false), ..crate::core::Rules::modern() });
+        assert_eq!(buy_counted(&data, &mut st, ball, 10), Ok((2000, 0)));
+        // At the counter: the thanks, then the clerk's line, then the list.
+        let (shops, mut st) = (shops(), state(&data));
+        st.rules = Some(crate::core::Rules::modern());
+        st.money = 10_000;
+        let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
+        shop.mode = Mode::BuyConfirm { item: ball, n: 10, yes: true };
+        keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
+        assert!(matches!(&shop.mode, Mode::Message(line, Then::ThrowIn) if line == "Here you are!
+Thank you!"), "{:?}", shop.mode);
+        keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
+        assert_eq!(shop.mode, Mode::Message(THROW_IN_LINE.into(), Then::Buy));
+        keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
+        assert_eq!(shop.mode, Mode::Buy);
     }
 
     /// A full pocket or a stack that would pass 999 refuses with FireRed's line, and nothing is paid.
@@ -726,7 +812,7 @@ mod tests {
         bag.add(&data, events, data.ids["ITEM_TOWN_MAP"], 1);
         bag.add(&data, events, data.ids["ITEM_ANTIDOTE"], 1);
         let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!(shop.mode, Mode::Sell);
         assert_eq!(shop.sell_items(&st, 0), [(potion, 5), (data.ids["ITEM_ANTIDOTE"], 1)]);
         assert_eq!(sell_price(&data, &shops, potion), 150);
@@ -737,7 +823,7 @@ mod tests {
         keys(&mut shop, &shops, &data, &mut st, &[Up, Confirm]);
         assert_eq!(say(&shop, &shops, &data), "I can pay \u{e000}300.\nWould that be okay?");
         // NO keeps everything.
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm]);
         assert_eq!((shop.mode.clone(), st.money, in_bag(&data, &st, potion)), (Mode::Sell, 100, 5));
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Confirm, Confirm]);
@@ -774,7 +860,7 @@ mod tests {
         assert_eq!(sell(&data, &shops, &mut st, potion, 99), Ok(14_850));
         assert_eq!((st.money, in_bag(&data, &st, potion)), (999_999, 201));
         let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
-        keys(&mut shop, &shops, &data, &mut st, &[Down, Confirm, Confirm]);
+        keys(&mut shop, &shops, &data, &mut st, &[Right, Confirm, Confirm]);
         assert_eq!(shop.mode, Mode::SellCount { item: potion, n: 1, max: 99 });
         assert_eq!(sell(&data, &shops, &mut st, potion, 202), Err(SellError::NotEnough));
         assert_eq!(sell(&data, &shops, &mut st, data.ids["ITEM_TOWN_MAP"], 1), Err(SellError::CantBuy));
@@ -868,7 +954,7 @@ mod tests {
         bag.add(&data, events, ball, 3);
         for label in shops.marts.keys() {
             let mut shop = open(&shops, &data, label);
-            keys(&mut shop, &shops, &data, &mut st, &[Down, Down, Confirm]);
+            keys(&mut shop, &shops, &data, &mut st, &[Right, Right, Confirm]);
             assert!(!shop.open, "{label}");
             assert_eq!(in_bag(&data, &st, ball), 3, "{label}");
         }

@@ -304,10 +304,7 @@ impl Vec3Like {
     }
 }
 
-/// FireRed's arrow warps (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP, metatile_behaviors.h): the way one walks onto them.
-const ARROWS: [(u16, Cell); 4] = [(0x62, Cell(1, 0)), (0x63, Cell(-1, 0)), (0x64, Cell(0, -1)), (0x65, Cell(0, 1))];
-/// FireRed's door (MB_WARP_DOOR), walked into northward (lib.rs collision).
-pub const MB_WARP_DOOR: u16 = 0x69;
+pub use firered_native_prototype::doors::{way_of, MB_WARP_DOOR};
 
 /// A row of the kit's door table (WR-10 to WR-12): where a way into a building is drawn on a map dressed with kit
 /// pieces.
@@ -326,24 +323,6 @@ pub struct KitDoor {
     pub span: Vec<Cell>,
     /// Every warp of the doorway (WR-17), the tiles one only arrives on coming out included.
     pub members: Vec<Cell>,
-}
-
-/// The way the player walks into a warp's tile: an arrow warp's own; north for FireRed's door; for another blocked
-/// entry tile, from its open side (south first, as a door is); for an open one, towards the building beside it
-/// (north first). None when the rule finds no way in.
-fn way_in(m: &Map, at: Cell) -> Option<Cell> {
-    let Cell(x, z) = at;
-    let open = |x: i32, z: i32| x >= 0 && z >= 0 && x < m.width() as i32 && z < m.height() as i32 && !matches!(tile(m, x, z), b'X' | b'W');
-    let b = m.behavior(at);
-    if let Some((_, d)) = ARROWS.iter().find(|(k, _)| *k == b) {
-        Some(*d)
-    } else if b == MB_WARP_DOOR {
-        Some(Cell(0, -1))
-    } else if tile(m, x, z) == b'X' {
-        [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().find(|d| open(x + d.0, z + d.1)).map(|d| Cell(-d.0, -d.1))
-    } else {
-        [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find(|d| m.in_bounds(Cell(x + d.0, z + d.1)) && tile(m, x + d.0, z + d.1) == b'X')
-    }
 }
 
 /// The door table of a map dressed with kit pieces: one row for every doorway into a building that no house or lab
@@ -392,12 +371,12 @@ pub fn kit_doors(m: &Map, indoor: &dyn Fn(&str) -> bool) -> Vec<KitDoor> {
         };
         while !left.is_empty() {
             let first = left.remove(0);
-            let Some(into) = way_in(m, first) else { continue };
+            let Some(into) = way_of(m, first) else { continue };
             // The members beside it along the face, walked into the same way.
             let side = Cell(into.1.abs(), into.0.abs());
             let mut span = vec![first];
             loop {
-                let next = left.iter().position(|c| way_in(m, *c) == Some(into) && span.iter().any(|s| (s.0 + side.0 == c.0 && s.1 + side.1 == c.1) || (s.0 - side.0 == c.0 && s.1 - side.1 == c.1)));
+                let next = left.iter().position(|c| way_of(m, *c) == Some(into) && span.iter().any(|s| (s.0 + side.0 == c.0 && s.1 + side.1 == c.1) || (s.0 - side.0 == c.0 && s.1 - side.1 == c.1)));
                 let Some(p) = next else { break };
                 span.push(left.remove(p));
             }
@@ -416,6 +395,55 @@ pub fn kit_doors(m: &Map, indoor: &dyn Fn(&str) -> bool) -> Vec<KitDoor> {
 /// The kit's stone block on a blocked cell (presentation.rs spawn_map_blocks): the building's own height on a map
 /// dressed with the kit alone.
 pub const KIT_BLOCK_HIGH: f32 = 0.5;
+
+/// BL-3283: a building is drawn around every door the kit draws (the doors Let's Go's own buildings do not stand on).
+/// How far its body reaches along the face past the doorway's ends, and behind the face (cells), how high it stands (tiles).
+pub const BODY_REACH: i32 = 5;
+pub const BODY_DEEP: i32 = 8;
+pub const BODY_HIGH: f32 = 1.5;
+
+/// The rows of the kit's door table the kit draws on this map: every row of `kit_doors` but those a Let's Go building
+/// stands on (`drawn`: the cells of the area's own buildings, SF-4), which has its own door.
+pub fn drawn_doors(m: &Map, indoor: &dyn Fn(&str) -> bool, drawn: &[Cell]) -> Vec<KitDoor> {
+    let mut doors = kit_doors(m, indoor);
+    doors.retain(|d| !d.span.iter().chain(d.members.iter()).any(|c| drawn.contains(c)));
+    doors
+}
+
+/// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
+/// face and beside it in the face's row, over blocked cells that are no tree, fence or sign, no further than `BODY_REACH`
+/// along the face past the doorway's ends and `BODY_DEEP` behind it. Every door has one: what the door is in.
+pub fn building_body(m: &Map, d: &KitDoor) -> Vec<Cell> {
+    let side = Cell(d.into.1.abs(), d.into.0.abs());
+    let dot = |c: Cell, v: Cell| c.0 * v.0 + c.1 * v.1;
+    let (lo, hi) = (d.span.iter().map(|c| dot(*c, side)).min().unwrap_or(0), d.span.iter().map(|c| dot(*c, side)).max().unwrap_or(0));
+    let row = dot(d.cell, d.into);
+    let ok = |c: Cell| {
+        let (a, t) = (dot(c, side), dot(c, d.into) - row);
+        m.in_bounds(c) && tile(m, c.0, c.1) == b'X' && !m.terrain_walkable(c) && !d.members.contains(&c)
+            && a >= lo - BODY_REACH && a <= hi + BODY_REACH && (0..=BODY_DEEP).contains(&t)
+            && !is_tree(m, metatile(m, c.0, c.1)) && !super::scenery_fit::FENCES.contains(&metatile(m, c.0, c.1))
+            && prop_at(m, c.0, c.1, &["sign"]).is_none()
+    };
+    let mut body: Vec<Cell> = Vec::new();
+    let mut todo: Vec<Cell> = Vec::new();
+    for s in &d.span {
+        for c in [s.offset(d.into), s.offset(side), s.offset(Cell(-side.0, -side.1))] {
+            todo.push(c);
+        }
+    }
+    while let Some(c) = todo.pop() {
+        if body.contains(&c) || !ok(c) {
+            continue;
+        }
+        body.push(c);
+        for n in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+            todo.push(c.offset(n));
+        }
+    }
+    body.sort_by_key(|c| (c.1, c.0));
+    body
+}
 
 /// WR-16: the walls of the porch an open entry tile makes. For each open entry tile a door row spans, each of the
 /// tile's two faces that are neither the one crossed walking in nor the building's gets a wall (the entry tile and
@@ -713,6 +741,79 @@ mod tests {
         eprintln!("walk test: {walked} door tiles walked into, {} failed", bad.len());
         assert!(bad.is_empty(), "{}", bad.join("\n"));
         assert!(walked > 0);
+    }
+
+    /// BL-3282, BL-3283 over every outdoor map's warps into a building, with the game's own warps: (1) no walkable cell of a
+    /// doorway stands beside a warp without one (a cell behind the door's face that does not warp); (2) every door the
+    /// kit draws has the building it is in: a body of blocked cells behind its face, no cell behind any spanned cell
+    /// walkable, and the cell behind it part of the body; (3) walking onto any cell of a doorway, as the player does,
+    /// goes in.
+    #[test]
+    fn every_door_has_a_building_behind_its_face_and_nothing_walkable_behind_it() {
+        use firered_native_prototype::{doors, Game, Input};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let (mut bad, mut doors_seen, mut cells_walked, mut lanes) = (Vec::new(), 0, 0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            for (c, _) in doors::doorway_cells(m, &indoor) {
+                bad.push(format!("{} {c:?}: a walkable cell of a doorway that does not warp", m.id));
+            }
+            lanes += m.warps.iter().filter(|w| w.source_index == firered_native_prototype::LANE).count();
+            for d in kit_doors(m, &indoor) {
+                doors_seen += 1;
+                let body = building_body(m, &d);
+                if body.is_empty() {
+                    bad.push(format!("{} {:?}: a door with no building", m.id, d.cell));
+                }
+                for s in &d.span {
+                    let behind = s.offset(d.into);
+                    if m.terrain_walkable(behind) && !m.warps.iter().any(|w| w.at == behind) {
+                        bad.push(format!("{} {:?}: the cell behind the door's face, {behind:?}, is walkable", m.id, s));
+                    } else if !body.contains(&behind) && !is_tree(m, metatile(m, behind.0, behind.1)) && !m.warps.iter().any(|w| w.at == behind) {
+                        bad.push(format!("{} {:?}: the cell behind the door's face, {behind:?}, is not the building's", m.id, s));
+                    }
+                    // The door's face is the edge of the warp cell one steps over: stepping onto the cell goes in.
+                    let from = Cell(s.0 - d.into.0, s.1 - d.into.1);
+                    if m.in_bounds(from) && m.terrain_walkable(from) {
+                        cells_walked += 1;
+                        let mut g = Game::new(&world, &m.id);
+                        g.position = from;
+                        g.elevation = m.elevation(from);
+                        g.facing = d.into;
+                        for _ in 0..240 {
+                            g.tick(&world, Input { direction: Some(d.into), ..Default::default() });
+                            if g.map != m.id {
+                                break;
+                            }
+                        }
+                        if g.map == m.id {
+                            bad.push(format!("{} {:?}: walking onto the door's cell did not go in", m.id, s));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("doors: {doors_seen} rows, {cells_walked} cells walked onto, {lanes} doorway cells given their neighbour's warp");
+        assert!(bad.is_empty(), "{}", bad.join("
+"));
+        assert!(doors_seen > 0 && lanes > 0);
+    }
+
+    /// BL-3283: Route 2's north gate in FireRed's own cells: the doorway is four cells wide (warps on the middle two),
+    /// the building is its block of rows 13 to 18 behind it (no tree of the rows below), and the doorway's outer cells warp.
+    #[test]
+    fn route_2_north_gate_is_a_doorway_four_wide_in_a_building() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let m = world.map("route2");
+        let into = |x| m.warps.iter().find(|w| w.at == Cell(x, 13)).map(|w| w.map.as_str());
+        for x in 4..=7 {
+            assert_eq!(into(x), Some("route2_gate_north"), "{x}");
+        }
+        let d = kit_doors(m, &|id| world.map(id).indoor).into_iter().find(|d| d.members.contains(&Cell(5, 13))).unwrap();
+        assert_eq!((d.into, d.span.len()), (Cell(0, 1), 4));
+        let body = building_body(m, &d);
+        assert!(body.contains(&Cell(2, 13)) && body.contains(&Cell(9, 13)) && body.contains(&Cell(5, 14)) && body.contains(&Cell(5, 18)), "{body:?}");
+        assert!(body.iter().all(|c| (2..=10).contains(&c.0) && (13..=18).contains(&c.1)), "{body:?}");
     }
 
     #[test]

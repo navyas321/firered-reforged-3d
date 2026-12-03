@@ -54,11 +54,16 @@ pub(super) struct Music {
     /// The last theme logged, and the trainer's song last logged as asked (the hidden runs read these lines).
     logged: Option<&'static str>,
     logged_encounter: Option<u16>,
+    /// The song the battle played last: it fades out after the battle (script_music.rs, battle_fading).
+    last_battle: Option<&'static str>,
     /// What the music was asked for and when (seconds): the trainer's song when asked, and each theme as it changed. The hidden
     /// run reads it.
     pub timeline: Vec<(f64, String)>,
     pub base: PathBuf,
     current: Option<String>,
+    /// An evolution scene was up on the last frame: when it ends the map's song starts again from the top (FireRed:
+    /// StopMapMusic and Overworld_PlaySpecialMapMusic at EVOSTATE_END), whatever was playing (BL-3263).
+    evolving: bool,
     /// A song being read from disk off the game's thread: its theme and where the result arrives.
     reading: Option<(String, std::sync::Mutex<std::sync::mpsc::Receiver<Option<Song>>>)>,
 }
@@ -72,9 +77,11 @@ impl Music {
             tail: None,
             logged: None,
             logged_encounter: None,
+            last_battle: None,
             timeline: Vec::new(),
             base,
             current: None,
+            evolving: false,
             reading: None,
         }
     }
@@ -98,11 +105,15 @@ impl SoundGate {
 /// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
 /// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
 /// and Route 1's keep the names Setup has always used.
-pub(super) const MAP_SONGS: [(u16, &str); 21] = [
+pub(super) const MAP_SONGS: [(u16, &str); 29] = [
     (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
     (309, "song-309"), (313, "song-313"), (314, "song-314"),
+    // The songs the scripts of the walked maps ask for by number (playbgm, fadenewbgm, savebgm; recipe 7): MUS_FOLLOW_ME,
+    // MUS_JIGGLYPUFF, MUS_ENCOUNTER_ROCKET, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER.
+    (272, "song-272"), (276, "song-276"), (283, "song-283"), (302, "song-302"), (305, "song-305"), (315, "song-315"),
+    (316, "song-316"), (342, "song-342"),
 ];
 
 /// A map's song's file name, or Pallet Town's for a song this game does not render.
@@ -184,8 +195,12 @@ pub(super) fn update(
     welcome: Res<super::welcome_screen::WelcomeScreen>,
     field: Res<super::field_screen::Field>,
     time: Res<Time>,
+    mut script: ResMut<super::script_music::ScriptMusic>,
 ) {
-    let song = s.world.map(&s.game.map).music;
+    // The map's own song, or the one a script asked for and FireRed's overworld keeps (script_music.rs).
+    let default = s.world.map(&s.game.map).music;
+    script.note_battle(battle.active);
+    let (song, from_script) = script.field_song(default);
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
     let mut theme = theme(song, battle.active, &battle.battle, director.player.ball_in_play(), director.win_music() || !battle.integrated, director.player.songs_stopped);
     // An import from before the catch had its own song (FireRed music recipe 5 and older, when the player's file has
@@ -195,9 +210,39 @@ pub(super) fn update(
     }
     // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
-    if !battle.active && !music.base.join("music").join(format!("{theme}.wav")).exists() {
+    if !battle.active && !from_script && !music.base.join("music").join(format!("{theme}.wav")).exists() {
         theme = if song == 291 { "route1" } else { "pallet" };
     }
+    // A song a script asked for: through the same file names every song has; a song with no file in the installed set is
+    // silence, with one line in the log and a count (never Pallet Town's song in its place, never a panic).
+    if !battle.active && from_script {
+        let file = MAP_SONGS.iter().find(|(n, _)| *n == song).map(|(_, f)| *f);
+        theme = match file {
+            Some(f) if music.base.join("music").join(format!("{f}.wav")).exists() => f,
+            _ => {
+                if song != super::script_music::NO_SONG {
+                    script.note_unrendered(song);
+                }
+                NO_SONG
+            }
+        };
+    }
+    // The battle's song fades out after the battle (FadeOutMapMusic(5)) before the map's starts from the top; the volume is the
+    // script music's (the fade's steps).
+    if battle.active {
+        music.last_battle = Some(theme);
+    } else if script.battle_fading() {
+        if let Some(t) = music.last_battle {
+            theme = t;
+        }
+    } else {
+        music.last_battle = None;
+    }
+    // When the scene ends the map's song starts again from the top, whatever the scene left playing (BL-3263).
+    if music.evolving && evolution.run.is_none() {
+        music.stop(&mut sound);
+    }
+    music.evolving = evolution.run.is_some();
     // The evolution scene's own music: silence, then FireRed's evolution song (a missing file leaves the map's song as it is).
     if let Some(own) = evolution.theme().filter(|t| *t == NO_SONG || music.base.join("music").join(format!("{t}.wav")).exists()) {
         theme = own;
@@ -247,7 +292,7 @@ pub(super) fn update(
         music.tail = (left > 0.).then_some(left);
     }
     let fade = music.tail.map_or(1., |l| l / OAK_FADE_FRAMES);
-    sound.sounds.set_music_fade(fade);
+    sound.sounds.set_music_fade(fade * script.volume());
     {
         let base = music.base.clone();
         let exists = |t: &str| base.join("music").join(format!("{t}.wav")).exists();
@@ -512,6 +557,7 @@ mod real_path_tests {
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
         .insert_resource(super::super::field_screen::Field::new(0))
         .init_resource::<Time>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
         .add_systems(Update, update);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
         app

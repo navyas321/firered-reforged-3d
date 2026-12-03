@@ -14,12 +14,12 @@ import json
 import math
 import struct
 
-# Materials that make up a building (gf2glb.BUILDING_MATS) and a sign piece.
-BUILDING_MATS = ('house', 'rooftile', 'window', 'doorway', 'tile01', 'lab')
+import scenery_kinds
+
+# What a material is (building, sign, ...) comes from the one table of letsgo_kinds.json (SF-7).
 SIGN_MATS = ('signboard',)
 # Parts of a building that are a sign in FireRed's sense (a mailbox beside a house is a FireRed sign cell).
 SIGN_NODES = ('_post',)
-DOOR_NODE = 'inndoor'
 HIGH = 0.25
 SUB = 4
 # Things one walks through in both games (tall grass, flowers): they never show a cell blocked nor make an open
@@ -91,22 +91,30 @@ def _bbox(vs):
     return (min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs))
 
 
+def is_door(p):
+    """A part under a node that marks a doorway, gate or cave mouth (letsgo_kinds.json door_nodes, SF-4)."""
+    return scenery_kinds.is_door_node(p['path'])
+
+
 def doors(all_parts):
-    """The drawn doors: the parts under a node named `inndoor`, grouped into boxes (the quads of one door lie within a
-    tile of each other). Each door: centre (x, z), its box, and the side it opens to ('down' = +z, south, FireRed's
-    direction names), found as the one side of the box with no wall."""
-    quads = [p for p in all_parts if DOOR_NODE in p['path'].split('/')]
+    """The drawn doors: the parts under a door node (SF-4: `inndoor`, `doorway`, `door_frame`, a gate's entrance, a
+    cave mouth), grouped into boxes per node (the quads of one door lie within a tile of each other). Each door:
+    centre (x, z), its box, the side it opens to ('down' = +z, south, FireRed's direction names), found as the one
+    side of the box with no wall, its node and its kind (house, pc, shop, gym, museum, gate, cave)."""
+    quads = [p for p in all_parts if is_door(p)]
     boxes = []
     for q in quads:
         b = _bbox(q['verts'])
+        node = scenery_kinds.door_node(q['path'])
         for box in boxes:
             bb = box['bbox']
-            if b[0] <= bb[1] + 0.3 and b[1] >= bb[0] - 0.3 and b[2] <= bb[3] + 0.3 and b[3] >= bb[2] - 0.3:
+            if box['node'] == node and b[0] <= bb[1] + 0.3 and b[1] >= bb[0] - 0.3 and b[2] <= bb[3] + 0.3 and b[3] >= bb[2] - 0.3:
                 box['quads'].append(b)
+                box['parts'].append((q.get('group'), q.get('first')))
                 box['bbox'] = (min(bb[0], b[0]), max(bb[1], b[1]), min(bb[2], b[2]), max(bb[3], b[3]))
                 break
         else:
-            boxes.append(dict(bbox=b, quads=[b]))
+            boxes.append(dict(bbox=b, quads=[b], node=node, parts=[(q.get('group'), q.get('first'))]))
     out = []
     for box in boxes:
         x0, x1, z0, z1 = box['bbox']
@@ -117,7 +125,8 @@ def doors(all_parts):
                  'down': any(abs(q[3] - q[2]) < flat and abs(q[2] - z1) < flat for q in box['quads'])}
         missing = [k for k, v in sides.items() if not v]
         opening = missing[0] if len(missing) == 1 else 'down'
-        out.append(dict(centre=((x0 + x1) / 2, (z0 + z1) / 2), bbox=box['bbox'], opening=opening, found=len(missing) == 1))
+        out.append(dict(centre=((x0 + x1) / 2, (z0 + z1) / 2), bbox=box['bbox'], opening=opening, found=len(missing) == 1,
+                        node=box['node'], kind=scenery_kinds.door_kind(box['node']), parts=box['parts']))
     return out
 
 
@@ -134,9 +143,43 @@ def tile_face(tile, opening):
     return {'down': (x, z + 0.5), 'up': (x, z - 0.5), 'left': (x - 0.5, z), 'right': (x + 0.5, z)}[opening]
 
 
+def entries(fm, maps):
+    """FireRed's ways in on this map (SF-4): the warps into a building (an indoor map), and on a map joined to others
+    by connections the warps into a map joined to none (a cave mouth). Warp cells side by side into the same map
+    are one entry (a gate's two cells). Each: dict(at (x, z), cells, map, kind)."""
+    out = []
+    for w in fm['warps']:
+        to = maps.get(w['map'], {})
+        if not (to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
+            continue
+        x, z = w['at']
+        e = next((e for e in out if e['map'] == w['map'] and any(abs(x - a) + abs(z - b) == 1 for a, b in e['cells'])), None)
+        if e is None:
+            out.append(dict(cells=[(x, z)], map=w['map']))
+        else:
+            e['cells'].append((x, z))
+    for e in out:
+        e['at'] = (sum(c[0] for c in e['cells']) / len(e['cells']), sum(c[1] for c in e['cells']) / len(e['cells']))
+        e['kind'] = scenery_kinds.door_kind(e['map']) or ('house' if maps.get(e['map'], {}).get('indoor') else 'cave')
+    return out
+
+
 def entry_tiles(fm, maps):
-    """FireRed's ways into buildings on this map: the warps whose map is indoor."""
-    return [tuple(w['at']) for w in fm['warps'] if maps.get(w['map'], {}).get('indoor')]
+    """Where FireRed's entries are (the middle of each entry's cells)."""
+    return [e['at'] for e in entries(fm, maps)]
+
+
+def door_pairs(placed, entry_list, limit):
+    """Each door paired with an entry (nearest first, one to one, within `limit`): the move (dx, dz) that brings the
+    door's opening onto the entry's face."""
+    tiles = [e['at'] for e in entry_list]
+    pairs = _match([d['centre'] for d in placed], tiles, limit)
+    out = []
+    for i, j in pairs.items():
+        fx, fz = door_face(placed[i])
+        tx, tz = tile_face(tiles[j], placed[i]['opening'])
+        out.append((tx - fx, tz - fz))
+    return out
 
 
 def _match(things, targets, limit):
@@ -152,37 +195,43 @@ def _match(things, targets, limit):
 
 
 def is_building(p):
-    return bool(p['mats']) and all(any(k in n for k in BUILDING_MATS) for n in p['mats'])
+    return bool(p['mats']) and all(scenery_kinds.kind(n) == 'building' for n in p['mats'])
 
 
 def is_sign(p):
     return any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print):
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
-    (shift(part) -> (dx, dz) in tiles, report dict)."""
+    (shift(part) -> (dx, dz) in tiles, report dict). entry_list: the entries to pair with (default: all the map's).
+    The report also names the parts (group, lowest vertex) that are not drawn (SF-4: a building, door or sign where
+    FireRed has none: "gone_parts") and those placed on an entry ("placed_parts")."""
     found = doors(all_parts)
-    tiles = entry_tiles(fm, maps)
+    tiles = [e['at'] for e in (entries(fm, maps) if entry_list is None else entry_list)]
     fixed = DOOR_CORRECTIONS.get(map_id, {})
     for t, (x, z, opening) in fixed.items():
         found = [d for d in found if math.hypot(d['centre'][0] - x, d['centre'][1] - z) > 0.5]
         found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
-    pairs = _match([d['centre'] for d in found], tiles, 3.0)
+    pairs = _match([d['centre'] for d in found], tiles, limit)
     moves = []  # (door index, dx, dz)
-    report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[])
+    report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
+                  gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[])
     for i, d in enumerate(found):
         if i not in pairs:
             report['unmatched_doors'].append([round(c, 2) for c in d['centre']])
-            log(f'{map_id}: drawn door at {d["centre"][0]:.2f},{d["centre"][1]:.2f} has no FireRed entry tile within 3 tiles')
+            report['unmatched_door_list'].append(d)
+            report['gone_parts'].extend(d.get('parts', []))
+            log(f'{map_id}: drawn door at {d["centre"][0]:.2f},{d["centre"][1]:.2f} has no FireRed entry tile within {limit} tiles')
             continue
         tile = tiles[pairs[i]]
         fx, fz = door_face(d)
         tx, tz = tile_face(tile, d['opening'])
         moves.append((i, tx - fx, tz - fz))
         report['doors'].append(dict(tile=list(tile), opening=d['opening'], move=[round(tx - fx, 3), round(tz - fz, 3)]))
+        report['paired'].append((d, tile))
     for j, t in enumerate(tiles):
         if j not in pairs.values():
             report['unmatched_tiles'].append(list(t))
@@ -190,7 +239,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print):
     # Each building group's box (all its parts), and the doors in it.
     groups = {}
     for p in all_parts:
-        if is_building(p) and DOOR_NODE not in p['path'].split('/') and not is_sign(p):
+        if is_building(p) and not is_door(p) and not is_sign(p):
             g = groups.setdefault(p['group'], [])
             g.extend(p['verts'])
     owner = {}
@@ -210,6 +259,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print):
                                        for r in rects.values() for c in [((_bbox(vs)[0] + _bbox(vs)[1]) / 2, (_bbox(vs)[2] + _bbox(vs)[3]) / 2)]):
             b = _bbox(vs)
             report['buildings_without_door'].append(dict(group=gi, bbox=[round(c, 2) for c in b]))
+            report['gone_parts'].extend((p['group'], p['first']) for p in all_parts if p['group'] == gi)
             log(f'{map_id}: building part (group {gi}) at x {b[0]:.1f}..{b[1]:.1f} z {b[2]:.1f}..{b[3]:.1f} has no door found: left where it is')
     # Signs: parts clustered into pieces, each piece onto the nearest FireRed sign cell.
     sign_parts = [p for p in all_parts if is_sign(p)]
@@ -236,8 +286,15 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print):
         else:
             d = None
             report['unmatched_signs'].append([round(c, 2) for c in centres[i]])
+            report['gone_parts'].extend((p['group'], p['first']) for p in sign_parts if id(p) in pc['parts'])
         for pid in pc['parts']:
             sign_move[pid] = d
+
+    for p in all_parts:
+        if is_building(p) or is_door(p):
+            cx, cz = p['centre']
+            if any(r[0] - 0.3 <= cx <= r[1] + 0.3 and r[2] - 0.3 <= cz <= r[3] + 0.3 for r in rects.values()):
+                report['placed_parts'].append((p['group'], p['first']))
 
     def shift(p):
         if id(p) in sign_move:
@@ -299,6 +356,58 @@ def tri_samples(tri):
     return out
 
 
+# SF-5a: geometry stands on a cell one walks on only below head height: what lies lower than HEAD tiles above the
+# ground there (and more than HIGH above it: not the ground itself). A crown overhanging a path above head height
+# stands on nothing.
+HEAD = 1.5
+_lattice = {}
+
+
+def low_points(tri, lo, hi, step=0.1):
+    """Points spread over a triangle (about `step` apart) whose height lies between `lo` and `hi`: [(sample x,
+    sample z, height)]."""
+    import numpy as np
+    ys = [v[1] for v in tri]
+    if max(ys) <= lo or min(ys) >= hi:
+        return []
+    a, b, c = (np.array(v, dtype=float) for v in tri)
+    edge = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
+    n = int(max(1, min(48, math.ceil(edge / step))))
+    if n not in _lattice:
+        _lattice[n] = np.array([(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)], dtype=float)
+    uv = _lattice[n]
+    pts = a + np.outer(uv[:, 0], b - a) + np.outer(uv[:, 1], c - a)
+    pts = pts[(pts[:, 1] > lo) & (pts[:, 1] < hi)]
+    sx = np.floor((pts[:, 0] + 0.5) * SUB).astype(int)
+    sz = np.floor((pts[:, 2] + 0.5) * SUB).astype(int)
+    return list(zip(sx.tolist(), sz.tolist(), pts[:, 1].tolist()))
+
+
+def low_samples(tri, g, head=HEAD, step=0.1):
+    """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
+    points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
+    wall's foot, a trunk or a rock counts and the part of a crown above head height does not."""
+    import numpy as np
+    ys = [v[1] - g for v in tri]
+    if max(ys) <= HIGH or min(ys) >= head:
+        return set()
+    a, b, c = (np.array(v, dtype=float) for v in tri)
+    edge = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
+    n = int(max(1, min(48, math.ceil(edge / step))))
+    if n not in _lattice:
+        uv = [(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)]
+        _lattice[n] = np.array(uv, dtype=float)
+    uv = _lattice[n]
+    pts = a + np.outer(uv[:, 0], b - a) + np.outer(uv[:, 1], c - a)
+    h = pts[:, 1] - g
+    pts = pts[(h > HIGH) & (h < head)]
+    if not len(pts):
+        return set()
+    sx = np.floor((pts[:, 0] + 0.5) * SUB).astype(int)
+    sz = np.floor((pts[:, 2] + 0.5) * SUB).astype(int)
+    return set(zip(sx.tolist(), sz.tolist()))
+
+
 def cover(tris, ground, width, height):
     """Share of each cell (rows of `width`) covered by triangles standing more than HIGH above the ground there.
     `tris`: [(x, y, z) * 3] in tiles; `ground(x, z)`: the ground's height."""
@@ -336,7 +445,7 @@ def node_matrix(n):
             [r[2][0] * sx, r[2][1] * sy, r[2][2] * sz, tz], [0, 0, 0, 1]]
 
 
-def glb_triangles(path, materials=False):
+def glb_triangles(path, materials=False, pictures=False):
     """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin)."""
     b = open(path, 'rb').read()
     n = struct.unpack_from('<I', b, 12)[0]
@@ -367,7 +476,7 @@ def glb_triangles(path, materials=False):
                     tri = [pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]]
                     if materials:
                         mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-                        out.append((names, mat.split('|')[0], tri))
+                        out.append((names, mat if pictures else mat.split('|')[0], tri))
                     else:
                         out.append((names, tri))
         for c in nd.get('children', []):
@@ -564,10 +673,11 @@ BUILDING_MIN_AREA = 1.0  # tiles: a smaller cluster of building parts (a mailbox
 
 def building_boxes(mat_tris):
     """The ground footprints (x0, x1, z0, z1) of the buildings drawn by an area's scenes: triangles of building
-    materials (BUILDING_MATS) clustered by touching boxes. `mat_tris`: [(node path, material, triangle)]."""
+    materials (kind building in letsgo_kinds.json) clustered by touching boxes. `mat_tris`: [(node path, material,
+    triangle)]."""
     boxes = []
     for _, mat, tri in mat_tris:
-        if not mat or not any(k in mat for k in BUILDING_MATS):
+        if not mat or scenery_kinds.kind(mat) != 'building':
             continue
         b = [min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri)]
         hit = [o for o in boxes if b[0] <= o[1] + 0.05 and b[1] >= o[0] - 0.05 and b[2] <= o[3] + 0.05 and b[3] >= o[2] - 0.05]

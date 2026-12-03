@@ -1,0 +1,198 @@
+"""SF-11: the proof counts of the fitted areas, from what the importer wrote (no game, no window).
+
+usage: python scenery_proof.py <out assets dir holding scenery.json> [map id ...]
+Per map: FireRed's entries and how many have their door on them (paired, or a building stood there); cells one walks
+on with Let's Go geometry standing on them (half or more of the cell, things more than a quarter cell high and not
+wholly overhead); blocking cells under half covered, and of them those with no thing of their kind to fill them;
+materials no row of letsgo_kinds.json covers. Then FireRed's walkable cells against tools/walkable-sets.json.
+Exit 1 when any count that must be zero is not.
+"""
+import json
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+import area_rules, register_areas, scenery_kinds, terrain, world_fit  # noqa: E402
+
+
+def cliff_face_cells(out, entry, fm):
+    """S-30: the cells one walks on (a ledge cell is a face on purpose) that a triangle drawn with a cliff picture covers
+    the middle of: a cliff's face laid on flat ground (brown planks). Pictures are the material's second name."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    found = set()
+    for s in entry['scenes']:
+        for path, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True, pictures=True):
+            if not (mat.split('|')[-1] or '').startswith('cliff'):
+                continue
+            for x, z in {(int(math.floor(sum(v[0] for v in tri) / 3 + 0.5)), int(math.floor(sum(v[2] for v in tri) / 3 + 0.5)))}:
+                if 0 <= x < w and 0 <= z < h and area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'L':
+                    found.add((x, z))
+    return sorted(found)
+
+
+def floating_props(out, entry, hj, ground):
+    """S-30: props (a lamp post, a bench, a plant) whose lowest part is more than PROP_ON_GROUND above or below the ground
+    under it, in what the import wrote. Parts of one prop are stacked (area_rules.stacked)."""
+    parts = {}
+    for s in entry['scenes']:
+        for path, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True):
+            if scenery_kinds.kind(mat) != 'prop':
+                continue
+            parts.setdefault((os.path.basename(s['path']), path), []).append((mat, tri))
+    props = []
+    for (scene, path), tris in parts.items():
+        # the triangles of one node, split into pieces that share no vertex
+        key = lambda v: (round(v[0], 3), round(v[1], 3), round(v[2], 3))
+        parent = {}
+        def find(a):
+            while parent.setdefault(a, a) != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+        for _, tri in tris:
+            r = find(key(tri[0]))
+            for v in tri[1:]:
+                parent[find(key(v))] = r
+        pieces = {}
+        for m, tri in tris:
+            pieces.setdefault(find(key(tri[0])), []).append((m, tri))
+        for ts in pieces.values():
+            xs = [v[0] for _, t in ts for v in t]
+            zs = [v[2] for _, t in ts for v in t]
+            props.append(dict(kind='prop', tris=ts, bbox=(min(xs), max(xs), min(zs), max(zs)),
+                              centre=((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2), low=min(v[1] for _, t in ts for v in t)))
+    bad = []
+    for group in area_rules.stacked(props):
+        d = area_rules.prop_off_ground(dict(parts=group), ground)
+        if d is not None:
+            base = min(group, key=lambda p: p['low'])
+            bad.append((round(base['centre'][0], 1), round(base['centre'][1], 1), round(d, 2)))
+    return sorted(bad)
+
+
+def counts(out, mid, entry, maps):
+    fm = maps[mid]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+    cave = bool(entry.get('cave'))
+    ground = lambda x, z: terrain.sample(hj['res'], hj['grid'], x, z)
+    samples = {}
+    what = {}
+    mats = set()
+    for si, s in enumerate(entry['scenes']):
+        for path, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True):
+            mats.add(mat)
+            if not scenery_kinds.is_standing(mat, cave):
+                continue
+            cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+            g = ground(cx, cz)
+            # SF-5a: what stands on a cell is what lies below head height there; a crown above it stands on nothing.
+            if True:
+                for sx, sz in world_fit.low_samples(tri, g):
+                    c = (sx // world_fit.SUB, sz // world_fit.SUB)
+                    samples.setdefault(c, set()).add((sx, sz))
+                    w_ = what.setdefault(c, {})
+                    key = (os.path.basename(s['path']), scenery_kinds.kind(mat), path.rsplit('/', 1)[-1])
+                    w_[key] = w_.get(key, 0) + 1
+    # An entry's own cells are where its door stands (SF-4a), not a walkable cell anything stands on.
+    door_cells = {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
+    standing = sorted(c for c, ss in samples.items() if area_rules.walkable(fm, *c) and c not in door_cells and len(ss) >= world_fit.SUB ** 2 / 2)
+    entries = world_fit.entries(fm, maps)
+    fit = entry.get('fit', {})
+    doored = {tuple(d['tile']) for d in fit.get('buildings', [])}
+    on = sum(1 for e in entries if tuple(e['at']) in doored)
+    uncovered = [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'X' and hj['cover'][z][x] < 0.5]
+    filled = {tuple(f['cell']) for f in hj.get('fill', []) if f.get('drawn')}
+    unfilled = [c for c in uncovered if c not in filled]
+    return dict(map=mid, entries=len(entries), doors_on=on, standing_on_walkable=len(standing),
+                blocking=sum(row.count('X') for row in fm['tiles']), uncovered=len(uncovered), unfilled=len(unfilled),
+                unclassified=len(scenery_kinds.unclassified(m for m in mats if m)),
+                grass_missing=len(hj.get('grass_missing', [])), models=len(entry.get('models', [])) or 1,
+                shrunk=sum(1 for b in fit.get('buildings', []) if b.get('shrunk')),
+                standing_cells=[(c, max(what[c], key=what[c].get)) for c in standing],
+                no_door=[e['at'] for e in entries if tuple(e['at']) not in doored],
+                cliff_faces=cliff_face_cells(out, entry, fm), floating_props=floating_props(out, entry, hj, ground),
+                risers=risers(fm, hj))
+
+
+def risers(fm, hj):
+    """S-31: the pairs of side-by-side walkable cells (no ledge, wall or water) whose ground stands more than a step
+    apart: a riser between two cells FireRed puts on one level. Must be 0 in every area."""
+    import import_letsgo_field
+    return import_letsgo_field.riser_pairs(fm, hj['grid'], hj['res'])
+
+
+# The README's areas (tests/readme_facts.rs AREAS): which rows a map's scenery answers for.
+AREAS = [('Pallet Town', ['pallet']), ('Route 1', ['route1']), ('Viridian City', ['viridian']), ('Route 22', ['route22']),
+         ('Route 2', ['route2']), ('Viridian Forest', ['viridian_forest']), ('Pewter City', ['pewter']),
+         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4'])]
+
+
+def readme_rows():
+    """{area: its README "Let's Go scenery" answer}."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), 'README.md')
+    out = {}
+    for line in open(path, encoding='utf-8'):
+        cols = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cols) == 6:
+            out[cols[0]] = cols[2]
+    return out
+
+
+def says(readme, mid):
+    area = next((a for a, ms in AREAS if mid in ms), None)
+    return readme.get(area, '-')
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__.splitlines()[2])
+        return 2
+    out = argv[1]
+    old = scenery_kinds.older_import(out)
+    if old:
+        print(old)
+        return 1
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    maps = register_areas.world()
+    want = argv[2:] or list(manifest)
+    readme = readme_rows()
+    import import_letsgo_field
+    print('| Map | Models | Entries with door on / all | Buildings scaled down | Standing on walkable cells | '
+          'Blocking cells under half covered / all (left bare after fills) | Unclassified materials | '
+          'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Walkable-to-walkable risers | Drawn by the game (MAPS) | README says |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+    detail = []
+    bad = False
+    for mid in want:
+        c = counts(out, mid, manifest[mid], maps)
+        print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['shrunk']} | {c['standing_on_walkable']} | "
+              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | {len(c['cliff_faces'])} | {len(c['floating_props'])} | {len(c['risers'])} | "
+              f"{'Yes' if mid in import_letsgo_field.MAPS or mid in import_letsgo_field.UPCOMING else 'No'} | {says(readme, mid)} |")
+        for cell, (scene, kind, node) in c['standing_cells']:
+            detail.append(f'- {mid} cell {list(cell)}: {kind} {node} ({scene})')
+        for at in c['no_door']:
+            detail.append(f'- {mid} entry {list(at)}: no door on it')
+        for cell in c['cliff_faces']:
+            detail.append(f'- {mid} cell {list(cell)}: a cliff face drawn on a cell one walks on')
+        for x, z, d in c['floating_props']:
+            detail.append(f'- {mid} prop at {x}, {z}: its base is {d} tiles from the ground')
+        for a, b2, d in c['risers'][:8]:
+            detail.append(f'- {mid} cells {list(a)} and {list(b2)}: a riser of {d} between two walkable cells')
+        bad |= bool(c['risers'])
+        bad |= bool(c['cliff_faces']) or bool(c['floating_props'])
+        bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
+    if detail:
+        print()
+        print('Cells and entries still open:')
+        print('\n'.join(detail))
+    import test_walkable_unchanged
+    walk = test_walkable_unchanged.main(['x'])
+    return 1 if bad or walk else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

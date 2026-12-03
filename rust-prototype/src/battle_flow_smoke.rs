@@ -32,6 +32,10 @@ enum Case {
     /// A win over two move turns: the second turn's whole log must be played (BL-2944).
     TwoTurns,
     Catch,
+    /// BL-3284 (CM-1..CM-3, FD-1): a second catch of a kind the POKeDEX has as caught: the foe's box shows the caught mark, the catch
+    /// says nothing of the POKeDEX and opens no page. (Catch, the first of its kind, shows no mark and has both; Status, whose foe is
+    /// poisoned, shows the mark with its status.)
+    Mark,
     FailCatch,
     Run,
     FailRun,
@@ -77,6 +81,9 @@ enum Case {
     /// CH-12: ten POKe BALLS and ten GREAT BALLS carried, the lead with four long move names; the D-pad's right (ArrowRight) steps the selected ball to the
     /// GREAT BALL (no turn passes, no ball is spent), the ball button throws it ("... used GREAT BALL!"), and it catches.
     Ball,
+    /// CT-4: the same catch with a full team: the ball button (C) is the player's own input, and after "Gotcha!" FireRed's words say where it went
+    /// ("... was transferred to Someone's PC.", "It was placed in BOX ..."), not "added to your team".
+    CatchFull,
     /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
     /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
     Film,
@@ -95,10 +102,12 @@ enum Case {
 const NAMED_ONLY: [Case; 2] = [Case::Film, Case::Oak];
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
-const CASES: [Case; 24] = [
+const CASES: [Case; 26] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
+    Case::Mark,
+    Case::CatchFull,
     Case::FailCatch,
     Case::Run,
     Case::FailRun,
@@ -201,6 +210,19 @@ pub(super) struct BattleFlowSmoke {
     line_wait: u32,
     /// BL-3234: the frames the team's level-up line has been up waiting (its picture is taken at 30).
     team_wait: u32,
+    /// The after-catch screens (after_catch.rs): frames the open one has stood, and which one it is.
+    flow_wait: u32,
+    line_pic: [u32; 3],
+    flow_code: u8,
+    /// BL-3284: whether the foe's box showed the caught mark when the buttons were up (None: never sampled), the picture of that box
+    /// taken, and the first-catch pages the case opened.
+    mark_seen: Option<bool>,
+    mark_pic: bool,
+    /// The first-catch page's pictures: during its zoom, and after it.
+    dex_zoom_pic: bool,
+    dex_open_pic: bool,
+    dex_back_pic: bool,
+    dex_pages: u32,
     /// Presses made at a waiting line, in all and when the case began (BL-3226: the `win` case counts them).
     wait_presses: u32,
     case_presses: u32,
@@ -215,6 +237,8 @@ pub(super) struct BattleFlowSmoke {
     /// The stage's frame at which the step began (a wait that must not last for ever).
     sub_since: u32,
     chooser_seen: bool,
+    /// How many times the switching keys have found the chooser open: a picture is taken a few presses in, once it is drawn.
+    chooser_open_n: u32,
     forced_seen: bool,
     forced_cursor: Option<usize>,
     escape_ignored: bool,
@@ -243,6 +267,15 @@ pub(super) struct BattleFlowSmoke {
     /// `--battle-flow-ball-shots`: the ball's last phase and the pictures taken of it in this case.
     ball_key: String,
     ball_shots: u32,
+    /// The ball model of a Let's Go ball is in the install, a ball opened, and the opening drew that model (not the stand-in
+    /// sphere, which has no lid): a model whose clips never came in showed the stand-in for every opening (BL-3242).
+    ball_model_exists: bool,
+    ball_opening_seen: bool,
+    ball_model_drawn: bool,
+    /// A ball's lid stood open while it fell or rocked (the clips of the fall turn the waist only; BL-3242).
+    ball_lid_open_at_rest: bool,
+    /// The stand-in ball was drawn under the model of the ball while it fell or rocked.
+    ball_stand_in_drawn: bool,
     /// The frame the ball last began to rest (the stills of a catch's rocking are taken at its own pace).
     ball_rest_from: usize,
     done: bool,
@@ -290,11 +323,19 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
+    (ball_models, marks, dex_page): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
+    }
+    sm.ball_model_exists |= !ball_models.is_empty();
+    sm.ball_lid_open_at_rest |= ball_models.iter().any(|(m, _)| m.lid_open_at_rest());
+    sm.ball_stand_in_drawn |= ball_models.iter().any(|(m, _)| m.stand_in_drawn());
+    if matches!(director.player.ball, Some(battle_director::Ball::Opening(k)) if k > 0.3) {
+        sm.ball_opening_seen = true;
+        sm.ball_model_drawn |= ball_models.iter().any(|(m, v)| m.is_shown(v));
     }
     // `--battle-flow-hold-shift`: the run button held every frame from the start to the end, as a player running through the
     // field enters a battle (the beat log below shows what it does to the battle's pace).
@@ -350,6 +391,8 @@ pub(super) fn drive(
     // The step is a held key (a tap only turns the player), released once the step is judged.
     if sm.stage != Stage::Step {
         keys.release(KeyCode::ArrowDown);
+        // The row of moves in "Forget which move?" is stepped by right (BL-3244).
+        keys.release(KeyCode::ArrowRight);
     }
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
@@ -389,6 +432,15 @@ pub(super) fn drive(
     }
     let Some(case) = sm.case() else {
         // All cases played: write the result.
+        if sm.ball_stand_in_drawn {
+            sm.failures.push("the drawn stand-in ball was seen under the model of the ball (a second ball)".into());
+        }
+        if sm.ball_lid_open_at_rest {
+            sm.failures.push("a ball's lid stood open while it fell or rocked".into());
+        }
+        if sm.ball_model_exists && sm.ball_opening_seen && !sm.ball_model_drawn {
+            sm.failures.push("a ball opened, and the ball's model was not what was drawn (its clips never came in)".into());
+        }
         let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
         let json = serde_json::json!({
             "passed": passed,
@@ -434,7 +486,7 @@ pub(super) fn drive(
     }
     // A page FireRed's text waits on is passed by a press (one every eight frames), as a player does. OAK's first
     // waiting page is held up first for a picture of it with its prompt (the box shows it).
-    if case == Case::LevelUp && director.player.waiting_for_button() {
+    if matches!(case, Case::LevelUp | Case::Forget) && director.player.waiting_for_button() {
         let grew = director.player.shown.last().and_then(|l| l.replace('\n', " ").strip_prefix("BULBASAUR grew to LV. ").and_then(|n| n.trim_end_matches('!').parse::<u16>().ok()));
         if let (Some(level), Some(b)) = (grew, director.player.box_of(0)) {
             if !sm.box_at_grew.iter().any(|(l, ..)| *l == level) {
@@ -471,6 +523,73 @@ pub(super) fn drive(
         if !held_up && sm.frames % 8 == 0 {
             keys.press(KeyCode::Space);
             sm.wait_presses += 1;
+        }
+    }
+    // BL-3284: the foe's box as the buttons stand up: with the caught mark or without it, pictured once per case (the foe's
+    // status shown in the Status case, whose foe is poisoned); a first catch's page is counted when it opens.
+    if battle.active && director.choosing() && battle.battle.is_wild && (case != Case::Status || battle.battle.mons[1].status != 0) {
+        let shown = marks.iter().any(|n| n.display != Display::None);
+        sm.mark_seen = Some(sm.mark_seen.unwrap_or(false) || shown);
+        if !sm.mark_pic && matches!(case, Case::Catch | Case::Mark | Case::Status) {
+            sm.mark_pic = true;
+            let name = format!("{tag}-foe-box-{}", if shown { "marked" } else { "unmarked" });
+            shot(&mut c, sm, name);
+        }
+    }
+    if battle.after.as_ref().is_some_and(|f| f.stage == battle_director::FlowStage::Dex) && sm.flow_code == 0 {
+        sm.dex_pages += 1;
+    }
+    // FD-1: the battle back from black with the caught Pokemon where the foe stood.
+    if !sm.dex_back_pic && dex_page.back.is_some_and(|t| t > 0.1) {
+        sm.dex_back_pic = true;
+        shot(&mut c, sm, format!("{tag}-dex-back"));
+    }
+    // CT-2, CT-3: the after-catch screens, answered as a player answers them, each held up for a picture first: the page and the question
+    // wait for A; YES opens the naming screen, A types the highlighted key, Enter finishes it. The lines before and after are pictured too.
+    if matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) {
+        let last = director.player.shown.last().cloned().unwrap_or_default();
+        for (i, (name, now)) in [("gotcha", last.starts_with("Gotcha!")), ("data-line", last.contains("data was")), ("pc-line", last.contains("was transferred to"))].into_iter().enumerate() {
+            if now && director.player.shown.len() > 1 {
+                sm.line_pic[i] += 1;
+                if sm.line_pic[i] == 30 {
+                    shot(&mut c, sm, format!("{tag}-{name}"));
+                }
+            }
+        }
+        let code = battle.after.as_ref().map_or(0, |f| match (f.stage, f.entry.is_some()) {
+            (battle_director::FlowStage::Dex, _) => 1,
+            (battle_director::FlowStage::Ask, false) => 2,
+            (battle_director::FlowStage::Ask, true) => 3,
+        });
+        if code != sm.flow_code {
+            sm.flow_code = code;
+            sm.flow_wait = 0;
+        }
+        if code != 0 {
+            sm.flow_wait += 1;
+            let name = ["", "dex-page", "question", "naming"][usize::from(code)];
+            // The page is pictured by its own clock (FD-1): half-size during the zoom, then well after it; A waits for the zoom's end.
+            let (zoom_now, open_now) = (super::after_catch::dex_zoom(dex_page.age).is_some_and(|z| (0.5..1.).contains(&z)), dex_page.age >= super::after_catch::DEX_OPEN + 0.3);
+            if code == 1 {
+                if zoom_now && !sm.dex_zoom_pic {
+                    sm.dex_zoom_pic = true;
+                    shot(&mut c, sm, format!("{tag}-dex-page-zoom"));
+                }
+                if open_now && !sm.dex_open_pic {
+                    sm.dex_open_pic = true;
+                    shot(&mut c, sm, format!("{tag}-{name}"));
+                }
+                if dex_page.age >= super::after_catch::DEX_OPEN + 0.6 {
+                    keys.press(KeyCode::Space);
+                }
+            } else if sm.flow_wait == 30 {
+                shot(&mut c, sm, format!("{tag}-{name}"));
+            }
+            match (code, sm.flow_wait) {
+                (2, 45) | (3, 45) => keys.press(KeyCode::Space),
+                (3, 60) => keys.press(KeyCode::Enter),
+                _ => {}
+            }
         }
     }
     match sm.stage {
@@ -621,6 +740,7 @@ pub(super) fn drive(
                     m.set_moves(data, [id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id(fourth)]);
                     m.owed_moves.clear();
                     sm.level_before = m.level;
+                    sm.max_hp_before = m.stats[0];
                 }
                 let _ = state.heal_party(data);
             }
@@ -673,6 +793,15 @@ pub(super) fn drive(
             sm.forget_asked = false;
             // WS-11: each case's timeline is its own, from its setting up.
             sm.timeline.clear();
+            sm.line_pic = [0; 3];
+            sm.flow_wait = 0;
+            sm.flow_code = 0;
+            sm.mark_seen = None;
+            sm.mark_pic = false;
+            sm.dex_zoom_pic = false;
+            sm.dex_open_pic = false;
+            sm.dex_back_pic = false;
+            sm.dex_pages = 0;
             let _ = sound.sounds.take_requests();
             sm.forget_keys = 0;
             sm.sub = 0;
@@ -700,6 +829,25 @@ pub(super) fn drive(
                 }
             }
             let slot = 0;
+            // BL-3284: Status and Mark fight a PIDGEY the POKéDEX has as caught; Catch, CatchFull and Ball, the first catch, one it has not.
+            if matches!(case, Case::Mark | Case::Status | Case::Catch | Case::CatchFull | Case::Ball) {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let pidgey = data.ids["SPECIES_PIDGEY"];
+                if matches!(case, Case::Mark | Case::Status) {
+                    let _ = state.pokedex.set_caught(pidgey, 0);
+                } else {
+                    state.pokedex = Default::default();
+                }
+            }
+            if matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) {
+                session.state.rules = Some(if case != Case::CatchFull { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
+            }
+            if case == Case::CatchFull {
+                let lead = session.state.party[0].clone();
+                while session.state.party.len() < 6 {
+                    session.state.party.push(lead.clone());
+                }
+            }
             if matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer) {
                 {
                     let persistence::Session { data, state, .. } = &mut *session;
@@ -754,7 +902,7 @@ pub(super) fn drive(
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
                 }
-                Case::Catch | Case::Ball => {
+                Case::Catch | Case::CatchFull | Case::Mark | Case::Ball => {
                     b.catch_rate = 255;
                     b.mons[1].hp = 1;
                 }
@@ -815,7 +963,7 @@ pub(super) fn drive(
             // smear, the white, the wipe, the versus shot, the close shot, the mid shot at the throw and the main view; in
             // the first wild battle the rings and the arrival.
             // (The opening's material is prepared at startup, battle_start::warm: the run's first battle shows its rings.)
-            if matches!(case, Case::Trainer | Case::Win | Case::Catch) {
+            if matches!(case, Case::Trainer | Case::Win | Case::Catch | Case::CatchFull) {
                 use battle_director::{Fx, View};
                 let at = |f: Fx, k: f32| director.player.fx.is_some_and(|(g, p)| g == f && p >= k);
                 let (view, line) = (director.player.view, director.player.showing_line());
@@ -891,7 +1039,7 @@ pub(super) fn drive(
                     return;
                 }
                 let key = match (case, sm.sub) {
-                    (Case::Forget, 0..=2) => KeyCode::ArrowDown,
+                    (Case::Forget, 0..=2) => KeyCode::ArrowRight,
                     (Case::Forget, _) => KeyCode::Space,
                     (Case::Jump, 0) => super::gamepad::FORGET_JUMP[3],
                     (Case::Jump, _) => super::gamepad::FORGET_JUMP[1],
@@ -913,6 +1061,17 @@ pub(super) fn drive(
                 let open = battle.team.is_some();
                 if open && case != Case::Choose {
                     shot(&mut c, sm, format!("{tag}-chooser"));
+                }
+                // The chooser stands a few presses' time, drawn, before the keys go on: a picture of it (once per case).
+                if open && sm.chooser_open_n < 5 {
+                    sm.chooser_open_n += 1;
+                    if sm.chooser_open_n == 4 {
+                        shot(&mut c, sm, format!("{tag}-chooser-drawn"));
+                    }
+                    return;
+                }
+                if !open {
+                    sm.chooser_open_n = 0;
                 }
                 let key = match (case, sm.sub) {
                     (Case::Switch | Case::LoseAfterSwitch | Case::Refused | Case::LevelUp, 0) => {
@@ -1188,7 +1347,7 @@ pub(super) fn drive(
             keys.press(match (case, sm.then_run) {
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
-                (Case::Catch | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
+                (Case::Catch | Case::CatchFull | Case::Mark | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
                 (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak, _) => KeyCode::Digit1,
@@ -1247,7 +1406,9 @@ pub(super) fn drive(
                     Case::Win => has(" fainted!") && has("EXP. Points!"),
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
-                    Case::Catch => has("Gotcha!") && has("was added to your team."),
+                    Case::Catch => has("Gotcha!") && has("data was") && has("was added to your team.") && sm.mark_seen == Some(false) && sm.dex_pages == 1,
+                    Case::Mark => has("Gotcha!") && !has("data was") && has("was added to your team.") && sm.mark_seen == Some(true) && sm.dex_pages == 0,
+                    Case::CatchFull => has("Gotcha!") && has("data was") && has("was transferred to") && has("It was placed in") && !has("was added to your team.") && session.state.party.iter().all(|m| m.nickname.is_none() || m.nickname.as_deref() == Some("A")),
                     // CH-12: the player's own line, then the catch; the GREAT BALL is counted down, stored on the Pokemon and
                     // the selected ball.
                     Case::Ball => {
@@ -1308,13 +1469,15 @@ pub(super) fn drive(
                         up(sm.level_before + 1)
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
-                            // BL-3232: at each "grew to" line the box already shows that level's maximum HP and the current
-                            // HP raised by the same amount (the HP lost stays the same); the last one is the battle's own numbers.
+                            // The lead is switched out for the second Pokemon before the battle's first turn (it still shares the
+                            // experience, FireRed's way), so the battle box beside the "grew to" lines is the second one's: its level
+                            // and numbers do not move with the benched one's growth (BL-3232's box is checked in the forget case,
+                            // where the grower is the battler).
                             && {
                                 let at = |n: u16| sm.box_at_grew.iter().find(|(l, ..)| *l == n).copied();
                                 let (first, last) = (at(u16::from(sm.level_before) + 1), at(u16::from(sm.level_before) + 2));
-                                first.is_some_and(|(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max - hp == now_max - now_hp)
-                                    && last.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp && first.is_some_and(|(_, _, m1, ..)| max > m1))
+                                let own = |t: Option<(u16, u16, u16, u16, u16)>| t.is_some_and(|(_, hp, max, now_hp, now_max)| max == now_max && hp == now_hp);
+                                own(first) && own(last) && first.map(|t| (t.1, t.2)) == last.map(|t| (t.1, t.2))
                             }
                             && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
@@ -1338,6 +1501,9 @@ pub(super) fn drive(
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[3] == d.moves[&id("MOVE_VINE_WHIP")].pp)
                                     && has("EXP. Points!")
+                                    // BL-3232: the battler grows here, so at the "grew to" line its box already shows the new
+                                    // level's maximum HP, with the battle's own current HP.
+                                    && sm.box_at_grew.iter().find(|t| t.0 == u16::from(sm.level_before) + 1).is_some_and(|&(_, hp, max, now_hp, now_max)| max > sm.max_hp_before && max == now_max && hp == now_hp)
                             }
                             // Three presses, not one: the first press of a move's button forgets nothing.
                             Case::Jump => {
@@ -1444,10 +1610,10 @@ pub(super) fn drive(
                 // BL-3203: a catch's music in FireRed's order: the battle's song, silence from the click's fanfare on,
                 // then the catch's own song (the wild victory theme where the import has no caught.wav yet).
                 let after_catch = if music.base.join("music").join("caught.wav").exists() { "caught" } else { "victory_wild" };
-                let music_ok = !matches!(case, Case::Catch | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
+                let music_ok = !matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) || sm.music_seen.ends_with(&["battle_wild", music::NO_SONG, after_catch]);
                 let ok = moved && lines_ok && opening && sounds_ok && music_ok && waits_ok;
                 if !ok {
-                    sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}", sm.music_seen, proof.faults, sm.lines));
+                    sm.failures.push(format!("{tag}: mark seen {:?}, dex pages {}, moved {moved}, lines ok {lines_ok}, opening {opening}, music {:?}, sounds {:?}: {:?}; level {} -> {:?}, max HP before {}, box at each grew line (level, hp, max, battle hp, battle max) {:?}", sm.mark_seen, sm.dex_pages, sm.music_seen, proof.faults, sm.lines, sm.level_before, session.state.party.first().map(|m| (m.level, m.stats[0])), sm.max_hp_before, sm.box_at_grew));
                 }
                 let timeline: Vec<String> = sm
                     .timeline

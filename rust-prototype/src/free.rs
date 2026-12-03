@@ -2,6 +2,10 @@
 use super::*;
 
 pub const RADIUS: f32 = 0.22;
+/// A warp tile fires when the body is within 0.30 of its centre; it fires again only once the body has been this far from
+/// every warp's centre (a little past that), so the stairs' landing, which is itself a warp tile (BL-3256), re-arms at once
+/// when the player walks on towards the stairs a cell away.
+const WARP_REARM: f32 = 0.35;
 /// How far a solid body claims around its cell's centre: a mover's centre stays this far from it (the player's radius and
 /// the width of a person's own body).
 pub const CLAIM: f32 = RADIUS + 0.32;
@@ -161,6 +165,21 @@ mod tests {
         assert_eq!(g.map, "bedroom");
         advance(&mut c, &mut g, &w, [0., 0.], 120);
         assert_eq!(g.map, "bedroom");
+    }
+    /// The bedroom's stair landing is itself a warp tile (BL-3256): after climbing the stairs, walking on north takes them
+    /// down again (free-smoke: the controller stayed disarmed beside the landing and stopped at the wall).
+    #[test]
+    fn walking_north_from_the_bedroom_floor_takes_the_stairs_down() {
+        let w = world();
+        let mut g = Game::new(&w, "home");
+        g.position = Cell(10, 3);
+        let mut c = Controller::new(&g);
+        c.warp_ready = true;
+        advance(&mut c, &mut g, &w, [0., -1.], 16);
+        assert_eq!(g.map, "bedroom");
+        advance(&mut c, &mut g, &w, [0., 0.], 10);
+        advance(&mut c, &mut g, &w, [0., -1.], 40);
+        assert_eq!((g.map.as_str(), g.position), ("home", Cell(10, 2)));
     }
     /// BL-3223: while the game is locked (a script; a trainer who has seen the player) the stick moves nobody in free
     /// movement, as the keys move nobody on the grid; unlocked, the same push walks.
@@ -328,6 +347,37 @@ mod tests {
         advance(&mut c, &mut g, &w, [1., 0.], 30);
         assert_eq!(c.position, before);
     }
+    /// A in free movement (the default) reaches what A reaches cell by cell: a Pokemon Center's PC starts EventScript_PC,
+    /// and a hidden item is found from the cell beside it (until 0.10.6 only people and signs answered).
+    #[test]
+    fn a_pc_and_a_hidden_item_answer_a_in_free_movement() {
+        let mut w = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let press = |w: &World, map: &str, at: Cell, face: Cell| {
+            let mut g = Game::new(w, map);
+            (g.field_scripts, g.position, g.facing, g.elevation) = (true, at, face, w.map(map).elevation(at));
+            let mut c = Controller::new(&g);
+            c.tick(&mut g, w, [0., 0.], false, true);
+            g.pending_script.map(|s| s.0)
+        };
+        let m = w.map("viridian_center");
+        let pc = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).find(|c| m.behavior(*c) == crate::MB_PC);
+        let pc = pc.expect("a Pokemon Center has a PC");
+        assert_eq!(press(&w, "viridian_center", pc.offset(Cell(0, 1)), Cell(0, -1)).as_deref(), Some("EventScript_PC"));
+        assert_eq!(press(&w, "viridian_center", pc.offset(Cell(0, 1)), Cell(0, 1)), None, "his back to it");
+
+        let core = crate::core::Data::source();
+        let state = crate::core::State::new(&core, 42, 1234);
+        let mut actors = crate::actors::Actors::default();
+        actors.load(&crate::actors::Data::source(), "viridian_forest", &state, &[]).unwrap();
+        actors.sync(&mut w, &state);
+        let m = w.map("viridian_forest");
+        let beside = |h: &crate::HiddenItem| {
+            let face = [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)];
+            face.into_iter().map(|f| (h.at.offset(Cell(-f.0, -f.1)), f)).find(|(at, _)| m.walkable(*at) && (h.elevation == 0 || h.elevation == m.elevation(*at)))
+        };
+        let (at, face) = m.hidden.iter().find_map(beside).expect("a hidden item with a way to it");
+        assert_eq!(press(&w, "viridian_forest", at, face).as_deref(), Some("EventScript_HiddenItemScript"));
+    }
     #[test]
     fn elevation_and_directional_barriers_remain_enforced() {
         for behavior in [0, 0x31] {
@@ -470,7 +520,19 @@ impl Controller {
             .iter()
             .map(|n| n.at)
             .chain(m.signs.iter().map(|s| s.at))
+            .chain(m.hidden.iter().map(|h| h.at))
             .collect();
+        // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
+        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript): a PC.
+        let here = cell(self.position);
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let q = Cell(here.0 + dx, here.1 + dy);
+                if m.behavior(q) == crate::MB_PC {
+                    candidates.push(q);
+                }
+            }
+        }
         candidates.sort_by(|a, b| {
             distance(self.position, [a.0 as f32, a.1 as f32])
                 .total_cmp(&distance(self.position, [b.0 as f32, b.1 as f32]))
@@ -684,7 +746,7 @@ impl Controller {
             } else if m
                 .warps
                 .iter()
-                .all(|w| distance(self.position, [w.at.0 as f32, w.at.1 as f32]) > 0.8)
+                .all(|w| distance(self.position, [w.at.0 as f32, w.at.1 as f32]) > WARP_REARM)
             {
                 self.warp_ready = true;
             }

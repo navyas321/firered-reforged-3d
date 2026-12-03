@@ -94,7 +94,7 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.t += 1;
-    for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ShiftLeft] {
+    for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ShiftLeft] {
         keys.release(k);
     }
     if let Some((_, pages, i)) = &s.game.dialogue {
@@ -228,7 +228,7 @@ pub(super) fn drive(
                     }
                     180 => {
                         sm.check("B from the list: FireRed's question again", sh.mode == "menu" && sh.line == "Is there anything else I can do?", format!("{:?}", sh.line));
-                        press(&mut keys, KeyCode::ArrowDown);
+                        press(&mut keys, KeyCode::ArrowRight);
                     }
                     192 => press(&mut keys, KeyCode::Space),
                     204 => {
@@ -254,8 +254,8 @@ pub(super) fn drive(
                     280 => shot(sm, &mut c, "shop-sold"),
                     288 => press(&mut keys, KeyCode::Space),
                     300 => press(&mut keys, KeyCode::ShiftLeft),
-                    312 => press(&mut keys, KeyCode::ArrowDown),
-                    324 => press(&mut keys, KeyCode::ArrowDown),
+                    312 => press(&mut keys, KeyCode::ArrowRight),
+                    324 => press(&mut keys, KeyCode::ArrowRight),
                     336 => press(&mut keys, KeyCode::Space),
                     348 => sm.check("SEE YA! closes the shop (a ball and the money for one: no net)", !shop.open && in_bag(&session.data, &session.state, ball) == 0, format!("open {}", shop.open)),
                     // The script goes on to its own closing line.
@@ -367,15 +367,17 @@ pub(super) fn drive(
                         battle.battle.winner = Some(0);
                         battle.active = false;
                     }
-                } else if !sm.talked && sm.t % 12 == 0 {
-                    // The trainer's first line, and the pages after it, until his battle begins.
+                } else if sm.t % 12 == 0 {
+                    // The trainer's first line, and the pages after it, until his battle begins; and, once he is beaten, his
+                    // words after it (the script waits for a button at each, as FireRed's does) until the map's song is back
+                    // (`fadedefaultbgm` follows the last of them).
                     keys.press(KeyCode::Space);
                 }
                 let ended = sm.talked && !battle.active;
                 if ended && sm.open_t.is_none() {
                     sm.open_t = Some(sm.t);
                 }
-                if sm.open_t.is_some_and(|at| sm.t > at + 90) || sm.t > 6000 {
+                if sm.open_t.is_some_and(|at| sm.t > at + 600) || sm.t > 6000 {
                     let line: Vec<&str> = music.timeline.iter().map(|(_, t)| t.as_str()).collect();
                     let spotted = line.iter().position(|t| t.starts_with("encounter song-28"));
                     let fights = line.iter().position(|t| *t == "theme battle_trainer");

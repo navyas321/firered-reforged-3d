@@ -12,12 +12,16 @@ name: Build and release
 #   save the build cache on main, where the next release pull request can read it (nobody waits for that run);
 # - pushes to the release's working branch (next/**) are built as a net nobody waits for.
 # - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
-# An EVERYDAY pull request (not a release pull request) is checked quickly: it runs only what its change can
-# touch. Setup is built, packaged and smoke-tested only when Setup's own files, the import tools or a shipped file
-# changed; the smoke runner's and the machine lock's tests only when their files changed; and when Setup is not
-# needed the game is tested in the quick profile and no standalone game exe is built. A release pull request, a tag,
-# a push and a run by hand run everything in the full release build, as before. Measured before: 477 s of steps,
-# of which 241 s to build and test the game, 50 s for Setup and 46 s for the two tool tests.
+# An EVERYDAY pull request (not a release pull request) runs only what its change can touch; the table of cases is in
+# .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
+#   words and pictures (README, docs, notes)        the wording and licence checks, no build
+#   a README line a test reads (its table, box ...)  the tests that read it
+#   the game's source or tests                       the game's tests in the quick profile; no Setup
+#   Setup's own source                               Setup's tests and build; no game
+#   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
+#   the smoke runner or the machine lock             their tests as well
+#   this workflow or its scripts                     everything
+# A release pull request, a tag, a push and a run by hand run everything in the full release build.
 
 on:
   push:
@@ -51,7 +55,9 @@ jobs:
     outputs:
       build: ${{ steps.decide.outputs.build }}
       publish: ${{ steps.decide.outputs.publish }}
+      game: ${{ steps.decide.outputs.game }}
       setup: ${{ steps.decide.outputs.setup }}
+      package: ${{ steps.decide.outputs.package }}
       tools: ${{ steps.decide.outputs.tools }}
     steps:
       - uses: actions/checkout@v7
@@ -107,32 +113,13 @@ jobs:
           if [[ -z "$from" || "$from" =~ ^0+$ ]] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then
             say true 'nothing to compare with'; exit 0
           fi
-          # What an everyday pull request's check must run beyond the game's tests ("windows" reads these; unset means
-          # run it). Setup: its own code, the versions, this workflow, or ANY file of the game's folder outside its
-          # source and tests, changed, added, removed or renamed (the import tools, the data, the shaders, the Cargo
-          # files: what Setup ships or builds from). The tool tests: the smoke runner's and the machine lock's own
-          # files. (--no-renames lists a renamed file under both names; a here-string, not a pipe, feeds grep: under
-          # pipefail a pipe into "grep -q" can read a match as none on a long list.)
-          if [[ "$EVENT" == pull_request ]]; then
-            names=$(git diff --name-only --no-renames "$from" "$HEAD")
-            beside=$(grep -E '^rust-prototype/' <<< "$names" | grep -Ev '^rust-prototype/(src|tests)/' || true)
-            # README.md too: one of Setup's own tests reads it (0.10.1's release check failed on that test after
-            # 29 minutes; an everyday pull request that changes the README must run it).
-            if grep -Eq '^(installer/|VERSION$|README\.md$|\.github/)' <<< "$names" || [[ -n "$beside" ]]; then
-              echo "setup=true" >> "$GITHUB_OUTPUT"; echo 'setup=true: Setup, or a file it ships or builds from, changed'
-            else
-              echo "setup=false" >> "$GITHUB_OUTPUT"; echo 'setup=false: nothing Setup builds from changed'
-            fi
-            if grep -Eq '^(rust-prototype/tools/(run-smoke|smokes|pc-lock|test-run-smoke|test-pc-lock)\.ps1$|rust-prototype/tools/smoke-map\.json$|\.github/)' <<< "$names"; then
-              echo "tools=true" >> "$GITHUB_OUTPUT"; echo 'tools=true: the smoke runner or the machine lock changed'
-            else
-              echo "tools=false" >> "$GITHUB_OUTPUT"; echo 'tools=false: the smoke runner and the machine lock did not change'
-            fi
-          fi
-          # README.md counts as a change that needs the build: its reach table is checked against the game.
-          code=$(git diff --name-only "$from" "$HEAD" | grep -Ev '(\.md$|^docs/)' || true)
-          code="$code$(git diff --name-only "$from" "$HEAD" | grep -Ex 'README\.md' || true)"
-          if [[ -z "$code" ]]; then say false 'documentation only'; exit 0; fi
+          # What the change is, and what an everyday pull request's check must run for it: .github/scripts/what_changed.py
+          # (its table of cases is run here first). A push is built whole unless it is words and pictures only.
+          python3 .github/scripts/what_changed.py --test
+          what=$(python3 .github/scripts/what_changed.py "$from" "$HEAD")
+          echo "$what"
+          if [[ "$EVENT" == pull_request ]]; then grep -v '^build=' <<< "$what" >> "$GITHUB_OUTPUT"; fi
+          if grep -qx 'build=false' <<< "$what"; then say false 'words and pictures only: no test reads them'; exit 0; fi
           if [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
             tree=$(git rev-parse "$HEAD^{tree}")
             # A run of this workflow whose "windows" job built and passed a commit with the same tree (main
@@ -212,21 +199,25 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "Building $version"
           # What this check runs. Everything, unless this is an everyday pull request whose "decide" job said that
-          # Setup or the tool tests are not touched by the change; "quick" is an everyday pull request with no Setup.
+          # Setup or the tool tests are not touched by the change; "quick" is an everyday pull request whose Setup file is not made.
           $everyday = ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and (-not $release) -and ('${{ needs.decide.result }}' -eq 'success')
           $setup = (-not $everyday) -or ('${{ needs.decide.outputs.setup }}' -ne 'false')
+          $package = (-not $everyday) -or ('${{ needs.decide.outputs.package }}' -ne 'false')
+          $gameToo = (-not $everyday) -or ('${{ needs.decide.outputs.game }}' -ne 'false')
           $tools = (-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')
-          $quick = $everyday -and (-not $setup)
+          $quick = $everyday -and (-not $package)
           # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
           # push to next/**, which nobody waits for) also builds the quick profile and saves its cache entry: an
           # everyday pull request then finds the third-party crates already compiled for the quick profile.
           $warm = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
           "setup=$("$setup".ToLower())" >> $env:GITHUB_OUTPUT
+          "package=$("$package".ToLower())" >> $env:GITHUB_OUTPUT
+          "game=$("$gameToo".ToLower())" >> $env:GITHUB_OUTPUT
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if ($quick) { 'the tests of the game in the quick profile, no game exe' } else { 'the game built and tested in the full release build' }
-          $setupSays = if ($setup) { 'built, packaged and smoke-tested' } else { 'not touched by this change: skipped' }
+          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe' } else { 'the game built and tested in the full release build' }
+          $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
           $toolsSay = if ($tools) { 'run' } else { 'skipped' }
           $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
           $line
@@ -272,7 +263,7 @@ jobs:
       # them (5.4 GB) stood beside the working line's on 2026-12-01 and pushed the repository over GitHub's 10 GB,
       # where the entry used least recently is thrown away first, and that is main's, the one a release pull
       # request needs (it is read only at a release). The run on main after 0.10.1 found none and compiled for 22
-      # minutes; it saved the first one. .github/workflows/keep-cache.yml reads main's entry every few days, so
+      # minutes; it saved the first one. .github/workflows/keep-cache.yml reads main's entry every day, so
       # that GitHub does not drop it after seven days without a release (it runs from main's copy of the file, so
       # from the first release that carries it). A run started by hand reads like a pull request and saves nothing.
       - name: Cache compiled Rust builds (a push reads and saves)
@@ -418,16 +409,41 @@ jobs:
           # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
           python -I tools/test_script_coverage.py
           if ($LASTEXITCODE) { throw 'a covered script uses a command, special or movement action the runner lacks (test_script_coverage.py)' }
+          python -I tools/test_script_songs.py
+          if ($LASTEXITCODE) { throw 'a script asks for a song Setup does not render (test_script_songs.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
           # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
           python -I tools/test_walkable_unchanged.py
           if ($LASTEXITCODE) { throw 'the walkable tiles differ from tools/walkable-sets.json (test_walkable_unchanged.py)' }
+          # Riding (R5): the Let's Go importers' made-up-pack tests (the checks over the real packs say they are skipped without the files).
+          python -m pip install --disable-pip-version-check numpy lz4 texture2ddecoder
+          python -I tools/letsgo/test_ride_rule.py
+          if ($LASTEXITCODE) { throw 'ride_rule.py tests failed' }
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
+          # ML-11: the Let's Go timeline and particle readers on hand-made bytes, the effects importer's rules, and the table of
+          # shipped moves it reads. The tests on Let's Go's own files are skipped here (CI has no game files).
+          python -I tools/letsgo/test_lg_effects.py
+          if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
           if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
+          # ML-7, ML-12, ML-13 (step L4's tool half): each move's own screen tasks as FireRed's scripts read them; the checked-in
+          # data/move-screen-tasks.json must be what the tool makes (its pairing of the added moves is read from move-sounds.json).
+          python -I tools/test_move_tasks.py
+          if ($LASTEXITCODE) { throw 'move_tasks.py tests failed, or data/move-screen-tasks.json differs from what the tool makes' }
+          # ML-3: every shipped move has exactly one look row, the recipes' sorting on known moves, and the checked-in
+          # move-looks.json is what the generator makes from this run's data (this test FAILS, never skips, when CI is set).
+          python -I tools/test_gen_move_looks.py
+          if ($LASTEXITCODE) { throw 'test_gen_move_looks.py failed, or move-looks.json differs from what tools/gen_move_looks.py makes' }
+          # Setup's payload stages every file an importer imports or runs (the released scenery importer included).
+          python -I tools/test_payload_importers.py
+          if ($LASTEXITCODE) { throw 'an importer needs a file Setup does not stage (test_payload_importers.py)' }
+          # tools/letsgo's own tests: the ones that need no game files run, the ones that need Let's Go's files say they are skipped.
+          python -m pip install --quiet pytest numpy pillow lz4 texture2ddecoder
+          python -m pytest -q -rs tools/letsgo
+          if ($LASTEXITCODE) { throw 'tools/letsgo tests failed' }
           # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
           # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
           # A red check names its cause: the files that differ, then their differing lines (capped).
@@ -478,7 +494,7 @@ jobs:
         run: ./tools/build.ps1 -Release -CI
 
       - name: Test the game (quick profile, no game exe; an everyday pull request)
-        if: ${{ steps.version.outputs.quick == 'true' }}
+        if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
 
       - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
@@ -490,14 +506,14 @@ jobs:
           if ($LASTEXITCODE) { throw 'the quick profile did not build' }
 
       - name: Package the setup exe (game + import tools)
-        if: ${{ steps.version.outputs.setup == 'true' }}
+        if: ${{ steps.version.outputs.package == 'true' }}
         working-directory: .
         run: |
           python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
           if ($LASTEXITCODE) { throw 'packaging failed' }
 
       - name: Smoke-test setup (unattended install, data check, leftover sweep, uninstall)
-        if: ${{ steps.version.outputs.setup == 'true' }}
+        if: ${{ steps.version.outputs.package == 'true' }}
         working-directory: .
         run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
 
@@ -518,7 +534,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'the update test failed' }
 
       - name: The Setup file's size and SHA-256 (a release tag's message names this value)
-        if: ${{ steps.version.outputs.setup == 'true' }}
+        if: ${{ steps.version.outputs.package == 'true' }}
         working-directory: .
         run: |
           $f = Get-Item "dist/$env:SETUP_EXE"
@@ -527,7 +543,7 @@ jobs:
           "**$($f.Name)**: $($f.Length) bytes`n`n``sha256: $sha``" >> $env:GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v7
-        if: ${{ steps.version.outputs.setup == 'true' }}
+        if: ${{ steps.version.outputs.package == 'true' }}
         with:
           name: FireRed-Reforged-3D-Setup
           path: dist/${{ env.SETUP_EXE }}

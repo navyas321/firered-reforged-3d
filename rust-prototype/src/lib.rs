@@ -2,10 +2,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod fishing;
 pub mod added_moves;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
+pub mod doors;
 pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
@@ -21,10 +23,13 @@ pub mod gym_beams;
 pub mod intro;
 pub mod item_use;
 pub mod learn;
+pub mod list_move;
 pub mod own_scenes;
 pub mod own_words;
 pub mod people_models;
 pub mod ma0;
+pub mod move_looks;
+pub mod move_sounds;
 pub mod roam;
 pub mod shops;
 pub mod talk;
@@ -35,6 +40,7 @@ pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;
 pub mod heal_scene;
+pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod rooms;
 pub mod starter;
@@ -165,7 +171,9 @@ pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
     map.warps
         .iter()
         .map(|w| {
-            let mark = own(behavior(w.at)).unwrap_or_else(|| {
+            // BL-3256: a cell added beside a stairs' warp is the same way through, marked as its neighbour is.
+            let lane = if w.source_index == LANE { map.warps.iter().filter(|v| v.source_index != LANE && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1).find_map(|v| own(behavior(v.at))) } else { None };
+            let mark = lane.or_else(|| own(behavior(w.at))).unwrap_or_else(|| {
                 [Cell(-1, 0), Cell(1, 0), Cell(0, -1), Cell(0, 1)]
                     .into_iter()
                     .filter_map(|d| own(behavior(Cell(w.at.0 + d.0, w.at.1 + d.1))))
@@ -244,6 +252,8 @@ pub struct Sign {
     #[serde(default)]
     pub facing: Option<String>,
 }
+/// The `source_index` of a warp the game adds beside FireRed's own (BL-3256: the other cells of a stairs' landing).
+pub const LANE: usize = usize::MAX;
 #[derive(Clone, Debug, Deserialize)]
 pub struct Warp {
     pub at: Cell,
@@ -288,6 +298,10 @@ pub struct Map {
     pub tiles: Vec<String>,
     pub cells: Vec<u16>,
     pub behaviors: Vec<u16>,
+    /// Each cell's terrain from its metatile's attributes (0 normal, 1 grass, 2 water, 3 waterfall); empty in an import from
+    /// before the terrain was kept (then [`Map::water`] reads the behaviours).
+    #[serde(default)]
+    pub terrains: Vec<u8>,
     pub encounter_types: Vec<u8>,
     pub indoor: bool,
     /// FireRed's map type (MAP_TYPE_TOWN, ROUTE, UNDERGROUND, INDOOR...): the battle's rule ground reads it
@@ -346,6 +360,11 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
         }
+        for m in &mut w.maps {
+            rooms::complete_stair_warps(m);
+        }
+        // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
+        doors::complete_door_warps(&mut w.maps);
         w.validate()?;
         Ok(w)
     }
@@ -438,7 +457,26 @@ impl World {
         target.in_bounds(p).then_some((c.map.clone(), p))
     }
 }
+/// sBehaviorSurfable (metatile_behavior.c 5-17): POND, FAST, DEEP water, WATERFALL, OCEAN, UNUSED, CYCLING ROAD water and the
+/// four currents. The one list of what a player may surf on (and the battle's ground reads).
+pub fn surfable_behavior(b: u16) -> bool {
+    matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53)
+}
+/// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
+pub const MB_WATERFALL: u16 = 0x13;
+
 impl Map {
+    /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
+    /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
+    pub fn water(&self, p: Cell) -> bool {
+        if !self.in_bounds(p) || self.behavior(p) == MB_WATERFALL {
+            return false;
+        }
+        match self.terrains.get(self.index(p)) {
+            Some(t) => t & 2 != 0,
+            None => surfable_behavior(self.behavior(p)),
+        }
+    }
     pub fn encounter_type(&self, p: Cell) -> u8 {
         if self.in_bounds(p) {
             self.encounter_types[self.index(p)]
@@ -491,7 +529,7 @@ impl Map {
         const MB_CYCLING_ROAD_PULL_DOWN_GRASS: u16 = 0xD1;
         // sBehaviorSurfable (metatile_behavior.c 5-17): POND, FAST, DEEP water, WATERFALL, OCEAN, UNUSED, CYCLING
         // ROAD water and the four currents.
-        let surfable = matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53);
+        let surfable = surfable_behavior(b);
         if b == MB_TALL_GRASS || b == MB_CYCLING_ROAD_PULL_DOWN_GRASS {
             return GRASS;
         }
@@ -574,6 +612,7 @@ impl Map {
             tiles: vec![".".repeat(width); height],
             cells: vec![0; width * height],
             behaviors: vec![0; width * height],
+            terrains: vec![],
             encounter_types,
             indoor: false,
             map_type: String::new(),
@@ -694,8 +733,8 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     if ledge(m.behavior(q), d) {
         return Collision::Ledge;
     }
-    // TryDoorWarp is handled before ordinary collision in field_control_avatar.c.
-    if d == NORTH && m.behavior(q) == 0x69 && m.warps.iter().any(|w| w.at == q) {
+    // TryDoorWarp and the down-left stair landing are handled before ordinary collision in field_control_avatar.c.
+    if d == NORTH && [0x69, 0x6f].contains(&m.behavior(q)) && m.warps.iter().any(|w| w.at == q) {
         return Collision::None;
     }
     if !m.terrain_walkable(q)
@@ -930,7 +969,8 @@ impl Game {
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let m = world.map(&self.map);
-            let d = if m.behavior(self.position) == 0x69 {
+            let d = if [0x69, 0x6f].contains(&m.behavior(self.position)) {
+                // A door and FireRed's down-left stair landing both put the player on the room-side cell to the south.
                 Some(SOUTH)
             } else if [0x65, 0x67].contains(&m.behavior(self.position)) {
                 Some(NORTH)
@@ -1037,7 +1077,14 @@ impl Game {
                 self.script_locked = true;
             }
         } else if m.behavior(q) == MB_PC {
-            self.pending_pc = true;
+            // A on a PC starts FireRed's script (field_control_avatar.c: EventScript_PC); with the story's scripts off the
+            // boxes open as before (BL-3011).
+            if self.field_scripts {
+                self.pending_script = Some(("EventScript_PC".into(), String::new()));
+                self.script_locked = true;
+            } else {
+                self.pending_pc = true;
+            }
         }
     }
     pub fn cancel_dialogue(&mut self) {
@@ -1225,6 +1272,29 @@ mod tests {
     }
     // BL-2861 T6 (D-41): services go by what the person is, and the person behind a counter is talked
     // to across it, with the story scripts off.
+    /// A on any person runs that person's own script: the one step from the press to the script's label, for every person of every map
+    /// that has a script and is no service (a nurse, Mom, a clerk have their own tests above). Nothing is named: the lesson of Viridian's old
+    /// man, a gym guide and every other person's script are started by this one rule (`Game::interact_at`).
+    #[test]
+    fn a_on_a_person_runs_that_person_s_own_script() {
+        let w = world();
+        let mut checked = 0;
+        for m in &w.maps {
+            for n in m.npcs.iter().filter(|n| !n.script.is_empty() && m.service(n).is_none() && n.graphics != "OBJ_EVENT_GFX_MOM") {
+                // The first person at a cell answers; two at one cell are not a case for this rule.
+                if m.npcs.iter().filter(|o| o.at == n.at).count() != 1 {
+                    continue;
+                }
+                let mut g = Game::new(&w, &m.id);
+                g.field_scripts = true;
+                g.interact_at(&w, n.at);
+                assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some(n.script.as_str()), "{} {}", m.name, n.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "{checked} people checked");
+    }
+
     #[test]
     fn nurses_mom_and_shop_clerks_serve_and_are_reached_across_counters() {
         let w = world();
@@ -1270,6 +1340,12 @@ mod tests {
         g.facing = Cell(0, -1);
         g.interact(&w);
         assert!(g.pending_pc && g.dialogue.is_none());
+        // With the story's scripts, A on it starts FireRed's EventScript_PC instead.
+        let mut g = Game::new(&w, "viridian_center");
+        (g.position, g.facing, g.field_scripts) = (Cell(11, 2), Cell(0, -1), true);
+        g.interact(&w);
+        assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("EventScript_PC"));
+        assert!(!g.pending_pc);
         let mut g = Game::new(&w, "viridian_center");
         g.position = Cell(9, 2);
         g.facing = Cell(0, -1);
@@ -1420,6 +1496,26 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("home", Cell(4, 7)));
         complete(&mut g, &w, SOUTH, false);
         assert_eq!((&*g.map, g.position), ("pallet", Cell(6, 8)));
+    }
+    #[test]
+    fn bedroom_stair_landing_steps_onto_the_room_floor() {
+        let w = world();
+        let mut g = Game::new(&w, "home");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 3)));
+    }
+    #[test]
+    fn bedroom_down_stair_warp_can_be_entered_from_the_room_floor() {
+        let w = world();
+        assert_eq!(
+            collision(&w, "bedroom", Cell(10, 3), 0, NORTH),
+            Collision::None
+        );
+        let mut g = Game::new(&w, "bedroom");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("home", Cell(10, 2)));
     }
     #[test]
     fn source_ledges() {

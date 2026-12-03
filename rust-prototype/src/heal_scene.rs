@@ -27,6 +27,11 @@ pub const LAST_FLASH: u64 = 3 * STEP;
 pub const HELD: u64 = 30;
 /// The machine takes the team's six.
 pub const PLACES: usize = 6;
+/// How far apart the centres of two neighbouring balls stand on the machine, in metres: a true-size ball (8.5 cm across, the one size
+/// a ball is in the game) and a hand's width of cup around it. The Let's Go machine model of a Center (one mesh, 2.1 by 0.95 m, with
+/// no named cup or tray node) gives no cup places to read, so this one number places them, from the machine's centre, in two rows
+/// of three; it is kept inside the machine's own rectangle (the `min`s in `places`) for a machine drawn smaller.
+pub const CUP_PITCH: f32 = 0.14;
 /// The glow of a step of a wave: sPokeballGlowReds {16, 12, 8, 0}, a glow of (16 - level) / 16.
 const GLOW: [f32; 4] = [0., 0.25, 0.5, 1.];
 /// The step each ball starts its wave at: FireRed's palette entries lag one another by one step (sCounter + 3, + 2, + 1, + 0).
@@ -176,9 +181,22 @@ pub fn places(m: &Machine, n: usize) -> Vec<[f32; 2]> {
     (0..n.min(PLACES))
         .map(|k| {
             let (row, col) = ((k / 3) as f32, (k % 3) as f32);
-            let (a, b) = ((col - 1.) * across * 0.27, (row - 0.5) * deep * 0.4);
+            let (a, b) = ((col - 1.) * CUP_PITCH.min(across * 0.3), (row - 0.5) * CUP_PITCH.min(deep * 0.45));
             [cx + right[0] * a + front[0] * b, cz + right[1] * a + front[1] * b]
         })
+        .collect()
+}
+
+/// BL-3269: the height each ball's bottom stands at: the machine's own surface at its place (the Let's Go machine has a back panel
+/// and a tray that falls toward its front, so its highest point is no place for a ball), `top` where the machine's surface is not
+/// known (an import from before, or a machine that is only FireRed's picture on its block).
+pub fn heights(m: &Machine, tops: Option<&rooms::Tops>, spots: &[[f32; 2]], top: f32) -> Vec<f32> {
+    spots
+        .iter()
+        .map(|at| tops.map_or(top, |t| {
+            let (u, v) = rooms::piece_uv(&m.rect, m.front, *at);
+            t.at(u, v)
+        }))
         .collect()
 }
 
@@ -233,6 +251,32 @@ mod tests {
         assert!((0..96).all(|f| (0..4).all(|k| (0.0..=1.0).contains(&t.glow(s + f, k)))));
     }
 
+    /// BL-3269: the balls stand on the machine's surface where each is, whichever way the machine faces: a back panel and a tray that
+    /// falls toward the front put the back row higher than the front row, never every ball at the highest point.
+    #[test]
+    fn every_ball_stands_on_the_machines_surface_at_its_place() {
+        // Seven rows from the back panel (0.95) down to the front (0.52), as Let's Go's machine is made.
+        let rows = [0.95, 0.93, 0.75, 0.63, 0.59, 0.56, 0.52];
+        let tops = rooms::Tops { nx: 2, nz: 7, h: rows.iter().flat_map(|r| [*r, *r]).collect() };
+        for (side, rect) in [
+            (Side::South, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
+            (Side::North, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
+            (Side::East, Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }),
+            (Side::West, Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }),
+        ] {
+            let m = Machine { rect, front: side };
+            let spots = places(&m, 6);
+            let level = heights(&m, Some(&tops), &spots, 0.95);
+            // The first three are the back row (farthest from the front), the last three the front row.
+            let (back, front) = (level[..3].iter().cloned().fold(f32::MAX, f32::min), level[3..].iter().cloned().fold(f32::MIN, f32::max));
+            assert!(back > front + 0.05, "{side:?}: the back row {back} is higher than the front row {front}");
+            assert!(level.iter().all(|h| (0.52..=0.95).contains(h)), "{side:?}: {level:?}");
+            assert!(level[..3].windows(2).all(|w| (w[0] - w[1]).abs() < 1e-4), "a row is level across");
+            // Without the machine's surface every ball keeps the one height.
+            assert_eq!(heights(&m, None, &spots, 0.945), vec![0.945; 6]);
+        }
+    }
+
     #[test]
     fn six_places_stand_in_two_rows_of_three_inside_the_machine() {
         let m = Machine { rect: Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: Side::South };
@@ -244,6 +288,12 @@ mod tests {
         assert!(p.iter().all(|a| a[0] > m.rect.lo[0] + 0.15 && a[0] < m.rect.hi[0] - 0.15 && a[1] > m.rect.lo[1] + 0.1 && a[1] < m.rect.hi[1] - 0.1));
         // A team of three fills the first row; the machine turned to face east lays the same places across its depth.
         assert_eq!(places(&m, 3), p[..3].to_vec());
+        // One to six: that many places, in the same order, a cup's pitch apart (more than a true-size ball is wide).
+        for n in 1..=6 {
+            assert_eq!(places(&m, n), p[..n].to_vec());
+        }
+        assert!((p[1][0] - p[0][0] - CUP_PITCH).abs() < 1e-5 && (p[3][1] - p[0][1] - CUP_PITCH).abs() < 1e-5);
+        assert!(CUP_PITCH > 2. * 0.0423, "neighbouring balls do not touch");
         let east = Machine { rect: Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }, front: Side::East };
         let q = places(&east, 6);
         // Facing east the player's right hand is north, so left to right runs from south to north.

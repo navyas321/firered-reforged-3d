@@ -5,6 +5,7 @@ Bones become nodes (Euler XYZ), meshes sit on their group's bone node.
 Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
+import hashlib
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
@@ -23,6 +24,43 @@ def quat_xyz(rx, ry, rz):
     y = cz * sy * cx + sz * cy * sx
     z = sz * cy * cx - cz * sy * sx
     return [x, y, z, w]
+
+_FILES, _MODELS, _DECODED, _COMPS, _CANOPY = {}, {}, {}, {}, {}   # S-9: a run reads each picture, model, mesh and part list once
+
+
+def read_file(path):
+    """A file's bytes, read once in a run (a texture is written into every scene that uses it)."""
+    if path not in _FILES:
+        _FILES[path] = open(path, 'rb').read()
+    return _FILES[path]
+
+
+def load_model(mdl_path):
+    """gfbmdl.load of a model file, once per content (a model is converted again for every building and fill it gives)."""
+    d = open(mdl_path, 'rb').read()
+    key = hashlib.sha1(d).hexdigest()    # the bytes' own digest: two models cannot share a key
+    if key not in _MODELS:
+        _MODELS[key] = gfbmdl.load(d)
+    return _MODELS[key]
+
+
+def decoded(mesh):
+    """decode_vertices(mesh), once per mesh object of a loaded model (read-only to every caller in convert)."""
+    got = _DECODED.get(id(mesh))
+    if got is None or got[0] is not mesh:
+        got = (mesh,) + decode_vertices(mesh)
+        _DECODED[id(mesh)] = got
+    return got[1], got[2]
+
+
+def mesh_parts(mesh, n):
+    """components(n, the mesh's faces), once per mesh object."""
+    got = _COMPS.get(id(mesh))
+    if got is None or got[0] is not mesh:
+        got = (mesh, components(n, [p['faces'] for p in mesh['polys']]))
+        _COMPS[id(mesh)] = got
+    return got[1]
+
 
 def decode_vertices(mesh):
     attrs = mesh['attrs']
@@ -73,7 +111,7 @@ class GLB:
         return len(self.j['accessors']) - 1
     def image(self, path):
         if path not in self.img_index:
-            iv = self.view(open(path, 'rb').read())
+            iv = self.view(read_file(path))
             self.j['images'].append(dict(bufferView=iv, mimeType='image/png', name=os.path.basename(path)[:-4]))
             self.j['textures'].append(dict(source=len(self.j['images']) - 1, sampler=0))
             self.img_index[path] = len(self.j['textures']) - 1
@@ -136,6 +174,61 @@ def tree_texture(m, mat, texdir):
         rgb.save(path)
     return name
 
+def _masked_blend_texture(m, mat, texdir):
+    """S-25: a blended card (FieldGrassShader02, BlendMode 5: a rock's soft edge laid on the ground) takes its shape from the one of
+    its pictures that is a mask (white colour, varying alpha: the 'green_hikari' one) and its colour from the other. Without that mask picture the card
+    was drawn as the whole opaque rectangle of the ground picture (a pale patch). None when no picture is such a mask."""
+    from PIL import Image
+    base_n = tex_name(m, mat, 'TextureMap01')
+    if not base_n or not os.path.exists(os.path.join(texdir, base_n + '.png')):
+        return None
+    def is_mask(im):
+        a = im.getchannel('A').getextrema()
+        return a[0] < 255 and im.convert('RGB').getextrema() == ((255, 255), (255, 255), (255, 255))
+    masks = []
+    for k, _ in mat['maps']:
+        n = tex_name(m, mat, k)
+        if n and k in ('TextureMap02', 'green_hikari', 'alpha01') and os.path.exists(os.path.join(texdir, n + '.png'))                 and is_mask(Image.open(os.path.join(texdir, n + '.png')).convert('RGBA')):
+            masks.append(n)
+    if len(masks) != 1:
+        return None
+    name = '%s__%s__mask' % (base_n, masks[0])
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.exists(path):
+        mk = Image.open(os.path.join(texdir, masks[0] + '.png')).convert('RGBA')
+        base = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize(mk.size)
+        base.putalpha(mk.getchannel('A'))
+        base.save(path)
+    return name
+
+
+def decoration_texture(m, mat, texdir):
+    """S-18: a card (a grass tuft lying on the ground) whose shape is a picture of its own: Let's Go's grass-decoration shader
+    cuts the card out of the alpha of its 'alpha01' picture (an atlas of tufts, indexed by the model's second coordinates) and
+    colours it with the area's grass picture. Without that picture the card is a plain green parallelogram. Bake one picture:
+    the grass picture's mean colour, shaded by the tuft's own light-to-dark ramp, with the tuft's alpha; None when the material
+    has no such picture (every other material is untouched)."""
+    if (mat['shader'] or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5:
+        return _masked_blend_texture(m, mat, texdir)
+    ta, tb = tex_name(m, mat, 'alpha01'), tex_name(m, mat, 'TextureMap01')
+    if not ta or not tb or (mat['shader'] or '') != 'FieldGrassShader05':
+        return None
+    from PIL import Image
+    name = '%s__%s__decor' % (tb, ta)
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.exists(path):
+        if not (os.path.exists(os.path.join(texdir, ta + '.png')) and os.path.exists(os.path.join(texdir, tb + '.png'))):
+            return None
+        sprite = Image.open(os.path.join(texdir, ta + '.png')).convert('RGBA')
+        mean = Image.open(os.path.join(texdir, tb + '.png')).convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
+        top = sprite.convert('RGB').getchannel('G').getextrema()[1] or 1
+        lum = sprite.convert('RGB').getchannel('G').point(lambda v: int(255 * (0.55 + 0.45 * min(1.0, v / top))))
+        out = Image.merge('RGB', [lum.point(lambda v, c=c: v * c // 255) for c in mean])
+        out.putalpha(sprite.getchannel('A'))
+        out.save(path)
+    return name
+
+
 # Let's Go field shader families -> FieldMaterial kinds (src/letsgo_material.rs)
 KIND_PLAIN, KIND_GROUND, KIND_CLIFF, KIND_TREE, KIND_BLEND2, KIND_WATER, KIND_WAVE, KIND_SKY = 0, 1, 2, 3, 4, 5, 6, 7
 # slot order: base (StandardMaterial), t1..t5, cloud
@@ -157,6 +250,23 @@ def lg_kind(shader):
     if shader.startswith('FieldWaterShader'): return KIND_WATER
     return KIND_PLAIN
 
+def picture_kind(slots, g):
+    """S-11: what a material's second picture is, from the picture itself: a 'ramp' (a narrow strip a shader looks a
+    colour up in: at most an eighth of the first picture's width) or a 'picture' (as large as the first: another colour
+    picture laid over the same drawing), or None. The game draws a material with the picture kinds it really has."""
+    from PIL import Image
+    import io
+    def size(i):
+        if i < 0:
+            return None
+        k = next((k for k, v in g.img_index.items() if v == i), None)
+        return Image.open(io.BytesIO(read_file(k))).size if k else None
+    a, c = size(slots[0]), size(slots[1])
+    if not a or not c:
+        return None
+    return 'ramp' if c[0] * 8 <= a[0] else 'picture'
+
+
 def lg_extras(g, m, mat, shader, texdir, base_tex):
     """Material description for the runtime Let's Go field shader (texture slots are glTF
     texture indices, -1 = unused)."""
@@ -177,7 +287,7 @@ def lg_extras(g, m, mat, shader, texdir, base_tex):
     v, c = mat['values'], mat['colors']
     side_uv = 1 if v.get('Tex01_UV', 0) == 1 else 0
     rim = [v.get('RimLight_Min', 0.5), v.get('RimLight_Max', 1.0), v.get('RimLight_Strength', 0.0) if mat['switches'].get('RimLight', kind == KIND_TREE) else 0.0]
-    return dict(kind=kind, shader=shader, tex=slots, cloud=tex('LightProjMap'),
+    return dict(kind=kind, shader=shader, tex=slots, tex1=picture_kind(slots, g), cloud=tex('LightProjMap'),
                 discard=v.get('DiscardValuie', 0.5) if mat['switches'].get('DiscardEnable') else 0.0,
                 blend5=v.get('BlendMode', 0) == 5, side_uv=side_uv, rim=rim,
                 shadow=list(c.get('Shadow_Color', (0.235, 0.361, 0.391))),
@@ -279,13 +389,72 @@ def light_mask(m, mesh, cols, texdir):
             out[v] = 1.0 - img.getpixel((x, y)) / 255.0
     return out
 
-def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None):
+def _picture_per_unit(m, mesh, cols):
+    """How many picture units one model unit is on the model's own flat ground (median over its flat ground triangles; a
+    fallback when it has none): the scale of a top-down mapping that matches the ground's tiling."""
+    uvs = cols.get(3)
+    ratios = []
+    if uvs:
+        for poly in mesh['polys']:
+            shader = m['materials'][poly['material']]['shader'] or ''
+            if not shader.startswith('FieldGroundShader'):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                a, b, c = f[t], f[t + 1], f[t + 2]
+                if min(cols[1][v][1] for v in (a, b, c)) < 0.95 if 1 in cols else True:
+                    continue
+                dx = math.hypot(cols[0][b][0] - cols[0][a][0], cols[0][b][2] - cols[0][a][2])
+                du = math.hypot(uvs[b][0] - uvs[a][0], uvs[b][1] - uvs[a][1])
+                if dx > 1e-6 and du > 1e-9:
+                    ratios.append(du / dx)
+                if len(ratios) >= 200:
+                    break
+            if len(ratios) >= 200:
+                break
+    ratios.sort()
+    return ratios[len(ratios) // 2] if ratios else 0.0025
+
+
+def _ground_lookup(m, mesh, cols, weight):
+    """The mesh's own ground as a lookup: f(x, z) = (material index, soil weight) of the ground vertex nearest (x, z) (model units),
+    or None when the mesh has no ground vertex. A bucket grid of 200 units; the search widens ring by ring."""
+    buckets = {}
+    for poly in mesh['polys']:
+        if not (m['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader'):
+            continue
+        for v in set(poly['faces']):
+            x, z = cols[0][v][0], cols[0][v][2]
+            buckets.setdefault((int(x // 200), int(z // 200)), []).append((x, z, poly['material'], weight[v], v))
+    def near(x, z, vertex=False):
+        if not buckets:
+            return None
+        bx, bz = int(x // 200), int(z // 200)
+        for ring in range(0, 400):
+            found = [e for dx in range(-ring, ring + 1) for dz in range(-ring, ring + 1) if max(abs(dx), abs(dz)) == ring
+                     for e in buckets.get((bx + dx, bz + dz), ())]
+            if found:
+                e = min(found, key=lambda e: (e[0] - x) ** 2 + (e[1] - z) ** 2)
+                return (e[2], e[3], e[4]) if vertex else (e[2], e[3])
+        return None
+    return near
+
+
+def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
+    skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
+    with no FireRed entry, a thing standing on a cell one walks on).
     shift: {(group index, lowest vertex of a connected part): (dx, dz) in model units} (world_fit.fit_moves): each
     part named moves as one (buildings onto their doors' entry tiles, signs onto FireRed's sign cells).
+    flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
+    triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
+    thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
+    is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
+    (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
-    m = gfbmdl.load(open(mdl_path, 'rb').read())
+    m = load_model(mdl_path)
     g = GLB()
     bones = m['bones']
     for b in bones:
@@ -305,7 +474,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if bone and not sky and bone['name'].startswith('sky'):
             continue
         mesh = m['meshes'][grp['mesh']]
-        n, cols = decode_vertices(mesh)
+        n, cols = decoded(mesh)
         pos = [tuple(v[:3]) for v in cols[0]]
         if clip:
             xs = [p[0] for p in pos]; zs = [p[2] for p in pos]
@@ -323,7 +492,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             pos = moved
         if shift:
             moved = list(pos)
-            for comp in components(len(pos), [p['faces'] for p in mesh['polys']]):
+            for comp in mesh_parts(mesh, len(pos)):
                 d = shift.get((gi, min(comp)))
                 if d and (d[0] or d[1]):
                     for v in comp:
@@ -333,27 +502,28 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
             # middle, so a tree across a step is set down whole rather than sheared (BL-3047 option B).
-            parent = list(range(len(pos)))
-            def find(v):
-                while parent[v] != v:
-                    parent[v] = parent[parent[v]]
-                    v = parent[v]
-                return v
-            for poly in mesh['polys']:
-                f = poly['faces']
-                for t in range(0, len(f) - 2, 3):
-                    ra = find(f[t])
-                    for v in (f[t + 1], f[t + 2]):
-                        rv = find(v)
-                        if rv != ra:
-                            parent[rv] = ra
+            comps = mesh_parts(mesh, len(pos))
+            owner = [0] * len(pos)
+            for ci, comp in enumerate(comps):
+                for v in comp:
+                    owner[v] = ci
             sums = {}
-            for v, (x, y, z) in enumerate(pos):
-                r = find(v)
-                sx, sz, k = sums.get(r, (0.0, 0.0, 0))
-                sums[r] = (sx + x, sz + z, k + 1)
+            for ci, comp in enumerate(comps):
+                sx = sz = 0.0
+                for v in comp:
+                    sx += pos[v][0]
+                    sz += pos[v][2]
+                sums[ci] = (sx, sz, len(comp))
             dy = {r: lift(sx / k, sz / k) for r, (sx, sz, k) in sums.items()}
-            pos = [(x, y + dy[find(v)], z) for v, (x, y, z) in enumerate(pos)]
+            if thing_lift is not None and is_ground is not None:
+                solid = set()
+                for poly in mesh['polys']:
+                    if not is_ground(m['materials'][poly['material']]['name'] or ''):
+                        solid.update(owner[v] for v in poly['faces'])
+                for r in solid:
+                    sx, sz, k = sums[r]
+                    dy[r] += thing_lift(sx / k, sz / k)
+            pos = [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
@@ -361,41 +531,177 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         colr = [c[soil_channel] / 255.0 for c in cols.get(7, [(0, 0, 0, 0)] * n)]
         tree_v = [i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldTreeShader') for i in poly['faces']]
         if tree_v:
-            nrm = canopy_normals(pos, nrm, tree_v)
+            # S-9: the canopy normals depend on the positions only through their differences (a lift moves a whole
+            # object), so a mesh converted again with its parts at the same relative places gets them from the first.
+            y0 = pos[0][1] if pos else 0.0
+            key = (id(mesh), tuple((round(x, 5), round(y - y0, 5), round(z, 5)) for x, y, z in pos), tuple(nrm[:64]))
+            got = _CANOPY.get(key)
+            if got is None:
+                got = _CANOPY[key] = canopy_normals(pos, nrm, tree_v)
+            nrm = got
+        # S-16 (Route 3): a triangle of a cliff or rock material that the fit turned into ground one walks on takes the ground
+        # picture BY WORLD POSITION (a top-down mapping of the ground, tiled in world units), never its own picture
+        # stretched along the slope it was a face of: it gets vertices of its own, standing up, with planar coordinates.
+        gone = set()
+        if skip_parts and any(k[0] == gi for k in skip_parts):
+            for comp in mesh_parts(mesh, len(pos)):
+                if (gi, min(comp)) in skip_parts:
+                    gone.update(comp)
+        flagged = {}
+        uv_ext = {3: [], 4: []}
+        nrm = list(nrm)           # (the canopy cache's lists are shared: never grown in place)
+        colr = list(colr)
+        n_old = len(pos)
+        ground_near = None
+        col_ext = []              # the colour of each vertex added after the mesh's own
+        beside = {}               # a vertex added for a face turned into ground -> the ground vertex it takes its light from
+        if flat is not None:
+            per_unit = _picture_per_unit(m, mesh, cols)
+            for pi, poly in enumerate(mesh['polys']):
+                shader_p = m['materials'][poly['material']]['shader'] or ''
+                if not shader_p.startswith(('FieldCliffShader', 'FieldRockShader')) or shader_p in SKIP_SHADERS:
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b2, c = f[t], f[t + 1], f[t + 2]
+                    if a in gone:
+                        continue
+                    info = ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
+                            max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
+                            ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2])))
+                    if drop is not None and drop(m['materials'][poly['material']]['name'] or '', info):
+                        continue
+                    if flat(m['materials'][poly['material']]['name'] or '', info[:2], (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3):
+                        ids = []
+                        for v in (a, b2, c):
+                            ids.append(len(pos))
+                            pos.append(pos[v])
+                            nrm.append((0.0, 1.0, 0.0))
+                            colr.append(colr[v])
+                            col_ext.append((1.0, 1.0, 1.0, 1.0))
+                            uv = (cols[0][v][0] * per_unit, cols[0][v][2] * per_unit)
+                            for k in uv_ext:
+                                uv_ext[k].append(uv)
+                        if ground_near is None:
+                            ground_near = _ground_lookup(m, mesh, cols, colr[:n_old])
+                        flagged[(pi, t)] = (tuple(ids), ground_near(info[0], info[1]))
+                        nv = ground_near(info[0], info[1], True)
+                        if nv:
+                            for i in ids:
+                                beside[i] = nv[2]
+                        if nv and 7 in cols:
+                            # the new vertices wear the colour (tint, shade) of the ground beside them, not plain white
+                            for i in ids:
+                                col_ext[i - n_old] = tuple(x / 255.0 for x in cols[7][nv[2]])
+        # S-24: where a ground face's grass/soil weight crosses one half inside it, the face is CUT along that line (the corners
+        # there are new vertices, their position, normal, pictures and colour taken between the two ends), each piece wearing the
+        # picture of its own side: never the whole face one picture or the other, which drew sawtooth wedges along the edge.
+        cuts = {}
+        src_cols = {k: cols.get(k) for k in (1, 3, 4, 7)}
+        def _between(v0, v1, tt):
+            i = len(pos)
+            pos.append(tuple(pos[v0][q] + tt * (pos[v1][q] - pos[v0][q]) for q in range(3)))
+            nv = tuple(nrm[v0][q] + tt * (nrm[v1][q] - nrm[v0][q]) for q in range(3))
+            ln = math.sqrt(sum(x * x for x in nv)) or 1.0
+            nrm.append(tuple(x / ln for x in nv))
+            colr.append(0.5)
+            for k in uv_ext:
+                tab = src_cols[k] or src_cols[3]
+                if tab:
+                    u0, u1_ = tab[v0], tab[v1]
+                    uv_ext[k].append((u0[0] + tt * (u1_[0] - u0[0]), u0[1] + tt * (u1_[1] - u0[1])))
+                else:
+                    uv_ext[k].append((0.0, 0.0))
+            if src_cols[7]:
+                c0, c1 = src_cols[7][v0], src_cols[7][v1]
+                col_ext.append(tuple((c0[q] + tt * (c1[q] - c0[q])) / 255.0 for q in range(4)))
+            else:
+                col_ext.append((1.0, 1.0, 1.0, 1.0))
+            return i
+        for pi, poly in enumerate(mesh['polys']):
+            if not (m['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader'):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                tri = (f[t], f[t + 1], f[t + 2])
+                if tri[0] in gone or (pi, t) in flagged:
+                    continue
+                w = [colr[v] for v in tri]
+                hi = [x > 0.5 for x in w]
+                if all(hi) or not any(hi):
+                    continue
+                lone = next(q for q in range(3) if hi.count(hi[q]) == 1)
+                a, b2, c = tri[lone], tri[(lone + 1) % 3], tri[(lone + 2) % 3]
+                cut = lambda u, v: _between(u, v, (0.5 - colr[u]) / (colr[v] - colr[u]))
+                e1, e2 = cut(a, b2), cut(a, c)
+                side = 1.0 if hi[lone] else 0.0
+                cuts[(pi, t)] = [((a, e1, e2), side), ((e1, b2, c), 1.0 - side), ((e1, c, e2), 1.0 - side)]
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
         colours = [tuple(x / 255.0 for x in c) for c in cols[7]] if 7 in cols else ([(1.0, 1.0, 1.0, 1.0)] * n if mask else None)
+        if colours is not None and len(pos) > n_old:
+            colours = colours + col_ext
         if mask:
-            colours = [(c[0] * mask.get(v, 1.0), c[1] * mask.get(v, 1.0), c[2] * mask.get(v, 1.0), c[3]) for v, c in enumerate(colours)]
+            colours = [(c[0] * mask.get(beside.get(v, v), 1.0), c[1] * mask.get(beside.get(v, v), 1.0), c[2] * mask.get(beside.get(v, v), 1.0), c[3])
+                       for v, c in enumerate(colours)]
+        if colours is not None:
+            # S-27: a tree drawn from its colour ramp (shaders 04 and 05) takes no colour from its vertices: Let's Go keeps something else there
+            # (up to 58% of a sapling's vertices are black with alpha 0), and multiplied in they drew black shards on the leaves.
+            ramp_v = {i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '') in ('FieldTreeShader04', 'FieldTreeShader05')
+                      for i in poly['faces']}
+            if ramp_v:
+                colours = [(1.0, 1.0, 1.0, 1.0) if v in ramp_v else c for v, c in enumerate(colours)]
         ca = g.acc(colours, 'VEC4') if colours is not None else None
-        u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]], 'VEC2') if 4 in cols else None
+        u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]] + uv_ext[4], 'VEC2') if 4 in cols else None
         uv_acc = {}
         def uva(t):
             if t not in uv_acc:
-                src = cols.get(t) or cols.get(3) or [(0, 0)] * n
+                src = list(cols.get(t) or cols.get(3) or [(0, 0)] * n) + uv_ext.get(t, uv_ext[3])
                 uv_acc[t] = g.acc([(u[0], 1 - u[1] if flipv else u[1]) for u in src], 'VEC2')
             return uv_acc[t]
         prims = {}
-        for poly in mesh['polys']:
+        for pi, poly in enumerate(mesh['polys']):
             mat = m['materials'][poly['material']]
-            shader = m['shaders'][0] if False else (mat['shader'] or '')
+            shader = mat['shader'] or ''
             if shader in SKIP_SHADERS:
                 skipped.add(mat['name']); continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 a, b2, c = f[t], f[t + 1], f[t + 2]
-                if drop is not None and drop(mat['name'] or '', ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3,
-                                                                  (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3)):
+                if a in gone:
                     continue
+                # drop(material, (centroid x, centroid z, top y, (the three corners' x, z))) in model units, before any move.
+                if drop is not None and drop(mat['name'] or '', ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3,
+                                                                  (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
+                                                                  max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
+                                                                  ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]),
+                                                                   (cols[0][c][0], cols[0][c][2])))):
+                    continue
+                mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
+                if (pi, t) in cuts:
+                    for (ca_, cb_, cc_), side in cuts[(pi, t)]:
+                        s, uvt = choose(shader_t, mat_t, m, 1.0, side)
+                        prims.setdefault((mi_t, s, uvt), []).extend((ca_, cb_, cc_))
+                    continue
+                if (pi, t) in flagged:
+                    (a, b2, c), near = flagged[(pi, t)]
+                    if near:
+                        # S-16: the face turned into ground wears the ground's own material, soil or grass as the ground beside it
+                        mi_t = near[0]
+                        mat_t = m['materials'][mi_t]
+                        shader_t = mat_t['shader'] or ''
                 tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
-                tc = (colr[a] + colr[b2] + colr[c]) / 3
-                s, uvt = choose(shader, mat, m, tn, tc)
-                prims.setdefault((poly['material'], s, uvt), []).extend((a, b2, c))
+                tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
+                s, uvt = choose(shader_t, mat_t, m, tn, tc)
+                prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
         for (mi, s, uvt), idx in prims.items():
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
+            decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
+            if decor:
+                tn = decor
             # BlendMode 5 = alpha cut-outs (battle backdrop cards, foliage); render as MASK
             mask = mat['switches'].get('DiscardEnable', False) or mat['switches'].get('TextureAlphaTestEnable', False) \
                 or mat['values'].get('BlendMode', 0) == 5
@@ -410,7 +716,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask, double, color, ex, min(cutoff, 0.6))
             ia = g.acc(idx, 'SCALAR', comp=5125, target=34963)
-            attrs = dict(POSITION=pa, NORMAL=na, TEXCOORD_0=uva(3 if ex and ex['kind'] != KIND_PLAIN else uvt))
+            attrs = dict(POSITION=pa, NORMAL=na, TEXCOORD_0=uva(4 if decor and 4 in cols else (3 if ex and ex['kind'] != KIND_PLAIN else uvt)))
             if u1 is not None: attrs['TEXCOORD_1'] = u1
             if ca is not None: attrs['COLOR_0'] = ca
             primitives.append(dict(attributes=attrs, indices=ia, material=mid))

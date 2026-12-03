@@ -9,23 +9,58 @@ use bevy::prelude::*;
 use firered_native_prototype::heal_scene::{self, Machine, Timeline};
 use firered_native_prototype::{Cell, Service};
 
-/// The ball model is 8.5 cm across at its own size: drawn as large as the battle stage draws it (battle_stage.rs).
-const BALL_SCALE: f32 = 3.0;
-/// The ball's radius at that scale.
-const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
+/// A ball on the machine is the one size a ball is in the whole game (battle_stage.rs `BALL_SCALE`: Let's Go's own, 8.5 cm
+/// across); the machine's cups take it as it is. No second number: the places are fractions of the machine's own rectangle
+/// (`heal_scene::places`), so nothing of the machine asks the ball to be larger; the glow and the pulse scale with the radius.
+use super::battle_stage::{BALL_RADIUS, BALL_SCALE};
+/// How many times wider than the row of balls the close view is (the row spans a third of the picture's width).
+const ROW_IN_VIEW: f32 = 2.;
 /// A ball is put down over this many frames (it grows from nothing to its size).
 const POP: f32 = 6.;
 /// How far above the machine's top a Let's Go ball stands (a hair, so it never sinks into it).
 const LIFT: f32 = 0.004;
 /// Where the top of the machine lies when it is only FireRed's picture on the floor (a Center not drawn from Let's Go's things).
 const FLAT_TOP: f32 = 0.03;
-/// The bow: a quarter of a second down, held a moment, and up, tipping from the hip.
-const BOW_DOWN: f32 = 0.28;
-const BOW_HOLD: f32 = 0.22;
-const BOW_ANGLE: f32 = 0.5;
-const HIP: f32 = 0.5;
 /// The warm colour of the glow.
 const WARM: [f32; 3] = [1.0, 0.86, 0.35];
+
+/// Where a ball stands on the machine: its bottom (a Let's Go model stands on its origin) a hair above the machine's top at its place.
+pub(super) fn seat(top: f32, at: [f32; 2]) -> Vec3 {
+    Vec3::new(at[0], top + LIFT, at[1])
+}
+
+/// BL-3269: how the machine's glow pad lies on its top: tilted along the slope of the surface (the tray falls toward the machine's front),
+/// and the height of its middle. A flat pad at `top` where the surface is not known.
+fn pad_lie(machine: &heal_scene::Machine, tops: Option<&firered_native_prototype::rooms::Tops>, top: f32) -> (Quat, f32) {
+    let Some(t) = tops else { return (Quat::IDENTITY, top) };
+    let f = machine.front.step();
+    let [w, d] = machine.rect.size();
+    let deep = (f.0 as f32).abs() * w + (f.1 as f32).abs() * d;
+    let slope = (t.at(0.5, 0.85) - t.at(0.5, 0.15)) / (0.7 * deep.max(1e-3));
+    let normal = Vec3::new(-slope * f.0 as f32, 1., -slope * f.1 as f32).normalize();
+    (Quat::from_rotation_arc(Vec3::Y, normal), t.at(0.5, 0.5))
+}
+
+/// The close view of the machine's balls: the camera on the machine's front side looking along it, the box of the machine's SIX places
+/// (and the balls' own size) widened so that the row spans a third of the picture's width, from slightly above. The same framing
+/// whatever the team's size (as Let's Go's own healing shot): one function gives the six places, the view is made from all six.
+pub(super) fn balls_view(machine: &heal_scene::Machine, top: f32, aspect: f32) -> super::exhibit::Closeup {
+    let spots = heal_scene::places(machine, heal_scene::PLACES);
+    let front = machine.front.step();
+    let ahead = Vec3::new(-(front.0 as f32), 0., -(front.1 as f32)).normalize_or_zero();
+    let right = ahead.cross(Vec3::Y).normalize_or_zero();
+    let (mut across, mut deep) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN));
+    for at in &spots {
+        let p = Vec3::new(at[0], 0., at[1]);
+        let (a, d) = (p.dot(right), p.dot(ahead));
+        across = (across.0.min(a), across.1.max(a));
+        deep = (deep.0.min(d), deep.1.max(d));
+    }
+    let (a, d) = ((across.0 + across.1) / 2., (deep.0 + deep.1) / 2.);
+    let centre = right * a + ahead * d + Vec3::Y * (top + LIFT + BALL_RADIUS);
+    let dims = Vec3::new((across.1 - across.0 + 2. * BALL_RADIUS) * ROW_IN_VIEW, 2. * BALL_RADIUS, deep.1 - deep.0 + 2. * BALL_RADIUS);
+    super::exhibit::frame_box(centre, ahead, dims, aspect)
+}
 
 /// The model of each ball the team was caught in, by the ball's item number: Let's Go's for the kinds that have one, the
 /// POKe BALL's for any other kind (a model of its own is brought for the kind where there is one), None when not even
@@ -58,6 +93,9 @@ struct Show {
     /// The way she faces while the machine works.
     face: Cell,
     machine: Machine,
+    /// The machine is drawn as a thing (a room built from Let's Go's): only then the close view. In a Center of plain blocks the
+    /// machine is a picture on its block and the camera would end inside the next one; the counter's view stays.
+    close: bool,
     top: f32,
     spots: Vec<[f32; 2]>,
     balls: Vec<Ball>,
@@ -91,11 +129,12 @@ pub(super) struct Heal {
     scene: Option<Show>,
     /// The bows seen so far and the one under way: the nurse and when it began (seconds).
     bows_seen: u32,
-    bow: Option<(u16, f32)>,
     /// The ball models of the team, asked for ahead in a map with a nurse so they are in when the first one is put down.
     warm: (String, Vec<u16>, Vec<Handle<Scene>>),
     /// The scene of the effect under way has been made (or found not to be: no machine): once for each effect.
     begun: bool,
+    /// The camera is on the machine (the effect is playing): given back when it ends or is cut.
+    framed: bool,
 }
 
 fn glow_material(materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
@@ -114,8 +153,8 @@ pub(super) fn update(
     field: Res<Field>,
     sound: Res<SoundPlayer>,
     session: Res<Session>,
-    (s, p, rooms, catalog, time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
-    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    (s, p, rooms, catalog, _time): (Res<Simulation>, Res<Preferences>, Res<models::RoomArt>, Res<models::Catalog>, Res<Time>),
+    (mut meshes, mut materials, mut exhibit, windows): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<super::exhibit::View>, Query<&Window, With<bevy::window::PrimaryWindow>>),
     mut placed: Query<(&mut Transform, &mut Visibility), (With<HealPart>, Without<models::Character>)>,
     mut lights: Query<&mut PointLight, With<HealPart>>,
     mut people: Query<(&models::Character, &mut Transform), Without<HealPart>>,
@@ -153,11 +192,17 @@ pub(super) fn update(
         if let Some(nurse) = nurse_of(map, field.selected_person()).filter(|_| map.indoor) {
             if let Some(machine) = heal_scene::machine(map, nurse.at) {
                 let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
-                let top = built.and_then(|(look, _)| look.pieces.get("healing machine").map(|a| a.size.y)).unwrap_or(FLAT_TOP);
+                let art = built.and_then(|(look, _)| look.pieces.get("healing machine"));
+                let drawn = art.map(|a| a.size.y);
+                let tops = art.and_then(|a| a.tops.as_ref());
                 let keys = ball_models(&team, &|k| catalog.has(k));
-                heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let timeline = Timeline::new(team.len());
                 let spots = heal_scene::places(&machine, timeline.mons);
+                // BL-3269: each ball stands on the machine's surface where it lies (its back panel is higher than its tray); the machine's
+                // highest point only where its surface is not known (an import from before).
+                let levels = heal_scene::heights(&machine, tops, &spots, drawn.unwrap_or(FLAT_TOP));
+                let top = if levels.is_empty() { drawn.unwrap_or(FLAT_TOP) } else { levels.iter().sum::<f32>() / levels.len() as f32 };
+                heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let [cx, cz] = machine.rect.centre();
                 let [w, d] = machine.rect.size();
                 let hidden = || (Visibility::Hidden, NotShadowCaster, NotShadowReceiver, HealPart);
@@ -166,7 +211,7 @@ pub(super) fn update(
                 let plain_material = materials.add(StandardMaterial { base_color: Color::srgb(0.9, 0.15, 0.12), perceptual_roughness: 0.4, ..default() });
                 let mut balls = Vec::new();
                 for (k, at) in spots.iter().enumerate() {
-                    let base = Vec3::new(at[0], top + LIFT, at[1]);
+                    let base = seat(levels[k], *at);
                     let root = match keys.get(k).copied().flatten() {
                         Some(key) => c.spawn((SceneRoot(catalog.scene(key)), Transform::from_translation(base).with_scale(Vec3::ZERO), hidden())).id(),
                         None => c.spawn((Mesh3d(plain.clone()), MeshMaterial3d(plain_material.clone()), Transform::from_translation(base + Vec3::Y * BALL_RADIUS).with_scale(Vec3::ZERO), hidden())).id(),
@@ -176,7 +221,8 @@ pub(super) fn update(
                     balls.push(Ball { plain: keys.get(k).copied().flatten().is_none(), root, halo, halo_material });
                 }
                 let pad_material = glow_material(&mut materials);
-                let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, top + 0.006, cz).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
+                let (tilt, pad_at) = pad_lie(&machine, tops, top);
+                let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, pad_at + 0.006, cz).with_rotation(tilt).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
                 let light = c
                     .spawn((
                         PointLight { color: Color::srgb(WARM[0], WARM[1], WARM[2]), intensity: 0., range: 4., shadows_enabled: false, ..default() },
@@ -185,9 +231,24 @@ pub(super) fn update(
                     ))
                     .id();
                 let [nx, nz] = [nurse.at.0 as f32, nurse.at.1 as f32];
-                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, top, spots, balls, pad, pad_material, light });
+                heal.scene = Some(Show { timeline, map: s.game.map.clone(), nurse: nurse.local_id, face: heal_scene::facing_toward([nx, nz], [cx, cz]), machine, close: drawn.is_some(), top, spots, balls, pad, pad_material, light });
             }
         }
+    }
+    // The camera is on the balls while the effect plays, from the first ball put down to the jingle's end: the museum exhibit's framing
+    // (exhibit.rs `frame_box`) of the balls' own box (at the counter's view six true-size balls are dots), and the counter's view again
+    // when the effect ends or is cut (the sound player's own clock says which: no frame, no close view).
+    match (frame, heal.scene.as_ref()) {
+        (Some(_), Some(sc)) if sc.close => {
+            let aspect = windows.single().map_or(16. / 9., |w| w.width() / w.height().max(1.));
+            exhibit.framed = Some(balls_view(&sc.machine, sc.top, aspect));
+            heal.framed = true;
+        }
+        _ if heal.framed => {
+            exhibit.framed = None;
+            heal.framed = false;
+        }
+        _ => {}
     }
     // The balls, the glow and the machine's pulse at this frame of the effect.
     if let (Some(sc), Some(f)) = (&heal.scene, frame) {
@@ -234,54 +295,65 @@ pub(super) fn update(
             l.intensity = 260_000. * (pulse * 0.6 + lit * 0.5).min(1.);
         }
     }
-    // A bow of the nurse's (Movement_Bow) begins when her script asks for it.
-    let now = time.elapsed_secs();
-    if field.bows != heal.bows_seen {
-        heal.bows_seen = field.bows;
+    // The nurse's bow (Movement_Bow) is her model's own Bow clip, played where her script's movement makes her bow (models.rs: the
+    // action 0x5b, for anyone); here it is only counted, for the run that checks the scene.
+    let bows = field.actors.bows_of(field.selected_person());
+    if bows > heal.bows_seen {
+        heal.bows_seen = bows;
         heal.seen.bows += 1;
-        heal.bow = Some((field.selected_person(), now));
     }
-    if heal.bow.is_some_and(|(_, at)| now - at > 2. * BOW_DOWN + BOW_HOLD) {
-        heal.bow = None;
-    }
-    // The nurse: turned to the machine while it works, and bowing; her own model, put over what the people's update drew.
+    // The nurse: turned to the machine while it works; her own model, put over what the people's update drew.
     let turned = heal.scene.as_ref().filter(|_| frame.is_some()).map(|sc| (sc.nurse, sc.face));
-    let bow = heal.bow.map(|(id, at)| (id, bow_pitch(now - at)));
-    for id in [turned.map(|t| t.0), bow.map(|b| b.0)].into_iter().flatten().collect::<std::collections::BTreeSet<u16>>() {
-        let Some((_, mut t)) = people.iter_mut().find(|(who, _)| who.is_person(id)) else { continue };
-        let facing = match turned.filter(|t| t.0 == id) {
-            Some((_, face)) => Some(face),
-            None => field.actors.displayed(id).map(|(_, facing)| facing),
-        };
+    if let Some((id, face)) = turned {
+        let Some((_, mut t)) = people.iter_mut().find(|(who, _)| who.is_person(id)) else { return };
         heal.seen.person = true;
-        let Some(facing) = facing else { continue };
-        heal.seen.turned |= turned.is_some_and(|t| t.0 == id);
-        let yaw = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
-        let pitch = Quat::from_rotation_x(bow.filter(|b| b.0 == id).map_or(0., |b| b.1));
-        let hip = Vec3::Y * HIP;
-        t.rotation = yaw * pitch;
-        t.translation += yaw * (hip - pitch * hip);
-    }
-}
-
-/// How far she has tipped forward `t` seconds into a bow: down, held, up (an ease in and out).
-pub(super) fn bow_pitch(t: f32) -> f32 {
-    let ease = |x: f32| {
-        let x = x.clamp(0., 1.);
-        x * x * (3. - 2. * x)
-    };
-    if t < BOW_DOWN {
-        BOW_ANGLE * ease(t / BOW_DOWN)
-    } else if t < BOW_DOWN + BOW_HOLD {
-        BOW_ANGLE
-    } else {
-        BOW_ANGLE * (1. - ease((t - BOW_DOWN - BOW_HOLD) / BOW_DOWN))
+        heal.seen.turned = true;
+        t.rotation = Quat::from_rotation_y((face.0 as f32).atan2(face.1 as f32));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The close view: the camera is on the machine's front side, above the balls, and every ball is in the picture with the row about a
+    /// third of its width, the same for any team (the view is of the six places).
+    #[test]
+    fn the_close_view_has_the_row_of_balls_a_third_of_the_picture_wide() {
+        let m = heal_scene::Machine { rect: firered_native_prototype::rooms::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::rooms::Side::South };
+        let top = 0.945;
+        let look = balls_view(&m, top, 16. / 9.);
+        // The view is the same whatever the team's size; each ball a team puts down is in the picture.
+        for n in 1..=6 {
+            let spots = heal_scene::places(&m, n);
+            assert!(look.eye.z > spots[0][1] && look.eye.y > top, "on the machine's front side, above");
+            let xs: Vec<f32> = spots.iter().map(|at| super::super::exhibit::ndc(look.eye, look.target, seat(top, *at) + Vec3::Y * BALL_RADIUS, 16. / 9.).expect("in front of the camera").x).collect();
+            let span = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
+            assert!(xs.iter().all(|x| x.abs() < 1.), "every ball is in the picture: {xs:?}");
+            if n == 6 {
+                assert!((0.5..=0.9).contains(&span), "the row spans {span} of the picture's width (0 to 2): about a third of it");
+            }
+        }
+    }
+
+    /// One to six balls on the machine: each at a place of the rule, its bottom on the machine's top (a plain ball's centre one
+    /// radius above it), all of them the game's one ball size.
+    #[test]
+    fn each_ball_stands_with_its_bottom_on_the_machine_at_its_place() {
+        let m = heal_scene::Machine { rect: firered_native_prototype::rooms::Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }, front: firered_native_prototype::rooms::Side::South };
+        let top = 0.945;
+        for n in 1..=6 {
+            let spots = heal_scene::places(&m, n);
+            assert_eq!(spots.len(), n);
+            for at in &spots {
+                let base = seat(top, *at);
+                let centre = base + Vec3::Y * BALL_RADIUS;
+                assert!((centre.y - BALL_RADIUS - (top + LIFT)).abs() < 1e-6, "the bottom is on the top");
+                assert!(centre.y < top + 2. * BALL_RADIUS + 2. * LIFT, "a ball, not floating");
+            }
+        }
+        assert_eq!(BALL_SCALE, super::super::battle_stage::BALL_SCALE, "the one ball size");
+    }
 
     /// The ball of each Pokemon's kind: Let's Go's five (FireRed's item numbers 1 MASTER, 2 ULTRA, 3 GREAT, 12 PREMIER, 4 POKe),
     /// the POKe BALL's for any other kind, a plain ball when not even that is in the game.
@@ -299,10 +371,4 @@ mod tests {
         assert!(ball_models(&[], &all).is_empty());
     }
 
-    #[test]
-    fn the_bow_goes_down_holds_and_comes_back_up() {
-        assert_eq!(bow_pitch(0.), 0.);
-        assert!((bow_pitch(BOW_DOWN) - BOW_ANGLE).abs() < 1e-6 && (bow_pitch(BOW_DOWN + BOW_HOLD / 2.) - BOW_ANGLE).abs() < 1e-6);
-        assert!(bow_pitch(2. * BOW_DOWN + BOW_HOLD).abs() < 1e-6 && bow_pitch(5.).abs() < 1e-6);
-    }
 }
