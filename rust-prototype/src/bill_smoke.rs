@@ -290,6 +290,10 @@ pub(super) fn drive(
                 let blocked = field.actors.actors.iter().filter(|a| a.present && BLOCKED.contains(&a.at)).count();
                 sm.check("SLOWBRO and the girl are not on (26, 31) and (27, 31)", s.game.map == "cerulean" && blocked == 0, format!("{} on {:?}, {blocked} there", s.game.map, BLOCKED));
             }
+            // BILL's last words (the cruise ship) may still be open as the player is set down: read them on first.
+            if ready && reading && s.game.map != "route5" {
+                press(sm, &mut keys);
+            }
             if sm.t > 400 && s.game.map == "cerulean" {
                 keys.press(super::story_smoke::arrow(SOUTH, &prefs));
             } else {
