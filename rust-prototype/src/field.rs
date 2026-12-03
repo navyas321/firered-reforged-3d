@@ -212,6 +212,8 @@ pub enum Host {
     OldManLesson,
     /// A map cell's metatile changed (setmetatile), on the current map, at map coordinates.
     SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
+    /// `getplayerxy`: the player's cell goes into the two variables (their numbers), x then y.
+    PlayerXy { x: u16, y: u16 },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -833,6 +835,12 @@ impl Vm {
             "hidemoneybox" => return Ok(Some(Host::MoneyBox(false))),
             "pokemart" => return Ok(Some(Host::Pokemart(self.word(data)?))),
             // scrcmd.c ScrCmd_setmetatile: x, y, the metatile and whether it blocks, each through VarGet.
+            // ScrCmd_getplayerxy (scrcmd.c 867-875): two variables read as they are written (GetVarPointer, not VarGet), the
+            // player's x and y (gSaveBlock1Ptr->pos) put in them. The field knows where the player stands.
+            "getplayerxy" => {
+                let (x, y) = (self.half(data)?, self.half(data)?);
+                return Ok(Some(Host::PlayerXy { x, y }));
+            }
             "setmetatile" => {
                 let (x, y) = (self.value(data, state)?, self.value(data, state)?);
                 let (metatile, impassable) = (self.value(data, state)?, self.value(data, state)? != 0);

@@ -89,8 +89,6 @@ NOT_YET_GROUPS = {
         'Script_TakeBerryPowder': "Cerulean's berry powder vendor (House 5)",
     },
     'the S.S. ANNE (0.13.0 R3)': {
-        'getplayerxy': 'SSAnne_Exterior_ExitSSAnne: the player cell into two vars',
-        'DoSSAnneDepartureCutscene': 'SSAnne_Exterior_ExitSSAnne: the horn, the ship sliding out with smoke and wake',
     },
     'the Day Care (0.13.0)': {
         'GetNumLevelsGainedForRoute5DaycareMon': 'Route5_PokemonDayCare_EventScript_CheckOnMon (data/scripts/day_care.inc)',

@@ -46,6 +46,7 @@ pub mod heal_scene;
 pub mod item_pc;
 pub mod pc_menu;
 pub mod teleporter_scene;
+pub mod ss_anne_scene;
 pub mod rooms;
 #[cfg(test)]
 mod water_rule;
