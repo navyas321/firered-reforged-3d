@@ -1,19 +1,24 @@
 {
  "_comment": "SF-7: what each Let's Go field material and node is, one table for the whole game. A material takes the kind of the first row one of whose patterns (a regular expression, searched in the lower-case name) it matches. Read by scenery_kinds.py; checked on the ten areas by test_scenery_kinds.py.",
  "materials": [
+  {"kind": "bridge", "patterns": ["^bridge"]},
   {"kind": "water", "patterns": ["^sea", "^wave", "water", "^river"]},
   {"kind": "walk", "patterns": ["^grass_s", "^flower", "^grassdecoration", "^lighttable", "^bm_comlight", "shadow(?!table)"]},
+  {"kind": "prop", "patterns": ["^streetlamp"]},
   {"kind": "tree", "patterns": ["miki", "^shadowtable", "tree", "^stem"]},
-  {"kind": "building", "patterns": ["^bldg_", "^house", "^rooftile", "^roof", "^window", "^doorway", "^wall", "^lab", "^build", "^t\\d+_house", "^signboard_window", "^gate", "^cavegate"]},
+  {"kind": "building", "patterns": ["^bldg_", "^house", "^rooftile", "^roof", "^window", "^doorway", "^wall", "^lab", "^build", "^t\\d+_house", "^signboard_window", "^gate", "^cavegate", "^bike01_t004", "^signboard01_03_area04$"]},
   {"kind": "ladder", "patterns": ["^ladder"]},
   {"kind": "sign", "patterns": ["signboard"]},
   {"kind": "fence", "patterns": ["fence"]},
-  {"kind": "prop", "patterns": ["^lamp", "^plant", "^roadbench"]},
+  {"kind": "prop", "patterns": ["^lamp", "^plant", "^roadbench", "^fountain"]},
   {"kind": "rock", "patterns": ["^cliff", "^rockmask", "^rock"]},
-  {"kind": "paving", "patterns": ["^tile", "^asphalt", "^roadstone", "roadtile"]},
+  {"kind": "paving", "patterns": ["^tile", "^asphalt", "^roadstone", "roadtile", "^stairs"]},
   {"kind": "ground", "patterns": ["^grass", "^soil", "^greenblend", "^block", "^grd"]}
  ],
  "sign_nodes": ["signboard"],
+ "building_signs": ["^signboard01_03_area04$"],
+ "fountains": ["^fountain"],
+ "bridge_deck": ["^bridge02", "^bridge01_.*_02$"],
  "encounter_grass": ["^grass_s"],
  "door_nodes": ["inndoor", "doorway", "door_frame", "_entrance", "cave_gate"],
  "door_kinds": [
@@ -23,6 +28,6 @@
   {"kind": "shop", "patterns": ["_shop", "mart"]},
   {"kind": "gym", "patterns": ["_gym", "gym"]},
   {"kind": "museum", "patterns": ["museum"]},
-  {"kind": "house", "patterns": ["minka", "house", "home", "school", "lab", "inndoor", "doorway", "door_frame"]}
+  {"kind": "house", "patterns": ["minka", "house", "home", "school", "lab", "inndoor", "doorway", "door_frame", "cottage"]}
  ]
 }

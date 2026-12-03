@@ -9,6 +9,10 @@
   "road001_00": [
    -8.86,
    40.09
+  ],
+  "road004_2_00": [
+   26.0,
+   0.0
   ]
  },
  "models": [
@@ -382,7 +386,7 @@
     26.0,
     0.0
    ],
-   "how": "registration",
+   "how": "released",
    "band": [
     30,
     108,
@@ -408,6 +412,27 @@
     0.542,
     0.184,
     0.36
+   ]
+  },
+  {
+   "map": "cerulean",
+   "area": "area04",
+   "model": "town004_00",
+   "root": [
+    -82.0,
+    10.0
+   ],
+   "how": "chain from route4, chain start (register_areas.py settles it on the game files)",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "chain_start": [
+    -82.0,
+    10.0
    ]
   }
  ]

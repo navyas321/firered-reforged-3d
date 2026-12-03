@@ -83,14 +83,16 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
-    if scenery_kinds.is_sign_node(p['path']):
-        return 'sign'        # MC-4: a sign's glass (a `bldg_*` material) is the sign's
+    if scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n, _ in p['tris']):
+        return 'sign'        # MC-4: a sign's glass (a `bldg_*` material) is the sign's (CE-6: not a building's own big sign)
     count = {}
     for name, _ in p['tris']:
         k = scenery_kinds.kind(name)
         if k == 'rock' and cave:
             k = 'wall'
         count[k] = count.get(k, 0) + 1
+    if count.get('bridge') and count['bridge'] * 2 >= len(p['tris']):
+        return 'bridge'      # CE-3: a bridge (deck, rails, pillars) is never taken away and is no ground, no thing that stands
     standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
     if standing:
         return max(standing, key=standing.get)
@@ -461,12 +463,12 @@ def kit_grass(g_cells, have, cave):
     return out
 
 
-def ponds(fm, ground):
+def ponds(fm, ground, cells=None):
     """S-17: FireRed's water cells as ponds (groups of cells side by side): [{set: {cells}, level}]; a pond's level is one rim
     (0.12) below the lowest ground (`ground(x, z)`) among the cells that are not water beside it, or below its own lowest
-    ground when it has no bank (a pond at the map's edge)."""
+    ground when it has no bank (a pond at the map's edge). `cells`: only these water cells (CE-5: the ones Let's Go leaves dry)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W' and (cells is None or (x, z) in cells)}
     out = []
     for group in patches(water):
         banks = {(x + dx, z + dz) for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))

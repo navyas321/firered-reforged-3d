@@ -2044,11 +2044,11 @@ mod tests {
                 _ => Box::new(move |x, z| 7. * (1. - (x + 0.5) / 8.).max(0.) * (1. - 0.3 * (z + 0.5) / h)),
             }
         };
-        let known = ["pallet", "route1", "route22", "route4"];
+        let known = ["pallet", "route1", "route22", "route4", "cerulean"];
         let mut checked = std::collections::BTreeSet::new();
-        // The installed import's four maps, each alone, and every pair of them.
+        // The installed import's maps, each alone, and every pair of them.
         let mut sets: Vec<Vec<&str>> = known.iter().map(|k| vec![*k]).collect();
-        sets.extend((0..4).flat_map(|i| (i + 1..4).map(move |j| vec![known[i], known[j]])));
+        sets.extend((0..known.len()).flat_map(|i| (i + 1..known.len()).map(move |j| vec![known[i], known[j]])));
         sets.push(known.to_vec());
         for set in sets {
             let mut scenery = Scenery::default();
@@ -2070,7 +2070,7 @@ mod tests {
                 }
             }
         }
-        for pair in [("viridian", "route1"), ("route1", "viridian"), ("viridian", "route22"), ("route2", "viridian"), ("pewter", "route2"), ("route2", "pewter"), ("pewter", "route3"), ("route3", "route4"), ("pallet", "route1")] {
+        for pair in [("viridian", "route1"), ("route1", "viridian"), ("viridian", "route22"), ("route2", "viridian"), ("pewter", "route2"), ("route2", "pewter"), ("pewter", "route3"), ("route3", "route4"), ("pallet", "route1"), ("cerulean", "route4"), ("route4", "cerulean"), ("cerulean", "route24")] {
             assert!(checked.contains(&(pair.0.to_string(), pair.1.to_string())), "{pair:?} was not checked");
         }
         assert!(checked.len() > 40, "{} pairs", checked.len());

@@ -473,7 +473,7 @@ def _ground_lookup(m, mesh, cols, weight):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -485,6 +485,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
+    bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
+    whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
     m = load_model(mdl_path)
     g = GLB()
@@ -555,6 +557,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 for r in solid:
                     sx, sz, k = sums[r]
                     dy[r] += thing_lift(sx / k, sz / k)
+            if bridge is not None and bridge_dy is not None:
+                for poly in mesh['polys']:
+                    if bridge(m['materials'][poly['material']]['name'] or ''):
+                        for r in {owner[v] for v in poly['faces']}:
+                            dy[r] = bridge_dy
             pos = [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):

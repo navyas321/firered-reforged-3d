@@ -199,6 +199,8 @@ def is_building(p):
 
 
 def is_sign(p):
+    if p['mats'] and all(scenery_kinds.is_building_sign(n) for n in p['mats']):
+        return False        # CE-6: a building's own big sign (the Bike Shop's) moves with its building
     return (any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
             or scenery_kinds.is_sign_node(p['path']))      # MC-4: a sign's glass goes with its sign
 

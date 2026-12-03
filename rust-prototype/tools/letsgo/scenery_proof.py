@@ -73,6 +73,74 @@ def floating_props(out, entry, hj, ground):
     return sorted(bad)
 
 
+WADE = 0.3     # CE-3: water drawn within this of the player's height, with no ground between, is water under the player
+
+
+def drawn_tops(out, entry, hj, w, h):
+    """CE-3, CE-5: from the scenes as written, per sample of the height file: the highest water surface drawn there and the highest
+    ground (or bridge deck) drawn there; None where there is none. The game's own fill (the file's holes) is ground at the player's height."""
+    import terrain
+    res = hj['res']
+    cave = bool(entry.get('cave'))
+    water = [[None] * (w * res) for _ in range(h * res)]
+    ground = [[None] * (w * res) for _ in range(h * res)]
+    for s in entry['scenes']:
+        if s.get('fills'):
+            continue
+        for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True):
+            k = scenery_kinds.kind(mat)
+            if k == 'water':
+                grid = water
+            elif terrain.is_ground(mat, cave) or scenery_kinds.is_bridge_deck(mat):
+                grid = ground
+            else:
+                continue
+            for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, w * res, h * res):
+                if grid[j][i] is None or y > grid[j][i]:
+                    grid[j][i] = y
+    for j, row in enumerate(hj.get('holes') or []):
+        for i, c in enumerate(row):
+            if c == '1' and ground[j][i] is None:
+                ground[j][i] = terrain.sample(res, hj['grid'], (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
+    return water, ground
+
+
+def water_under_player(fm, hj, water, ground):
+    """CE-3: the cells one walks on whose middle has water drawn within WADE of the player's height and no ground or deck at or above
+    that water (up to a step above the player): one would wade there. Must be 0."""
+    import terrain
+    res = hj['res']
+    found = []
+    for z, row in enumerate(fm['tiles']):
+        for x, ch in enumerate(row):
+            if not area_rules.walkable(fm, x, z):
+                continue
+            j, i = z * res + res // 2, x * res + res // 2
+            wl = water[j][i]
+            if wl is None:
+                continue
+            g = terrain.sample(res, hj['grid'], x, z)
+            top = ground[j][i]
+            if abs(wl - g) <= WADE and not (top is not None and top >= wl - 0.02):
+                found.append((x, z))
+    return found
+
+
+def dry_water(fm, hj, water):
+    """CE-5: FireRed's water cells with no water drawn (under half of the cell's samples) and no pond of the game's: must be 0."""
+    res = hj['res']
+    ponded = {tuple(c) for p in hj.get('ponds', []) for c in p['cells']}
+    found = []
+    for z, row in enumerate(fm['tiles']):
+        for x, ch in enumerate(row):
+            if ch != 'W' or (x, z) in ponded:
+                continue
+            wet = sum(1 for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res) if water[j][i] is not None)
+            if wet * 2 < res * res:
+                found.append((x, z))
+    return found
+
+
 def counts(out, mid, entry, maps):
     fm = maps[mid]
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
@@ -107,7 +175,8 @@ def counts(out, mid, entry, maps):
     uncovered = [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'X' and hj['cover'][z][x] < 0.5]
     filled = {tuple(f['cell']) for f in hj.get('fill', []) if f.get('drawn')}
     unfilled = [c for c in uncovered if c not in filled]
-    return dict(map=mid, entries=len(entries), doors_on=on, standing_on_walkable=len(standing),
+    water, drawn = drawn_tops(out, entry, hj, w, h)
+    return dict(map=mid, entries=len(entries), doors_on=on, wade=water_under_player(fm, hj, water, drawn), dry_water=dry_water(fm, hj, water), standing_on_walkable=len(standing),
                 blocking=sum(row.count('X') for row in fm['tiles']), uncovered=len(uncovered), unfilled=len(unfilled),
                 unclassified=len(scenery_kinds.unclassified(m for m in mats if m)),
                 grass_missing=len(hj.get('grass_missing', [])), models=len(entry.get('models', [])) or 1,
@@ -129,7 +198,8 @@ def risers(fm, hj):
 # The README's areas (tests/readme_facts.rs AREAS): which rows a map's scenery answers for.
 AREAS = [('Pallet Town', ['pallet']), ('Route 1', ['route1']), ('Viridian City', ['viridian']), ('Route 22', ['route22']),
          ('Route 2', ['route2']), ('Viridian Forest', ['viridian_forest']), ('Pewter City', ['pewter']),
-         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4'])]
+         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4']),
+         ('The rest of Kanto', ['cerulean'])]
 
 
 def readme_rows():
@@ -164,14 +234,14 @@ def main(argv):
     import import_letsgo_field
     print('| Map | Models | Entries with door on / all | Buildings scaled down | Standing on walkable cells | '
           'Blocking cells under half covered / all (left bare after fills) | Unclassified materials | '
-          'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Walkable-to-walkable risers | Drawn by the game (MAPS) | README says |')
-    print('|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+          'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Walkable-to-walkable risers | Water under the player | FireRed water with none drawn | Drawn by the game (MAPS) | README says |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
     detail = []
     bad = False
     for mid in want:
         c = counts(out, mid, manifest[mid], maps)
         print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['shrunk']} | {c['standing_on_walkable']} | "
-              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | {len(c['cliff_faces'])} | {len(c['floating_props'])} | {len(c['risers'])} | "
+              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | {len(c['cliff_faces'])} | {len(c['floating_props'])} | {len(c['risers'])} | {len(c['wade'])} | {len(c['dry_water'])} | "
               f"{'Yes' if mid in import_letsgo_field.MAPS or mid in import_letsgo_field.UPCOMING else 'No'} | {says(readme, mid)} |")
         for cell, (scene, kind, node) in c['standing_cells']:
             detail.append(f'- {mid} cell {list(cell)}: {kind} {node} ({scene})')
@@ -183,7 +253,11 @@ def main(argv):
             detail.append(f'- {mid} prop at {x}, {z}: its base is {d} tiles from the ground')
         for a, b2, d in c['risers'][:8]:
             detail.append(f'- {mid} cells {list(a)} and {list(b2)}: a riser of {d} between two walkable cells')
-        bad |= bool(c['risers'])
+        for cell in c['wade'][:8]:
+            detail.append(f'- {mid} cell {list(cell)}: water is drawn at the height one walks at, with no ground or deck between (CE-3)')
+        for cell in c['dry_water'][:8]:
+            detail.append(f'- {mid} cell {list(cell)}: FireRed has water here and none is drawn (CE-5)')
+        bad |= bool(c['risers']) or bool(c['wade']) or bool(c['dry_water'])
         if c['cave']:
             # MC-2: no walkable cell's floor is the game's hole fill; MC-3: every ladder warp of the floor has its ladder.
             for cell in c['hole_cells']:
