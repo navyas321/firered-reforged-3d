@@ -41,6 +41,7 @@ pub mod sound_names;
 pub mod heal_scene;
 pub mod pc_menu;
 pub mod teleporter_scene;
+pub mod ss_anne_scene;
 pub mod rooms;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;

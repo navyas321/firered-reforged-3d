@@ -18,6 +18,7 @@ mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
 mod teleporter_screen;
+mod ss_anne_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod sound_proof;
@@ -1330,6 +1331,8 @@ fn main() {
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .add_systems(Update, teleporter_screen::update.after(models::update))
+        .init_resource::<ss_anne_screen::ShipDraw>()
+        .add_systems(Update, ss_anne_screen::update.after(models::update))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)

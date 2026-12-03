@@ -171,6 +171,8 @@ pub(super) struct Field {
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
+    /// The S.S. ANNE leaving (Vermilion's harbour): the ship, its wake and its smoke, drawn by ss_anne_screen.rs.
+    pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
 }
 impl Field {
     /// A script applies the movement at `address` to the person `id`: the bows in it are counted for them (actors.rs).
@@ -281,6 +283,7 @@ impl Field {
             pc: Default::default(),
             fade: Default::default(),
             teleporter: Default::default(),
+            departure: Default::default(),
         }
     }
     /// A host step (battle result, movement, ...) is still pending.
@@ -359,6 +362,8 @@ impl Field {
         self.before_game = None;
         self.before_actors = None;
         self.actors.clear_tasks();
+        // A scene a script began ends with it (the ship has been taken off the map by then, when the script ran to its end).
+        self.departure.clear();
         // RemoveCameraObject: the camera is the player's again, whatever ended the script.
         self.actors.remove_camera();
         // What a script lit or opened ends with it, in this one place (an end, an early end, "I'm stuck"): the PC's screen goes dark.
@@ -1871,9 +1876,12 @@ pub(super) fn update(
     let frames = (delta * firered_native_prototype::TICK_HZ) as f32;
     script_music.tick(frames, sound.sounds.fanfare_waiting());
     field.fade.tick(frames);
+    // The ship's second horn (Task_SSAnneRun) is asked for inside the frames' loop and sounded after it.
+    let mut ship_horn = false;
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            ship_horn |= field.departure.tick().horn;
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
@@ -1886,6 +1894,9 @@ pub(super) fn update(
         }
         Ok(())
     })();
+    if ship_horn {
+        sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
+    }
     if let Some(Host::WildBattle) = field.waiting.clone() {
         if battle.active {
             return;
@@ -1986,6 +1997,7 @@ pub(super) fn update(
             field.encounters.reset_modifiers();
             field.pc.clear();
             field.teleporter.clear();
+            field.departure.clear();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
             if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
                 session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
@@ -2324,6 +2336,12 @@ pub(super) fn update(
                         before.keep_players_work(&session.state, firered_native_prototype::core::PlayersScreen::Boxes);
                     }
                 }
+                // The ship is leaving (special DoSSAnneDepartureCutscene, then waitstate): the script goes on when its task ends.
+                Host::Special { ref name, .. } if name == "DoSSAnneDepartureCutscene" => {
+                    if field.departure.active() {
+                        return Ok(());
+                    }
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -2597,6 +2615,11 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {}
+                    Host::PlayerXy { x, y } => {
+                        let at = simulation.game.position;
+                        session.state.events.var_set(x, at.0 as u16)?;
+                        session.state.events.var_set(y, at.1 as u16)?;
+                    }
                     // Waits the field makes itself after the two below; the script never asks for them.
                     Host::WaitMusicPause | Host::WaitScreenFade => {}
                     // The music a script asks for (script_music.rs): at the command, through the one path every song takes.
@@ -2700,6 +2723,17 @@ pub(super) fn update(
                         "HallOfFamePCBeginFade" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
                             stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
+                            return Ok(());
+                        }
+                        // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
+                        // (ss_anne_scene.rs); the script's waitstate holds it. The boat is the map's object 1 (LOCALID_SS_ANNE), and its place
+                        // on the screen is where a camera on the player puts it.
+                        "DoSSAnneDepartureCutscene" => {
+                            sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
+                            let player = simulation.game.position.0;
+                            let boat = field.actors.actors.iter().find(|a| a.object.local_id == 1).map_or(player, |a| a.at.0);
+                            field.departure.start(firered_native_prototype::ss_anne_scene::boat_screen_x(boat, player));
+                            field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
                         "AnimatePcTurnOn" => field.pc.turn_on(simulation.game.position, simulation.game.facing),
@@ -4920,6 +4954,122 @@ mod scripted_walk_tests {
         }
         { let w = app.world(); let (f, sim) = (w.resource::<Field>(), w.resource::<Simulation>()); assert!(ran && ended, "the guide's script did not run to its end: ran {ran} ended {ended} walked {walked} entering {} label {} map {} pos {:?} dialogue {:?} locked {} waiting {}", f.entering(), f.script_label, sim.game.map, sim.game.position, sim.game.dialogue, sim.game.script_locked, f.waiting.is_some()); }
         assert!(walked > 100, "the script walked the player only {walked} frames");
+    }
+}
+
+/// 0.13.0 T-4: the S.S. ANNE leaves as the player sees the script play.
+#[cfg(test)]
+mod ss_anne_tests {
+    use super::*;
+    use firered_native_prototype::sound::Request;
+    use firered_native_prototype::Cell;
+
+    /// VAR_MAP_SCENE_VERMILION_CITY (include/constants/vars.h) and FLAG_HIDE_SS_ANNE (flags.h).
+    const SCENE: u16 = 0x407E;
+    const HIDE_SS_ANNE: u16 = 0x087;
+
+    /// The player comes out of the ship onto the harbour with the CUT in his bag (the scene variable at 1), and the field's own
+    /// update plays SSAnne_Exterior_ExitSSAnne: `getplayerxy` reads where he stands, the 50 frames' wait, the horn, the ship slides
+    /// a fifth of a pixel a frame until its x is below -120 pixels (FireRed's `Task_SSAnneRun` on the screen's x the camera gives
+    /// it), the horn again, 40 frames, the ship's object is taken off the map (FLAG_HIDE_SS_ANNE), RED walks up and is warped to
+    /// Vermilion, where the scene variable goes on to 3 (the sailor says the ship set sail).
+    #[test]
+    fn the_ship_leaves_as_the_player_sees_firered_s_script_play() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "ssanne_exterior");
+        game.map = "ssanne_exterior".into();
+        // The cell he comes out on: the corridor's door (32, 14), south of FireRed's y 7, so the script has him turn in place.
+        game.position = Cell(32, 14);
+        game.facing = Cell(0, 1);
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        session.state.events.var_set(SCENE, 1).unwrap();
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.music = false;
+        prefs.quick_start = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(true, Default::default(), true))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        let (mut began, mut slid, mut wake_seen, mut puffs_seen, mut waited) = (None, 0, false, 0usize, 0u32);
+        let mut boat_cell = None;
+        for frame in 0..30_000u32 {
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            let world = app.world();
+            let (field, simulation) = (world.resource::<Field>(), world.resource::<Simulation>());
+            if boat_cell.is_none() {
+                boat_cell = field.actors.actors.iter().find(|a| a.object.local_id == 1 && a.present).map(|a| a.at.0);
+            }
+            let d = &field.departure;
+            if d.active() {
+                began.get_or_insert(frame);
+                slid = slid.min(d.boat_offset());
+                wake_seen |= d.wake_offset().is_some();
+                puffs_seen = puffs_seen.max(d.smoke_offsets().len());
+                // The script holds (`waitstate`) while the task runs: the player has not been warped away.
+                assert_eq!(simulation.game.map, "ssanne_exterior", "frame {frame}");
+            } else if began.is_none() {
+                waited += 1;
+            }
+            if simulation.game.map == "vermilion" && !field.active() && !field.entering() && world.resource::<Session>().state.events.var_get(SCENE).unwrap() == 3 {
+                break;
+            }
+        }
+        let world = app.world();
+        let (field, simulation, session) = (world.resource::<Field>(), world.resource::<Simulation>(), world.resource::<Session>());
+        let boat = boat_cell.expect("the ship's object stood on the harbour");
+        // The ship began after the script's wait of 50 frames, and slid until its x on the screen was below -120 pixels: the camera on
+        // the player (cell 32) puts the boat's cell at 120 + 16 * (boat - 32); the first x2 that takes it below is -(that + 121).
+        assert!(began.is_some() && waited >= 50, "the departure began after {waited} frames of the script: {began:?}");
+        let start = 120 + 16 * (boat - 32);
+        assert_eq!(slid, -(start + 121), "the boat slid a pixel every five frames, to the frame its x was below -120");
+        assert!(wake_seen && puffs_seen >= 1, "the wake and the smoke were there (wake {wake_seen}, puffs {puffs_seen})");
+        // The horn at the special and again when the ship is gone: SE_SS_ANNE_HORN twice, none of its own at any other time.
+        let horns = session_horns(app.world());
+        assert_eq!(horns, 2, "the horn sounded {horns} times");
+        // Afterwards: the object is off the map, the player stands in Vermilion where the scene walked him, the scene variable is 3.
+        assert!(session.state.events.flag_get(HIDE_SS_ANNE), "the ship's object was removed");
+        assert_eq!(session.state.events.var_get(SCENE).unwrap(), 3);
+        assert_eq!(simulation.game.map, "vermilion");
+        assert_eq!(simulation.game.position, Cell(23, 32), "warped to (23, 34) and walked up two");
+        assert!(!field.departure.begun(), "the scene is over with the script");
+    }
+
+    /// How many times SE_SS_ANNE_HORN was asked for.
+    fn session_horns(world: &bevy::prelude::World) -> usize {
+        let sound = world.resource::<super::super::sound_device::SoundPlayer>();
+        sound.sounds.requests().iter().filter(|r| **r == Request::Effect(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN)).count()
     }
 }
 
