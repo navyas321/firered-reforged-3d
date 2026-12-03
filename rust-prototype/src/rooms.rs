@@ -831,6 +831,15 @@ mod tests {
         assert_eq!(
             built,
             [
+                "CeruleanCity_BikeShop",
+                "CeruleanCity_Gym",
+                "CeruleanCity_House1",
+                "CeruleanCity_House2",
+                "CeruleanCity_House3",
+                "CeruleanCity_House4",
+                "CeruleanCity_House5",
+                "CeruleanCity_Mart",
+                "CeruleanCity_PokemonCenter_1F",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_ProfessorOaksLab",
