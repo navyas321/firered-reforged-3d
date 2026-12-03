@@ -8,6 +8,7 @@ pub mod added_moves;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
+pub mod doors;
 pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
@@ -170,7 +171,9 @@ pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
     map.warps
         .iter()
         .map(|w| {
-            let mark = own(behavior(w.at)).unwrap_or_else(|| {
+            // BL-3256: a cell added beside a stairs' warp is the same way through, marked as its neighbour is.
+            let lane = if w.source_index == LANE { map.warps.iter().filter(|v| v.source_index != LANE && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1).find_map(|v| own(behavior(v.at))) } else { None };
+            let mark = lane.or_else(|| own(behavior(w.at))).unwrap_or_else(|| {
                 [Cell(-1, 0), Cell(1, 0), Cell(0, -1), Cell(0, 1)]
                     .into_iter()
                     .filter_map(|d| own(behavior(Cell(w.at.0 + d.0, w.at.1 + d.1))))
@@ -249,6 +252,8 @@ pub struct Sign {
     #[serde(default)]
     pub facing: Option<String>,
 }
+/// The `source_index` of a warp the game adds beside FireRed's own (BL-3256: the other cells of a stairs' landing).
+pub const LANE: usize = usize::MAX;
 #[derive(Clone, Debug, Deserialize)]
 pub struct Warp {
     pub at: Cell,
@@ -359,6 +364,11 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
         }
+        for m in &mut w.maps {
+            rooms::complete_stair_warps(m);
+        }
+        // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
+        doors::complete_door_warps(&mut w.maps);
         w.validate()?;
         Ok(w)
     }
@@ -736,8 +746,8 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     if ledge(m.behavior(q), d) {
         return Collision::Ledge;
     }
-    // TryDoorWarp is handled before ordinary collision in field_control_avatar.c.
-    if d == NORTH && m.behavior(q) == 0x69 && m.warps.iter().any(|w| w.at == q) {
+    // TryDoorWarp and the down-left stair landing are handled before ordinary collision in field_control_avatar.c.
+    if d == NORTH && [0x69, 0x6f].contains(&m.behavior(q)) && m.warps.iter().any(|w| w.at == q) {
         return Collision::None;
     }
     if !m.terrain_walkable(q)
@@ -978,7 +988,8 @@ impl Game {
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let m = world.map(&self.map);
-            let d = if m.behavior(self.position) == 0x69 {
+            let d = if [0x69, 0x6f].contains(&m.behavior(self.position)) {
+                // A door and FireRed's down-left stair landing both put the player on the room-side cell to the south.
                 Some(SOUTH)
             } else if [0x65, 0x67].contains(&m.behavior(self.position)) {
                 Some(NORTH)
@@ -1513,6 +1524,26 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("home", Cell(4, 7)));
         complete(&mut g, &w, SOUTH, false);
         assert_eq!((&*g.map, g.position), ("pallet", Cell(6, 8)));
+    }
+    #[test]
+    fn bedroom_stair_landing_steps_onto_the_room_floor() {
+        let w = world();
+        let mut g = Game::new(&w, "home");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 3)));
+    }
+    #[test]
+    fn bedroom_down_stair_warp_can_be_entered_from_the_room_floor() {
+        let w = world();
+        assert_eq!(
+            collision(&w, "bedroom", Cell(10, 3), 0, NORTH),
+            Collision::None
+        );
+        let mut g = Game::new(&w, "bedroom");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("home", Cell(10, 2)));
     }
     #[test]
     fn source_ledges() {

@@ -544,6 +544,8 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
 fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) -> Vec<Beat> {
     let mut beats: Vec<Beat> = Vec::new();
     let mut clicked = false;
+    // A catch has its own song; the experience it gives (Modern) does not start the victory music over it.
+    let caught_turn = events.iter().any(|e| matches!(e, ShowEvent::BallClick));
     for e in events {
         beats.extend(event_sounds(e));
         match e {
@@ -551,7 +553,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::Line { text, id } => {
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
                 match id.as_deref() {
-                    Some("STRINGID_PKMNGAINEDEXP") => beats.push(Beat::WinMusic { wild: true }),
+                    Some("STRINGID_PKMNGAINEDEXP") if !caught_turn => beats.push(Beat::WinMusic { wild: true }),
                     Some("STRINGID_PLAYERDEFEATEDTRAINER1") => beats.push(Beat::WinMusic { wild: false }),
                     _ => {}
                 }
@@ -643,7 +645,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
 /// FireRed's order after "Gotcha!" (BattleScript_SuccessBallThrow): `first` (trysetcaughtmondexflags found a new kind) "{mon}'s data was added to
 /// the POKeDEX." and its page, then, with the nickname question on (`ask`), the question; FireRed says nothing of where a Pokemon that
 /// joined the team went, so with the question on that line of this game's is left out.
-fn catch_beats(mut beats: Vec<Beat>, foe: &str, first: bool, ask: bool) -> Vec<Beat> {
+fn gotcha_beats(mut beats: Vec<Beat>, foe: &str, first: bool, ask: bool) -> Vec<Beat> {
     let Some(at) = beats.iter().position(|b| matches!(b, Beat::Page(l) | Beat::Line(l) if l.starts_with("Gotcha!"))) else { return beats };
     let mut extra = Vec::new();
     if first {
@@ -655,7 +657,15 @@ added to the POKéDEX.", foe.to_uppercase())));
         extra.push(Beat::Flow(FlowStage::Ask));
         beats.retain(|b| !matches!(b, Beat::Line(l) if l.ends_with("was added to your team.")));
     }
-    beats.splice(at + 1..at + 1, extra);
+    // Experience a catch gave (Modern) comes first, with its bar and its level-up lines: then the Pokédex page and the question.
+    let mut after = at + 1;
+    if let Some(last) = beats.iter().rposition(|b| matches!(b, Beat::ExpFill { .. })) {
+        after = after.max(last + 1);
+        while matches!(beats.get(after), Some(Beat::Sound(..) | Beat::Line(_) | Beat::Page(_) | Beat::Message(..))) {
+            after += 1;
+        }
+    }
+    beats.splice(after..after, extra);
     beats
 }
 
@@ -797,15 +807,31 @@ pub(super) struct Player {
     /// The after-catch screen the queue waits at, and its answer (set by after_catch.rs).
     pub flow: Option<FlowStage>,
     pub flow_done: bool,
+    /// BL-3288: the message box is empty from the moment a flow screen begins until the next line (FireRed's own print of the question
+    /// clears the window, battle_message.c BattlePutTextOnWindow: the data line does not stay under "Give a nickname...").
+    pub line_cleared: bool,
     /// A scripted battle (scripted_battle.rs): the battle takes no choice of the player's, though its buttons are drawn.
     pub demo: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
     pub exp_bar: Option<(u32, u32)>,
 }
 
+/// The experience bar as it stood before the turn's first fill: its start and its size (None: the turn gives no experience).
+fn exp_bar_before(beats: &[Beat]) -> Option<(u32, u32)> {
+    beats.iter().find_map(|b| match b {
+        Beat::ExpFill { from, max, .. } => Some((*from, *max)),
+        _ => None,
+    })
+}
+
 impl Player {
+    /// The line the message box shows now: the last one said, or none while a flow screen has cleared the box.
+    pub fn box_line(&self) -> String {
+        if self.line_cleared { String::new() } else { self.shown.last().cloned().unwrap_or_default() }
+    }
     pub fn begin(&mut self, beats: Vec<Beat>) {
         *self = Self::default();
+        self.exp_bar = exp_bar_before(&beats);
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
     }
@@ -1083,10 +1109,12 @@ impl Player {
             self.t = 0.;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
+                self.line_cleared = false;
             }
             match self.current.clone() {
                 Some(Beat::Flow(stage)) => {
                     self.flow = Some(stage);
+                    self.line_cleared = true;
                     self.flow_done = false;
                 }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
@@ -1181,7 +1209,22 @@ impl Player {
             Beat::Wait(secs) => self.t >= *secs,
             Beat::Choose => false,
             // The after-catch screens answer for themselves (after_catch.rs sets `flow_done`).
-            Beat::Flow(_) => std::mem::take(&mut self.flow_done),
+            Beat::Flow(stage) => {
+                let done = std::mem::take(&mut self.flow_done);
+                // The screen is answered: it is no longer open, or the next frame opens it again (a first catch's page counted twice).
+                if done {
+                    self.flow = None;
+                }
+                // FD-1 (CreateMonPicSprite after DexScreen_RegisterMonToPokedex): the battle comes back with the caught Pokemon standing where
+                // the foe stood, the ball gone, until the nickname question.
+                if done && *stage == FlowStage::Dex {
+                    self.inside[1] = 0.;
+                    self.ball = None;
+                    self.ball_clip = None;
+                    self.view = Some(View::Main);
+                }
+                done
+            }
             Beat::Throw(item) => {
                 // AnimTask_ThrowBallSpecial_PlaySfx: SE_BALL_THROW; SpriteCB_ThrowBall_ShrinkMon: SE_BALL_TRADE as the
                 // Pokemon is pulled in; SpriteCB_ThrowBall_Bounce: SE_BALL_BOUNCE_1 as the ball first lands.
@@ -1445,6 +1488,11 @@ impl Player {
             self.current = None;
         }
         self.turns_begun = true;
+        // The engine has already given the experience; the bar shows what it was until the fill's own beat, after the
+        // move, the faint and the line (BL-3272: FireRed's order is the attack, the faint, then the experience).
+        if let Some(bar) = exp_bar_before(&beats) {
+            self.exp_bar = Some(bar);
+        }
         self.queue.extend(beats);
     }
 }
@@ -1577,7 +1625,7 @@ pub(super) fn run(
             if kept && screen.battle.caught {
                 let first = cry_species(&session.data, &screen.battle.mons[1].species).is_ok_and(|id| !session.state.pokedex.caught(id));
                 let ask = session.state.rules().nickname_after_catch();
-                beats = catch_beats(beats, &foe, first, ask);
+                beats = gotcha_beats(beats, &foe, first, ask);
             }
             d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {
@@ -1687,6 +1735,30 @@ mod tests {
         assert_eq!(asked, [Ask::Hook("exp"), Ask::Stop("exp"), Ask::Hook("level.full")]);
         assert_eq!(p.exp_bar, Some((0, 100)), "the next level's bar starts empty");
         assert!(firered_native_prototype::sound_hooks::lookup("level.full").is_some());
+    }
+
+    /// BL-3272: the experience was given by the engine before the move was shown, but the bar stands where it was while the
+    /// move, the faint and the lines play, and fills only at its own beat.
+    #[test]
+    fn the_experience_bar_waits_for_the_move_and_the_faint() {
+        let mut p = Player::default();
+        let events = [
+            ShowEvent::Line { text: "Wild PIDGEY
+fainted!".into(), id: None },
+            ShowEvent::ExpBar { side: 0, from: 10, to: 40, max: 100, level_up: false, stats: None },
+        ];
+        let mut beats = vec![Beat::Wait(1.0)];
+        beats.extend(turn_beats(&events, false, "PIDGEY", true));
+        p.chosen(beats);
+        assert_eq!(p.exp_bar, Some((10, 100)), "before the turn plays: the bar as it was, not the experience already given");
+        for _ in 0..30 {
+            p.step(1. / 60., false, false);
+            assert_eq!(p.exp_bar, Some((10, 100)), "while the first beats play the bar stays");
+        }
+        for _ in 0..900 {
+            p.step(1. / 60., true, false);
+        }
+        assert_eq!(p.exp_bar, Some((40, 100)), "the fill, once its beat has come");
     }
 
     /// W-3: the sounds a turn's events ask for, in order: the beats played to the end at 60 frames a second (a stage
@@ -3095,18 +3167,44 @@ mod tests {
         assert!(waits_for_button(firered_native_prototype::engine::SPEECH_ID));
     }
 
+    /// BL-3288: the nickname question (a flow screen) clears the message box: the data line does not stay under it, and the next line
+    /// shows as usual.
+    #[test]
+    fn a_flow_screen_clears_the_message_box() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Page("PIDGEY's data was
+added to the POKéDEX.".into()), Beat::Flow(FlowStage::Ask), Beat::Line("PIDGEY was added to your team.".into()), Beat::Choose]);
+        let mut cleared = false;
+        let mut after = String::new();
+        for frame in 0..3000 {
+            // A passes the page; the screen answers itself once it has been up a while.
+            p.step(1. / 60., frame % 5 == 0, false);
+            if p.flow == Some(FlowStage::Ask) {
+                cleared |= p.box_line().is_empty();
+                assert!(p.box_line().is_empty(), "the data line is gone while the question is up");
+                if frame % 7 == 0 {
+                    p.flow_done = true;
+                }
+            } else if cleared && after.is_empty() {
+                after = p.box_line();
+            }
+        }
+        assert!(cleared, "the question was up");
+        assert_eq!(after, "PIDGEY was added to your team.", "the next line shows again");
+    }
+
     /// CT-2, CT-3 (BattleScript_SuccessBallThrow): after "Gotcha!" come, for a kind never caught, its data line and its Pokedex page, then the
     /// nickname question; with the question on, the line of this game's own for a Pokemon that joined the team is left out.
     #[test]
     fn what_follows_gotcha_is_firered_s_order() {
         let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
-        let all = catch_beats(base(), "Pidgey", true, true);
+        let all = gotcha_beats(base(), "Pidgey", true, true);
         assert_eq!(all, vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Page("PIDGEY's data was
 added to the POKéDEX.".into()), Beat::Flow(FlowStage::Dex), Beat::Flow(FlowStage::Ask), Beat::Return]);
         // Not a first catch, no question (Modern): nothing is added and the line stays.
-        assert_eq!(catch_beats(base(), "Pidgey", false, false), base());
+        assert_eq!(gotcha_beats(base(), "Pidgey", false, false), base());
         // A first catch without the question keeps the line, after the page.
-        let page_only = catch_beats(base(), "Pidgey", true, false);
+        let page_only = gotcha_beats(base(), "Pidgey", true, false);
         assert_eq!(page_only[2], Beat::Flow(FlowStage::Dex));
         assert!(page_only.contains(&Beat::Line("Pidgey was added to your team.".into())));
     }

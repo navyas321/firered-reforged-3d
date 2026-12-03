@@ -40,7 +40,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge, door_rule  # noqa: E402
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -53,16 +53,16 @@ MAPS = {
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
+    'viridian': dict(),
+    'pewter': dict(),
+    'viridian_forest': dict(),
+    'route3': dict(),
+    'route2': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
 # A map moves from here to MAPS when its scenery is checked and shipped.
 UPCOMING = {
-    'viridian': dict(),
-    'route2': dict(),
-    'viridian_forest': dict(),
-    'pewter': dict(),
-    'route3': dict(),
     'mt_moon_1f': dict(),
     'mt_moon_b1f': dict(),
     'mt_moon_b2f': dict(),
@@ -166,6 +166,161 @@ def blend_edges(fm, grid, res, residuals, rows=3):
                 if d < rows:
                     r = at(x if c['direction'] in ('up', 'down') else z)
                     grid[j][i] = round(grid[j][i] + r * (1 - d / rows), 3)
+
+
+RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
+CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
+
+
+def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
+    """A walkable cell never rises more than the walk allows in one step where FireRed has no ledge, at a border: the
+    centres of two cells either side of a border (both walkable, no ledge) differ by at most `cap`. The edge's own height
+    is kept (the seam stays level, WR-7); where the centres differ more, the map's ground is eased toward the neighbour's
+    centre over the rows nearest the border (nothing at the edge, the whole excess at the cell's centre, none from `rows`).
+    Only against a neighbour already made; one rule for every border. Changes `grid`; returns the cells eased."""
+    H, W = len(grid), len(grid[0])
+    eased = 0
+    for c in fm['connections']:
+        nb = made.get(c['map'])
+        if nb is None or c['map'] not in maps:
+            continue
+        nm = maps[c['map']]
+        fixes = []
+        for a, b, both in world_fit.shared_edge(fm, nm, c):
+            if not both or fm['tiles'][a[1]][a[0]] == 'L' or nm['tiles'][b[1]][b[0]] == 'L':
+                continue
+            own = terrain.sample(res, grid, a[0], a[1])
+            theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
+            step = own - theirs
+            if abs(step) > cap:
+                fixes.append((a[0] if c['direction'] in ('up', 'down') else a[1], -(step - math.copysign(cap, step))))
+        if not fixes:
+            continue
+        fixes.sort()
+        eased += len(fixes)
+        def at(k):
+            if k <= fixes[0][0] - 1:
+                return 0.0
+            if k >= fixes[-1][0] + 1:
+                return 0.0
+            for (k0, r0), (k1, r1) in zip(fixes, fixes[1:]):
+                if k0 <= k <= k1:
+                    return r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
+            return fixes[0][1] * (1 - abs(k - fixes[0][0])) if k < fixes[0][0] else fixes[-1][1] * (1 - abs(k - fixes[-1][0]))
+        for j in range(H):
+            for i in range(W):
+                x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
+                if 0 < d < rows:
+                    w = d / 0.5 if d < 0.5 else (rows - d) / (rows - 0.5)
+                    r = at(x if c['direction'] in ('up', 'down') else z)
+                    if r:
+                        grid[j][i] = round(grid[j][i] + r * w, 3)
+    if eased:
+        log(f"{fm['id']}: {eased} border cell(s) where the ground stepped more than {cap} between two cells' centres: eased")
+    return eased
+
+
+def ledge_touch(tiles):
+    """The cells beside a ledge cell: the ledge's own lip and the taper of its drop (ledge_ground) are made there, so they are part of the
+    ledge and no riser between ground FireRed puts on one level."""
+    H, W = len(tiles), len(tiles[0])
+    return {(x + dx, z + dz) for z in range(H) for x in range(W) if tiles[z][x] == 'L' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+
+
+def riser_pairs(fm, grid, res, cap=RISER_LIMIT):
+    """S-31: the pairs of side-by-side cells one walks on (no ledge, no wall, no water) whose centres stand more than
+    `cap` apart: each pair is a riser (a step with a vertical face) between two cells FireRed puts on one level.
+    Returns [((x, z), (x2, z2), height difference)]; the import proof counts it per area and it must be 0."""
+    tiles = fm['tiles']
+    H, W = len(tiles), len(tiles[0])
+    touch = ledge_touch(tiles)
+    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
+    found = []
+    for z in range(H):
+        for x in range(W):
+            if not on(x, z):
+                continue
+            for x2, z2 in ((x + 1, z), (x, z + 1)):
+                if x2 < W and z2 < H and on(x2, z2):
+                    d = abs(terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x2, z2))
+                    if d > cap + 0.005:
+                        found.append(((x, z), (x2, z2), round(d, 3)))
+    return found
+
+
+def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print):
+    """S-31 (see _level_once): repeated, since spreading the change between the centres moves a centre a little less than its
+    share, until `riser_pairs` finds none (or a few rounds have passed); returns the cells moved in the first round."""
+    first = 0
+    free = set()      # border cells that could not both be held (two of them a riser apart): they move too
+    for n in range(16):
+        moved = _level_once(fm, grid, res, cap, log if n == 0 else (lambda *_: None), free)
+        first = first or moved
+        left = riser_pairs(fm, grid, res)
+        if not left:
+            break
+        free |= {c for a, b, _ in left for c in (a, b)}
+    return first
+
+
+def _level_once(fm, grid, res, cap, log, free=()):
+    """S-31: two walkable cells side by side that FireRed puts on one level (no ledge, wall or water between) never
+    stand more than `cap` apart at their centres, in every area: no riser, whose vertical face would wear the cliff
+    picture (the Gym's striped plateau). The heights at the cells' centres are eased toward each other (each moves half
+    of the excess; a cell on a border another map meets is held, so the seams stay level) until none is over `cap`, and the
+    change is spread over the ground smoothly (bilinear between the centres), so the ground is a slope in the ground's own
+    picture. Changes `grid` in place; returns the cells moved."""
+    tiles = fm['tiles']
+    H, W = len(tiles), len(tiles[0])
+    touch = ledge_touch(tiles)
+    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
+    pairs = [((x, z), n) for z in range(H) for x in range(W) if on(x, z)
+             for n in ((x + 1, z), (x, z + 1)) if n[0] < W and n[1] < H and on(*n)]
+    base = {(x, z): terrain.sample(res, grid, x, z) for z in range(H) for x in range(W) if on(x, z)}
+    t = dict(base)
+    sides = {c['direction'] for c in fm['connections']}      # only a border another map meets is held
+    held = lambda c: c not in free and ((c[1] == 0 and 'up' in sides) or (c[1] == H - 1 and 'down' in sides)
+                                        or (c[0] == 0 and 'left' in sides) or (c[0] == W - 1 and 'right' in sides))
+    aim = cap - 0.04     # spreading the change between the centres moves a centre a little short of its share: aim under the cap
+    for _ in range(2000):
+        worst = 0.0
+        for a, b in pairs:
+            d = t[a] - t[b]
+            if abs(d) > cap:
+                worst = max(worst, abs(d) - aim)
+                ex = abs(d) - aim
+                s = -1.0 if d > 0 else 1.0           # a moves toward b
+                if held(a) and held(b):
+                    continue
+                if held(a):
+                    t[b] -= s * ex
+                elif held(b):
+                    t[a] += s * ex
+                else:
+                    t[a] += s * ex / 2
+                    t[b] -= s * ex / 2
+        if worst < 0.002:
+            break
+    delta = {c: t[c] - base[c] for c in base if abs(t[c] - base[c]) > 1e-6}
+    if not delta:
+        return 0
+    def D(i, j):
+        return delta.get((i, j), 0.0) if 0 <= i < W and 0 <= j < H else 0.0
+    gh, gw = len(grid), len(grid[0])
+    for j in range(gh):
+        z = (j + 0.5) / res - 0.5
+        j0 = int(math.floor(z))
+        fz = z - j0
+        for i in range(gw):
+            x = (i + 0.5) / res - 0.5
+            i0 = int(math.floor(x))
+            fx = x - i0
+            v = (D(i0, j0) * (1 - fx) + D(i0 + 1, j0) * fx) * (1 - fz) + (D(i0, j0 + 1) * (1 - fx) + D(i0 + 1, j0 + 1) * fx) * fz
+            if v:
+                grid[j][i] = round(grid[j][i] + v, 3)
+    log(f"{fm['id']}: {len(delta)} walkable cell(s) eased so no two walkable neighbours stand more than {cap} apart (no riser)")
+    return len(delta)
 
 
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
@@ -444,7 +599,7 @@ def water_files(field, area):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.gfpak') and scenery_kinds.kind(f[:-6]) == 'water')
 
 
-def candidates(models, row_models, entry, own=None):
+def candidates(models, row_models, entry, own=None, fm=None):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
     the doors of the entry's kind in the map's own models (unpaired ones first), then in the same area's models, then
     in any model of the table; nearest first within each. [(model record, door)]."""
@@ -468,7 +623,21 @@ def candidates(models, row_models, entry, own=None):
         if key not in seen:
             seen.add(key)
             res.append(c)
+    want = opening_wanted(fm, entry) if fm is not None else None
+    if want:
+        # S-20: a building stands on the far side of its entry from the ground one walks on: a door that opens towards that
+        # ground first (a walk-through gate has one of each; the one facing away put the building over the path).
+        res = res[:1 if own else 0] + sorted(res[1 if own else 0:], key=lambda c: c[1].get('opening') != want)
     return res
+
+
+def opening_wanted(fm, entry):
+    """The side ('up', 'down', 'left', 'right') of an entry on which one walks up to it: where a cell beside its own cells
+    is a cell one walks on; None when that is not one side only."""
+    cells = {tuple(c) for c in entry['cells']}
+    sides = {(0, -1): 'up', (0, 1): 'down', (-1, 0): 'left', (1, 0): 'right'}
+    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)}
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def landmark(entry):
@@ -504,7 +673,7 @@ def place_building(models, cands, entry, fm, ground, log=print):
             yield from sorted(cands[1:], key=lambda c: building_area(models, c[0], c[1]))
         else:
             yield from cands[1:]
-    tried = []
+    tried, best = [], None
     for cand in order():
         rec, d = cand[0], cand[1]
         keep = building_of(models, rec, d)
@@ -520,6 +689,12 @@ def place_building(models, cands, entry, fm, ground, log=print):
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
             if not cells:
                 return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+            if own and cand is cands[0] and (best is None or len(cells) < len(best['cells'])):
+                best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False)
+        if best is not None and len(best['cells']) <= 1 and not landmark(entry):
+            # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
+            # kept before any other building is tried: the kind's stand-in stood over the path itself.
+            return best
     if not tried or not landmark(entry):
         # S-4: never smaller than the smallest scale of a quarter: a way in no building fits keeps the kind's
         # stand-in (the game's own door), not a building scaled down to a toy.
@@ -529,6 +704,7 @@ def place_building(models, cands, entry, fm, ground, log=print):
         keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
         kept = [p for p in parts if p['key'] in keep_k]
         cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
+        log(f"landmark {rec['name']} at {entry['at']}, scale {k}: walls on walkable cells {cells[:6]}")
         if not cells:
             break
     return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=True)
@@ -558,8 +734,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         offset, residuals = edge_level(fm, new, res, maps, made, log, later)
         new = [[round(v + offset, 3) for v in row] for row in new]
         blend_edges(fm, new, res, residuals)
+        soften_edges(fm, new, res, maps, made, log=log)
+        level_walkable(fm, new, res, log=log)
         grid = new
         ledge_ground(fm, grid, res, log)
+        level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
     else:
         # S-1: a model's own ground is levelled to its neighbours like FireRed's (the same edge_level, the same
         # blend); S-2: its ledges are given FireRed's drop. Where that reshapes the ground, the model's ground is
@@ -569,7 +748,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         grid = [[round(v + offset, 3) for v in row] for row in own_grid]
         level = [row[:] for row in grid]
         blend_edges(fm, grid, res, residuals)
+        soften_edges(fm, grid, res, maps, made, log=log)
+        level_walkable(fm, grid, res, log=log)
         ledge_ground(fm, grid, res, log)
+        level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
         if any(any(r) for r in diff):
             H_, W_ = len(diff), len(diff[0])
@@ -621,9 +803,20 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     for md in md_list:
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
+    placed_buildings = []
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
-        cands = candidates(models, md_list, e, own)
+        # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
+        # entry whose own door is on a building already placed uses that building's door, and no second copy (a smaller
+        # one, with its own door slab beside the first's) stands over it.
+        if own is not None:
+            theirs = building_of(models, *own)
+            if any(rec_p is own[0] and theirs & keep_p for rec_p, keep_p in placed_buildings):
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
+                report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
+                                                shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
+                continue
+        cands = candidates(models, md_list, e, own, fm)
         pl = place_building(models, cands, e, fm, ground_final, log) if cands else None
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
@@ -644,6 +837,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         b = dict(tile=list(e['at']), kind=e['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
         report['buildings'].append(b)
+        placed_buildings.append((rec, set(pl['keep'])))
         if not mine:
             report['standins'].append(b)
         if rec['name'] in {m2['row']['model'] for m2 in md_list}:
@@ -668,6 +862,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         tx, tz = root[0], root[1]
         m = rec['m']
         gone = md['gone']
+        if not fm['connections']:
+            # S-19: a map joined to no other has no neighbour whose buildings stand beyond its edge: a building part wholly
+            # outside the map is a piece of the model with no place in FireRed (Viridian Forest's own south gate stands beyond
+            # its edge and was not used: its roof floated in the sky).
+            gone = gone | {p['key'] for p in md['aparts'] if p['kind'] == 'building' and not inside(p['centre'])}
         placed = taken.get(rec['name'], set())
         old = md['grid']
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
@@ -865,7 +1064,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         return sources
 
     fills_path = os.path.join(out, '%s_fills.glb' % mid)
-    sources = place_fills(set())
+    # BL-3283: an entry with no Let's Go building has FireRed's building drawn behind its door by the game (kit pieces): no
+    # fill (a Let's Go tree) stands through it.
+    kit_body = door_rule.kit_body_cells(fm, maps, report.get('no_building', []))
+    sources = place_fills(kit_body)
     if sources:
         # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
@@ -877,7 +1079,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:
                     f['dropped'] = True
-            sources = place_fills(dropped)
+            sources = place_fills(dropped | kit_body)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
             glb_merge.merge(sources, fills_path)

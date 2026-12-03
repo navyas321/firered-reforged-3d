@@ -161,6 +161,17 @@ pub enum BuyError {
 /// shop.c BuyMenuTryMakePurchase and BuyMenuSubtractMoney: the item goes into the bag, and only then does the money
 /// leave. Nothing changes when the bag refuses.
 pub fn buy(data: &Data, state: &mut State, item: u16, n: u16) -> Result<u32, BuyError> {
+    buy_counted(data, state, item, n).map(|(total, _)| total)
+}
+
+/// The PREMIER BALLS a purchase throws in (BL-3276): under the FREE PREMIER BALL rule (Modern's; FireRed's shop.c adds only what
+/// was bought), one for every ten POKé BALLS bought in one purchase.
+pub fn throw_in(data: &Data, state: &State, item: u16, n: u16) -> u16 {
+    if state.rules().premier_ball_bonus() && data.ids.get("ITEM_POKE_BALL") == Some(&item) { n / 10 } else { 0 }
+}
+
+/// `buy`, and how many PREMIER BALLS were thrown in with it (none when the bag has no room for them: the purchase stands).
+pub fn buy_counted(data: &Data, state: &mut State, item: u16, n: u16) -> Result<(u32, u16), BuyError> {
     let total = price(data, item).saturating_mul(u32::from(n));
     if n == 0 || state.money < total {
         return Err(BuyError::NoMoney);
@@ -170,8 +181,19 @@ pub fn buy(data: &Data, state: &mut State, item: u16, n: u16) -> Result<u32, Buy
         return Err(BuyError::NoRoom);
     }
     state.remove_money(total);
-    Ok(total)
+    let extra = throw_in(data, state, item, n);
+    let mut given = 0;
+    if let (true, Some(&premier)) = (extra > 0, data.ids.get("ITEM_PREMIER_BALL")) {
+        let State { bag, events, .. } = &mut *state;
+        if bag.add(data, events, premier, extra) {
+            given = extra;
+        }
+    }
+    Ok((total, given))
 }
+
+/// The clerk's line for the free PREMIER BALL (today's games').
+pub const THROW_IN_LINE: &str = "I'll throw in a PREMIER BALL, too.";
 
 /// Why a sale did not happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,6 +275,8 @@ impl Shop {
 /// Where a message goes when it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
+    /// The free PREMIER BALL's line follows (BL-3276).
+    ThrowIn,
     Menu,
     Buy,
     Sell,
@@ -418,12 +442,12 @@ impl Shop {
             Mode::BuyConfirm { item, n, yes } => match press {
                 Press::Up | Press::Down | Press::Left | Press::Right => self.mode = Mode::BuyConfirm { item, n, yes: press.dir().map_or(yes, |d| answer(yes, d)) },
                 Press::Confirm if yes => {
-                    self.mode = match buy(data, state, item, n) {
-                        Ok(_) => {
+                    self.mode = match buy_counted(data, state, item, n) {
+                        Ok((_, given)) => {
                             self.bought += u32::from(n);
                             // shop.c 999: the clerk's thanks, when the money has changed hands.
                             crate::sound::ask("shop");
-                            Mode::Message(shops.say("gText_HereYouGoThankYou", &[]), Then::Buy)
+                            Mode::Message(shops.say("gText_HereYouGoThankYou", &[]), if given > 0 { Then::ThrowIn } else { Then::Buy })
                         }
                         Err(BuyError::NoRoom) => {
                             Mode::Message(shops.say("gText_NoMoreRoomForThis", &[]), Then::Buy)
@@ -489,6 +513,7 @@ impl Shop {
             Mode::Message(_, then) => {
                 if matches!(press, Press::Confirm | Press::Back) {
                     match then {
+                        Then::ThrowIn => self.mode = Mode::Message(THROW_IN_LINE.into(), Then::Buy),
                         Then::Menu => self.again(shops),
                         Then::Buy => self.mode = Mode::Buy,
                         Then::Sell => self.mode = Mode::Sell,
@@ -694,6 +719,7 @@ mod tests {
     fn ten_poke_balls_are_ten_poke_balls_and_nothing_else() {
         let data = Data::source();
         let mut st = state(&data);
+        st.rules = Some(crate::core::Rules::firered());
         st.money = 10_000;
         let (ball, premier) = (data.ids["ITEM_POKE_BALL"], data.ids["ITEM_PREMIER_BALL"]);
         let before: Vec<_> = st.bag.pockets.iter().map(|p| p.iter().filter(|s| s.item != 0).count()).collect();
@@ -701,6 +727,41 @@ mod tests {
         assert_eq!((in_bag(&data, &st, ball), in_bag(&data, &st, premier), st.money), (10, 0, 8000));
         let after: Vec<_> = st.bag.pockets.iter().map(|p| p.iter().filter(|s| s.item != 0).count()).collect();
         assert_eq!(after.iter().sum::<usize>(), before.iter().sum::<usize>() + 1, "one stack more, no other item");
+    }
+
+    /// BL-3276, Modern's rule (the FREE PREMIER BALL row, on in Modern): ten POKé BALLS in one purchase throw in one PREMIER BALL,
+    /// twenty two, nine none; the money is the POKé BALLS' alone; the clerk says so in her own line.
+    #[test]
+    fn modern_throws_in_a_premier_ball_for_every_ten_poke_balls() {
+        let data = Data::source();
+        let (ball, premier) = (data.ids["ITEM_POKE_BALL"], data.ids["ITEM_PREMIER_BALL"]);
+        let mut st = state(&data);
+        st.rules = Some(crate::core::Rules::modern());
+        st.money = 100_000;
+        assert_eq!(buy_counted(&data, &mut st, ball, 9), Ok((1800, 0)));
+        assert_eq!(in_bag(&data, &st, premier), 0, "nine: none");
+        assert_eq!(buy_counted(&data, &mut st, ball, 10), Ok((2000, 1)));
+        assert_eq!((in_bag(&data, &st, ball), in_bag(&data, &st, premier), st.money), (19, 1, 96_200), "ten: one, paid for the ten alone");
+        assert_eq!(buy_counted(&data, &mut st, ball, 25), Ok((5000, 2)));
+        assert_eq!(in_bag(&data, &st, premier), 3);
+        // Another item is not a POKé BALL.
+        assert_eq!(throw_in(&data, &st, data.ids["ITEM_GREAT_BALL"], 10), 0);
+        // The row off is FireRed's purchase.
+        st.rules = Some(crate::core::Rules { premier_bonus: Some(false), ..crate::core::Rules::modern() });
+        assert_eq!(buy_counted(&data, &mut st, ball, 10), Ok((2000, 0)));
+        // At the counter: the thanks, then the clerk's line, then the list.
+        let (shops, mut st) = (shops(), state(&data));
+        st.rules = Some(crate::core::Rules::modern());
+        st.money = 10_000;
+        let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
+        shop.mode = Mode::BuyConfirm { item: ball, n: 10, yes: true };
+        keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
+        assert!(matches!(&shop.mode, Mode::Message(line, Then::ThrowIn) if line == "Here you are!
+Thank you!"), "{:?}", shop.mode);
+        keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
+        assert_eq!(shop.mode, Mode::Message(THROW_IN_LINE.into(), Then::Buy));
+        keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
+        assert_eq!(shop.mode, Mode::Buy);
     }
 
     /// A full pocket or a stack that would pass 999 refuses with FireRed's line, and nothing is paid.
