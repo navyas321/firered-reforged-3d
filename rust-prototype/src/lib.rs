@@ -21,6 +21,7 @@ pub mod field_move;
 pub mod free;
 pub mod gait;
 pub mod game_flags;
+pub mod gym_beams;
 pub mod intro;
 pub mod item_use;
 pub mod learn;
