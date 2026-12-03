@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod escape;
 pub mod fishing;
 pub mod added_moves;
 pub mod battle;
@@ -308,6 +309,10 @@ pub struct Map {
     #[serde(default)]
     pub map_type: String,
     pub allow_running: bool,
+    /// FireRed's `allow_escaping` (the map header's allowEscaping bit: "Escape Rope and Dig"): the ESCAPE ROPE and DIG work
+    /// here. Read from each map's own data by the import; an import from before it has false everywhere.
+    #[serde(default)]
+    pub allow_escaping: bool,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
     pub music: u16,
@@ -465,6 +470,14 @@ pub fn surfable_behavior(b: u16) -> bool {
 pub const MB_WATERFALL: u16 = 0x13;
 
 impl Map {
+    /// IsMapTypeOutdoors (overworld.c 1228): a route, a town, a city, the sea route and underwater. An import with no map
+    /// types reads its indoor flag.
+    pub fn outdoors(&self) -> bool {
+        if self.map_type.is_empty() {
+            return !self.indoor;
+        }
+        matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
+    }
     /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
     /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
     pub fn water(&self, p: Cell) -> bool {
@@ -616,6 +629,7 @@ impl Map {
             indoor: false,
             map_type: String::new(),
             allow_running: true,
+            allow_escaping: false,
             music: 0,
             props: vec![],
             npcs: vec![],
@@ -780,6 +794,10 @@ impl Motion {
 }
 #[derive(Clone, Debug)]
 pub struct Game {
+    /// FireRed's escape warp (gSaveBlock1Ptr->escapeWarp): the outdoor cell in front of the door last entered from the
+    /// outdoors into a place that is not (UpdateEscapeWarp). The ESCAPE ROPE and DIG take the player there. The save keeps
+    /// it (core::State::escape_warp); None until a door has been taken.
+    pub escape_warp: Option<(String, Cell)>,
     /// The player's name for the lines the Game says itself (the scripts-off Route 1 POTION); the field keeps it the
     /// save's (core::State::player_name).
     pub player_name: String,
@@ -832,6 +850,7 @@ impl Game {
     pub fn new(world: &World, id: &str) -> Self {
         let position = world.map(id).spawn;
         Self {
+            escape_warp: None,
             map: id.into(),
             position,
             facing: SOUTH,
@@ -963,6 +982,7 @@ impl Game {
             .iter()
             .find(|w| w.at == self.position)
         {
+            self.update_escape_warp(world, &w.map);
             self.map = w.map.clone();
             self.position = w.to;
             self.warps = self.warps.wrapping_add(1);
@@ -984,6 +1004,15 @@ impl Game {
             }
             self.update_elevation(world);
             self.continuous = false;
+        }
+    }
+    /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into
+    /// one that is not (and not out of VIRIDIAN FOREST), the escape warp is the warp's own cell, one cell south of it unless
+    /// the player faces south as he takes it (the cell in front of a door).
+    fn update_escape_warp(&mut self, world: &World, to: &str) {
+        if world.map(&self.map).outdoors() && !world.map(to).outdoors() && self.map != "viridian_forest" {
+            let delta = i32::from(self.facing != SOUTH);
+            self.escape_warp = Some((self.map.clone(), Cell(self.position.0, self.position.1 + delta)));
         }
     }
     pub fn interact(&mut self, world: &World) {
