@@ -6222,8 +6222,17 @@ mod vermilion_gym_tests {
         }
         let mut heard: Vec<&'static str> = Vec::new();
         let mut began = false;
+        let mut trail: Vec<String> = Vec::new();
         for n in 0..6000u32 {
             frame(&mut app, n % 4 == 0);
+            let state = {
+                let game = &app.world().resource::<Simulation>().game;
+                let line = game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at).cloned()).unwrap_or_default();
+                format!("{} | {} | locked {} | pending {:?}", app.world().resource::<Field>().waiting_on(), line, game.script_locked, game.pending_script.as_ref().map(|s| s.0.clone()))
+            };
+            if trail.last() != Some(&state) {
+                trail.push(format!("{n}: {state}"));
+            }
             let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
             if heard.last() != Some(&wanted) {
                 heard.push(wanted);
@@ -6233,7 +6242,7 @@ mod vermilion_gym_tests {
                 break;
             }
         }
-        assert!(began, "LT. SURGE's battle never began: {heard:?}");
+        assert!(began, "LT. SURGE's battle never began: {heard:?} {trail:#?}");
         assert_eq!(app.world().resource::<Field>().encounter, None, "NO_MUSIC: no encounter song for LT. SURGE");
         assert!(!heard.iter().any(|h| encounter_files.contains(h)), "an encounter song was asked for: {heard:?}");
         let _ = std::fs::remove_dir_all(dir);
