@@ -1013,7 +1013,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         rec = md['rec']
         # SF-4b: each FireRed entry takes the Let's Go building nearest to it (its door within PAIR_REACH cells),
         # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
-        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH)
+        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave)
         md['fit'] = fit
         md['shift'] = {}
         for p in rec['wparts']:
@@ -1094,7 +1094,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
         tx, tz = root[0], root[1]
         m = rec['m']
-        gone = md['gone']
+        gone = md['gone'] | (set() if md['cave'] else area_rules.notice_boards(md['aparts']))      # MC-4: a cave keeps its board, with its glass, on FireRed's sign
         if not fm['connections']:
             # S-19: a map joined to no other has no neighbour whose buildings stand beyond its edge: a building part wholly
             # outside the map is a piece of the model with no place in FireRed (Viridian Forest's own south gate stands beyond
@@ -1161,6 +1161,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         if reshaped is not None:
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
+        floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
             if area_rules.beyond(seam, x, z):
@@ -1177,8 +1178,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 return True                                                  # S-1, S-2: the height map draws it
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
-            if cave and kind == 'rock' and area_rules.walkable(fm, *cell):
-                return True                                                  # SF-10: a walkable cell is floor
+            if cave and kind == 'rock' and area_rules.walkable(fm, *cell) and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
+                return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
         def flat(name, c, tn, tx=tx, tz=tz):
             # S-16: a cell one walks on (a ledge cell is a face on purpose) never wears a cliff's face: a steep triangle of a
@@ -1192,8 +1193,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             return False
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         bridge_dy = (bridge_o if firered else md['offset'] + map_offset) / s     # CE-3: the bridge moves by the map's offset only
+        # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
+        seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
+        seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
         info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
-                              flat=flat, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy,
+                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy,
                               thing_lift=thing_lift, is_ground=(lambda n, cave=md['cave']: terrain.is_ground(n, cave)) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
@@ -1301,7 +1305,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     # CE-3: a bridge's rails stand on cells FireRed blocks: they cover them, so the game stands no filler on a rail.
     for x, z in bridge_cover(fm, [t for _, m_, t in mat_tris if scenery_kinds.is_bridge(m_)], lambda x, z: terrain.sample(res, grid, x, z)):
         heights['cover'][z][x] = 1.0
-    for x, z in world_fit.line_pieces(fm, node_tris) | world_fit.building_cells(fm, heights['buildings']):
+    for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, heights['buildings']):
         heights['cover'][z][x] = 1.0
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list}
