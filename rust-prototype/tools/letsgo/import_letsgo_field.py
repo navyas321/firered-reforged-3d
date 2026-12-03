@@ -1145,7 +1145,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         kept = kept + [dict(kind='building', parts=ps, centre=ps[0]['centre']) for ps in houses.values()]
         things_by_model.append((md['row']['model'], kept))
         rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts)))
-        kept_by_model[md['row']['model']] = (md['area'], kept, area_rules.boulders(aparts))
+        if not md['cave']:        # MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
+            kept_by_model[md['row']['model']] = (md['area'], kept, area_rules.boulders(aparts))
         kept_trees += [[round(t['centre'][0], 2), round(t['centre'][1], 2)] for t in kept if t['kind'] == 'tree']
         skip = gone | culled | placed
         # The heights the geometry moves by: FireRed's ground against the model's own, or the seam's offset.
