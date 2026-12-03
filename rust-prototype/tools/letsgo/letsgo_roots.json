@@ -400,6 +400,7 @@
     0.0
    ],
    "sharpness": 0.027,
+   "released_check": 0.0,
    "strip_scores": [
     0.0,
     0.076,
@@ -419,10 +420,10 @@
    "area": "area04",
    "model": "town004_00",
    "root": [
-    -82.0,
-    10.0
+    -83.75,
+    7.25
    ],
-   "how": "chain from route4, chain start (register_areas.py settles it on the game files)",
+   "how": "chain from route4, settled",
    "band": [
     0,
     48,
@@ -430,6 +431,12 @@
     40
    ],
    "cave": false,
+   "score": 0.309,
+   "registration": [
+    -83.75,
+    7.25
+   ],
+   "sharpness": 0.044,
    "chain_start": [
     -82.0,
     10.0
