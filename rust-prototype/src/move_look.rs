@@ -577,11 +577,16 @@ mod spawn_tests {
         let warmed = mats.made;
         let origin = |_: f32| Vec3::ZERO;
         let looks = move_looks::looks();
+        // (Many moves share a piece in the same type's colours: each such pair is walked once.)
+        let mut walked = std::collections::HashSet::new();
         for id in looks.moves.keys() {
             for charging in [false, true] {
                 let row = looks.row_for(id, charging).unwrap();
                 let ramp = move_looks::type_ramp(&row.kind);
                 for (i, piece) in row.parts.iter().enumerate() {
+                    if !walked.insert(format!("{} {piece:?}", row.kind)) {
+                        continue;
+                    }
                     for n in 0..=MOMENTS {
                         let at = n as f32 / MOMENTS as f32;
                         match piece {
