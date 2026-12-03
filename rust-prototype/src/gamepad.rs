@@ -37,6 +37,8 @@ const LOOK_DEADZONE: f32 = 0.18;
 /// and their tests all read these two, so a change is one line here.
 pub(super) const BATTLE_BALL_BUTTON: GamepadButton = GamepadButton::RightTrigger;
 pub(super) const BATTLE_RUN_BUTTON: GamepadButton = GamepadButton::LeftTrigger;
+/// In the battle's team chooser, held with a Pokemon's button this shows that Pokemon's stats (BL-3266); the keyboard's I.
+pub(super) const STATS_BUTTON: GamepadButton = GamepadButton::LeftTrigger2;
 pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
     [GamepadButton::South, GamepadButton::East, GamepadButton::West, GamepadButton::North];
 
@@ -144,7 +146,7 @@ enum Source {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Ctx {
+pub(super) enum Ctx {
     Menu,
     Battle { over: bool },
     /// A page of a person's words in a battle that waits for the button (OAK's lessons, BL-3188): A and B pass it, as
@@ -168,6 +170,10 @@ enum Ctx {
     /// A list a script asks (choice_list.rs, LP-6): the D-pad and the stick move the cursor, A chooses, B backs out where the
     /// list lets B answer (`back`); a two-row list (the Yes / No) keeps its direct button: X is the second row, NO (`direct`).
     List { back: bool, direct: bool },
+    /// The boxes (the PC's storage, or the POKeDEX-less POKeMON screen's BOXES): the D-pad moves the cursor, A chooses, B goes
+    /// back one level (puts a held one down, shuts the action list, then leaves the boxes), LB and RB change the box. Without
+    /// its own context the boxes read as a line of words (A and B both Space), and B could never back out (BL-3259).
+    Boxes,
     Dialogue,
     Starter,
     Field,
@@ -292,6 +298,12 @@ fn arrow(d: Dir) -> KeyCode {
     }
 }
 
+/// The keys a controller button stands for on the screen `context` says is up (what a test presses as a controller player does).
+#[cfg(test)]
+pub(super) fn button_keys(ctx: Ctx, button: GamepadButton) -> Vec<KeyCode> {
+    keys_for(ctx, Source::Button(button), false, &mut 0)
+}
+
 /// Keys a newly pressed controller input stands for on the current screen.
 fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Vec<KeyCode> {
     use GamepadButton as B;
@@ -376,7 +388,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::North => vec![KeyCode::Digit2],
             B::LeftTrigger => vec![KeyCode::Digit3],
             B::RightTrigger => vec![KeyCode::Digit4],
-            B::LeftTrigger2 => vec![KeyCode::Digit5],
+            B::LeftTrigger2 => vec![KeyCode::KeyI],
             B::RightTrigger2 => vec![KeyCode::Digit6],
             _ => vec![],
         },
@@ -393,6 +405,13 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::South => vec![KeyCode::Space],
             B::East if back => vec![KeyCode::Backspace],
             B::West if direct => vec![KeyCode::Digit2],
+            _ => vec![],
+        },
+        Ctx::Boxes => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::ShiftLeft],
+            B::LeftTrigger => vec![KeyCode::KeyQ],
+            B::RightTrigger => vec![KeyCode::KeyE],
             _ => vec![],
         },
         Ctx::Dialogue => match button {
@@ -506,7 +525,7 @@ fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
     }
 }
 
-fn context(
+pub(super) fn context(
     p: &Preferences,
     s: &Simulation,
     battle: &battle_screen::Screen,
@@ -514,6 +533,7 @@ fn context(
     session: &persistence::Session,
     menu: &super::start_menu::StartMenu,
     launcher: &super::launcher::Launcher,
+    boxes: &super::boxes_screen::BoxesScreen,
     page_waits: bool,
 ) -> Ctx {
     if p.menu {
@@ -527,6 +547,8 @@ fn context(
         Ctx::SaveQuestion
     } else if menu.open {
         Ctx::StartMenu
+    } else if boxes.open {
+        Ctx::Boxes
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
     } else if battle.active && (battle.team.is_some() || battle.bag.is_some() || battle.item_move.is_some()) {
@@ -596,7 +618,7 @@ pub(super) fn translate(
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time, report, welcome): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
-    shop: Res<super::shop_screen::ShopScreen>,
+    (shop, boxes): (Res<super::shop_screen::ShopScreen>, Res<super::boxes_screen::BoxesScreen>),
 ) {
     let (p, s, battle, field, session, menu, launcher, director) = state;
     let pad = &mut *pad;
@@ -608,7 +630,7 @@ pub(super) fn translate(
     // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
     // The report screen (RP-7) and Oak's welcome (S-3) take the keys over everything else.
     // The shop (S-6) is a screen of its own over a waiting script: it reads the buttons as the Bag does (the field's).
-    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher, director.waiting_for_button()) };
+    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher, &boxes, director.waiting_for_button()) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
@@ -1953,6 +1975,11 @@ mod tests {
     #[test]
     fn every_screen_maps_the_documented_buttons() {
         use KeyCode as K;
+        // The boxes (BL-3259): B is back, not A; LB and RB change the box.
+        assert_eq!(map(Ctx::Boxes, B::South), [K::Space]);
+        assert_eq!(map(Ctx::Boxes, B::East), [K::ShiftLeft]);
+        assert_eq!(map(Ctx::Boxes, B::LeftTrigger), [K::KeyQ]);
+        assert_eq!(map(Ctx::Boxes, B::RightTrigger), [K::KeyE]);
         assert_eq!(map(Ctx::Field, B::South), [K::Space]);
         assert_eq!(map(Ctx::Field, B::East), [K::ShiftLeft]);
         // Y: the practice battle (when on) and BOXES on the POKeMON screen (BL-3011).
@@ -1998,7 +2025,9 @@ mod tests {
         // Direct buttons (CB-2 to CB-4): in the chooser X, Y, LB, RB, LT, RT are the first to the sixth
         // Pokémon; in "Forget which move?" X, Y, LB, RB highlight a move. A and B are never a choice.
         let direct: Vec<Vec<K>> = CHOICE_BUTTONS.iter().map(|b| map(Ctx::BattleTeam, *b)).collect();
-        assert_eq!(direct, [[K::Digit1], [K::Digit2], [K::Digit3], [K::Digit4], [K::Digit5], [K::Digit6]]);
+        // LT is the stats button, held with a Pokemon's button (BL-3266): it is I, not the fifth Pokemon's digit.
+        assert_eq!(direct, [[K::Digit1], [K::Digit2], [K::Digit3], [K::Digit4], [K::KeyI], [K::Digit6]]);
+        assert_eq!(STATS_BUTTON, B::LeftTrigger2);
         let jump: Vec<Vec<K>> = CHOICE_BUTTONS[..4].iter().map(|b| map(Ctx::BattleLearn, *b)).collect();
         assert_eq!(jump, FORGET_JUMP.map(|k| vec![k]));
         assert_eq!(map(Ctx::BattleLearn, B::South), [K::Space]);
@@ -2059,7 +2088,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;

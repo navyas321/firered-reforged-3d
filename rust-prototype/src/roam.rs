@@ -1752,4 +1752,49 @@ mod tests {
         assert!(g.holds.iter().all(|c| can_hold(world().map("route1"), *c)));
         assert!(!sizes.is_empty());
     }
+
+    /// BL-3270: Viridian Forest's grass has roaming Pokemon like Routes 1, 2 and 22: its table (FireRed's 12 slots: CATERPIE,
+    /// WEEDLE, METAPOD, KAKUNA and PIKACHU) is one a wild battle can start from at every level it lists, so the map is roamable,
+    /// and wherever the player stands in its grass the area holds some.
+    #[test]
+    fn viridian_forest_has_roaming_pokemon_in_its_grass() {
+        let enc = Data::source();
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        let table = enc.encounters.get("viridian_forest").and_then(|e| e.land.as_ref());
+        let table = table.expect("the forest's land table");
+        let not: Vec<String> = table
+            .slots
+            .iter()
+            .filter(|s| !battle_ready(&core, &battle, &s.species, s.min_level, s.max_level))
+            .map(|s| format!("{} {}-{}", s.species, s.min_level, s.max_level))
+            .collect();
+        assert!(not.is_empty(), "kinds a wild battle cannot start from: {not:?}; slots {}", table.slots.len());
+        let has = |k: &str, lo: u8, hi: u8| battle_ready(&core, &battle, k, lo, hi);
+        assert!(roamable("viridian_forest", Some(table), has), "the forest is not roamable ({} slots)", table.slots.len());
+        let world = world();
+        let map = world.map("viridian_forest");
+        let g = grounds(map);
+        let mut sizes = g.sizes.clone();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        let mut budgets = Vec::new();
+        for (&c, _) in &g.patch_of {
+            let mut within = vec![0usize; g.sizes.len()];
+            for (&n, &p) in &g.patch_of {
+                if chebyshev(n, c) <= ACTIVE_RADIUS && g.holds.contains(&n) {
+                    within[p] += 1;
+                }
+            }
+            budgets.push(area_budget(g.sizes.iter().copied().zip(within), table.rate));
+        }
+        budgets.sort_unstable();
+        let (low, mid) = (budgets[budgets.len() / 10], budgets[budgets.len() / 2]);
+        assert!(
+            !budgets.is_empty() && low >= 1 && mid >= 2,
+            "grass cells {} holding {} in patches {:?}; budget at the 10th percentile {low}, median {mid}",
+            g.patch_of.len(),
+            g.holds.len(),
+            &sizes[..sizes.len().min(12)]
+        );
+    }
 }
