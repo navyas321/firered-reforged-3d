@@ -95,6 +95,8 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("escape.spin", Sound::Effect("SE_WARP_IN")),
     ("escape.arrive", Sound::Effect("SE_WARP_OUT")),
     ("escape.land", Sound::Effect("SE_CLICK")),
+    // item_use.c FieldUseFunc_Repel 554: PlaySE(SE_REPEL) as a REPEL is used.
+    ("item.repel", Sound::Effect("SE_REPEL")),
 ];
 
 /// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.

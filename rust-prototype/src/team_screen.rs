@@ -678,6 +678,20 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             }
             None => line(fm::NOTHING_TO_CUT),
         }
+    } else if k == fm::DIG {
+        // SetUpFieldMove_Dig (fldeff_dig.c): where the map allows escaping and there is an escape warp to go to, the card closes and
+        // the Pokemon's scene plays; its release starts the escape effect (escape_scene.rs). Else FireRed's "Can't use that here."
+        match (firered_native_prototype::escape::dig(&s.world, &s.game, &session.state), session.state.party.get(team.cursor)) {
+            (Ok(dest), Some(m)) => {
+                let target = s.game.position.offset(s.game.facing);
+                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.dig = Some(dest);
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
     } else {
         line(fm::NOT_BUILT)
     };

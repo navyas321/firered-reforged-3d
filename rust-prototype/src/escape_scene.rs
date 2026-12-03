@@ -96,6 +96,27 @@ fn spin_step(a: &mut Active, facing: &mut Cell) {
     }
 }
 
+/// DIG (fldeff_dig.c): the party card started the Pokemon's scene (field_screen.rs `FieldMoveFx`) and left the destination in
+/// `Field::dig`. FldEff_UseDig shows the Pokemon, then StartDigFieldEffect runs the same Task_UseDigEscapeRopeOnField as the rope,
+/// with no line of its own: once the scene is released (the Pokemon has done its move) the effect begins, the Pokemon going back
+/// while he spins. [`drive`] asks first thing each frame.
+fn dig_ready(field: &mut field_screen::Field, scene: &mut EscapeScene, s: &mut Simulation, battle: &battle_screen::Screen) {
+    if field.dig.is_none() {
+        return;
+    }
+    if battle.active || scene.busy() {
+        field.dig = None;
+        s.game.script_locked = false;
+        return;
+    }
+    if field.fx.as_ref().is_some_and(|fx| !firered_native_prototype::field_move::released(fx.frames)) {
+        return;
+    }
+    if let Some(dest) = field.dig.take() {
+        scene.begin(Begin { dest, line: None });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
     mut scene: ResMut<EscapeScene>,
@@ -108,6 +129,7 @@ pub(super) fn drive(
     time: Res<Time>,
 ) {
     let scene = &mut *scene;
+    dig_ready(&mut field, scene, &mut s, &battle);
     if let Some(b) = scene.start.take() {
         if scene.active.is_none() && !battle.active {
             s.game.script_locked = true;

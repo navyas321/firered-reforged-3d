@@ -29,6 +29,7 @@ pub const FIELD_MOVES: [(&str, &str); 12] = [
 ];
 pub const FLASH: usize = 0;
 pub const CUT: usize = 1;
+pub const DIG: usize = 8;
 /// The last field move that is an HM: those need a badge (`fieldMove <= FIELD_MOVE_WATERFALL`).
 const LAST_HM: usize = 6;
 /// FLAG_BADGE01_GET (include/constants/flags.h); the badge of field move `k` is this plus `k`.
@@ -113,7 +114,7 @@ mod tests {
     #[test]
     fn a_pokemon_s_field_moves_are_listed_in_the_order_of_its_moves() {
         let d = Data::source();
-        assert_eq!(listed(&d, &mon_with(&d, ["MOVE_TACKLE", "MOVE_CUT", "MOVE_FLASH", "MOVE_DIG"])), vec![CUT, FLASH, 8]);
+        assert_eq!(listed(&d, &mon_with(&d, ["MOVE_TACKLE", "MOVE_CUT", "MOVE_FLASH", "MOVE_DIG"])), vec![CUT, FLASH, DIG]);
         assert!(listed(&d, &mon_with(&d, ["MOVE_TACKLE", "MOVE_GROWL", "", ""])).is_empty());
         assert_eq!(FIELD_MOVES[CUT].1, "CUT");
     }

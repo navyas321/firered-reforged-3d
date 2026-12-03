@@ -226,6 +226,15 @@ fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, 
     }
 }
 
+/// What the BAG says after a REPEL: gText_UsedVar2WildRepelled ("{PLAYER} used the\n{STR_VAR_2}.\pWild POKéMON will be repelled.",
+/// strings.c 200; its two pages are one box here) or gText_RepelEffectsLingered (strings.c 198).
+pub(super) fn repel_line(used: firered_native_prototype::item_use::RepelUse, player: &str, item: &str) -> String {
+    match used {
+        firered_native_prototype::item_use::RepelUse::Used { .. } => format!("{player} used the\n{item}.\nWild POK\u{e9}MON will be repelled."),
+        firered_native_prototype::item_use::RepelUse::Lingered => "But the effects of a REPEL\nlingered from earlier.".to_string(),
+    }
+}
+
 /// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
 pub(super) const NOT_YET: &str = "This can't be used yet.";
 
@@ -400,6 +409,23 @@ pub(super) fn controls(
         bag.registered_here = current.is_some_and(|(id, _)| session.state.registered_item == id);
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
+        // A REPEL (FieldUseFunc_Repel, item_use.c 550-571): its line is said in the BAG, which stays open.
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions(bag.pocket)[*i] == Action::Use) {
+            if let Some((id, _)) = current {
+                let used = {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    firered_native_prototype::item_use::use_repel(data, state, id)
+                };
+                if let Some(used) = used {
+                    let player = session.state.player_name().to_string();
+                    bag.mode = Mode::Message(repel_line(used, &player, &name));
+                    if matches!(used, firered_native_prototype::item_use::RepelUse::Used { .. }) {
+                        super::sound_device::ask("item.repel");
+                    }
+                    break;
+                }
+            }
+        }
         // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             let row = current.and_then(|(id, _)| {
@@ -531,7 +557,11 @@ mod tests {
         let data = Data::source();
         assert_eq!(use_line(&data, data.ids["ITEM_POKE_BALL"], "RED"), "OAK: RED! This isn't the time to use that!");
         assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), "", "a POTION opens the POKéMON screen to choose who");
-        assert_eq!(use_line(&data, data.ids["ITEM_REPEL"], "RED"), NOT_YET);
+        // A REPEL is built (repel_line; the BAG's own branch before this line is asked): the COIN CASE is still to come.
+        assert_eq!(use_line(&data, data.ids["ITEM_COIN_CASE"], "RED"), NOT_YET);
+        use firered_native_prototype::item_use::RepelUse;
+        assert_eq!(repel_line(RepelUse::Used { steps: 100 }, "RED", "REPEL"), "RED used the\nREPEL.\nWild POK\u{e9}MON will be repelled.");
+        assert_eq!(repel_line(RepelUse::Lingered, "RED", "REPEL"), "But the effects of a REPEL\nlingered from earlier.");
         let mut b = BagScreen::default();
         b.open_bag();
         let ball = Some(("POKé BALL", 5));

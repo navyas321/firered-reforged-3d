@@ -817,7 +817,7 @@ fn main() {
         }
         prefs.quick_start = true;
         // The strip of the ESCAPE ROPE and of fishing is taken from the game's own field camera, behind RED.
-        prefs.third_person = matches!(roam_mode, roam_smoke::Mode::Escape | roam_smoke::Mode::Fish);
+        prefs.third_person = matches!(roam_mode, roam_smoke::Mode::Escape | roam_smoke::Mode::Fish | roam_smoke::Mode::Dig);
         prefs.free_move = false;
         prefs.menu = false;
     }
