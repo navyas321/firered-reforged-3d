@@ -13,6 +13,8 @@ pub(super) struct Screen {
     pub error: String,
     /// The team chooser is open (BL-2861, D-42): by choice, or after a faint ("Who will you send in?").
     pub team: Option<TeamPick>,
+    /// The slot whose stats the chooser shows (LT, or I, with that Pokemon's button: BL-3266); None shows none.
+    pub summary_of: Option<usize>,
     /// The team slot the player picked, and whether a faint forced the choice; the field does the swap.
     pub switch_to: Option<(usize, bool)>,
     /// The team slot of the Pokémon in battle (kept by the field).
@@ -256,6 +258,7 @@ impl Screen {
             error: String::new(),
             baton_turn: None,
             team: None,
+            summary_of: None,
             switch_to: None,
             party_slot: 0,
             learn: Default::default(),
@@ -783,7 +786,31 @@ const CHOICES: [&str; 6] = ["POKéMON", "BALL", "RUN", "RESTART", "RETURN", "DO 
 /// `parts::choice_node` from these same values that move them (BL-3244): the team's slots (two rows of three) and the four
 /// moves with "Do not learn" (a PP item's move chooser is the same one). Arrows move along the cells, and they stop at their
 /// ends.
-const SLOT_SHAPE: Shape = Shape::Grid(3);
+const SLOT_SHAPE: Shape = Shape::Grid(2);
+/// FireRed's party menu (party_menu.c, the six-slot layout): the lead stands large on the left, the other five in a column on
+/// the right. The arrows move by that picture: right or down from the lead to the top of the column, left from the column to the
+/// lead, up and down along the column (up from the top of it to the lead); the ends stop.
+pub(super) fn slot_step(cursor: usize, len: usize, d: firered_native_prototype::list_move::Dir) -> usize {
+    use firered_native_prototype::list_move::Dir;
+    let to = match (cursor, d) {
+        (0, Dir::Right | Dir::Down) => 1,
+        (0, _) => 0,
+        (_, Dir::Left) => 0,
+        (c, Dir::Up) => c - 1,
+        (c, Dir::Down) => c + 1,
+        (c, Dir::Right) => c,
+    };
+    to.min(len.saturating_sub(1))
+}
+/// What the chooser says of a Pokemon when its stats are asked for: its name and level, its HP and five stats (FireRed's
+/// SKILLS order: attack, defense, special attack, special defense, speed) and its moves.
+pub(super) fn summary_text(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    let moves: Vec<String> = m.moves.iter().filter(|&&id| id != 0).map(|&id| super::pokemon_screen::move_name(data, id)).collect();
+    format!(
+        "{} Lv{}  HP {}/{}  ATTACK {}  DEFENSE {}  SP. ATK {}  SP. DEF {}  SPEED {}  MOVES {}",
+        party_name_of(data, m), m.level, m.hp, m.stats[0], m.stats[1], m.stats[2], m.stats[4], m.stats[5], m.stats[3], moves.join(", ")
+    )
+}
 const LEARN_SHAPE: Shape = Shape::Grid(3);
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
@@ -800,11 +827,18 @@ pub(super) struct ActionRow;
 
 /// A battle button: its key as a glyph, then its words.
 fn battle_button(row: &mut ChildSpawnerCommands, action: Action, label: &str) {
+    battle_button_high(row, action, label, super::ui_tokens::BATTLE_BUTTON_HEIGHT);
+}
+/// The height of a button in the team chooser's column, the gap between them, and the lead's, which stands as high as the five.
+const SLOT_H: f32 = 44.;
+const SLOT_GAP: f32 = 8.;
+const LEAD_H: f32 = 5. * SLOT_H + 4. * SLOT_GAP;
+fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &str, height: f32) {
     use super::ui_tokens as t;
     row.spawn((
         Button,
         action,
-        Node { height: px(t::BATTLE_BUTTON_HEIGHT), min_width: px(0), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        Node { height: px(height), min_width: px(0), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         BackgroundColor(t::BATTLE_BUTTON),
         BorderRadius::all(px(t::BATTLE_BUTTON_RADIUS)),
     ))
@@ -896,11 +930,15 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
-        panel.spawn((SlotRow, Node { display: Display::None, ..super::ui_parts::choice_node(SLOT_SHAPE) })).with_children(|row| {
-            for slot in 0..6 {
-                let action = Action::Slot(slot);
-                battle_button(row, action, "");
-            }
+        // FireRed's party menu (BL-3266): the lead large on the left, the other five in a column on the right.
+        panel.spawn((SlotRow, Node { display: Display::None, column_gap: px(SLOT_GAP), ..default() })).with_children(|row| {
+            row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, ..default() })
+                .with_children(|lead| battle_button_high(lead, Action::Slot(0), "", LEAD_H));
+            row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(SLOT_GAP), ..default() }).with_children(|column| {
+                for slot in 1..6 {
+                    battle_button_high(column, Action::Slot(slot), "", SLOT_H);
+                }
+            });
         });
         // The BAG (0.10.0 S-7): one page of its list, then BACK.
         panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
@@ -930,6 +968,10 @@ pub(super) fn controls(
         (Changed<Interaction>, With<Button>),
     >,
 ) {
+    // The chooser's stats are shown only while the chooser is open (BL-3266).
+    if screen.team.is_none() && screen.summary_of.is_some() {
+        screen.summary_of = None;
+    }
     if !screen.active || p.menu || screen.demo.is_some() {
         return;
     }
@@ -990,8 +1032,13 @@ pub(super) fn controls(
         const DIGITS: [KeyCode; 6] =
             [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        // The stats are shown until the next press (BL-3266): that press only closes them.
+        if screen.summary_of.is_some() && !keys.pressed(KeyCode::KeyI) && keys.get_just_pressed().next().is_some() {
+            screen.summary_of = None;
+            return;
+        }
         if let (Some(d), Some(t)) = (super::menu_repeat::arrow(&keys), screen.team.as_mut()) {
-            let to = SLOT_SHAPE.step(t.cursor, len, d, Wrap::Stops);
+            let to = slot_step(t.cursor, len, d);
             if to != t.cursor {
                 t.cursor = to;
                 t.note = None;
@@ -999,6 +1046,15 @@ pub(super) fn controls(
         }
         if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
             chosen = screen.team.as_ref().map(|t| t.cursor);
+        }
+        // LT (I) held with a Pokemon's button shows that Pokemon's stats and sends nothing in.
+        if keys.pressed(KeyCode::KeyI) {
+            if let Some(slot) = chosen.take().filter(|&s| s < len) {
+                screen.summary_of = Some(slot);
+                if let Some(t) = screen.team.as_mut() {
+                    t.cursor = slot;
+                }
+            }
         }
         if !team.forced && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft)) {
             screen.team = None;
@@ -1615,16 +1671,20 @@ pub(super) fn draw(
         let ask = if bag_list.is_empty() { "There is nothing to use.".to_string() } else { "Use which item?".to_string() };
         format!("{}   {}   {help}", super::bag_screen::pocket_title(b.pocket), b.note.clone().unwrap_or(ask))
     });
-    let prompt = forget.or(restoring).or_else(|| picking.as_ref().map(|team| {
+    let stats = screen.summary_of.filter(|_| picking.is_some()).and_then(|slot| session.state.party.get(slot)).map(|m| {
+        let back = if ui { format!("{}: Back", n(Gb::East)) } else { "Any key: Back".to_string() };
+        format!("{}   {back}", summary_text(&session.data, m))
+    });
+    let prompt = stats.or(forget).or(restoring).or_else(|| picking.as_ref().map(|team| {
         if team.item.is_some() {
             let help = if ui { format!("{} + {}: Use   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)) } else { format!("1-6, or {} + Space: Use   Shift: Back", SLOT_SHAPE.keys(false)) };
             return format!("{}   {help}", team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string));
         }
         let help = match (ui, team.forced) {
-            (true, true) => format!("{} + {}: Send in", SLOT_SHAPE.keys(true), n(Gb::South)),
-            (true, false) => format!("{} + {}: Send in   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)),
-            (false, true) => format!("1-6, or {} + Space: Send in", SLOT_SHAPE.keys(false)),
-            (false, false) => format!("1-6, or {} + Space: Send in   Shift: Back", SLOT_SHAPE.keys(false)),
+            (true, true) => format!("{} + {}: Send in   {} + a Pokemon: Stats", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON)),
+            (true, false) => format!("{} + {}: Send in   {} + a Pokemon: Stats   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON), n(Gb::East)),
+            (false, true) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats", SLOT_SHAPE.keys(false)),
+            (false, false) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats   Shift: Back", SLOT_SHAPE.keys(false)),
         };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
         format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
@@ -1740,7 +1800,8 @@ pub(super) fn draw(
                     c = super::ui_tokens::ON_ACCENT;
                 }
                 // On a controller each Pokémon has its own direct button (CB-3).
-                let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
+                // LT is the stats button (held with a Pokemon's button), so the fifth has no direct button of its own.
+                let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).filter(|b| **b != super::gamepad::STATS_BUTTON).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
                 (key, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
             }
             Action::Forget(choice) if moving.is_some() => {
@@ -2012,6 +2073,37 @@ mod tests {
                 assert!(columns[0] == grid && columns[1] == grid && want >= MIN_COLUMNS, "{moves} moves, {what}: both rows on {want} columns");
             }
         }
+    }
+
+    /// BL-3266: FireRed's party menu: the lead stands large on the left, the five others in a column on the right. The
+    /// arrows move by that picture: right or down from the lead to the top of the column, left from the column to the lead,
+    /// up and down along the column, up from its top to the lead; the ends stop, and a team of three has only slots 0 to 2.
+    #[test]
+    fn the_party_chooser_moves_by_the_lead_and_the_column() {
+        use firered_native_prototype::list_move::Dir::{Down, Left, Right, Up};
+        use super::slot_step;
+        assert_eq!([Right, Down, Left, Up].map(|d| slot_step(0, 6, d)), [1, 1, 0, 0]);
+        assert_eq!([Up, Down, Left, Right].map(|d| slot_step(1, 6, d)), [0, 2, 0, 1]);
+        assert_eq!([Up, Down, Left, Right].map(|d| slot_step(3, 6, d)), [2, 4, 0, 3]);
+        assert_eq!([Up, Down, Left, Right].map(|d| slot_step(5, 6, d)), [4, 5, 0, 5], "the end of the column stops");
+        assert_eq!([Right, Down].map(|d| slot_step(0, 1, d)), [0, 0], "a team of one has no column");
+        assert_eq!(slot_step(2, 3, Down), 2, "a team of three ends at its third");
+    }
+
+    /// BL-3266: the stats a Pokemon's button shows with LT (the keyboard's I): its name, level, HP, five stats and moves.
+    #[test]
+    fn the_stats_the_chooser_shows_are_the_pokemons_own() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        let s = session(Some(0));
+        let pikachu = s.data.ids["SPECIES_PIKACHU"];
+        let mut rng = Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&s.data, &mut rng, pikachu, 10, 31, Some(0), OtId::Player, 1).unwrap();
+        mon.stats = [31, 11, 12, 13, 14, 15];
+        mon.hp = 20;
+        let text = super::summary_text(&s.data, &mon);
+        assert!(text.contains("HP 20/31") && text.contains("ATTACK 11") && text.contains("DEFENSE 12"), "{text}");
+        assert!(text.contains("SP. ATK 14") && text.contains("SP. DEF 15") && text.contains("SPEED 13"), "{text}");
+        assert!(text.contains("Lv10") && text.contains("MOVES"), "{text}");
     }
 
     /// D-467: the bar's labels are one size for every cell: 18 while the longest fits its cell, a point smaller at a time until it

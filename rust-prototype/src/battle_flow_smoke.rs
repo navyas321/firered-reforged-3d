@@ -237,6 +237,8 @@ pub(super) struct BattleFlowSmoke {
     /// The stage's frame at which the step began (a wait that must not last for ever).
     sub_since: u32,
     chooser_seen: bool,
+    /// How many times the switching keys have found the chooser open: a picture is taken a few presses in, once it is drawn.
+    chooser_open_n: u32,
     forced_seen: bool,
     forced_cursor: Option<usize>,
     escape_ignored: bool,
@@ -1059,6 +1061,17 @@ pub(super) fn drive(
                 let open = battle.team.is_some();
                 if open && case != Case::Choose {
                     shot(&mut c, sm, format!("{tag}-chooser"));
+                }
+                // The chooser stands a few presses' time, drawn, before the keys go on: a picture of it (once per case).
+                if open && sm.chooser_open_n < 5 {
+                    sm.chooser_open_n += 1;
+                    if sm.chooser_open_n == 4 {
+                        shot(&mut c, sm, format!("{tag}-chooser-drawn"));
+                    }
+                    return;
+                }
+                if !open {
+                    sm.chooser_open_n = 0;
                 }
                 let key = match (case, sm.sub) {
                     (Case::Switch | Case::LoseAfterSwitch | Case::Refused | Case::LevelUp, 0) => {
