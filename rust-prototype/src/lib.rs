@@ -140,6 +140,8 @@ pub fn money(amount: u32) -> String {
 pub const MB_COUNTER: u16 = 0x80;
 /// A PC (metatile_behaviors.h MB_PC): A in front of it boots it up (BL-3011).
 pub const MB_PC: u16 = 0x83;
+/// A signpost (metatile_behaviors.h MB_SIGNPOST): a blocked cell that shows a sign (BL-3264, `world_fill::bare_signposts`).
+pub const MB_SIGNPOST: u16 = 0x84;
 
 /// How a way through inside a building is marked (BL-3015, design BL-2859 V-2): FireRed's own warp tiles
 /// (metatile_behaviors.h), drawn by the game because today's rooms only paint them on the floor.

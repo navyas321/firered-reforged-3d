@@ -861,7 +861,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
         tx, tz = root[0], root[1]
         m = rec['m']
-        gone = md['gone']
+        gone = md['gone'] | area_rules.notice_boards(md['aparts'])
         if not fm['connections']:
             # S-19: a map joined to no other has no neighbour whose buildings stand beyond its edge: a building part wholly
             # outside the map is a piece of the model with no place in FireRed (Viridian Forest's own south gate stands beyond
