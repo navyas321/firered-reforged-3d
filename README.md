@@ -73,7 +73,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 3 | Partly done | Not yet | Yes | No buildings | Yes |
 | Mt. Moon | Partly done | Not yet | Yes | No buildings | Yes |
 | Route 4 | Partly done | Not yet | Yes | All 2 | Yes |
-| Cerulean City | Partly done | Not yet | Not yet | All 9 | No wild Pokémon |
+| Cerulean City | Partly done | Not yet | Yes | All 9 | No wild Pokémon |
 | Route 24 and Route 25 | Partly done | Not yet | Yes | Not yet | Yes |
 | The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |
 

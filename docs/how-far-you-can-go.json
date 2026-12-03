@@ -102,7 +102,7 @@
   {
     "area": "Cerulean City",
     "buildings": "Yes, with a Pokémon Center and Mart",
-    "lets_go_scenery": "Not yet",
+    "lets_go_scenery": "Yes",
     "rooms_built": "All 9",
     "state": "Partly done",
     "story": "Not yet",
@@ -122,9 +122,9 @@
   {
     "area": "The rest of Kanto",
     "buildings": "Yes, with a Pokémon Center and Mart",
-    "lets_go_scenery": "In part",
+    "lets_go_scenery": "Not yet",
     "rooms_built": "Not yet",
-    "state": "Partly done",
+    "state": "Not done",
     "story": "Not yet",
     "walk_around": "Most of it",
     "wild_battles": "In part"
