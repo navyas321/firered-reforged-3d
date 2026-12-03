@@ -914,8 +914,16 @@ def tidy(tris):
         boxes.append([min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts), g])
     vol = lambda b: max(b[1] - b[0], 1.0) * max(b[3] - b[2], 1.0) * max(b[5] - b[4], 1.0)
     body = max(boxes, key=vol)
+    # BL-3269: a desk is many parts (top, drawers, legs), so the largest of them is a small part of the desk; a floating bit is
+    # judged against the whole piece's box, or a book pile hanging above the desk (Oak's lab) would be "as big as the body" and stay.
+    whole = vol([min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes),
+                 min(b[4] for b in boxes), max(b[5] for b in boxes)])
+    for_bit = lambda b: b is not body and vol(b) < whole / 4 and b[2] > BIT and not any(
+        o is not b and o[0] < b[1] and b[0] < o[1] and o[4] < b[5] and b[4] < o[5] and o[2] <= b[2] + 2 and o[3] >= b[2] - 15 for o in boxes)
     out = []
     for b in boxes:
+        if for_bit(b):
+            continue
         if b is body or vol(b) >= vol(body) / 4:
             out += b[6]
             continue
