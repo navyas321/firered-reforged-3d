@@ -96,7 +96,7 @@ def test_an_up_facing_rock_triangle_is_a_caves_floor_and_a_steep_one_is_wall():
     assert terrain.tri_normal_y(flat) > 0.99 and terrain.tri_normal_y(steep) < 0.01
     cliff = 'cliff001_01_r004d01_grd002_01'
     assert scenery_kinds.is_floor_face(cliff, 0.9, True) and not scenery_kinds.is_floor_face(cliff, 0.3, True)
-    assert not scenery_kinds.is_floor_face(cliff, 0.9, False)            # outdoors a rock is as released: ground by kind
+    assert scenery_kinds.is_floor_face(cliff, 0.0, False)                # outdoors rock is ground by kind, as released
     assert scenery_kinds.is_ground(cliff, False) and scenery_kinds.is_floor_face('greenblend01_com', 0.0, True)
 
 
