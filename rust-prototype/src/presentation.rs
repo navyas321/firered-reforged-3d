@@ -2553,7 +2553,7 @@ pub(super) fn rebuild(
             let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
             // RC-15a: a way that leads to a place the game does not have gets no mat.
             let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
-            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x)).collect();
+            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x) && !firered_native_prototype::rooms::room(m).is_some_and(|r| x.cells.iter().any(|c| r.bare.contains(c)))).collect();
             spawn_mats(&mut c, &a, &mut meshes, &rest);
             // RC-23: going up, the warp cell's first step is a riser of the stairs' own wood, as wide as the stairs and as high as
             // their first step, joined to them. Going down the first step is the stairwell's rim: nothing is drawn.

@@ -116,6 +116,8 @@ pub struct Room {
     /// A released room shipped before RC-11n keeps its plan without the long-piece turn; one that shipped after it (0.10.5's
     /// Gym and two Marts) shipped WITH the turn, so its plan keeps it. Only read for a released room.
     pub turned: bool,
+    /// RC-27: ways through that carry no doormat (a hole in a broken wall: Cerulean's burgled house).
+    pub bare: Vec<Cell>,
 }
 
 #[derive(Clone, Debug)]
@@ -141,7 +143,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -1128,6 +1130,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// RC-27: the burgled house's hole in the wall carries no doormat (a bare way through), and the ransacked bookcase's cells
+    /// beyond the three along the wall are things on the floor, never more bookcases.
+    #[test]
+    fn the_burgled_houses_hole_is_bare_and_its_bookcases_fit_the_wall() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "CeruleanCity_House2").unwrap();
+        let bare = &room(m).unwrap().bare;
+        assert_eq!(bare, &[Cell(4, 1)]);
+        assert!(m.warps.iter().any(|x| x.at == Cell(4, 1)), "the bare cell is a way through");
+        let p = plan(m);
+        let shelves: usize = p.pieces.iter().filter(|q| q.kind == "bookshelf").map(|q| q.cells.len()).sum();
+        assert_eq!(shelves, 3, "the bookcases are the three cells along the wall");
+        assert!(p.pieces.iter().any(|q| q.kind == "boxes"), "the rest of the heap is boxes");
     }
 
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
