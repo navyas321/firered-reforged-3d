@@ -372,6 +372,22 @@ class Rules(unittest.TestCase):
         kept = R.tidy(body + books + on_it + chip)
         self.assertEqual(len(kept), len(body + on_it))
 
+    def test_bl3290_a_book_pile_in_the_air_is_left_off_though_its_books_hold_each_other(self):
+        R = self.R
+
+        def box(x0, x1, y0, y1, z0, z1):
+            pts = [(x0, y0, z0), (x1, y0, z0), (x0, y1, z1), (x1, y1, z1)]
+            cols = {0: pts}
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 4), (0, (1, 2, 3), cols, [(0.0, 1.0, 0.0)] * 4)]
+        # Oak's lab desk as Let's Go has it: thin parts (a top, side panels), and two books 57 over the top, each of them
+        # a larger box than any one part of the desk.
+        desk = box(-97, 97, 77, 78, -36, 36) + box(-95, -94, 0, 68, -33, 34) + box(90, 91, 0, 68, -33, 34)
+        books = box(46, 88, 135, 146, -12, 31) + box(46, 88, 146, 157, -12, 31)
+        self.assertEqual(len(R.tidy(desk + books)), len(desk))
+        # What stands on the top stays.
+        lamp = box(46, 88, 79, 120, -12, 31)
+        self.assertEqual(len(R.tidy(desk + lamp)), len(desk + lamp))
+
     def test_rc20_a_table_is_plain_outside_a_house(self):
         t = load("room-kinds.json")["kinds"]
         self.assertEqual(t["table"]["plain"], ["house"])
