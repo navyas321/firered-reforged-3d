@@ -187,6 +187,19 @@ pub fn places(m: &Machine, n: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// BL-3269: the height each ball's bottom stands at: the machine's own surface at its place (the Let's Go machine has a back panel
+/// and a tray that falls toward its front, so its highest point is no place for a ball), `top` where the machine's surface is not
+/// known (an import from before, or a machine that is only FireRed's picture on its block).
+pub fn heights(m: &Machine, tops: Option<&rooms::Tops>, spots: &[[f32; 2]], top: f32) -> Vec<f32> {
+    spots
+        .iter()
+        .map(|at| tops.map_or(top, |t| {
+            let (u, v) = rooms::piece_uv(&m.rect, m.front, *at);
+            t.at(u, v)
+        }))
+        .collect()
+}
+
 /// The way a person at `from` faces to look at `to`: the longer way of the two, as FireRed's four facings go.
 pub fn facing_toward(from: [f32; 2], to: [f32; 2]) -> Cell {
     let (dx, dz) = (to[0] - from[0], to[1] - from[1]);
@@ -236,6 +249,32 @@ mod tests {
         assert_eq!(t.glow(s, 0), 1.);
         assert!(t.glow(s, 0) > t.glow(s, 1) && t.glow(s, 1) > t.glow(s, 2) && t.glow(s, 2) > t.glow(s, 3));
         assert!((0..96).all(|f| (0..4).all(|k| (0.0..=1.0).contains(&t.glow(s + f, k)))));
+    }
+
+    /// BL-3269: the balls stand on the machine's surface where each is, whichever way the machine faces: a back panel and a tray that
+    /// falls toward the front put the back row higher than the front row, never every ball at the highest point.
+    #[test]
+    fn every_ball_stands_on_the_machines_surface_at_its_place() {
+        // Seven rows from the back panel (0.95) down to the front (0.52), as Let's Go's machine is made.
+        let rows = [0.95, 0.93, 0.75, 0.63, 0.59, 0.56, 0.52];
+        let tops = rooms::Tops { nx: 2, nz: 7, h: rows.iter().flat_map(|r| [*r, *r]).collect() };
+        for (side, rect) in [
+            (Side::South, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
+            (Side::North, Rect { lo: [3.04, 1.04], hi: [4.96, 1.96] }),
+            (Side::East, Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }),
+            (Side::West, Rect { lo: [1.04, 3.04], hi: [1.96, 4.96] }),
+        ] {
+            let m = Machine { rect, front: side };
+            let spots = places(&m, 6);
+            let level = heights(&m, Some(&tops), &spots, 0.95);
+            // The first three are the back row (farthest from the front), the last three the front row.
+            let (back, front) = (level[..3].iter().cloned().fold(f32::MAX, f32::min), level[3..].iter().cloned().fold(f32::MIN, f32::max));
+            assert!(back > front + 0.05, "{side:?}: the back row {back} is higher than the front row {front}");
+            assert!(level.iter().all(|h| (0.52..=0.95).contains(h)), "{side:?}: {level:?}");
+            assert!(level[..3].windows(2).all(|w| (w[0] - w[1]).abs() < 1e-4), "a row is level across");
+            // Without the machine's surface every ball keeps the one height.
+            assert_eq!(heights(&m, None, &spots, 0.945), vec![0.945; 6]);
+        }
     }
 
     #[test]

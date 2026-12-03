@@ -5,6 +5,7 @@
   "rules": [
     { "paths": ["*.md", "*.gitignore", ".gitattributes", "docs/*", "design/*", "LICENSE", "LICENSING.md", ".github/release/*", ".github/scripts/*", "VERSION"], "smokes": [] },
     { "paths": [".github/workflows/*", "installer/*", "letsgo-pipeline/*", "tools/*"], "smokes": [] },
+    { "paths": ["rust-prototype/rooms.json", "rust-prototype/room-plans-released.json", "rust-prototype/tools/letsgo/test_rooms.py"], "smokes": ["check", "field-smoke"] },
     { "paths": ["rust-prototype/tools/import_*.py", "rust-prototype/tools/letsgo/*", "rust-prototype/tools/*sheet*.py", "rust-prototype/tools/check_*.py", "rust-prototype/tools/inspect_*.py", "rust-prototype/tools/fetch-*.ps1", "rust-prototype/tools/setup.ps1", "rust-prototype/tools/deploy_slice_models.ps1"], "smokes": [] },
     { "paths": ["rust-prototype/tools/run-smoke.ps1", "rust-prototype/tools/smokes.ps1", "rust-prototype/tools/quick.ps1", "rust-prototype/tools/smoke-map.json", "rust-prototype/tools/test-run-smoke.ps1"], "smokes": ["check", "team-smoke"] },
     { "paths": ["rust-prototype/tools/build.ps1", "rust-prototype/tools/check.ps1", "rust-prototype/tools/check-battle.ps1", "rust-prototype/build.bat", "rust-prototype/run.bat", "rust-prototype/README.md"], "smokes": [] },

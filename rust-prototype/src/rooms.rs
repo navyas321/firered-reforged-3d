@@ -7,7 +7,7 @@
 //!
 //! The kind of each metatile comes only from the kind table (`room-kinds.json`, FA-5); the rooms built and the
 //! corrections (FA-13) from `rooms.json`.
-use crate::{Cell, Map};
+use crate::{Cell, Map, Warp, LANE};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -113,6 +113,9 @@ pub struct Room {
     /// as a fault to fix and the room stays built. The set is "the rooms the newest release shipped as built" and grows
     /// with every release (0.10.3 shipped these ten).
     pub released: bool,
+    /// A released room shipped before RC-11n keeps its plan without the long-piece turn; one that shipped after it (0.10.5's
+    /// Gym and two Marts) shipped WITH the turn, so its plan keeps it. Only read for a released room.
+    pub turned: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +141,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false) })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -322,9 +325,57 @@ const STAIRS: [&str; 5] = ["stairs", "stairs up", "stairs down", "escalator up",
 /// (FA-7; research/furniture-facts.md finding 4).
 const SOUTH_ONLY: [&str; 3] = ["TV", "wireless monitor", "records machine"];
 
+/// BL-3269, BL-3277: what a thing lying on a piece rests on is the piece's own surface where the thing is, not the top of the
+/// box round all of it (a desk's lamp, a machine's back panel are higher than the plain top). The importer measures each piece's
+/// top over a grid in the piece's own frame (made facing south: `u` from its left to its right as one faces it, `v` from its back to
+/// its front), in metres, and writes it as `tops`; `rest` is the level most of the piece's top lies at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tops {
+    pub nx: usize,
+    pub nz: usize,
+    /// Row by row from the back (v = 0) to the front (v = 1), each row from the left (u = 0) to the right.
+    pub h: Vec<f32>,
+}
+
+impl Tops {
+    /// The `tops` of a piece in rooms.json: {"nx": n, "nz": n, "h": [..]}; None when absent or malformed (an import from before).
+    pub fn from_json(v: &serde_json::Value) -> Option<Tops> {
+        let (nx, nz) = (v["nx"].as_u64()? as usize, v["nz"].as_u64()? as usize);
+        let h: Vec<f32> = v["h"].as_array()?.iter().map(|x| x.as_f64().map(|f| f as f32)).collect::<Option<_>>()?;
+        (nx > 0 && nz > 0 && h.len() == nx * nz).then_some(Tops { nx, nz, h })
+    }
+    /// The top at (`u`, `v`), each 0 to 1 over the piece's box (clamped), blended between the grid's samples.
+    pub fn at(&self, u: f32, v: f32) -> f32 {
+        let fx = (u.clamp(0., 1.) * self.nx as f32 - 0.5).clamp(0., (self.nx - 1) as f32);
+        let fz = (v.clamp(0., 1.) * self.nz as f32 - 0.5).clamp(0., (self.nz - 1) as f32);
+        let (x0, z0) = (fx.floor() as usize, fz.floor() as usize);
+        let (x1, z1) = ((x0 + 1).min(self.nx - 1), (z0 + 1).min(self.nz - 1));
+        let (tx, tz) = (fx - x0 as f32, fz - z0 as f32);
+        let g = |x: usize, z: usize| self.h[z * self.nx + x];
+        (g(x0, z0) * (1. - tx) + g(x1, z0) * tx) * (1. - tz) + (g(x0, z1) * (1. - tx) + g(x1, z1) * tx) * tz
+    }
+}
+
+/// Where the point `at` (map x, z) lies on a piece whose box is `rect` and whose front is `front`: (u, v) of `Tops`. The piece is turned
+/// by its side (`Side::yaw`) from the frame it is made in, so its left to right runs along (fz, -fx) and its back to front along (fx, fz).
+pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
+    let f = front.step();
+    let (fx, fz) = (f.0 as f32, f.1 as f32);
+    let [w, d] = rect.size();
+    let [cx, cz] = rect.centre();
+    let (dx, dz) = (at[0] - cx, at[1] - cz);
+    let (ex, ez) = (fz.abs() * w + fx.abs() * d, fx.abs() * w + fz.abs() * d);
+    (0.5 + (dx * fz - dz * fx) / ex.max(1e-3), 0.5 + (dx * fx + dz * fz) / ez.max(1e-3))
+}
+
 /// BL-3184: the height of a table's top in a room that is not built (a thing lying on a table there rests this high), in cells: a
 /// real table's, 0.75 m.
 pub const SURFACE_H: f32 = 0.75;
+/// BL-3269, BL-3277: how far above its resting surface a thing's bottom stands: a hair, so it never sinks in. A thing on the floor keeps
+/// the people's lift (0.025, the height every person and thing stands above the ground).
+pub fn thing_lift(rest: f32) -> f32 {
+    if rest > 0. { 0.004 } else { 0.025 }
+}
 /// The piece of furniture standing on cell `c` (a table, a counter, a machine), if any: what a thing placed there rests on.
 pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
     plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
@@ -344,7 +395,7 @@ pub fn plan(map: &Map) -> Plan {
         _ => None,
     };
     let class = |c: Cell| name(c).and_then(|n| k.kinds.get(n)).map(|i| i.class);
-    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
+    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released && !r.turned);
     let mut out = Plan::default();
     for &c in &cells {
         match &kind_of[&c] {
@@ -435,7 +486,7 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     // The room's entrance (RC-11n): the middle of its ways out (the cells beside its openings, else its warps).
-    let ways: Vec<Cell> = if out.door_mats.is_empty() { map.warps.iter().map(|w| w.at).collect() } else { out.door_mats.iter().flatten().copied().collect() };
+    let ways: Vec<Cell> = if out.door_mats.is_empty() { map.warps.iter().filter(|w| w.source_index != LANE).map(|w| w.at).collect() } else { out.door_mats.iter().flatten().copied().collect() };
     let entrance = if ways.is_empty() {
         [w as f32 / 2., h as f32]
     } else {
@@ -628,7 +679,13 @@ pub fn plans_json(world: &crate::World) -> String {
                     if matches!(side, Side::South | Side::North) { [w, d] } else { [d, w] }
                 };
                 let round = |v: f32| (v * 1000.).round() / 1000.;
-                let size = frame(&p.rect);
+                let mut size = frame(&p.rect);
+                // RC-31: a way between floors is its piece and its own first step (the warp cell beside it, drawn as the stairs' step):
+                // the importer fits the stairs along both, not along the one cell the piece stands on (a room released before it keeps its plan as shipped).
+                if p.stairs.is_some() && (!r.released || r.turned) {
+                    let steps = stair_steps(m, &plan).iter().filter(|(c, _)| p.cells.iter().any(|q| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| q.offset(*d) == *c))).count();
+                    size[1] += steps as f32;
+                }
                 serde_json::json!({
                     "kind": p.kind,
                     "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
@@ -711,6 +768,45 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
     out
 }
 
+/// BL-3256: the rule for every stairs and escalator a built room draws: each cell of the way on and off it warps. FireRed
+/// gives one cell of the landing a warp (Red's room: (10, 2) of a landing two cells wide), but the piece is drawn across its
+/// whole width, so a cell beside the warp looked like the stairs and could be stood on without going down. Every open
+/// cell on the entry side of the piece, across its width, becomes a warp to the same place (marked `LANE`), (its marker is its neighbour's, so it is drawn and counted as the same way through).
+pub fn complete_stair_warps(map: &mut Map) {
+    if !map.indoor || room(map).is_none() {
+        return;
+    }
+    let plan = plan(map);
+    if !plan.complete() {
+        return;
+    }
+    let mut add: Vec<(Cell, Cell, String)> = Vec::new();
+    for piece in plan.pieces.iter().filter(|p| p.stairs.is_some()) {
+        let Some((_, entry)) = piece.stairs else { continue };
+        let mut lane: Vec<Cell> = Vec::new();
+        for c in piece.cells.iter().map(|c| c.offset(entry.step())) {
+            if !piece.cells.contains(&c) && !lane.contains(&c) {
+                lane.push(c);
+            }
+        }
+        let Some(base) = lane.iter().find_map(|c| map.warps.iter().find(|w| w.at == *c)) else { continue };
+        let (to, dest) = (base.to, base.map.clone());
+        for c in lane {
+            let taken = map.warps.iter().any(|w| w.at == c)
+                || add.iter().any(|a| a.0 == c)
+                || map.signs.iter().any(|s| s.at == c)
+                || map.npcs.iter().any(|n| n.at == c)
+                || plan.pieces.iter().any(|q| !q.stand && q.cells.contains(&c));
+            if !taken && map.in_bounds(c) && map.terrain_walkable(c) {
+                add.push((c, to, dest.clone()));
+            }
+        }
+    }
+    for (at, to, dest) in add {
+        map.warps.push(Warp { at, map: dest, to, source_index: LANE });
+    }
+}
+
 /// The released stretch (FA-15): the indoor maps of these places.
 pub const RELEASED: [&str; 6] = ["PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_"];
 
@@ -733,10 +829,10 @@ mod tests {
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 12;
+    const RELEASED_NOT_BUILT: usize = 5;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
     /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 17_686;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_171;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -749,8 +845,8 @@ mod tests {
         let w = world();
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
-        // RC-24: the rooms the newest release (0.10.3) shipped as built are built whatever a later rule says.
-        // The flag is on exactly these ten and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // RC-24: the rooms the newest release (0.10.11) ships as built are built whatever a later rule says.
+        // The flag is on exactly these eighteen and on no other room, so it cannot be put on one to dodge the bound; the set grows
         // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
@@ -759,12 +855,20 @@ mod tests {
             [
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
+                "PalletTown_ProfessorOaksLab",
                 "PalletTown_RivalsHouse",
+                "PewterCity_Gym",
                 "PewterCity_House1",
                 "PewterCity_House2",
+                "PewterCity_Mart",
+                "PewterCity_Museum_1F",
+                "PewterCity_PokemonCenter_1F",
                 "Route22_NorthEntrance",
                 "Route2_House",
+                "Route4_PokemonCenter_1F",
+                "ViridianCity_Gym",
                 "ViridianCity_House",
+                "ViridianCity_Mart",
                 "ViridianCity_PokemonCenter_1F",
                 "ViridianCity_School",
             ]
@@ -777,16 +881,28 @@ mod tests {
             [
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
+                "PalletTown_ProfessorOaksLab",
                 "PalletTown_RivalsHouse",
                 "PewterCity_Gym",
                 "PewterCity_House1",
                 "PewterCity_House2",
                 "PewterCity_Mart",
+                "PewterCity_Museum_1F",
+                "PewterCity_Museum_2F",
+                "PewterCity_PokemonCenter_1F",
+                "PewterCity_PokemonCenter_2F",
                 "Route22_NorthEntrance",
+                "Route2_EastBuilding",
                 "Route2_House",
+                "Route2_ViridianForest_NorthEntrance",
+                "Route2_ViridianForest_SouthEntrance",
+                "Route4_PokemonCenter_1F",
+                "Route4_PokemonCenter_2F",
+                "ViridianCity_Gym",
                 "ViridianCity_House",
                 "ViridianCity_Mart",
                 "ViridianCity_PokemonCenter_1F",
+                "ViridianCity_PokemonCenter_2F",
                 "ViridianCity_School",
             ]
         );
@@ -940,7 +1056,8 @@ mod tests {
         let mut inside = Vec::new();
         for m in built_maps(&w) {
             let p = plan(m);
-            for n in m.npcs.iter().filter(|n| !n.invisible) {
+            // (a newspaper or clipboard is an object lying on its table, not a person standing in it)
+            for n in m.npcs.iter().filter(|n| !n.invisible && n.graphics != "OBJ_EVENT_GFX_CLIPBOARD") {
                 for q in p.pieces.iter().filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none()) {
                     if q.rect.covers(n.at) > 0.02 {
                         inside.push(format!("{}: {} at {:?} stands in the {} at {:?}", m.source, n.name, n.at, q.kind, q.cells));
@@ -952,7 +1069,7 @@ mod tests {
     }
 
     /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
-    /// file holds 0.10.3's ten rooms' plans; it is replaced when a release ships more).
+    /// file holds the rooms shipped through 0.10.11; it is replaced when a release ships more).
     #[test]
     fn a_released_rooms_plan_is_the_one_that_shipped() {
         let w = world();
@@ -1014,6 +1131,33 @@ mod tests {
         assert_eq!((m.source.as_str(), g.position, g.facing), ("PalletTown_PlayersHouse_2F", Cell(6, 6), crate::SOUTH));
         assert!(m.terrain_walkable(g.position));
         assert!(built(m), "the first room a player sees is a built room");
+    }
+
+    /// BL-3269, BL-3277: a piece's surface where a thing lies, in the piece's own frame, whichever side the piece faces.
+    #[test]
+    fn a_things_rest_is_the_pieces_top_where_it_lies() {
+        // A machine's top: a back panel (0.9) and a tray falling toward the front (0.6 at the front row), 4 wide, 3 deep.
+        let tops = Tops { nx: 4, nz: 3, h: vec![0.9, 0.9, 0.9, 0.9, 0.75, 0.75, 0.75, 0.75, 0.6, 0.6, 0.6, 0.6] };
+        assert_eq!(Tops::from_json(&serde_json::json!({"nx": 4, "nz": 3, "h": tops.h})), Some(tops.clone()));
+        assert_eq!(Tops::from_json(&serde_json::json!({"nx": 4, "nz": 3, "h": [1.0]})), None);
+        let rect = Rect { lo: [3., 1.], hi: [5., 2.] };
+        // Facing south, the front is the larger z: near the back the panel's height, near the front the tray's.
+        let (u, v) = piece_uv(&rect, Side::South, [4., 1.05]);
+        assert!((u - 0.5).abs() < 1e-5 && v < 0.1 && (tops.at(u, v) - 0.9).abs() < 0.02, "{u} {v}");
+        let (u, v) = piece_uv(&rect, Side::South, [4., 1.95]);
+        assert!(v > 0.9 && (tops.at(u, v) - 0.6).abs() < 0.02, "{u} {v}");
+        // Facing north, the same piece turned: the front is the smaller z, and left to right runs the other way.
+        let (_, v) = piece_uv(&rect, Side::North, [4., 1.05]);
+        assert!(v > 0.9);
+        let (u0, _) = piece_uv(&rect, Side::North, [3.1, 1.5]);
+        let (u1, _) = piece_uv(&rect, Side::South, [3.1, 1.5]);
+        assert!((u0 - 0.95).abs() < 0.01 && (u1 - 0.05).abs() < 0.01, "{u0} {u1}");
+        // Facing east (a machine on the west wall): the front is the larger x, the extents swap.
+        let tall = Rect { lo: [1., 3.], hi: [2., 5.] };
+        let (u, v) = piece_uv(&tall, Side::East, [1.95, 4.]);
+        assert!((u - 0.5).abs() < 1e-5 && v > 0.9, "{u} {v}");
+        let (u, v) = piece_uv(&tall, Side::East, [1.5, 3.05]);
+        assert!(v > 0.4 && v < 0.6 && u > 0.9, "{u} {v}");
     }
 
     /// BL-3184: what the things FireRed places in rooms lie on: OAK's three balls and the town map of the rival's house, by the
@@ -1100,5 +1244,50 @@ mod tests {
         assert_eq!(up.stairs, Some((true, Side::West)));
         assert_eq!(p.pieces.iter().filter(|q| q.kind == "plant").count(), 2);
         assert_eq!(p.pieces.iter().find(|q| q.kind == "table").unwrap().cells.len(), 4);
+    }
+
+    /// BL-3256: every cell drawn as a stairs' way on and off warps, in every built room: nothing that looks like stairs can
+    /// be stood on without going down (or up), and every arrival cell is itself a way back.
+    #[test]
+    fn every_cell_of_the_stairs_warps_in_every_room() {
+        let w = world();
+        let (mut stairs, mut lanes) = (0, 0);
+        for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
+            let p = plan(m);
+            if !p.complete() {
+                continue;
+            }
+            for piece in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+                let (_, entry) = piece.stairs.unwrap();
+                let lane: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c)).collect();
+                if !lane.iter().any(|c| m.warps.iter().any(|x| x.at == *c && x.source_index != crate::LANE)) {
+                    continue;
+                }
+                stairs += 1;
+                for c in lane {
+                    let Some(warp) = m.warps.iter().find(|x| x.at == c) else { panic!("{} {:?}: drawn as the {} but does not warp", m.id, c, piece.kind) };
+                    lanes += 1;
+                    // Stepping on it from each open side takes the player through.
+                    for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+                        let from = c.offset(Cell(-d.0, -d.1));
+                        if !m.terrain_walkable(from) || piece.cells.contains(&from) {
+                            continue;
+                        }
+                        let mut g = crate::Game::new(&w, &m.id);
+                        g.position = c;
+                        g.arrive(&w);
+                        let dest = w.map(&warp.map);
+                        let arrived_at = if dest.behavior(warp.to) == 0x6f { warp.to.offset(Cell(0, 1)) } else { warp.to };
+                        assert_eq!((g.map.as_str(), g.position), (warp.map.as_str(), arrived_at), "{} {:?} from {:?}", m.id, c, from);
+                    }
+                    // The arrival is symmetric: the cell it leads to warps back.
+                    let dest = w.map(&warp.map);
+                    assert!(dest.warps.iter().any(|x| x.at == warp.to && x.map == m.id), "{} {:?}: the arrival {:?} does not warp back", m.id, c, warp.to);
+                }
+            }
+        }
+        assert!(stairs >= 2 && lanes >= 3, "{stairs} stairs, {lanes} cells");
+        let bedroom = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
+        assert!([Cell(10, 2), Cell(10, 3)].iter().all(|c| bedroom.warps.iter().any(|x| x.at == *c)), "both cells beside the stairwell warp down");
     }
 }

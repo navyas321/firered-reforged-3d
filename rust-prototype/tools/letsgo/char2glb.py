@@ -47,27 +47,49 @@ def char_extras_drawn(mat, m):
     return not (shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']))
 
 
+def flame_pixels(streak, fade, outer, inner):
+    """BL-3275: the colour and clearness of a flame's picture, from Let's Go's three flame pictures (each 0 to 1, same size).
+    `streak`: the noise of the flame's tongues (Blend0Tex and Blend1Tex together); `fade`: the vertical profile (LerpTex): 0 at the
+    flame's tip (the top row of the picture, where the mesh's v is 0), 1 at its base, in every Pokemon that has a flame. Let's Go
+    scrolls both over the flame; a still picture cannot, so no part of the flame may be clear: the noise alone left black holes through
+    the middle of it (it looked like a missing picture). The flame is clearer toward its tip, never gone: the tongues brighten it and
+    turn it from the outer colour to the inner one, hotter at the base. Returns (rgb, alpha), both 0 to 1."""
+    import numpy as np
+    streak = np.clip(streak, 0.0, 1.0)
+    fade = np.clip(fade, 0.0, 1.0)
+    rise = 0.4 + 0.6 * np.sqrt(fade)                       # 0.4 at the tip, 1 at the base
+    alpha = np.clip(rise * (0.6 + 0.7 * streak), 0.0, 1.0)
+    heat = np.clip(0.25 * fade + 0.75 * streak, 0.0, 1.0)
+    rgb = np.asarray(outer, dtype=np.float32)[None, None, :] * (1.0 - heat[..., None]) + np.asarray(inner, dtype=np.float32)[None, None, :] * heat[..., None]
+    return np.clip(rgb, 0.0, 1.0), alpha
+
+
 def flame_texture(m, mat, texdir):
-    """Let's Go draws a Pokemon's flame (Charmander's tail and the like) with a fire shader over a
-    grey mask that the game has no counterpart for, so the flame mesh came out as a flat white
-    shape (BL-2920). Bake the mask into a flame picture instead: the material's outer colour at the
-    edge, its inner colour toward the core, the mask as transparency. Returns the PNG path or None."""
+    """Let's Go draws a Pokemon's flame (Charmander's tail and the like) with a fire shader over grey pictures that the game has no
+    counterpart for, so the flame mesh came out as a flat white shape (BL-2920). Bake them into a flame picture instead (flame_pixels):
+    the material's outer colour at the edge, its inner colour in the tongues, and a clearness that fades toward the tip, never to
+    holes (BL-3275). Returns the PNG path or None."""
     from PIL import Image
-    mask_name = next((tex_name(m, mat, s) for s in ('Blend0Tex', 'Blend1Tex', 'LerpTex') if tex_name(m, mat, s)), None)
-    if not mask_name or mask_name.startswith('dummy'):
-        return None
-    src = os.path.join(texdir, mask_name + '.png')
-    if not os.path.exists(src):
+    names = [tex_name(m, mat, s) for s in ('Blend0Tex', 'Blend1Tex', 'LerpTex')]
+    names = [n if n and not n.startswith('dummy') and os.path.exists(os.path.join(texdir, n + '.png')) else None for n in names]
+    mask_name = next((n for n in names if n), None)
+    if not mask_name:
         return None
     path = os.path.join(texdir, mask_name + '__flame.png')
     if not os.path.exists(path):
         c = mat['colors']
-        outer = np.array(c.get('BaseColor0', (1.0, 0.25, 0.0))[:3], dtype=np.float32)
-        inner = np.array(c.get('LayerColor0', (1.0, 0.8, 0.2))[:3], dtype=np.float32)
-        a = np.asarray(Image.open(src).convert('L'), dtype=np.float32) / 255.0
-        rgb = outer[None, None, :] * (1.0 - a[..., None]) + inner[None, None, :] * a[..., None]
-        rgba = np.dstack([np.clip(rgb, 0, 1), np.clip(a * 1.15, 0, 1)])
-        Image.fromarray((rgba * 255).astype(np.uint8), 'RGBA').save(path)
+        outer = c.get('BaseColor0', (1.0, 0.25, 0.0))[:3]
+        inner = c.get('LayerColor0', (1.0, 0.8, 0.2))[:3]
+        first = Image.open(os.path.join(texdir, mask_name + '.png')).convert('L')
+        def grey(name):
+            if not name:
+                return None
+            return np.asarray(Image.open(os.path.join(texdir, name + '.png')).convert('L').resize(first.size), dtype=np.float32) / 255.0
+        blend0, blend1, lerp = (grey(n) for n in names)
+        streak = sum(x for x in (blend0, blend1) if x is not None)
+        fade = lerp if lerp is not None else np.ones(first.size[::-1], dtype=np.float32)
+        rgb, alpha = flame_pixels(streak, fade, outer, inner)
+        Image.fromarray((np.dstack([rgb, alpha]) * 255).astype(np.uint8), 'RGBA').save(path)
     return path
 
 def sample(keys, frame):
