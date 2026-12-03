@@ -105,6 +105,23 @@ impl Data {
         })
     }
 }
+/// The music commands of a script, by what the C reads (scrcmd.c): the song numbers are the song table's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MusicCmd {
+    /// `playbgm song, save`.
+    Play { song: u16, save: bool },
+    /// `savebgm song`.
+    Save(u16),
+    /// `fadenewbgm song`.
+    FadeNew(u16),
+    /// `fadedefaultbgm`.
+    FadeDefault,
+    /// `fadeoutbgm speed`.
+    FadeOut(u8),
+    /// `fadeinbgm speed`.
+    FadeIn(u8),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Host {
     ApplyMovement {
@@ -151,6 +168,18 @@ pub enum Host {
         destination: Option<u16>,
     },
     WaitState,
+    /// A music command of a script (`playbgm`, `savebgm`, `fadenewbgm`, `fadedefaultbgm`, `fadeoutbgm`, `fadeinbgm`).
+    Music(MusicCmd),
+    /// The wait after `fadeoutbgm`: until the song is paused or stopped (IsBGMPausedOrStopped).
+    WaitMusicPause,
+    /// `fadescreen mode` and `fadescreenspeed mode, delay` (FADE_FROM_BLACK 0, FADE_TO_BLACK 1, FADE_FROM_WHITE 2, FADE_TO_WHITE 3);
+    /// the script waits for the fade (IsPaletteNotActive).
+    FadeScreen {
+        mode: u8,
+        delay: i8,
+    },
+    /// The wait after a fade.
+    WaitScreenFade,
     Warp {
         map: [u8; 2],
         warp_id: u8,
@@ -220,6 +249,11 @@ pub struct Vm {
     /// gTrainerDefeatSpeech_A) and, for an early rival, when it wins (STRINGID_TRAINER1WINTEXT). 0 when none.
     pub battle_defeat_text: u32,
     pub battle_victory_text: u32,
+    /// The trainerbattle command's intro text (its address; 0 when it has none or the trainer was fought already) and how far
+    /// the intro has been shown: FireRed's EventScript_DoTrainerBattle shows it (ShowTrainerIntroSpeech, waitmessage,
+    /// waitbuttonpress) before dotrainerbattle (BL-3274: BROCK, and every trainer, began with no words).
+    pub battle_intro: u32,
+    intro_stage: u8,
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
@@ -277,6 +311,8 @@ impl Vm {
             battle_flags: 0,
             battle_defeat_text: 0,
             battle_victory_text: 0,
+            battle_intro: 0,
+            intro_stage: 0,
             text_override: None,
         })
     }
@@ -976,24 +1012,23 @@ impl Vm {
             "hidemonpic" => {
                 return Ok(Some(Host::HideMonPic));
             }
-            // The music a script changes to: the map's own song is chosen by `music.rs`, so this is read and left.
+            // The music a script asks for and the screen's fades (scrcmd.c 626-640, 920-985): the field carries them out
+            // (script_music.rs); the two that FireRed makes the script wait for come back as a wait.
             "playbgm" => {
-                let _song = self.half(data)?;
-                let _save = self.byte(data)?;
+                let song = self.half(data)?;
+                let save = self.byte(data)? != 0;
+                return Ok(Some(Host::Music(MusicCmd::Play { song, save })));
             }
-            "savebgm" => {
-                let _song = self.half(data)?;
-            }
-            "fadedefaultbgm" => {}
-            "fadenewbgm" => {
-                let _song = self.half(data)?;
-            }
-            "fadeoutbgm" | "fadeinbgm" | "fadescreen" => {
-                let _mode = self.byte(data)?;
-            }
+            "savebgm" => return Ok(Some(Host::Music(MusicCmd::Save(self.half(data)?)))),
+            "fadedefaultbgm" => return Ok(Some(Host::Music(MusicCmd::FadeDefault))),
+            "fadenewbgm" => return Ok(Some(Host::Music(MusicCmd::FadeNew(self.half(data)?)))),
+            "fadeoutbgm" => return Ok(Some(Host::Music(MusicCmd::FadeOut(self.byte(data)?)))),
+            "fadeinbgm" => return Ok(Some(Host::Music(MusicCmd::FadeIn(self.byte(data)?)))),
+            "fadescreen" => return Ok(Some(Host::FadeScreen { mode: self.byte(data)?, delay: 0 })),
             "fadescreenspeed" => {
-                let _mode = self.byte(data)?;
-                let _speed = self.byte(data)?;
+                let mode = self.byte(data)?;
+                let delay = self.byte(data)? as i8;
+                return Ok(Some(Host::FadeScreen { mode, delay }));
             }
             "trainerbattle" => {
                 let mode = self.byte(data)?;
@@ -1011,7 +1046,9 @@ impl Vm {
                     }
                     // trainerbattle_single (asm/macros/event.inc 739-747): the intro text, then the loss text.
                     0 | 4 => {
-                        let _intro = self.word(data)?;
+                        let intro = self.word(data)?;
+                        self.battle_intro = if state.events.flag_get(0x500 + trainer) { 0 } else { intro };
+                        self.intro_stage = 0;
                         self.battle_defeat_text = if mode == 0 { self.word(data)? } else { 0 };
                         self.battle_victory_text = 0;
                         self.battle_trainer = trainer;
@@ -1030,7 +1067,9 @@ impl Vm {
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
                     1 | 2 => {
-                        let _intro = self.word(data)?;
+                        let intro = self.word(data)?;
+                        self.battle_intro = if state.events.flag_get(0x500 + trainer) { 0 } else { intro };
+                        self.intro_stage = 0;
                         self.battle_defeat_text = self.word(data)?;
                         self.battle_victory_text = 0;
                         let post = self.word(data)?;
@@ -1046,6 +1085,27 @@ impl Vm {
                 }
             }
             "dotrainerbattle" => {
+                // EventScript_DoTrainerBattle: the trainer's intro line, the wait for it to print and for a button, then the
+                // battle. The command is run again for each step until the intro has been through (BL-3274).
+                if self.battle_intro != 0 {
+                    let stage = self.intro_stage;
+                    self.intro_stage += 1;
+                    match stage {
+                        0 => {
+                            self.pc = Some(at);
+                            return Ok(Some(Host::Message(self.battle_intro)));
+                        }
+                        1 => {
+                            self.pc = Some(at);
+                            return Ok(Some(Host::WaitMessage));
+                        }
+                        2 => {
+                            self.pc = Some(at);
+                            return Ok(Some(Host::WaitButton));
+                        }
+                        _ => self.battle_intro = 0,
+                    }
+                }
                 return Ok(Some(Host::TrainerBattle {
                     mode: self.battle_mode,
                     trainer: self.battle_trainer,
@@ -1448,6 +1508,44 @@ mod tests {
                         assert!(!shown.is_empty(), "{script}: a line of his own is shown");
                     }
                 }
+            }
+        }
+    }
+
+    /// BL-3274: FireRed's trainer says his intro before the battle (EventScript_DoTrainerBattle: ShowTrainerIntroSpeech, the
+    /// wait, a button, then dotrainerbattle): BROCK's script shows BrockIntro, waits for it, and only then reaches the
+    /// battle; a trainer already fought says no intro.
+    #[test]
+    fn a_trainer_says_his_intro_before_the_battle() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let intro = field.label("PewterCity_Gym_Text_BrockIntro").unwrap();
+        for fought in [false, true] {
+            let mut state = State::new(&core, 42, 1234);
+            if fought {
+                state.events.flag_set(0x500 + 414);
+                state.events.flag_set(0x254);
+            }
+            let mut vm = Vm::start(&field, "PewterCity_Gym_EventScript_Brock").unwrap();
+            let mut order = vec![];
+            for _ in 0..96 {
+                match vm.run(&field, &core, &mut state, 32).unwrap() {
+                    Step::Host(Host::Message(a)) => order.push(format!("message {}", if a == intro { "intro" } else { "other" })),
+                    Step::Host(Host::WaitMessage) => order.push("waitmessage".into()),
+                    Step::Host(Host::WaitButton) => order.push("waitbutton".into()),
+                    Step::Host(Host::TrainerBattle { .. }) => {
+                        order.push("battle".into());
+                        break;
+                    }
+                    Step::End => break,
+                    _ => {}
+                }
+            }
+            if fought {
+                assert!(!order.contains(&"message intro".to_string()), "{order:?}");
+            } else {
+                let at = order.iter().position(|s| s == "message intro").expect("the intro is shown");
+                assert_eq!(&order[at..], ["message intro", "waitmessage", "waitbutton", "battle"], "{order:?}");
             }
         }
     }

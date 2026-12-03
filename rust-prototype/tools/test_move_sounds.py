@@ -57,6 +57,56 @@ class Walker(unittest.TestCase):
         self.assertEqual(cues(w), [(7, 'SE_A', 63)])
         self.assertEqual(w.cues[0]['delay'], 7)
 
+    def test_a_wait_takes_the_palette_blends_real_length(self):
+        # BeginNormalPaletteFade, delay 4, 0 to 16: 8 steps of 2, each two calls and 4 waits, then the finish: active clears
+        # after 55 frames; the sound after waitforvisualfinish is at 55 and exact (it was a 20 frame estimate before)
+        self.assertEqual(ms.normal_fade_frames(4, 0, 16), 55)
+        w = run('Move_X:\n\tcreatesprite gSimplePaletteBlendSpriteTemplate, ANIM_ATTACKER, 2, F_PAL_BG, 4, 0, 16, RGB_BLACK\n'
+                '\twaitforvisualfinish\n\tplaysewithpan SE_A, SOUND_PAN_TARGET\n\tend\n')
+        self.assertEqual([(c['frame'], c['exact']) for c in w.cues], [(55, True)])
+        self.assertEqual(w.waits[0]['unread'], [])
+
+    def test_a_wait_on_an_unread_sprite_stays_an_estimate_and_names_it(self):
+        w = run('Move_X:\n\tcreatesprite gSomeParticleSpriteTemplate, ANIM_ATTACKER, 2, 0\n\twaitforvisualfinish\n'
+                '\tplaysewithpan SE_A, SOUND_PAN_TARGET\n\tend\n')
+        self.assertEqual([(c['frame'], c['exact']) for c in w.cues], [(20, False)])
+        self.assertEqual(w.waits[0]['unread'], ['gSomeParticleSpriteTemplate'])
+
+    def test_loadspritegfx_costs_what_delay_1_costs(self):
+        # Cmd_loadspritegfx: sAnimFramesToWait = 1, WaitAnimFrameCount: the next command runs 3 frames later, as after `delay 1`
+        w = run('Move_X:\n\tloadspritegfx ANIM_TAG_X\n\tplaysewithpan SE_A, SOUND_PAN_TARGET\n\tdelay 1\n\tplaysewithpan SE_B, SOUND_PAN_TARGET\n\tend\n')
+        self.assertEqual(cues(w), [(3, 'SE_A', 63), (6, 'SE_B', 63)])
+
+    def test_the_hops_of_a_sprite_s_callbacks_are_counted_from_the_c(self):
+        # Each is the call that destroys the sprite plus one (the script runs before the sprites in a frame):
+        #  lunge, D = 6: call 0 sets up, 1..6 move, 7 sets Reverse, 8 reverses, 9..14 move, 15 sets DestroyAnimSprite, 16 destroys: 17
+        self.assertEqual(ms.sprite_frames('gHorizontalLungeSpriteTemplate', [6, 4]), 17)
+        #  slide to offset, D = 10: call 0 sets the translation, 1..10 move, 11 sets DestroyAnimSprite, 12 destroys: 13
+        self.assertEqual(ms.sprite_frames('gSlideMonToOffsetSpriteTemplate', [0, 8, 0, 0, 10]), 13)
+        #  slide to the original place, D = 10: 0 sets, 1..10 move, 11 destroys: 12
+        self.assertEqual(ms.sprite_frames('gSlideMonToOriginalPosSpriteTemplate', [0, 0, 10]), 12)
+        #  complex blend, d = 3, n = 2: blends at calls 4 and 8, call 12 sets Step2, call 13 destroys: 14
+        self.assertEqual(ms.sprite_frames('gComplexPaletteBlendSpriteTemplate', [1, 3, 2]), 14)
+        #  the basic hit splat: anim 0 ends in call 9 (an 8 frame command begun in call 0), the callback sets Destroy in 10, destroys in 11: 12
+        self.assertEqual((ms.sprite_frames('gBasicHitSplatSpriteTemplate', [0, 0, 1, 0]), ms.sprite_frames('gBasicHitSplatSpriteTemplate', [0, 0, 1, 2])), (12, 13))
+        # PSYCHIC's two blends of BlendColorCycle (delay 0, 0 to 8 and back): the fades (15 frames each) add less one frame each: 28
+        self.assertEqual(ms.task_frames('AnimTask_BlendColorCycle', [0, 0, 2, 0, 8]), 28)
+
+    def test_a_wait_with_one_estimated_item_makes_what_follows_an_estimate(self):
+        # the blend's length is read (55), the particle's is not: the wait is on both, so its cue is an estimate
+        w = run('Move_X:\n\tcreatesprite gSimplePaletteBlendSpriteTemplate, ANIM_ATTACKER, 2, F_PAL_BG, 4, 0, 16, RGB_BLACK\n'
+                '\tcreatesprite gSomeParticleSpriteTemplate, ANIM_ATTACKER, 2, 0\n\twaitforvisualfinish\n\tplaysewithpan SE_A, SOUND_PAN_TARGET\n\tend\n')
+        self.assertEqual([(c['frame'], c['exact']) for c in w.cues], [(55, False)])
+
+    def test_the_hit_is_the_first_shake_of_the_target_or_a_splat_aimed_at_it(self):
+        self.assertTrue(ms.is_hit_task('AnimTask_ShakeMonInPlace', [1]) and ms.is_hit_task('AnimTask_HorizontalShake', [1]))
+        self.assertFalse(ms.is_hit_task('AnimTask_ShakeMon2', [0]))
+        self.assertTrue(ms.is_hit_task('AnimTask_ShakeTargetInPattern', [20]))
+        # FLY and DIG: the splat is anchored on the attacker and names the target in its argument 2
+        self.assertTrue(ms.is_hit_sprite('gBasicHitSplatSpriteTemplate', 0, [0, 0, 1, 0]))
+        self.assertFalse(ms.is_hit_sprite('gBasicHitSplatSpriteTemplate', 0, [0, 0, 0, 0]))
+        self.assertEqual((ms.hit_for(0, {'frame': 3}), ms.hit_for(40, {'frame': 3})), (None, {'frame': 3}))
+
     def test_two_turn_move_has_each_turns_own_cues(self):
         text = ('Move_X:\n\tchoosetwoturnanim Charge, Release\nCharge:\n\tplaysewithpan SE_A, SOUND_PAN_ATTACKER\n\tend\n'
                 'Release:\n\tdelay 1\n\tplaysewithpan SE_B, SOUND_PAN_TARGET\n\tend\n')
@@ -155,10 +205,10 @@ class TheFile(unittest.TestCase):
         return self.moves[move]['turns'][i]
 
     def test_ember_as_its_script_reads(self):
-        # loopsewithpan SE_M_EMBER (144), attacker, every 5 frames, twice; delay 4 + 4 + 16 = 3 + 3 + 18 frames; then
+        # loadspritegfx (3 frames, like delay 1), then loopsewithpan SE_M_EMBER (144), attacker, every 5 frames, twice; delay 4 + 4 + 16 = 3 + 3 + 18 frames; then
         # playsewithpan SE_M_FLAME_WHEEL (137) at the target
         got = [(c['frame'], c['number'], c['pan'], c.get('count'), c.get('gap')) for c in self.turn('MOVE_EMBER')['cues']]
-        self.assertEqual(got, [(0, 144, -64, 2, 5), (30, 137, 63, None, None)])
+        self.assertEqual(got, [(3, 144, -64, 2, 5), (33, 137, 63, None, None)])
 
     def test_surf_as_its_script_reads(self):
         # createvisualtask the wave, delay 24 (26 frames), panse SE_M_SURF (156) from -64 to 63, +2, delay 0
@@ -167,14 +217,14 @@ class TheFile(unittest.TestCase):
                          [(26, 156, -64, 63, 2, 0)])
 
     def test_thunderbolt_as_its_script_reads(self):
-        # a 6-step palette blend (6 frames), delay 10 (12): the bolt at 18, then every delay 7 (9 frames): 27, 36; the
+        # three loadspritegfx (9 frames), a 6-step palette blend (6 frames), delay 10 (12): the bolt at 27, then every delay 7 (9 frames): 36, 45; the
         # three SE_M_THUNDERBOLT (111) are at the target; the later ones come after waits on unread sprites (estimated)
         c = self.turn('MOVE_THUNDERBOLT')['cues']
         self.assertEqual([(x['frame'], x['number'], x['pan'], x['exact']) for x in c[:3]],
-                         [(18, 111, 63, True), (27, 111, 63, True), (36, 111, 63, True)])
+                         [(27, 111, 63, True), (36, 111, 63, True), (45, 111, 63, True)])
         self.assertEqual([x['number'] for x in c[3:]], [208, 112, 112])
-        # frame 95 follows waits whose ends are set by read lengths (the 13-step blends): exact
-        self.assertTrue(c[3]['exact'])
+        # the later cues come after waits with the ELECTRIC BOLT tasks still outstanding (their length is not read): estimates
+        self.assertFalse(c[3]['exact'])
 
     def test_every_move_has_a_cue_and_a_made_sound(self):
         self.assertEqual(len(self.moves), 536)

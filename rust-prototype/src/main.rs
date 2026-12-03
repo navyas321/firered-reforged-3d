@@ -12,6 +12,7 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod bag_screen;
+mod fishing_scene;
 mod choice_screen;
 mod choice_smoke;
 mod bill_smoke;
@@ -25,9 +26,13 @@ mod hand_back;
 mod item_flow;
 mod gpu_watch;
 mod battle_stage;
+mod move_look;
+mod move_kit;
+mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod after_catch;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
@@ -38,6 +43,7 @@ mod gamepad;
 mod input_gate;
 mod menu_sounds;
 mod music;
+mod script_music;
 mod sound_device;
 mod models;
 mod files;
@@ -45,6 +51,7 @@ mod imports;
 mod launcher;
 mod launcher_smoke;
 mod story_smoke;
+mod story_smoke_cascade;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -608,6 +615,8 @@ fn main() {
     let roam_smoke = args.iter().any(|a| a == "--roam-smoke");
     // Every battle ending through the director, see battle_flow_smoke (W4).
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
+    // 0.11.0 L1: every move's look, played in a hidden battle, see looks_smoke.
+    let battle_looks = args.iter().any(|a| a == "--battle-looks-smoke");
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
@@ -772,7 +781,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -801,7 +810,8 @@ fn main() {
             prefs.pokemon_models = false;
         }
         prefs.quick_start = true;
-        prefs.third_person = false;
+        // The strip of fishing is taken from the game's own field camera, behind RED.
+        prefs.third_person = roam_mode == roam_smoke::Mode::Fish;
         prefs.free_move = false;
         prefs.menu = false;
     }
@@ -855,7 +865,7 @@ fn main() {
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke;
     }
-    if battle_flow {
+    if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
@@ -1129,6 +1139,7 @@ fn main() {
                                 && style_sheet.is_none()
                                 && !roam_smoke
                                 && !battle_flow
+                                && !battle_looks
                                 && !team_smoke
                                 && !service_smoke
                                 && !shop_smoke
@@ -1209,6 +1220,7 @@ fn main() {
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
+        .init_resource::<fishing_scene::FishingScene>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
         .init_resource::<pokedex_screen::PokedexScreen>()
@@ -1216,6 +1228,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<evolution_screen::Evolution>()
+        .add_systems(Update, after_catch::draw)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
@@ -1224,6 +1237,7 @@ fn main() {
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -1267,6 +1281,10 @@ fn main() {
         .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
+        .add_systems(Startup, move_look::setup)
+        .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
+        .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -1292,6 +1310,8 @@ fn main() {
             args.iter().position(|a| a == "--battle-flow-cases").and_then(|i| args.get(i + 1)).map(String::as_str),
         ))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
+        .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
+        .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
@@ -1319,6 +1339,8 @@ fn main() {
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<after_catch::DexPage>()
+        .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))
@@ -1340,9 +1362,9 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, fishing_scene::drive, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1355,7 +1377,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::caught_mark, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -1653,6 +1675,18 @@ fn input(
         if pick == Some(KeyCode::F28) {
             let mut r = session.state.rules();
             r.poison_field = Some(!r.poison_in_field());
+            session.state.rules = Some(r);
+        }
+        // NICKNAME AFTER A CATCH (CT-3): FireRed's question after every catch, or none.
+        if pick == Some(KeyCode::F30) {
+            let mut r = session.state.rules();
+            r.nickname_catch = Some(!r.nickname_after_catch());
+            session.state.rules = Some(r);
+        }
+        // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
+        if pick == Some(KeyCode::F31) {
+            let mut r = session.state.rules();
+            r.premier_bonus = Some(!r.premier_ball_bonus());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.

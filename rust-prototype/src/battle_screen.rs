@@ -13,6 +13,8 @@ pub(super) struct Screen {
     pub error: String,
     /// The team chooser is open (BL-2861, D-42): by choice, or after a faint ("Who will you send in?").
     pub team: Option<TeamPick>,
+    /// The slot whose stats the chooser shows (LT, or I, with that Pokemon's button: BL-3266); None shows none.
+    pub summary_of: Option<usize>,
     /// The team slot the player picked, and whether a faint forced the choice; the field does the swap.
     pub switch_to: Option<(usize, bool)>,
     /// The team slot of the Pokémon in battle (kept by the field).
@@ -28,6 +30,10 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
+    /// The after-catch screen that is open (after_catch.rs), and the nickname the player gave the Pokemon just caught (the field puts it on
+    /// the Pokemon when it gives it to the team or a box).
+    pub after: Option<super::after_catch::Flow>,
+    pub caught_nick: Option<String>,
     /// A scripted battle is playing (scripted_battle.rs): a battle the player takes no part in.
     pub demo: Option<super::scripted_battle::Scene>,
     /// The trainer's own picture (`TRAINER_PIC_...`) whenever the battle has a trainer: the model drawn when no person's is
@@ -252,12 +258,15 @@ impl Screen {
             error: String::new(),
             baton_turn: None,
             team: None,
+            summary_of: None,
             switch_to: None,
             party_slot: 0,
             learn: Default::default(),
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            after: None,
+            caught_nick: None,
             demo: None,
             trainer_pic: None,
             modern: false,
@@ -413,10 +422,11 @@ impl Screen {
                 }
                 self.bag = None;
                 self.error.clear();
-                if !caught {
-                    if let Err(e) = self.battle.enemy_turn(&self.data) {
-                        self.error = e;
-                    }
+                if caught {
+                    // MODERN: the catch is worth the experience of a defeat (BL-3271).
+                    self.battle.give_catch_exp(&self.data);
+                } else if let Err(e) = self.battle.enemy_turn(&self.data) {
+                    self.error = e;
                 }
                 Ok(())
             }
@@ -499,6 +509,12 @@ impl Screen {
         self.team = None;
         self.item_move = None;
         self.error.clear();
+        // FireRed's first battle: OAK's lesson on the first POTION, said before the item's own lines (CompleteWhenChoseItem,
+        // battle_controller_oak_old_man.c 385-395: FIRST_BATTLE_MSG_FLAG_HP_RESTORE, 0x4, set once).
+        if self.battle.first_battle && self.battle.flags & 4 == 0 && data.ids.get("ITEM_POTION") == Some(&item) {
+            self.battle.flags |= 4;
+            firered_native_prototype::engine::say_oak(&mut self.battle, "gText_KeepAnEyeOnHP", state.player_name());
+        }
         self.battle.log.extend(lines);
         if let Err(e) = self.battle.use_item(&self.data) {
             self.error = e;
@@ -724,6 +740,9 @@ pub(super) struct MonLabel(usize, bool);
 /// stay where they are when a status comes or goes (BL-3224).
 #[derive(Component)]
 pub(super) struct BadgeSlot(usize);
+/// CM-2: the small Poke Ball left of the foe's name when the POKeDEX has its kind as caught; shown with or without a status.
+#[derive(Component)]
+pub(super) struct CaughtMark;
 #[derive(Component)]
 pub(super) struct HpBar(usize);
 #[derive(Component)]
@@ -767,7 +786,31 @@ const CHOICES: [&str; 6] = ["POKéMON", "BALL", "RUN", "RESTART", "RETURN", "DO 
 /// `parts::choice_node` from these same values that move them (BL-3244): the team's slots (two rows of three) and the four
 /// moves with "Do not learn" (a PP item's move chooser is the same one). Arrows move along the cells, and they stop at their
 /// ends.
-const SLOT_SHAPE: Shape = Shape::Grid(3);
+const SLOT_SHAPE: Shape = Shape::Grid(2);
+/// FireRed's party menu (party_menu.c, the six-slot layout): the lead stands large on the left, the other five in a column on
+/// the right. The arrows move by that picture: right or down from the lead to the top of the column, left from the column to the
+/// lead, up and down along the column (up from the top of it to the lead); the ends stop.
+pub(super) fn slot_step(cursor: usize, len: usize, d: firered_native_prototype::list_move::Dir) -> usize {
+    use firered_native_prototype::list_move::Dir;
+    let to = match (cursor, d) {
+        (0, Dir::Right | Dir::Down) => 1,
+        (0, _) => 0,
+        (_, Dir::Left) => 0,
+        (c, Dir::Up) => c - 1,
+        (c, Dir::Down) => c + 1,
+        (c, Dir::Right) => c,
+    };
+    to.min(len.saturating_sub(1))
+}
+/// What the chooser says of a Pokemon when its stats are asked for: its name and level, its HP and five stats (FireRed's
+/// SKILLS order: attack, defense, special attack, special defense, speed) and its moves.
+pub(super) fn summary_text(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    let moves: Vec<String> = m.moves.iter().filter(|&&id| id != 0).map(|&id| super::pokemon_screen::move_name(data, id)).collect();
+    format!(
+        "{} Lv{}  HP {}/{}  ATTACK {}  DEFENSE {}  SP. ATK {}  SP. DEF {}  SPEED {}  MOVES {}",
+        party_name_of(data, m), m.level, m.hp, m.stats[0], m.stats[1], m.stats[2], m.stats[4], m.stats[5], m.stats[3], moves.join(", ")
+    )
+}
 const LEARN_SHAPE: Shape = Shape::Grid(3);
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
@@ -784,11 +827,18 @@ pub(super) struct ActionRow;
 
 /// A battle button: its key as a glyph, then its words.
 fn battle_button(row: &mut ChildSpawnerCommands, action: Action, label: &str) {
+    battle_button_high(row, action, label, super::ui_tokens::BATTLE_BUTTON_HEIGHT);
+}
+/// The height of a button in the team chooser's column, the gap between them, and the lead's, which stands as high as the five.
+const SLOT_H: f32 = 44.;
+const SLOT_GAP: f32 = 8.;
+const LEAD_H: f32 = 5. * SLOT_H + 4. * SLOT_GAP;
+fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &str, height: f32) {
     use super::ui_tokens as t;
     row.spawn((
         Button,
         action,
-        Node { height: px(t::BATTLE_BUTTON_HEIGHT), min_width: px(0), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        Node { height: px(height), min_width: px(0), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         BackgroundColor(t::BATTLE_BUTTON),
         BorderRadius::all(px(t::BATTLE_BUTTON_RADIUS)),
     ))
@@ -826,6 +876,9 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                         // "Lv. N" in a slot with no height of its own, so the box is exactly as tall as with the text alone.
                         info.spawn(Node{flex_direction:FlexDirection::Column,..default()}).with_children(|lines| {
                             lines.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
+                                if index==1 {
+                                    line.spawn((CaughtMark,ImageNode::default(),Node{width:px(22),height:px(22),margin:UiRect::top(px(2)),flex_shrink:0.,display:Display::None,..default()}));
+                                }
                                 line.spawn((MonLabel(index,false),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
                                 line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(0),margin:UiRect::top(px(super::ui_tokens::BATTLE_BADGE_LINE/2.)),flex_shrink:0.,align_items:AlignItems::Center,..default()}));
                             });
@@ -877,11 +930,15 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
-        panel.spawn((SlotRow, Node { display: Display::None, ..super::ui_parts::choice_node(SLOT_SHAPE) })).with_children(|row| {
-            for slot in 0..6 {
-                let action = Action::Slot(slot);
-                battle_button(row, action, "");
-            }
+        // FireRed's party menu (BL-3266): the lead large on the left, the other five in a column on the right.
+        panel.spawn((SlotRow, Node { display: Display::None, column_gap: px(SLOT_GAP), ..default() })).with_children(|row| {
+            row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, ..default() })
+                .with_children(|lead| battle_button_high(lead, Action::Slot(0), "", LEAD_H));
+            row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(SLOT_GAP), ..default() }).with_children(|column| {
+                for slot in 1..6 {
+                    battle_button_high(column, Action::Slot(slot), "", SLOT_H);
+                }
+            });
         });
         // The BAG (0.10.0 S-7): one page of its list, then BACK.
         panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
@@ -911,6 +968,10 @@ pub(super) fn controls(
         (Changed<Interaction>, With<Button>),
     >,
 ) {
+    // The chooser's stats are shown only while the chooser is open (BL-3266).
+    if screen.team.is_none() && screen.summary_of.is_some() {
+        screen.summary_of = None;
+    }
     if !screen.active || p.menu || screen.demo.is_some() {
         return;
     }
@@ -971,8 +1032,13 @@ pub(super) fn controls(
         const DIGITS: [KeyCode; 6] =
             [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        // The stats are shown until the next press (BL-3266): that press only closes them.
+        if screen.summary_of.is_some() && !keys.pressed(KeyCode::KeyI) && keys.get_just_pressed().next().is_some() {
+            screen.summary_of = None;
+            return;
+        }
         if let (Some(d), Some(t)) = (super::menu_repeat::arrow(&keys), screen.team.as_mut()) {
-            let to = SLOT_SHAPE.step(t.cursor, len, d, Wrap::Stops);
+            let to = slot_step(t.cursor, len, d);
             if to != t.cursor {
                 t.cursor = to;
                 t.note = None;
@@ -980,6 +1046,15 @@ pub(super) fn controls(
         }
         if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
             chosen = screen.team.as_ref().map(|t| t.cursor);
+        }
+        // LT (I) held with a Pokemon's button shows that Pokemon's stats and sends nothing in.
+        if keys.pressed(KeyCode::KeyI) {
+            if let Some(slot) = chosen.take().filter(|&s| s < len) {
+                screen.summary_of = Some(slot);
+                if let Some(t) = screen.team.as_mut() {
+                    t.cursor = slot;
+                }
+            }
         }
         if !team.forced && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft)) {
             screen.team = None;
@@ -1096,7 +1171,10 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
 pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize) -> bool {
     match action {
         Action::Move(slot) => slot < own_moves,
-        Action::Catch | Action::Run | Action::BallPrev | Action::BallNext => is_wild,
+        // CT-5: a ball may be thrown at a trainer's Pokemon too, as FireRed's BAG lets it (the battle says why it is no use: "The TRAINER
+        // blocked the BALL!" and "Don't be a thief!"); running is for a wild one.
+        Action::Catch | Action::BallPrev | Action::BallNext => is_wild || integrated,
+        Action::Run => is_wild,
         Action::Team => integrated,
         Action::Reset | Action::Close => !integrated,
         // The chooser has a button for each Pokémon in the team, and no empty ones.
@@ -1234,6 +1312,34 @@ pub(super) fn fit_command_bar(
         for (label, _, mut font) in &mut labels {
             if holds(&BAR_CELLS.map(|r| r.to_vec()), &label.0) && font.font_size != size {
                 font.font_size = size;
+            }
+        }
+    }
+}
+/// CM-1: FireRed's TryAddPokeballIconToHealthbox conditions: a wild battle, not the scripted lessons, the foe's own box, and a kind the
+/// POKeDEX has as caught. (FireRed's unidentified GHOST has no battle here yet.)
+pub(super) fn caught_mark_shown(is_wild: bool, lesson: bool, kind_caught: bool) -> bool {
+    is_wild && !lesson && kind_caught
+}
+/// CM-3: the mark follows the foe's box (the kind it shows now, so a TRANSFORM is followed), every frame it changes.
+pub(super) fn caught_mark(
+    screen: Res<Screen>,
+    director: Res<super::battle_director::Director>,
+    session: Res<super::persistence::Session>,
+    icons: Option<Res<super::ui_icons::Icons>>,
+    mut marks: Query<(&mut Node, &mut ImageNode), With<CaughtMark>>,
+) {
+    let name = director.player.box_of(1).filter(|_| director.directing()).map_or_else(|| screen.battle.mons[1].species.clone(), |b| b.species.clone());
+    let caught = super::battle_director::cry_species(&session.data, &name).is_ok_and(|id| session.state.pokedex.caught(id));
+    let want = if caught_mark_shown(screen.battle.is_wild, screen.demo.is_some(), caught) { Display::Flex } else { Display::None };
+    for (mut node, mut image) in &mut marks {
+        if node.display != want {
+            node.display = want;
+        }
+        if let Some(icons) = &icons {
+            let ball = icons.get(super::ui_icons::Icon::Ball);
+            if image.image != ball {
+                image.image = ball;
             }
         }
     }
@@ -1565,16 +1671,20 @@ pub(super) fn draw(
         let ask = if bag_list.is_empty() { "There is nothing to use.".to_string() } else { "Use which item?".to_string() };
         format!("{}   {}   {help}", super::bag_screen::pocket_title(b.pocket), b.note.clone().unwrap_or(ask))
     });
-    let prompt = forget.or(restoring).or_else(|| picking.as_ref().map(|team| {
+    let stats = screen.summary_of.filter(|_| picking.is_some()).and_then(|slot| session.state.party.get(slot)).map(|m| {
+        let back = if ui { format!("{}: Back", n(Gb::East)) } else { "Any key: Back".to_string() };
+        format!("{}   {back}", summary_text(&session.data, m))
+    });
+    let prompt = stats.or(forget).or(restoring).or_else(|| picking.as_ref().map(|team| {
         if team.item.is_some() {
             let help = if ui { format!("{} + {}: Use   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)) } else { format!("1-6, or {} + Space: Use   Shift: Back", SLOT_SHAPE.keys(false)) };
             return format!("{}   {help}", team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string));
         }
         let help = match (ui, team.forced) {
-            (true, true) => format!("{} + {}: Send in", SLOT_SHAPE.keys(true), n(Gb::South)),
-            (true, false) => format!("{} + {}: Send in   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)),
-            (false, true) => format!("1-6, or {} + Space: Send in", SLOT_SHAPE.keys(false)),
-            (false, false) => format!("1-6, or {} + Space: Send in   Shift: Back", SLOT_SHAPE.keys(false)),
+            (true, true) => format!("{} + {}: Send in   {} + a Pokemon: Stats", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON)),
+            (true, false) => format!("{} + {}: Send in   {} + a Pokemon: Stats   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(super::gamepad::STATS_BUTTON), n(Gb::East)),
+            (false, true) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats", SLOT_SHAPE.keys(false)),
+            (false, false) => format!("1-6, or {} + Space: Send in   I + 1-6: Stats   Shift: Back", SLOT_SHAPE.keys(false)),
         };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
         format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
@@ -1584,9 +1694,8 @@ pub(super) fn draw(
             // The one message being said now (FireRed's printstring clears the window for each message: battle_message.c
             // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
             // A page FireRed's text waits on shows the button in the box's corner (main.rs panel_cue, BL-3226).
-            let shown = &director.player.shown;
-            let text = shown.last().cloned().unwrap_or_default();
-            text
+            // (A flow screen's question clears the box: BL-3288.)
+            director.player.box_line()
         } else {
             screen.battle.log.join("\n")
         };
@@ -1690,7 +1799,8 @@ pub(super) fn draw(
                     c = super::ui_tokens::ON_ACCENT;
                 }
                 // On a controller each Pokémon has its own direct button (CB-3).
-                let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
+                // LT is the stats button (held with a Pokemon's button), so the fifth has no direct button of its own.
+                let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).filter(|b| **b != super::gamepad::STATS_BUTTON).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
                 (key, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
             }
             Action::Forget(choice) if moving.is_some() => {
@@ -1891,6 +2001,14 @@ pub(super) fn replay(
 
 #[cfg(test)]
 mod tests {
+    /// CM-1: FireRed's conditions: wild, not a lesson, and the kind caught; a trainer's Pokemon of a caught kind has none.
+    #[test]
+    fn the_caught_mark_follows_firereds_conditions() {
+        assert!(super::caught_mark_shown(true, false, true));
+        assert!(!super::caught_mark_shown(true, false, false));
+        assert!(!super::caught_mark_shown(false, false, true), "a trainer's Pokemon");
+        assert!(!super::caught_mark_shown(true, true, true), "the scripted lessons");
+    }
     use super::{button_exists, command_cells, grid_columns, label_size, Action, Cell, MIN_COLUMNS};
 
     /// D-467: the command bar is ONE GRID of equal columns, two rows by meaning, never by width. Through the real `setup` (the
@@ -1914,7 +2032,8 @@ mod tests {
             let first: Vec<Cell> = (0..moves).map(|i| m(Action::Move(i))).collect();
             let cases = [
                 ("wild", true, true, vec![m(Action::Run), m(Action::Bag), m(Action::Team), Cell::Ball]),
-                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team)]),
+                // A trainer's battle has the ball's cell too: the throw is refused ("Don't be a thief!").
+                ("trainer", false, true, vec![m(Action::Bag), m(Action::Team), Cell::Ball]),
                 ("practice", true, false, vec![m(Action::Run), Cell::Ball, m(Action::Reset), m(Action::Close)]),
             ];
             for (what, wild, integrated, second) in cases {
@@ -1953,6 +2072,37 @@ mod tests {
                 assert!(columns[0] == grid && columns[1] == grid && want >= MIN_COLUMNS, "{moves} moves, {what}: both rows on {want} columns");
             }
         }
+    }
+
+    /// BL-3266: FireRed's party menu: the lead stands large on the left, the five others in a column on the right. The
+    /// arrows move by that picture: right or down from the lead to the top of the column, left from the column to the lead,
+    /// up and down along the column, up from its top to the lead; the ends stop, and a team of three has only slots 0 to 2.
+    #[test]
+    fn the_party_chooser_moves_by_the_lead_and_the_column() {
+        use firered_native_prototype::list_move::Dir::{Down, Left, Right, Up};
+        use super::slot_step;
+        assert_eq!([Right, Down, Left, Up].map(|d| slot_step(0, 6, d)), [1, 1, 0, 0]);
+        assert_eq!([Up, Down, Left, Right].map(|d| slot_step(1, 6, d)), [0, 2, 0, 1]);
+        assert_eq!([Up, Down, Left, Right].map(|d| slot_step(3, 6, d)), [2, 4, 0, 3]);
+        assert_eq!([Up, Down, Left, Right].map(|d| slot_step(5, 6, d)), [4, 5, 0, 5], "the end of the column stops");
+        assert_eq!([Right, Down].map(|d| slot_step(0, 1, d)), [0, 0], "a team of one has no column");
+        assert_eq!(slot_step(2, 3, Down), 2, "a team of three ends at its third");
+    }
+
+    /// BL-3266: the stats a Pokemon's button shows with LT (the keyboard's I): its name, level, HP, five stats and moves.
+    #[test]
+    fn the_stats_the_chooser_shows_are_the_pokemons_own() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        let s = session(Some(0));
+        let pikachu = s.data.ids["SPECIES_PIKACHU"];
+        let mut rng = Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&s.data, &mut rng, pikachu, 10, 31, Some(0), OtId::Player, 1).unwrap();
+        mon.stats = [31, 11, 12, 13, 14, 15];
+        mon.hp = 20;
+        let text = super::summary_text(&s.data, &mon);
+        assert!(text.contains("HP 20/31") && text.contains("ATTACK 11") && text.contains("DEFENSE 12"), "{text}");
+        assert!(text.contains("SP. ATK 14") && text.contains("SP. DEF 15") && text.contains("SPEED 13"), "{text}");
+        assert!(text.contains("Lv10") && text.contains("MOVES"), "{text}");
     }
 
     /// D-467: the bar's labels are one size for every cell: 18 while the longest fits its cell, a point smaller at a time until it
@@ -2263,10 +2413,10 @@ mod tests {
         for choice in super::CHOICES {
             assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
         }
-        // A trainer battle in the world: no ball, no running.
+        // A trainer battle in the world: a ball (FireRed's lines say why it is no use), no running.
         let trainer = |a| button_exists(a, 4, false, true, 6);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
-        assert!(!trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
+        assert!(trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
         // The rival's own battle screen: its two keys, and nothing it cannot do.
         let rival = |a| button_exists(a, 2, false, false, 1);
         assert!(rival(Action::Reset) && rival(Action::Close));
@@ -2452,6 +2602,33 @@ mod tests {
         assert_eq!(held(&s, "ITEM_POTION"), potions - 1);
         assert!(screen.battle.mons[0].hp > 1 && screen.bag.is_none(), "healed, and the BAG closed");
         assert!(screen.battle.log.iter().any(|l| l.contains("HP was restored")), "{:?}", screen.battle.log);
+    }
+
+    /// OAK's "Keep your eyes on your POKeMON's HP." (gText_KeepAnEyeOnHP): FireRed's first battle says it at the first POTION, before the
+    /// potion's own lines, once (FIRST_BATTLE_MSG_FLAG_HP_RESTORE); an ordinary battle never.
+    #[test]
+    fn oak_says_keep_an_eye_on_hp_at_the_first_potion_of_the_first_battle_only() {
+        let oak = |s: &Sess| firered_native_prototype::engine::string_pages("gText_KeepAnEyeOnHP", s.state.player_name())[0].clone();
+        for first in [true, false] {
+            let mut s = session(Some(0));
+            carry(&mut s, &[("ITEM_POTION", 3)]);
+            let mut screen = wild_screen(&s, true);
+            screen.battle.first_battle = first;
+            screen.battle.flags = if first { 0 } else { 3 };
+            screen.battle.mons[0].hp = 1;
+            let potion = s.data.ids["ITEM_POTION"];
+            let said = oak(&s);
+            screen.use_item_now(potion, 0, 0, &mut s);
+            let at = screen.battle.log.iter().position(|l| *l == said);
+            let healed = screen.battle.log.iter().position(|l| l.contains("HP was restored"));
+            assert_eq!(at.is_some(), first, "{:?}", screen.battle.log);
+            if let (Some(at), Some(healed)) = (at, healed) {
+                assert!(at < healed, "OAK first, then the potion's line");
+            }
+            screen.battle.mons[0].hp = 1;
+            screen.use_item_now(potion, 0, 0, &mut s);
+            assert!(screen.battle.log.iter().filter(|l| **l == said).count() <= usize::from(first), "once: {:?}", screen.battle.log);
+        }
     }
 
     /// CH-2, CH-3, CH-11 (c): with the team and every box full, FireRed's line is shown in the BAG, the BAG stays open,

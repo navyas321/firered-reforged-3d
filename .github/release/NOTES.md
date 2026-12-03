@@ -6,6 +6,18 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
+### What's new in 0.11.0: battles worth watching
+
+- **Every move has its own look and sound.** Each of FireRed's moves plays its own beat: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's sound cues, screen shakes and flashes at FireRed's frames.
+- **Fishing** with a rod, in FireRed's waters.
+- **After a catch:** the nickname question, where the Pokémon went, the first catch's POKéDEX page, and the caught mark in battle for kinds you have caught.
+- **The story goes on to Misty's CASCADEBADGE**, through Mt. Moon, with each scene's own music and fades.
+- **Fixes from your reports:** evolution's cancel window and timings, the EXP bar, a Modern catch gives EXP, the FREE PREMIER BALL with ten POKé BALLs under Modern, the starters' cries in OAK's lab.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept.
+
+**Not yet (next, in 0.11.1):** Viridian City's lamp posts and level ground, the game's memory use at start, invisible walls and the floating sign, and balls resting on their furniture.
+
 ### What's new in 0.10.11: the Pewter Museum's ground floor
 
 - **The Pewter Museum's ground floor is built from Let's Go's own furniture.** The reception counter, display cases, computers and bookshelves fit the room's floor plan.
