@@ -118,6 +118,8 @@ pub(super) struct Field {
     pub(super) script_label: String,
     /// Why the last script ended early (end_early), for the tests that ask.
     pub(super) ended_because: String,
+    /// The song a shown text ends with ({PLAY_BGM}{MUS_x}): played when its last page is on the screen (`note_text_song`).
+    text_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
@@ -256,6 +258,7 @@ impl Field {
             actor_time: 0.,
             script_label: String::new(),
             ended_because: String::new(),
+            text_song: None,
             money_box: false,
             exhibit: None,
             sighting: None,
@@ -587,7 +590,36 @@ impl Field {
             let line = firered_native_prototype::own_words::fill(line, &|name| self.buttons.get(name).cloned())?;
             return decode_pages(&line, &vm.strings, &self.names);
         }
-        decode_pages(self.data.text(address)?, &vm.strings, &self.names)
+        let (raw, _) = split_text_song(self.data.text(address)?);
+        decode_pages(&raw, &vm.strings, &self.names)
+    }
+    /// The song the original text at `address` starts as it ends ({PLAY_BGM}{MUS_x}, a gym leader's intro), if it has one.
+    fn song_of_text(&self, address: u32) -> Option<u16> {
+        self.data.text(address).ok().and_then(|t| split_text_song(t).1)
+    }
+}
+
+/// FireRed's text control {PLAY_BGM}{MUS_x} (the text printer's EXT_CTRL_CODE_PLAY_BGM: PlayBGM of the song, with nothing saved):
+/// the words without it, and the song's number. A gym leader's intro ends with it (`MUS_ENCOUNTER_GYM_LEADER`), which is why his
+/// script says NO_MUSIC: the song is the text's. A name the song table does not know is left in the text (not ported).
+fn split_text_song(raw: &str) -> (String, Option<u16>) {
+    const MARK: &str = "{PLAY_BGM}{";
+    let Some(at) = raw.find(MARK) else { return (raw.to_string(), None) };
+    let name_at = at + MARK.len();
+    let Some(close) = raw[name_at..].find('}') else { return (raw.to_string(), None) };
+    let Some(song) = firered_native_prototype::sound::song_number(&raw[name_at..name_at + close]) else { return (raw.to_string(), None) };
+    (format!("{}{}", &raw[..at], &raw[name_at + close + 1..]), Some(song))
+}
+
+/// A shown text's song starts when its last page is on the screen (FireRed's printer reaches the control as it prints the end), or
+/// when the box is gone.
+fn note_text_song(field: &mut Field, simulation: &Simulation, script_music: &mut super::script_music::ScriptMusic) {
+    let Some(song) = field.text_song else { return };
+    let on_last = simulation.game.dialogue.as_ref().is_none_or(|(_, pages, at)| *at + 1 >= pages.len());
+    if on_last {
+        field.text_song = None;
+        let default = simulation.world.map(&simulation.game.map).music;
+        script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);
     }
 }
 
@@ -1814,6 +1846,7 @@ pub(super) fn update(
             simulation.game.pending_script = Some((script, name));
         }
     }
+    note_text_song(&mut field, &simulation, &mut script_music);
     // A shop clerk with story scripts off (BL-2861 T6, D-41): Poke Balls topped up to 10, free.
     if let Some(name) = simulation.game.pending_clerk.take() {
         let lines = top_up_balls(&mut session);
@@ -2505,6 +2538,7 @@ pub(super) fn update(
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
+                        field.text_song = field.song_of_text(address);
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                         field.message_ack = false;
                     }
@@ -6128,7 +6162,7 @@ mod vermilion_gym_tests {
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let gym_song = super::super::music::map_song(world.map(GYM).music);
         let encounter_files: Vec<&str> = [283, 284, 285].iter().filter_map(|s| super::super::music::encounter_file(*s)).collect();
-        for f in encounter_files.iter().copied().chain(["battle_trainer", "battle_gym_leader", gym_song]) {
+        for f in encounter_files.iter().copied().chain(["battle_trainer", "battle_gym_leader", "song-342", gym_song]) {
             std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
         }
         let mut app = App::new();
@@ -6249,6 +6283,8 @@ mod vermilion_gym_tests {
         assert!(began, "LT. SURGE's battle never began: {heard:?} ended because: {} {:?}", app.world().resource::<Field>().ended_because, &trail[..trail.len().min(8)]);
         assert_eq!(app.world().resource::<Field>().encounter, None, "NO_MUSIC: no encounter song for LT. SURGE");
         assert!(!heard.iter().any(|h| encounter_files.contains(h)), "an encounter song was asked for: {heard:?}");
+        // The gym leader's song is the text's own, at the end of his intro ({PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}), not the script's.
+        assert!(heard.contains(&"song-342"), "his intro's own song (MUS_ENCOUNTER_GYM_LEADER): {heard:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
