@@ -1864,8 +1864,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 # 0.12.0: the twin's moving door and its lamp, cut at the same x as the twin, on the piece's own origin (the same centre,
                 # the same floor, the same quarter turns) so they lie where they were cut from; their boxes in that frame, in cells.
                 by_name = {x["name"]: k for k, x in enumerate(mdl.m["bones"])}
-                whole = by_name[extras["piece"].split(":")[1]]
-                cut = mdl.twin_cut(whole)
+                pod_bone = by_name[extras["piece"].split(":")[1]]
+                cut = mdl.twin_cut(pod_bone)
 
                 def framed(tris_):
                     pts_ = [(p[0] - centre[0], p[1] - floor, p[2] - centre[1]) for t in tris_ for v in t[1] for p in (t[2][0][v],)]
@@ -1879,7 +1879,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     item["door"] = {"path": "letsgo/rooms/" + dfile, "source": mdl.key + ":" + extras["door_part"] + "#" + extras["half"], **framed(dtris)}
                     log(f"rooms: {name}: {kind}: its own door {extras['door_part']}#{extras['half']} is a piece of its own, box {item['door']['lo']}..{item['door']['hi']}")
                 if extras.get("lamp_material"):
-                    ltris = turned(mdl.half(whole, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
+                    ltris = turned(mdl.half(pod_bone, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
