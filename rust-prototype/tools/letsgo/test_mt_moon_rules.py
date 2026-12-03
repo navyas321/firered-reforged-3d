@@ -37,7 +37,9 @@ def test_a_signs_glass_goes_with_its_sign():
     # MC-4: a part under a signboard node is the sign's whatever its material; a building part elsewhere is not.
     glass = part('x', (3, 3), ('bldg_pc_window01_com',), path='r004d0101_00/r004d0101_00_signboard_keiziban/r004d0101_00_signboard_keiziban_glass')
     assert scenery_kinds.is_sign_node(glass['path']) and area_rules.part_kind(glass, True) == 'sign'
-    assert world_fit.is_sign(dict(mats=['bldg_pc_window01_com'], path=glass['path']))
+    assert world_fit.is_sign(dict(mats=['bldg_pc_window01_com'], path=glass['path']), True)
+    assert not world_fit.is_sign(dict(mats=['bldg_pc_window01_com'], path=glass['path']))     # outdoors as released (MC-8)
+    assert area_rules.part_kind(glass, False) == 'building'
     window = part('x', (3, 3), ('bldg_pc_window01_com',), path='town/pc_house/window')
     assert area_rules.part_kind(window, False) == 'building'
     assert not world_fit.is_sign(dict(mats=['bldg_pc_window01_com'], path='town/pc_house/window'))
@@ -84,6 +86,18 @@ def test_cull_takes_a_ladder_unless_it_was_kept():
     b = part('ladder', (3, 1), ('ladder001_r023d01',), key=(0, 2))
     gone, kept, n = area_rules.cull([a, b], fm, lambda x, z: 0.0, keep={(0, 1)})
     assert gone == {(0, 2)} and n == 1
+
+
+
+def test_an_up_facing_rock_triangle_is_a_caves_floor_and_a_steep_one_is_wall():
+    import terrain
+    flat = ((0, 0, 0), (1, 0, 0), (0, 0, 1))
+    steep = ((0, 0, 0), (1, 0, 0), (0, 1, 0))
+    assert terrain.tri_normal_y(flat) > 0.99 and terrain.tri_normal_y(steep) < 0.01
+    cliff = 'cliff001_01_r004d01_grd002_01'
+    assert scenery_kinds.is_floor_face(cliff, 0.9, True) and not scenery_kinds.is_floor_face(cliff, 0.3, True)
+    assert not scenery_kinds.is_floor_face(cliff, 0.9, False)            # outdoors a rock is as released: ground by kind
+    assert scenery_kinds.is_ground(cliff, False) and scenery_kinds.is_floor_face('greenblend01_com', 0.0, True)
 
 
 if __name__ == '__main__':

@@ -47,6 +47,16 @@ def is_ground(material, cave=False):
     return k in ('ground', 'paving') or (k == 'rock' and not cave)
 
 
+FLOOR_NORMAL = 0.65   # gf2glb's own: a triangle of a cliff or rock material whose normal points up this much lays the ground's picture
+
+
+def is_floor_face(material, ny, cave=False):
+    """MC-2: a triangle that is floor: ground, paving, and in a cave also an up-facing triangle (normal y `ny` above
+    FLOOR_NORMAL) of a rock material: a cave's floor is drawn with cliff materials wearing the ground's picture, and
+    its walls are the steep ones."""
+    return is_ground(material, cave) or (cave and kind(material) == 'rock' and ny > FLOOR_NORMAL)
+
+
 def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
     k = kind(material)

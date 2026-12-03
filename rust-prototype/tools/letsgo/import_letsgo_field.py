@@ -788,7 +788,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         rec = md['rec']
         # SF-4b: each FireRed entry takes the Let's Go building nearest to it (its door within PAIR_REACH cells),
         # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
-        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH)
+        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave)
         md['fit'] = fit
         md['shift'] = {}
         for p in rec['wparts']:
@@ -924,6 +924,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         if reshaped is not None:
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
+        floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave']):
             x, z = c[0] * s + tx, c[1] * s + tz
             if area_rules.beyond(seam, x, z):
@@ -938,8 +939,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 return True                                                  # S-1, S-2: the height map draws it
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
-            if cave and kind == 'rock' and area_rules.walkable(fm, *cell):
-                return True                                                  # SF-10: a walkable cell is floor
+            if cave and kind == 'rock' and area_rules.walkable(fm, *cell) and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
+                return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
         def flat(name, c, tn, tx=tx, tz=tz):
             # S-16: a cell one walks on (a ledge cell is a face on purpose) never wears a cliff's face: a steep triangle of a
@@ -1057,7 +1058,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                                        lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
     mat_tris = [t for e in entries_out for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
     heights['buildings'] = world_fit.building_boxes(mat_tris)
-    for x, z in world_fit.line_pieces(fm, node_tris) | world_fit.building_cells(fm, heights['buildings']):
+    for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, heights['buildings']):
         heights['cover'][z][x] = 1.0
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list}

@@ -83,8 +83,8 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
-    if scenery_kinds.is_sign_node(p['path']):
-        return 'sign'        # MC-4: a sign's glass (a `bldg_*` material) is the sign's
+    if cave and scenery_kinds.is_sign_node(p['path']):
+        return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8)
     count = {}
     for name, _ in p['tris']:
         k = scenery_kinds.kind(name)
