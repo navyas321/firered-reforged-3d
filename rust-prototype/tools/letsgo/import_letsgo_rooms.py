@@ -40,7 +40,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 9
+RECIPE = 10
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
@@ -883,6 +883,28 @@ TIDY = [False]   # set per kind by the selection: a floor piece's triangles are 
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
 BIT = 8.0        # a part whose lowest point is this far above the floor, with nothing of its piece under it, floats
+ADRIFT = 40.0    # parts farther than this from all the rest of their piece (units: 0.4 m) hang in the air beside it
+
+
+def adrift(boxes, vol):
+    """BL-3290: parts are judged together with what is near them, not one by one: a pile of books hanging over a desk is
+    several parts that each seem to hold the next one up, and one of them may be the largest single part of a desk made of
+    many small ones. Boxes closer than ADRIFT to one another are one cluster; a cluster off the floor and under a quarter of
+    the largest cluster's box is left off whole. Returns the boxes that stay."""
+    def near(a, b):
+        return all(a[i] <= b[i + 1] + ADRIFT and b[i] <= a[i + 1] + ADRIFT for i in (0, 2, 4))
+    clusters = []
+    for b in boxes:
+        mine, rest = [b], []
+        for c in clusters:
+            if any(near(b, o) for o in c):
+                mine += c
+            else:
+                rest.append(c)
+        clusters = rest + [mine]
+    spans = [[(max if i % 2 else min)(b[i] for b in c) for i in range(6)] for c in clusters]
+    main = max(vol(s) for s in spans)
+    return [b for c, s in zip(clusters, spans) if s[2] <= BIT or vol(s) >= main / 4 for b in c]
 
 
 def tidy(tris):
@@ -914,8 +936,11 @@ def tidy(tris):
         boxes.append([min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts), g])
     vol = lambda b: max(b[1] - b[0], 1.0) * max(b[3] - b[2], 1.0) * max(b[5] - b[4], 1.0)
     body = max(boxes, key=vol)
+    stays = {id(b) for b in adrift(boxes, vol)}
     out = []
     for b in boxes:
+        if id(b) not in stays:
+            continue                                   # BL-3290: even the largest part, where it hangs adrift
         if b is body or vol(b) >= vol(body) / 4:
             out += b[6]
             continue
