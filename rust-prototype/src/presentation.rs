@@ -2190,6 +2190,16 @@ pub(super) fn sway(time: Res<Time>, p: Res<Preferences>, mut q: Query<(&Sway, &m
         transform.rotation = s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
+/// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
+/// (FireRed's MAP_TYPE_UNDERGROUND, whatever the cave is drawn from). Gives the distance haze's colour (none when
+/// closed over) and the sun's colour (white when closed over, as Let's Go's dungeon light is).
+fn map_light(indoor: bool, map_type: &str) -> (Option<Color>, Color) {
+    if indoor || map_type == "MAP_TYPE_UNDERGROUND" {
+        (None, Color::WHITE)
+    } else {
+        (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9))
+    }
+}
 /// Bloom, tonemapping, anti-aliasing and distance haze on the scene camera (Settings K).
 pub(super) fn effects(
     mut c: Commands,
@@ -2197,10 +2207,11 @@ pub(super) fn effects(
     s: Res<Simulation>,
     camera: Single<Entity, With<SceneCamera>>,
     mut tonemap: Query<&mut Tonemapping, With<SceneCamera>>,
-    mut state: Local<Option<(bool, bool)>>,
+    mut state: Local<Option<(bool, Option<Color>)>>,
 ) {
-    let indoor = s.world.map(&s.game.map).indoor;
-    let want = (p.effects, indoor);
+    let m = s.world.map(&s.game.map);
+    let haze = map_light(m.indoor, &m.map_type).0;
+    let want = (p.effects, haze);
     if *state == Some(want) {
         return;
     }
@@ -2215,14 +2226,10 @@ pub(super) fn effects(
             bevy::post_process::bloom::Bloom { intensity: 0.08, ..bevy::post_process::bloom::Bloom::NATURAL },
             bevy::anti_alias::fxaa::Fxaa::default(),
         ));
-        if indoor {
-            e.remove::<DistanceFog>();
+        if let Some(color) = haze {
+            e.insert(DistanceFog { color, falloff: FogFalloff::Linear { start: 28., end: 120. }, ..default() });
         } else {
-            e.insert(DistanceFog {
-                color: Color::srgb_u8(170, 214, 235),
-                falloff: FogFalloff::Linear { start: 28., end: 120. },
-                ..default()
-            });
+            e.remove::<DistanceFog>();
         }
     } else {
         e.remove::<(bevy::post_process::bloom::Bloom, bevy::anti_alias::fxaa::Fxaa, DistanceFog)>();
@@ -2542,12 +2549,11 @@ pub(super) fn rebuild(
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
     }
-    // RC-14: no sky outside an indoor map, built room or not: black outside it and no outdoor sun colour (the map's own
-    // indoor mark decides, FireRed's MAP_TYPE_INDOOR).
-    let built = m.indoor;
-    clear.0 = super::letsgo_material::outside(built, false);
+    // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
+    // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
+    clear.0 = super::letsgo_material::outside(m.indoor, false);
     for mut sun in &mut sun {
-        sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };
+        sun.color = map_light(m.indoor, &m.map_type).1;
     }
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
@@ -2777,6 +2783,18 @@ pub(super) fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MC-7: a cave is lit as a room is (no distance haze, a white sun); a field keeps its haze and its warm sun.
+    #[test]
+    fn a_cave_has_no_haze_and_a_white_sun() {
+        let closed = (None, Color::WHITE);
+        let open = (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9));
+        assert_eq!(map_light(false, "MAP_TYPE_UNDERGROUND"), closed);
+        assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
+        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
+            assert_eq!(map_light(false, kind), open, "{kind}");
+        }
+    }
 
     /// TS-4: a trainer ahead of the camera is in the picture; one behind it, or far to a side, is not.
     #[test]
