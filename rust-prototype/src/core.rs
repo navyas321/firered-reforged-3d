@@ -1178,6 +1178,9 @@ pub struct State {
     /// of the map's own. 0: none. Absent in an older save, which reads as none.
     #[serde(default)]
     pub saved_music: u16,
+    /// gSaveBlock1Ptr->registeredItem (item_menu.c): the key item the BAG's REGISTER put on SELECT; 0 none. Absent in an older save.
+    #[serde(default)]
+    pub registered_item: u16,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1628,6 +1631,7 @@ impl State {
             pp_modern: data.modern_numbers,
             selected_ball: default_poke_ball(),
             saved_music: 0,
+            registered_item: 0,
             pc_box_to_send_mon: 0,
         }
     }

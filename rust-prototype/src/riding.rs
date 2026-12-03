@@ -17,12 +17,11 @@
 //! - bike.c BikeInputHandler_Normal and _Turning: an input that differs from the way he faces, while he is not moving, turns him
 //!   (BikeTransition_TurnDirection = PlayerFaceDirection: one frame) and the next frame he moves; an input while he is moving
 //!   moves him at once in that direction;
-//! - overworld.c sInitialPlayerAvatarState is not in the save: a load puts him on foot (ResetInitialPlayerAvatarState; a game
-//!   continues with the flags cleared), so riding is not saved here either;
+//! - the avatar's state (on the bike) is kept in the save (the owner's ruling for 0.13.0): the mount is saved with the Pokemon's\n//!   own identity (slot, kind, personality), and a load puts him on it only while that Pokemon is still in that slot and has not\n//!   fainted (still_ridden, RD-8), and the map allows cycling; else on foot;
 //! - NOT built here, said plainly: gText_CantDismountBike ("You can't dismount your BIKE here.") and the cycling road's
 //!   pull-down tiles (MB_CYCLING_ROAD_PULL_DOWN, BikeTransition_Downhill) go with the Cycling Road step; the rails likewise.
 //! The speed a kind moves at comes from the ride-walk speed its pack carries (riding.json's one line, `fast_line_mps`).
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 struct Rules {
@@ -39,7 +38,7 @@ fn rules() -> &'static Rules {
 
 /// The Pokemon the player is riding (the avatar's state in FireRed's terms: the bike's flag), as the party Pokemon itself: the slot
 /// it stands in and its personality (`pid`), so a reorder, a faint or a release ends the ride (`still_ridden`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mount {
     /// The kind's species number (FireRed's).
     pub species: u16,

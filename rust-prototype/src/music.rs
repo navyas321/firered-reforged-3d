@@ -464,6 +464,16 @@ mod tests {
         assert_eq!(super::map_song(308), "song-308", "Cerulean City's song, by number");
     }
 
+    /// RD-5: Setup renders MUS_CYCLING (282) as the file the riding song is looked up by (recipe 9), and the song plays only where FireRed's rule allows.
+    #[test]
+    fn setup_renders_the_bike_song_the_riding_rule_asks_for() {
+        let script = include_str!("../tools/import_music.py");
+        assert!(script.contains("MAP_SONGS+=[282]"), "import_music.py does not render MUS_CYCLING (282)");
+        assert_eq!(BIKE_SONG, format!("song-{}", 282));
+        assert_eq!(cycling_theme(true, "MAPSEC_ROUTE_1", &|t| t == BIKE_SONG), Some(BIKE_SONG));
+        assert_eq!(cycling_theme(false, "MAPSEC_ROUTE_1", &|_| true), None, "on foot the map's own song plays");
+    }
+
     #[test]
     fn music_follows_the_field_and_battles() {
         let data = Data::source();

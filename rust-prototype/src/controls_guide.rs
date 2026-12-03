@@ -28,7 +28,7 @@ pub enum Role {
     TextBox,
     /// The team screen.
     Team,
-    /// SELECT: FireRed's registered item (not built yet).
+    /// SELECT: FireRed's registered item.
     Select,
     /// The camera: the right stick or the mouse.
     Camera,
@@ -107,7 +107,7 @@ pub const PAGES: [Page; 7] = [
         intro: None,
         controls: &[
             c(Role::Menu, Words::FireRed("gControlsGuide_Text_StartButton")),
-            soon(Role::Select, Words::FireRed("gControlsGuide_Text_SelectButton")),
+            c(Role::Select, Words::FireRed("gControlsGuide_Text_SelectButton")),
             c(Role::Tabs, Words::Own("Changes the tab, the pocket or the box on a screen. In FireRed's menu it asks for help.")),
         ],
     },
@@ -147,7 +147,6 @@ pub const PAGES: [Page; 7] = [
         title: "COMING SOON",
         intro: None,
         controls: &[
-            soon(Role::Select, Words::Own("Uses the item registered to it, as in FireRed.")),
             soon(Role::Ride, Words::Own("Rides the BICYCLE.")),
             soon(Role::Fly, Words::Own("Flies up and down.")),
             soon(Role::TownMap, Words::Own("Opens the TOWN MAP.")),
@@ -196,7 +195,7 @@ mod tests {
             [Words::FireRed("gControlsGuide_Text_DPad"), Words::FireRed("gControlsGuide_Text_AButton"), Words::FireRed("gControlsGuide_Text_BButton")]
         );
         assert_eq!(words(2)[..2], [Words::FireRed("gControlsGuide_Text_StartButton"), Words::FireRed("gControlsGuide_Text_SelectButton")]);
-        for role in [Role::Select, Role::Ride, Role::Fly, Role::TownMap] {
+        for role in [Role::Ride, Role::Fly, Role::TownMap] {
             let all: Vec<&Control> = PAGES.iter().flat_map(|p| p.controls).filter(|c| c.role == role).collect();
             assert!(!all.is_empty() && all.iter().all(|c| c.soon), "{role:?} is not built yet");
         }
@@ -206,7 +205,7 @@ mod tests {
     #[test]
     fn only_what_works_is_lit() {
         let last = PAGES.len() - 1;
-        assert!(!lit(last).iter().any(|r| matches!(r, Role::Ride | Role::Fly | Role::TownMap | Role::Select)));
+        assert!(!lit(last).iter().any(|r| matches!(r, Role::Ride | Role::Fly | Role::TownMap)));
         assert!(lit(0).contains(&Role::A) && lit(1).contains(&Role::Run));
     }
 }

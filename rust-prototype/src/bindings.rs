@@ -40,7 +40,7 @@ const fn bind(role: Role, row: (&'static str, &'static str), keys: &'static [K],
     Bind { role, row: Some(row), keys, pad }
 }
 
-pub(super) const GUIDE: [Bind; 20] = [
+pub(super) const GUIDE: [Bind; 21] = [
     bind(Role::Move, ("main.rs", "walk"), &WALK, Pad::Dpad),
     bind(Role::A, ("main.rs", "talk, interact"), &OK, Pad::Buttons(&[B::South], "")),
     bind(Role::B, ("start_menu.rs", "back"), &BACK, Pad::Buttons(&[B::East], "")),
@@ -60,6 +60,7 @@ pub(super) const GUIDE: [Bind; 20] = [
     bind(Role::BattleRun, ("battle_screen.rs", "run"), &[K::Digit5], Pad::Buttons(&[BATTLE_RUN_BUTTON], "")),
     bind(Role::BattleTeam, ("battle_screen.rs", "the team chooser"), &[K::Digit6], Pad::Buttons(&[B::RightTrigger2], "")),
     bind(Role::BattleBag, ("battle_screen.rs", "the BAG"), &[K::Digit7], Pad::Buttons(&[B::LeftTrigger2], "")),
+    bind(Role::Select, ("ride_field.rs", "use the item on SELECT"), &[K::KeyN], Pad::Buttons(&[B::LeftTrigger2], "")),
     bind(Role::Fullscreen, ("display.rs", "fullscreen"), &FULLSCREEN, Pad::Hold(B::Select)),
 ];
 
