@@ -2399,7 +2399,7 @@ pub(super) fn keep_scenes(
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool)>>,
 ) {
-    let load = |p: &str| server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
+    let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
     let key = (s.game.map.clone(), preferences.letsgo_scenery);
     if last.as_ref() != Some(&key) {
         *last = Some(key);
@@ -2411,7 +2411,6 @@ pub(super) fn keep_scenes(
         }
     }
     held.step(&scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
-    held.hold_roots(&scenery.scenes, &|p: &str| server.load(p.to_owned()));
 }
 pub(super) fn rebuild(
     mut c: Commands,
