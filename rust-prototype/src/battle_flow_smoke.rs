@@ -999,11 +999,16 @@ pub(super) fn drive(
                 if open && case != Case::Choose {
                     shot(&mut c, sm, format!("{tag}-chooser"));
                 }
-                if open {
+                // The chooser stands a few presses' time, drawn, before the keys go on: a picture of it (once per case).
+                if open && sm.chooser_open_n < 5 {
                     sm.chooser_open_n += 1;
-                    if sm.chooser_open_n == 3 {
+                    if sm.chooser_open_n == 4 {
                         shot(&mut c, sm, format!("{tag}-chooser-drawn"));
                     }
+                    return;
+                }
+                if !open {
+                    sm.chooser_open_n = 0;
                 }
                 let key = match (case, sm.sub) {
                     (Case::Switch | Case::LoseAfterSwitch | Case::Refused | Case::LevelUp, 0) => {
