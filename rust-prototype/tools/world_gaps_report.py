@@ -357,7 +357,7 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False):
                 continue
             if kit_pass and kit_covers(m, x, z, lg_trees, centred):
                 continue
-            if cover(x, z) >= 0.75  # world_fill::SHOWN:
+            if cover(x, z) >= 0.75:  # world_fill::SHOWN
                 continue
             kind = 'sign' if (x, z) in signs else ('fence' if fence(x, z) else 'bush')
             out.append((x, z, kind))
