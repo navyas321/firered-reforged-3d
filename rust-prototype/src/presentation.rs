@@ -2691,6 +2691,11 @@ pub(super) fn rebuild(
     }
     character(&mut c, &a, s.displayed, true, 0, None);
 }
+/// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
+/// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.
+pub(super) fn block_shown(models_on: bool, model: Option<models::Load>) -> bool {
+    !models_on || matches!(model, None | Some(models::Load::Failed))
+}
 pub(super) fn animate(
     s: Res<Simulation>,
     p: Res<Preferences>,
@@ -2734,9 +2739,8 @@ pub(super) fn animate(
         if !part.emote {
             // A person's model follows the people's setting, a Pokemon placed as an object's the POKEMON models setting (BL-3184).
             let models_on = if part.pokemon { p.pokemon_models } else { p.trainer_models };
-            *visible = if models_on && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
-                Visibility::Hidden
-            } else { Visibility::Inherited };
+            let load = part.model.map(|e| models.get(e).map_or(models::Load::Failed, |m| m.load()));
+            *visible = if block_shown(models_on, load) { Visibility::Inherited } else { Visibility::Hidden };
         }
         if part.emote {
             *visible = if field

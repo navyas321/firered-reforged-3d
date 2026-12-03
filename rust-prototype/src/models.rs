@@ -47,10 +47,29 @@ fn grow(root: &mut Character, now: f32) -> f32 {
     let t = ((now - from) / 0.3).clamp(0., 1.);
     (t * t * (3. - 2. * t)).max(0.01)
 }
+/// Where a model is: its picture is not drawn until it is `Ready`; a person's stand-in block is drawn only if the model
+/// is `Failed` (or there is none), never while it is `Pending`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Load {
+    Pending,
+    Ready,
+    Failed,
+}
+/// Marks a model whose scene or any file under it failed to load (the asset server says so), so nothing waits for it.
+pub(super) fn watch_loads(server: Res<AssetServer>, mut roots: Query<(&mut Character, &SceneRoot)>) {
+    for (mut root, scene) in &mut roots {
+        if !root.ready && !root.failed && matches!(server.recursive_dependency_load_state(scene.0.id()), bevy::asset::RecursiveDependencyLoadState::Failed(_)) {
+            eprintln!("[slice-model] FAILED to load {}", root.key);
+            root.failed = true;
+        }
+    }
+}
 #[derive(Component)]
 pub(super) struct Character {
     pub key: String,
     pub ready: bool,
+    /// Its scene (or a file it needs) failed to load: it will never be ready (`watch_loads`).
+    pub failed: bool,
     role: Role,
     previous: Option<Vec3>,
     /// The clip a movement plays and its rate, chosen once for the movement (gait.rs); `motion` is the clip asked for.
@@ -1047,7 +1066,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0 },
+        Character::new(key, role),
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -1826,6 +1845,17 @@ pub(super) fn ride_mount(
     }
 }
 impl Character {
+    fn new(key: &str, role: Role) -> Self {
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0 }
+    }
+    /// How the model stands: loaded, still loading, or never to load.
+    pub(super) fn load(&self) -> Load {
+        if self.ready { Load::Ready } else if self.failed { Load::Failed } else { Load::Pending }
+    }
+    /// A person whose model is still loading: the arrival fade waits for it (fade.rs).
+    pub(super) fn person_pending(&self) -> bool {
+        matches!(self.role, Role::Npc(_)) && self.load() == Load::Pending
+    }
     /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
@@ -1977,6 +2007,45 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::bow_clip_frame;
+
+    /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
+    /// read draws no block and the arrival fade holds for it (and lifts at its own longest hold); once the asset server says the load
+    /// FAILED (`watch_loads`), the block is drawn and nothing waits.
+    #[test]
+    fn a_loading_person_draws_no_block_and_holds_the_fade_and_a_failed_one_draws_the_block() {
+        use super::{watch_loads, Character, Load, Role};
+        use crate::{fade, presentation::block_shown};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Scene>();
+        app.add_systems(Update, watch_loads);
+        let handle: Handle<Scene> = app.world().resource::<AssetServer>().load("no-such-person.glb#Scene0");
+        let person = app.world_mut().spawn((Character::new("no-such-person", Role::Npc(1)), SceneRoot(handle))).id();
+        let state = |app: &App| app.world().get::<Character>(person).unwrap().load();
+        let waiting = |app: &mut App| { let w = app.world_mut(); w.query::<&Character>().iter(&*w).filter(|c| c.person_pending()).count() };
+        // Loading: no block, and the fade is held for it until its own longest hold.
+        assert_eq!(state(&app), Load::Pending);
+        assert!(!block_shown(true, Some(state(&app))), "no block while the model loads");
+        let n = waiting(&mut app);
+        assert_eq!(n, 1);
+        assert!(!fade::lifts(2, 0.1, n), "the dark waits for the person");
+        assert!(fade::lifts(2, fade::MODELS_HOLD_MAX, n), "but never past its own longest hold");
+        assert!(fade::lifts(2, 0.1, 0), "a room with nobody loading is not slowed");
+        // Failed: the file is not there, so the load fails and the block stands in.
+        for _ in 0..400 {
+            app.update();
+            if state(&app) == Load::Failed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(state(&app), Load::Failed, "the asset server reports the missing model");
+        assert!(block_shown(true, Some(state(&app))), "a failed load draws the block");
+        assert_eq!(waiting(&mut app), 0, "nothing waits for it");
+        assert!(block_shown(true, None) && block_shown(false, Some(Load::Ready)), "no model, or models off: the block as today");
+        assert!(!block_shown(true, Some(Load::Ready)), "a loaded model hides it");
+    }
 
     /// FireRed's bow is 8 frames down, 32 held, 8 up: the clip is at its start at 0, at its deepest pose from 8 to 40, and at its
     /// end at 48, never going back on its way.
