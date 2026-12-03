@@ -839,7 +839,7 @@ pub(super) fn drive(
                     state.pokedex = Default::default();
                 }
             }
-            if matches!(case, Case::Catch | Case::CatchFull | Case::Mark) {
+            if matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) {
                 session.state.rules = Some(if case != Case::CatchFull { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
             }
             if case == Case::CatchFull {
