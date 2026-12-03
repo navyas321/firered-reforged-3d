@@ -538,7 +538,7 @@ pub(super) fn drive(
         sm.dex_pages += 1;
     }
     // FD-1: the battle back from black with the caught Pokemon where the foe stood.
-    if !sm.dex_back_pic && dex_page.back.is_some_and(|t| t > 0.4) {
+    if !sm.dex_back_pic && dex_page.back.is_some_and(|t| t > 0.1) {
         sm.dex_back_pic = true;
         shot(&mut c, sm, format!("{tag}-dex-back"));
     }
