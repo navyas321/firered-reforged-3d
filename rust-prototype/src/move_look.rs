@@ -49,7 +49,8 @@ pub(super) struct Warm;
 
 /// What the rows can ask for, by enumerating them (never a typed list): every (mesh shape, picture, additive) a piece is drawn
 /// in, and every shared-material key (picture, sheet frame, blend, colour step, opacity step) a mesh part or a particle of any
-/// row, or of the charge turn, passes through over its life. A recipe or a type added to the file is in it with no change here.
+/// row, or of the charge turn, has at a step of its life (`move_kit::AGE_STEPS`: a look is drawn at those steps and no others,
+/// so the set is whole). A recipe or a type added to the file is in it with no change here.
 pub(super) struct WarmSet {
     pub variants: Vec<(Option<Shape>, Option<String>, bool)>,
     pub keys: Vec<move_kit::Key>,
@@ -62,9 +63,10 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let mut variants: Vec<(Option<Shape>, Option<String>, bool)> = Vec::new();
         let mut keys: std::collections::HashSet<move_kit::Key> = std::collections::HashSet::new();
         let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
-        // The charge turn is worn by a move of any type: its mesh parts take that move's type's colour.
-        for kind in looks.types.keys() {
-            rows.push((kind.as_str(), looks.charge_turn.parts.as_slice()));
+        // The charge turn is worn by a move of any type: its parts take that move's type's colour.
+        let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
+        for kind in kinds {
+            rows.push((kind, looks.charge_turn.parts.as_slice()));
         }
         for (kind, parts) in rows {
             let ramp = move_looks::type_ramp(kind);
@@ -78,9 +80,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
                         }
                         let k = m.white.clamp(0., 1.);
                         let rgb = [ramp[1][0] + (1. - ramp[1][0]) * k, ramp[1][1] + (1. - ramp[1][1]) * k, ramp[1][2] + (1. - ramp[1][2]) * k];
-                        for i in 0..=100 {
-                            let w = i as f32 / 100.;
-                            let alpha = mesh_alpha(m, w);
+                        for i in 0..=move_kit::AGE_STEPS {
+                            let alpha = mesh_alpha(m, i as f32 / move_kit::AGE_STEPS as f32);
                             keys.extend(move_kit::key_of(picture, 0, true, rgb, alpha));
                         }
                     }
@@ -91,12 +92,12 @@ pub(super) fn warm_set() -> &'static WarmSet {
                             variants.push(v);
                         }
                         let ramp = e.ramp.map_or(ramp, |r| r.map(|c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]));
-                        for i in 0..=200 {
-                            let age = i as f32 / 200.;
-                            let alpha = (e.alpha[0] + (e.alpha[1] - e.alpha[0]) * age).clamp(0., 1.) * (age / 0.08).min(1.);
+                        for i in 0..=move_kit::AGE_STEPS {
+                            let age = i as f32 / move_kit::AGE_STEPS as f32;
                             let rgb = move_kit::ramp_colour(&ramp, age, e.white);
-                            let frame = ((age * frames as f32) as u32).min(frames.saturating_sub(1));
-                            keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, e.blend != "alpha", rgb, alpha));
+                            // (The emitter's own count of frames, held to the picture's sheet, as draw_particle does.)
+                            let frame = move_kit::emitter_frame(e, age).min(frames.saturating_sub(1));
+                            keys.extend(move_kit::key_of(Some(e.picture.as_str()), frame, e.blend != "alpha", rgb, move_kit::emitter_alpha(e, age)));
                         }
                     }
                 }
@@ -472,7 +473,7 @@ fn draw_mesh(
     let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
     let r = wanted.max(floor(from.lerp(to, w))).min(1.8);
     // Colour and opacity.
-    let alpha = mesh_alpha(part, w);
+    let alpha = mesh_alpha(part, move_kit::age_step(w));
     let k = part.white.clamp(0., 1.);
     let rgb = [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k];
     let picture = (part.shape == Shape::Glow).then_some("soft");
@@ -562,8 +563,53 @@ mod tests {
 mod spawn_tests {
     use super::*;
 
+    /// After a battle's start made the warm-up's set, no move's look (its own turn or its charge turn) makes a material at any
+    /// moment of any piece's life: every row, drawn by the game's own two piece drawers at moments that fall between the steps.
+    #[test]
+    fn no_moment_of_any_look_makes_a_material_the_battle_s_start_did_not() {
+        const MOMENTS: u32 = 997;
+        let (mut meshes, mut images, mut assets) = (Assets::<Mesh>::default(), Assets::<Image>::default(), Assets::<StandardMaterial>::default());
+        let kit = Kit::new(&mut meshes, &mut images);
+        let mut mats = Materials::new(&mut assets);
+        for key in &warm_set().keys {
+            mats.ensure(&mut assets, &kit, *key);
+        }
+        let warmed = mats.made;
+        let origin = |_: f32| Vec3::ZERO;
+        let looks = move_looks::looks();
+        // (Many moves share a piece in the same type's colours: each such pair is walked once.)
+        let mut walked = std::collections::HashSet::new();
+        for id in looks.moves.keys() {
+            for charging in [false, true] {
+                let row = looks.row_for(id, charging).unwrap();
+                let ramp = move_looks::type_ramp(&row.kind);
+                for (i, piece) in row.parts.iter().enumerate() {
+                    if !walked.insert(format!("{} {piece:?}", row.kind)) {
+                        continue;
+                    }
+                    for n in 0..=MOMENTS {
+                        let at = n as f32 / MOMENTS as f32;
+                        match piece {
+                            Piece::Emitter(e) => {
+                                let scene = move_kit::Scene { origin: &origin, way: Vec3::X, height: 1., secs: 1., dir: 1., serial: 1, piece: i as u32 };
+                                if let Some(pt) = move_kit::particle(e, 0, e.t0 + at * e.life, &scene) {
+                                    draw_particle(e, &pt, &ramp, ramp[1], row.kind.as_str(), Quat::IDENTITY, 0., (&kit, &mut mats, &mut assets));
+                                }
+                            }
+                            Piece::Mesh(part) => {
+                                let lp = LookPart { piece: i, copy: 0 };
+                                draw_mesh(part, &lp, at, &row, (Vec3::ZERO, Vec3::X), (Vec3::ZERO, 1.), &|_| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
+                            }
+                        }
+                        assert_eq!(mats.made, warmed, "{id} (charging {charging}), piece {i}, at {at} of its life");
+                    }
+                }
+            }
+        }
+    }
+
     /// The warm-up's set is closed and small, and it is the rows' own: every picture a row's emitter wears, in the blend the row says,
-    /// is in it for every sheet frame; a stepped colour or opacity a mesh part passes through is in it.
+    /// is in it for every sheet frame the emitter shows; a stepped colour or opacity a mesh part passes through is in it.
     #[test]
     fn the_warm_up_set_is_enumerated_from_the_rows_and_closed() {
         let set = warm_set();
@@ -573,7 +619,7 @@ mod spawn_tests {
                 if let Piece::Emitter(e) = piece {
                     let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
                     assert!(set.variants.contains(&(None, Some(e.picture.clone()), e.blend != "alpha")), "{}", e.picture);
-                    for f in 0..frames {
+                    for f in 0..frames.min(e.frames) {
                         assert!(set.keys.iter().any(|k| usize::from(k.0) < move_kit::PICTURES.len() && move_kit::PICTURES[usize::from(k.0)].0 == e.picture && u32::from(k.1) == f && k.2 == (e.blend != "alpha")), "{} frame {f}", e.picture);
                     }
                 }
