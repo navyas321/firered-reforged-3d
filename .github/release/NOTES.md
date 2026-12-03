@@ -8,7 +8,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 ### What's new in 0.11.2
 
-- **Viridian City's lamp posts stand on the ground,** and the ground of every area is one level where FireRed has it, without striped steps.
+- **Viridian City's lamp posts stand on the ground,** and the ground from Viridian City on is one level where FireRed has it, without striped steps.
 - **Balls and POKéDEXes rest on their furniture:** the Pokémon Center's balls sit on the healing machine's tray while it heals, and Professor Oak's balls and POKéDEXes lie on his table and desk.
 - **Fire Pokémon's flames are drawn whole:** Charmander's tail and the other fire Pokémon.
 
