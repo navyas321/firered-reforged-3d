@@ -2184,7 +2184,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     geo(),
                     SceneRoot(door.scene.clone()),
                     Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale),
-                    super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), scale, lo: a.min(z), hi: a.max(z), front: side },
+                    super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), scale, lo: a.min(z), hi: a.max(z) },
                 ));
             }
         }

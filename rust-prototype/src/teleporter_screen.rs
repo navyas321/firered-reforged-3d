@@ -48,7 +48,6 @@ pub(super) struct PlacedDoor {
     pub scale: Vec3,
     pub lo: Vec3,
     pub hi: Vec3,
-    pub front: Side,
 }
 
 /// One machine as drawn: its box, the side it faces, and its door's box when the door is a piece of its own.
