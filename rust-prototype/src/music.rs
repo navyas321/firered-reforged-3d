@@ -469,9 +469,9 @@ mod tests {
     fn setup_renders_the_bike_song_the_riding_rule_asks_for() {
         let script = include_str!("../tools/import_music.py");
         assert!(script.contains("MAP_SONGS+=[282]"), "import_music.py does not render MUS_CYCLING (282)");
-        assert_eq!(BIKE_SONG, format!("song-{}", 282));
-        assert_eq!(cycling_theme(true, "MAPSEC_ROUTE_1", &|t| t == BIKE_SONG), Some(BIKE_SONG));
-        assert_eq!(cycling_theme(false, "MAPSEC_ROUTE_1", &|_| true), None, "on foot the map's own song plays");
+        assert_eq!(super::BIKE_SONG, format!("song-{}", 282));
+        assert_eq!(super::cycling_theme(true, "MAPSEC_ROUTE_1", &|t| t == super::BIKE_SONG), Some(super::BIKE_SONG));
+        assert_eq!(super::cycling_theme(false, "MAPSEC_ROUTE_1", &|_| true), None, "on foot the map's own song plays");
     }
 
     #[test]
