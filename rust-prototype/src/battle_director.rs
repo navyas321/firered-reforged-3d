@@ -1200,7 +1200,22 @@ impl Player {
             Beat::Wait(secs) => self.t >= *secs,
             Beat::Choose => false,
             // The after-catch screens answer for themselves (after_catch.rs sets `flow_done`).
-            Beat::Flow(_) => std::mem::take(&mut self.flow_done),
+            Beat::Flow(stage) => {
+                let done = std::mem::take(&mut self.flow_done);
+                // The screen is answered: it is no longer open, or the next frame opens it again (a first catch's page counted twice).
+                if done {
+                    self.flow = None;
+                }
+                // FD-1 (CreateMonPicSprite after DexScreen_RegisterMonToPokedex): the battle comes back with the caught Pokemon standing where
+                // the foe stood, the ball gone, until the nickname question.
+                if done && *stage == FlowStage::Dex {
+                    self.inside[1] = 0.;
+                    self.ball = None;
+                    self.ball_clip = None;
+                    self.view = Some(View::Main);
+                }
+                done
+            }
             Beat::Throw(item) => {
                 // AnimTask_ThrowBallSpecial_PlaySfx: SE_BALL_THROW; SpriteCB_ThrowBall_ShrinkMon: SE_BALL_TRADE as the
                 // Pokemon is pulled in; SpriteCB_ThrowBall_Bounce: SE_BALL_BOUNCE_1 as the ball first lands.

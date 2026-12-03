@@ -32,6 +32,32 @@ pub(super) struct Flow {
     pub entry: Option<Entry>,
 }
 
+/// FD-1, FireRed's `displaydexinfo` (battle_script_commands.c 9662-9718, pokedex_screen.c 3326-3430): the battle fades to white (16 frames),
+/// the page zooms in over 6 steps of 4 frames (`DexScreen_DexPageZoomEffectFrame`), the kind's cry plays when the zoom ends, A or B closes
+/// the page, and the battle comes back from black (16 frames).
+pub(super) const DEX_FADE: f32 = 16. / 60.;
+pub(super) const DEX_ZOOM_STEP: f32 = 4. / 60.;
+pub(super) const DEX_ZOOM_STEPS: u32 = 6;
+pub(super) const DEX_OPEN: f32 = DEX_FADE + DEX_ZOOM_STEP * DEX_ZOOM_STEPS as f32;
+
+/// How far the page's opening has gone, in seconds since the Dex stage began (0 when it is not open), and the fade back after it.
+#[derive(Resource, Default)]
+pub(super) struct DexPage {
+    pub age: f32,
+    pub cried: bool,
+    /// Seconds since the page closed while the battle comes back from black; None when not coming back.
+    pub back: Option<f32>,
+    overlay: Option<Entity>,
+}
+
+/// The page's scale at `age`: hidden while the white comes up (None), then the six zoom steps, 1/6 to the full size.
+pub(super) fn dex_zoom(age: f32) -> Option<f32> {
+    (age >= DEX_FADE).then(|| {
+        let step = (((age - DEX_FADE) / DEX_ZOOM_STEP) as u32).min(DEX_ZOOM_STEPS - 1);
+        (step + 1) as f32 / DEX_ZOOM_STEPS as f32
+    })
+}
+
 /// The nickname the player typed, or None (NO, B, or the kind's own name left as it was): `Entry`'s empty name is no nickname.
 fn nickname(typed: &str, species_name: &str) -> Option<String> {
     let typed = typed.trim();
@@ -39,7 +65,7 @@ fn nickname(typed: &str, species_name: &str) -> Option<String> {
 }
 
 /// Opens the screen the director waits at, takes the player's answers, and lets the director go on when it is answered.
-pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, session: Res<Session>, keys: Res<ButtonInput<KeyCode>>, mut typed: MessageReader<KeyboardInput>) {
+pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, session: Res<Session>, keys: Res<ButtonInput<KeyCode>>, mut typed: MessageReader<KeyboardInput>, time: Res<Time<Real>>, mut page: ResMut<DexPage>) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     match (director.player.flow, screen.after.is_some()) {
         (Some(stage), false) if screen.active => {
@@ -52,6 +78,20 @@ pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, 
         (None, true) => screen.after = None,
         _ => {}
     }
+    let dt = time.delta_secs().min(0.1);
+    if screen.after.as_ref().is_some_and(|f| f.stage == FlowStage::Dex) {
+        page.age += dt;
+        page.back = None;
+        // The cry when the zoom ends (a kind with no cry unpacked yet is silence).
+        if page.age >= DEX_OPEN && !page.cried {
+            page.cried = true;
+            let species = screen.battle.mons[1].species.clone();
+            director.player.sounds.push(super::battle_director::Ask::Cry { species, mode: firered_native_prototype::sound::CryMode::Normal, pan: 0 });
+        }
+    } else if page.age > 0. {
+        // The page has closed: the battle comes back from black.
+        *page = DexPage { back: Some(0.), overlay: page.overlay, ..default() };
+    }
     let Some(flow) = screen.after.as_mut() else { return };
     let a = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter);
     let b = [KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Backspace].iter().any(|k| keys.just_pressed(*k));
@@ -60,7 +100,8 @@ pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, 
     let mut answer: Option<Option<String>> = None;
     match flow.stage {
         FlowStage::Dex => {
-            if a || b {
+            // A or B closes it once the zoom has ended (pokedex_screen.c: the input waits for the zoom).
+            if (a || b) && page.age >= DEX_OPEN {
                 answer = Some(None);
             }
         }
@@ -99,6 +140,54 @@ pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<Director>, 
         }
         screen.after = None;
         director.player.flow_done = true;
+    }
+}
+
+/// The page's root (hidden while the white comes up) and the panel that zooms.
+#[derive(Component)]
+pub(super) struct DexPageRoot;
+#[derive(Component)]
+pub(super) struct DexZoom;
+#[derive(Component)]
+pub(super) struct DexOverlay;
+
+/// FD-1's looks: the white over the battle while the page opens, the page's zoom, and the black the battle comes back from.
+pub(super) fn effects(mut c: Commands, time: Res<Time<Real>>, screen: Res<Screen>, mut page: ResMut<DexPage>, mut roots: Query<&mut Visibility, With<DexPageRoot>>, mut zoom: Query<&mut UiTransform, With<DexZoom>>, mut overlay: Query<&mut BackgroundColor, With<DexOverlay>>) {
+    let open = screen.after.as_ref().is_some_and(|f| f.stage == FlowStage::Dex);
+    if let Some(t) = page.back.as_mut() {
+        *t += time.delta_secs().min(0.1);
+    }
+    let want = if open {
+        Some(Color::srgba(1., 1., 1., (page.age / DEX_FADE).clamp(0., 1.)))
+    } else {
+        page.back.map(|t| Color::srgba(0., 0., 0., 1. - t / DEX_FADE)).filter(|c| c.alpha() > 0.)
+    };
+    match (want, page.overlay) {
+        (Some(colour), None) => {
+            let e = c.spawn((DexOverlay, Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() }, BackgroundColor(colour), GlobalZIndex(t::MENU_Z - 1))).id();
+            page.overlay = Some(e);
+        }
+        (Some(colour), Some(e)) => {
+            if let Ok(mut bg) = overlay.get_mut(e) {
+                bg.0 = colour;
+            }
+        }
+        (None, Some(e)) => {
+            c.entity(e).despawn();
+            page.overlay = None;
+            page.back = None;
+        }
+        (None, None) => {}
+    }
+    let scale = dex_zoom(page.age);
+    for mut v in &mut roots {
+        let want = if open && scale.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        if *v != want {
+            *v = want;
+        }
+    }
+    for mut tf in &mut zoom {
+        *tf = UiTransform::from_scale(Vec2::splat(scale.unwrap_or(1.)));
     }
 }
 
@@ -141,8 +230,12 @@ pub(super) fn draw(
     let data = &session.data;
     let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };
     let picture = model.unwrap_or_else(|| portraits.of_kind(&server, &flow.key));
-    let root = c
-        .spawn((full.clone(), GlobalZIndex(t::MENU_Z), AfterCatchUi))
+    let mut spawned = c.spawn((full.clone(), GlobalZIndex(t::MENU_Z), AfterCatchUi));
+    // Only the page's own screen waits for the white (the question and the naming screen are shown at once).
+    if flow.stage == FlowStage::Dex {
+        spawned.insert((DexPageRoot, Visibility::Hidden));
+    }
+    let root = spawned
         .with_children(|root| match flow.stage {
             FlowStage::Dex => {
                 // The kind's page (DexScreen_RegisterMonToPokedex): number, name, category, height, weight, FireRed's entry text.
@@ -151,8 +244,8 @@ pub(super) fn draw(
                 let category = data.text.dex_categories.get(&number.to_string()).map(|c| format!("{c} POKéMON")).unwrap_or_default();
                 let (h, w) = super::pokedex_screen::height_weight(data, flow.species);
                 let entry = data.text.dex_descriptions.get(&number.to_string()).cloned().unwrap_or_default();
-                parts::dim(root);
-                root.spawn(Node { width: percent(100.), height: percent(100.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }).with_children(|centre| {
+                // No dim: the page stands on the white the battle faded to.
+                root.spawn((DexZoom, Node { width: percent(100.), height: percent(100.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() })).with_children(|centre| {
                     parts::panel(centre, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, max_width: px(t::TEXT_BOX_W), ..default() }, |p| {
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
                             parts::big_disc(top, &kit, Some(picture));
@@ -194,7 +287,17 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
-    use super::nickname;
+    use super::{dex_zoom, nickname, DEX_FADE, DEX_ZOOM_STEP};
+
+    /// FD-1: nothing shows while the white comes up, then six zoom steps of four frames from a sixth of the size to the full size.
+    #[test]
+    fn the_page_zooms_in_six_steps_after_the_white() {
+        assert_eq!(dex_zoom(0.), None);
+        assert_eq!(dex_zoom(DEX_FADE - 0.001), None);
+        let sizes: Vec<f32> = (0..6).map(|k| dex_zoom(DEX_FADE + DEX_ZOOM_STEP * k as f32 + 0.001).unwrap()).collect();
+        assert_eq!(sizes, [1. / 6., 2. / 6., 3. / 6., 4. / 6., 5. / 6., 1.]);
+        assert_eq!(dex_zoom(5.), Some(1.));
+    }
 
     /// The name typed is the nickname; an empty name, or the kind's own name typed back, is none (naming_screen.c: an empty name is the species').
     #[test]

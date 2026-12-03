@@ -737,6 +737,9 @@ pub(super) struct MonLabel(usize, bool);
 /// stay where they are when a status comes or goes (BL-3224).
 #[derive(Component)]
 pub(super) struct BadgeSlot(usize);
+/// CM-2: the small Poke Ball left of the foe's name when the POKeDEX has its kind as caught; shown with or without a status.
+#[derive(Component)]
+pub(super) struct CaughtMark;
 #[derive(Component)]
 pub(super) struct HpBar(usize);
 #[derive(Component)]
@@ -839,6 +842,9 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                         // "Lv. N" in a slot with no height of its own, so the box is exactly as tall as with the text alone.
                         info.spawn(Node{flex_direction:FlexDirection::Column,..default()}).with_children(|lines| {
                             lines.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
+                                if index==1 {
+                                    line.spawn((CaughtMark,ImageNode::default(),Node{width:px(22),height:px(22),margin:UiRect::top(px(2)),flex_shrink:0.,display:Display::None,..default()}));
+                                }
                                 line.spawn((MonLabel(index,false),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
                                 line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(0),margin:UiRect::top(px(super::ui_tokens::BATTLE_BADGE_LINE/2.)),flex_shrink:0.,align_items:AlignItems::Center,..default()}));
                             });
@@ -1250,6 +1256,34 @@ pub(super) fn fit_command_bar(
         for (label, _, mut font) in &mut labels {
             if holds(&BAR_CELLS.map(|r| r.to_vec()), &label.0) && font.font_size != size {
                 font.font_size = size;
+            }
+        }
+    }
+}
+/// CM-1: FireRed's TryAddPokeballIconToHealthbox conditions: a wild battle, not the scripted lessons, the foe's own box, and a kind the
+/// POKeDEX has as caught. (FireRed's unidentified GHOST has no battle here yet.)
+pub(super) fn caught_mark_shown(is_wild: bool, lesson: bool, kind_caught: bool) -> bool {
+    is_wild && !lesson && kind_caught
+}
+/// CM-3: the mark follows the foe's box (the kind it shows now, so a TRANSFORM is followed), every frame it changes.
+pub(super) fn caught_mark(
+    screen: Res<Screen>,
+    director: Res<super::battle_director::Director>,
+    session: Res<super::persistence::Session>,
+    icons: Option<Res<super::ui_icons::Icons>>,
+    mut marks: Query<(&mut Node, &mut ImageNode), With<CaughtMark>>,
+) {
+    let name = director.player.box_of(1).filter(|_| director.directing()).map_or_else(|| screen.battle.mons[1].species.clone(), |b| b.species.clone());
+    let caught = super::battle_director::cry_species(&session.data, &name).is_ok_and(|id| session.state.pokedex.caught(id));
+    let want = if caught_mark_shown(screen.battle.is_wild, screen.demo.is_some(), caught) { Display::Flex } else { Display::None };
+    for (mut node, mut image) in &mut marks {
+        if node.display != want {
+            node.display = want;
+        }
+        if let Some(icons) = &icons {
+            let ball = icons.get(super::ui_icons::Icon::Ball);
+            if image.image != ball {
+                image.image = ball;
             }
         }
     }
@@ -1907,6 +1941,14 @@ pub(super) fn replay(
 
 #[cfg(test)]
 mod tests {
+    /// CM-1: FireRed's conditions: wild, not a lesson, and the kind caught; a trainer's Pokemon of a caught kind has none.
+    #[test]
+    fn the_caught_mark_follows_firereds_conditions() {
+        assert!(super::caught_mark_shown(true, false, true));
+        assert!(!super::caught_mark_shown(true, false, false));
+        assert!(!super::caught_mark_shown(false, false, true), "a trainer's Pokemon");
+        assert!(!super::caught_mark_shown(true, true, true), "the scripted lessons");
+    }
     use super::{button_exists, command_cells, grid_columns, label_size, Action, Cell, MIN_COLUMNS};
 
     /// D-467: the command bar is ONE GRID of equal columns, two rows by meaning, never by width. Through the real `setup` (the
