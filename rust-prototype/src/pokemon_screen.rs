@@ -365,7 +365,7 @@ pub(super) fn draw(
         prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
     };
-    let state = format!("{shown:?} {:?} {} {}", team.mode, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","));
+    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -585,7 +585,7 @@ pub(super) fn draw(
                             });
                         } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
-                                for (i, a) in team_screen::actions(team.ride_entry).iter().enumerate() {
+                                for (i, a) in team.list().iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
                                 }
                             });

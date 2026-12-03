@@ -30,11 +30,20 @@ enum Stage {
     ClerkAgain,
     ClerkFree,
     Wake,
+    /// CUT (0.12.0): A on Vermilion's tree, YES, the scene, the tree gone, back with the map entered again.
+    Cut,
     Done,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct ServiceSmoke {
+    /// The CUT stage: its step, the strip's pictures taken (a bit each) and whether the scene was seen.
+    cut: u8,
+    /// `--cut-only` (with `--field-scripts --actor-scenes`, a Story game): only the CUT stage runs; the services run with the
+    /// story scripts off and have no trees.
+    cut_only: bool,
+    cut_shots: u8,
+    cut_seen: bool,
     result: Option<PathBuf>,
     stage: Stage,
     /// Frames in this stage.
@@ -68,7 +77,7 @@ pub(super) struct ServiceSmoke {
 
 impl ServiceSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), ..default() }
+        Self { result: enabled.then_some(result), cut_only: std::env::args().any(|a| a == "--cut-only"), ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -175,6 +184,19 @@ pub(super) fn drive(
         sm.t = 1_000_000;
     }
     match sm.stage {
+        Stage::Starter if sm.cut_only => {
+            // A Story game's first Pokemon, as the player has by Vermilion; the proof starts at A on the tree.
+            if session.state.party.is_empty() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let id = data.ids["SPECIES_BULBASAUR"];
+                if let Ok(mon) = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, id, 20, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id) {
+                    state.party.push(mon);
+                }
+            }
+            if sm.t > 30 {
+                sm.next(Stage::Cut);
+            }
+        }
         Stage::Starter => {
             if session.state.party.is_empty() {
                 if sm.frames > 10 {
@@ -550,18 +572,98 @@ pub(super) fn drive(
                 lines.contains("restore your") && (ended || sm.sign_at.is_some()) && healed(&session),
                 lines.clone(),
             );
-            let passed = sm.checks.iter().all(|c| c["passed"] == true);
-            let json = serde_json::json!({
-                "passed": passed,
-                "checks": sm.checks,
-                "pictures": sm.shots,
-                "frames": sm.frames,
-                "error": (!session.error.is_empty()).then(|| session.error.clone()),
-            });
-            let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
-            println!("service smoke: {}", if passed { "PASS" } else { "FAIL" });
-            sm.stage = Stage::Done;
-            exit.write(if passed { AppExit::Success } else { AppExit::error() });
+            // The tree is the CUT run's: this run (the services, story scripts off) writes its result.
+            if !sm.cut_only {
+                sm.cut = 5;
+            }
+            sm.next(Stage::Cut);
+        }
+        // CUT (0.12.0, T-3), from the player's own start: A on the tree from the cell below it. The team and the badge are what a
+        // story game has by Vermilion; the keys are the player's: A, then YES, then the scene, and the strip of pictures.
+        Stage::Cut => {
+            // The frames of the scene (sixtieths) the strip's six pictures are taken at (a picture lands a few frames later).
+            const STRIP: [u32; 6] = [4, 20, 38, 56, 72, 100];
+            // The pictures look at the tree and the player close (the fixed camera, as the heal strip's).
+            view.frame = (1..=3).contains(&sm.cut).then(|| (Vec3::new(19.3, 0.4, 24.6), 4.2));
+            match sm.cut {
+                0 => {
+                    if sm.t < 10 {
+                        return;
+                    }
+                    session.state.events.flag_set(0x821);
+                    let cut = session.data.ids["MOVE_CUT"];
+                    if let Some(m) = session.state.party.get_mut(0) {
+                        m.moves[3] = cut;
+                    }
+                    s.place("vermilion", Cell(19, 25), Some(Cell(0, -1)));
+                    sm.cut = 1;
+                    sm.t = 0;
+                    sm.lines.clear();
+                }
+                1 => {
+                    // The map's people and the models come in; then A on the tree.
+                    if sm.t < 300 {
+                        return;
+                    }
+                    keys.press(KeyCode::Space);
+                    sm.cut = 2;
+                    sm.t = 0;
+                }
+                2 => {
+                    if let Some(f) = field.fx.as_ref().map(|fx| fx.frames) {
+                        sm.cut_seen = true;
+                        p.hud_hidden = false;
+                        for (i, at) in STRIP.iter().enumerate() {
+                            if f >= *at && sm.cut_shots & (1 << i) == 0 {
+                                sm.cut_shots |= 1 << i;
+                                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("cut-{i}.png"))));
+                                sm.shots.push(format!("cut-{i}.png"));
+                            }
+                        }
+                    }
+                    let gone = !field.actors.actors.iter().any(|a| a.at == Cell(19, 24) && a.object.script == "EventScript_CutTree" && a.present);
+                    if sm.cut_seen && gone && field.fx.is_none() && !talking {
+                        let lines = sm.lines.join(" | ");
+                        sm.check("A on the tree asks, YES runs the scene, and the tree is gone", sm.cut_shots == 0b111111 && lines.contains("Would you like to CUT it?") && lines.contains(" used CUT!"), format!("{lines}; pictures {:#b}", sm.cut_shots));
+                        // Out of the map and back in: the tree is there again (FLAG_TEMP_12 is a temporary flag).
+                        s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
+                        sm.cut = 3;
+                        sm.t = 0;
+                        return;
+                    }
+                    if sm.t > 3000 {
+                        let lines = sm.lines.join(" | ");
+                        sm.check("A on the tree asks, YES runs the scene, and the tree is gone", false, format!("stopped: seen {}, gone {gone}, talking {talking}; {lines}", sm.cut_seen));
+                        sm.cut = 5;
+                        return;
+                    }
+                    converse(&mut *keys, &*field, sm.t);
+                }
+                3 => {
+                    if sm.t == 120 {
+                        s.place("vermilion", Cell(19, 25), Some(Cell(0, -1)));
+                    }
+                    if sm.t > 420 {
+                        let back = field.actors.actors.iter().any(|a| a.at == Cell(19, 24) && a.object.script == "EventScript_CutTree" && a.present);
+                        sm.check("the tree is back when the map is entered again", back, format!("on {} at {:?}", s.game.map, s.game.position));
+                        sm.cut = 5;
+                    }
+                }
+                _ => {
+                    let passed = sm.checks.iter().all(|c| c["passed"] == true);
+                    let json = serde_json::json!({
+                        "passed": passed,
+                        "checks": sm.checks,
+                        "pictures": sm.shots,
+                        "frames": sm.frames,
+                        "error": (!session.error.is_empty()).then(|| session.error.clone()),
+                    });
+                    let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+                    println!("service smoke: {}", if passed { "PASS" } else { "FAIL" });
+                    sm.stage = Stage::Done;
+                    exit.write(if passed { AppExit::Success } else { AppExit::error() });
+                }
+            }
         }
         Stage::Done => {}
     }
