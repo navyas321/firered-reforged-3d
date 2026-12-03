@@ -23,8 +23,10 @@ pub fn is_tree(m: &Map, mid: u16) -> bool {
 }
 /// A kit tree is not drawn this near a Let's Go tree (tiles): the Let's Go tree stands there.
 pub const LG_TREE_NEAR: f32 = 1.6;
-/// A blocked cell is shown when at least this much of it is covered (WR-2).
-pub const SHOWN: f32 = 0.5;
+/// A blocked cell is shown when at least this much of it is covered (WR-2). Three quarters (BL-3267, BL-3268, BL-3101's rule:
+/// every blocked tile looks blocked): a cell the models cover by half, a tree's edge or a rock beside it, reads as open ground,
+/// and the player walks into it; the game's own filler stands on it too.
+pub const SHOWN: f32 = 0.75;
 
 /// What fills a blocked cell (WR-3): the kind of thing that blocks it in FireRed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,6 +122,16 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
         }
     }
     out
+}
+
+/// BL-3264: every FireRed signpost shows a sign. These are the ones nothing else draws, for the game's signpost: not a
+/// cell the area's model has a sign on (`model_signs`: the import's `fit.signs`), not a `sign` prop's cell where the
+/// props are drawn from the cells (`from_cells`), and not a cell `fillers` already fills (`filled`).
+pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &[(Cell, Filler)]) -> Vec<Cell> {
+    m.signs.iter().map(|s| s.at)
+        .filter(|&c| m.behavior(c) == firered_native_prototype::MB_SIGNPOST && !model_signs.contains(&c))
+        .filter(|c| !(from_cells && prop_at(m, c.0, c.1, &["sign"]).is_some()) && !filled.iter().any(|f| f.0 == *c))
+        .collect()
 }
 
 /// How far a bush filler reaches from its centre at full size (Let's Go's small tree at 0.6 is about 1.3 tiles
@@ -969,11 +981,24 @@ mod tests {
         assert_eq!(tree_spot(&m, 0, 0, false), Some((0.5, 0.5)));
         let tops = map(&["..", "XX"], vec![tree, tree, tree, tree]);
         assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
-        // The area covers (3, 0) well enough: nothing to fill.
-        let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
+        // The area covers (3, 0) well enough: nothing to fill. Half covered is not enough: it reads as open ground.
+        let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.9 } else { 0. };
         assert!(fillers(&m, &area, true, &[], false).is_empty());
+        let half = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
+        assert_eq!(fillers(&m, &half, true, &[], false), vec![(Cell(3, 0), Filler::Bush)], "a blocked cell under three quarters covered is filled");
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false).len(), 4);
+    }
+
+    #[test]
+    fn a_firered_signpost_nothing_else_draws_gets_the_games_signpost() {
+        // Cells 0 and 1 are signposts; cell 2 has a sign event on a plain tile (a gym's statue), which is no post.
+        let mut m = map(&["XXX"], vec![1, 1, 1]);
+        m.behaviors = vec![firered_native_prototype::MB_SIGNPOST, firered_native_prototype::MB_SIGNPOST, 0];
+        m.signs = (0..3).map(|x| firered_native_prototype::Sign { at: Cell(x, 0), lines: vec![], script: String::new(), facing: None }).collect();
+        assert_eq!(bare_signposts(&m, &[], false, &[]), vec![Cell(0, 0), Cell(1, 0)], "covered by the model or not");
+        assert_eq!(bare_signposts(&m, &[Cell(0, 0)], false, &[]), vec![Cell(1, 0)], "the model's own sign stands there");
+        assert_eq!(bare_signposts(&m, &[], false, &[(Cell(1, 0), Filler::Sign)]), vec![Cell(0, 0)], "never two");
     }
 
     #[test]

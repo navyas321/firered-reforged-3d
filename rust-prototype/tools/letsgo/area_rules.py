@@ -104,6 +104,13 @@ def part_kind(p, cave):
     return 'rock' if count.get('rock', 0) > count.get('ground', 0) + count.get('paving', 0) else 'ground'
 
 
+def notice_boards(parts):
+    """BL-3264: the parts of Let's Go's notice board (a node `signboard_keiziban`). Of it only the glass pane reached the
+    game's files and hung in the air beside FireRed's sign: none of it is drawn, and the game stands its signpost on
+    FireRed's sign cell."""
+    return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p['path'] or '').split('/'))}
+
+
 def model_parts(m, root, cave, decode):
     """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles."""
     tx, tz, s = root

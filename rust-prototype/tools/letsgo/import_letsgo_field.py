@@ -869,7 +869,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
         tx, tz = root[0], root[1]
         m = rec['m']
-        gone = md['gone']
+        gone = md['gone'] | (set() if md['cave'] else area_rules.notice_boards(md['aparts']))      # MC-4: a cave keeps its board, with its glass, on FireRed's sign
         if not fm['connections']:
             # S-19: a map joined to no other has no neighbour whose buildings stand beyond its edge: a building part wholly
             # outside the map is a piece of the model with no place in FireRed (Viridian Forest's own south gate stands beyond
@@ -953,8 +953,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 return True
             return False
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
+        # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
+        seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
+        seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
         info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
-                              flat=flat,
+                              flat=flat, seat=seat, seat_keys=seat_keys,
                               thing_lift=thing_lift, is_ground=(lambda n, cave=md['cave']: terrain.is_ground(n, cave)) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
