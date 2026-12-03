@@ -116,6 +116,8 @@ pub(super) struct Field {
     before_actors: Option<Actors>,
     actor_time: f64,
     pub(super) script_label: String,
+    /// Why the last script ended early (end_early), for the tests that ask.
+    pub(super) ended_because: String,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
@@ -253,6 +255,7 @@ impl Field {
             before_actors: None,
             actor_time: 0.,
             script_label: String::new(),
+            ended_because: String::new(),
             money_box: false,
             exhibit: None,
             sighting: None,
@@ -1658,6 +1661,7 @@ fn free_after_script(field: &Field, simulation: &mut Simulation) {
 
 pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered_native_prototype::Game, error: &str) {
     let label = field.script_label.clone();
+    field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
     field.blocked.insert(label);
     field.stop();
@@ -6242,7 +6246,7 @@ mod vermilion_gym_tests {
                 break;
             }
         }
-        assert!(began, "LT. SURGE's battle never began: {heard:?} {trail:#?}");
+        assert!(began, "LT. SURGE's battle never began: {heard:?} ended because: {} {:?}", app.world().resource::<Field>().ended_because, &trail[..trail.len().min(8)]);
         assert_eq!(app.world().resource::<Field>().encounter, None, "NO_MUSIC: no encounter song for LT. SURGE");
         assert!(!heard.iter().any(|h| encounter_files.contains(h)), "an encounter song was asked for: {heard:?}");
         let _ = std::fs::remove_dir_all(dir);
