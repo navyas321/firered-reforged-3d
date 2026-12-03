@@ -69,6 +69,26 @@ struct FishStats {
     pressed_at: Option<f32>,
 }
 
+/// What the DIG run saw.
+#[derive(Default)]
+struct DigStats {
+    gave: bool,
+    /// 0 walking into the cave, 1 the keys in the cave, 2 landed (waiting for the field to let him go), 3 the keys in the CENTER, 4 done.
+    phase: u8,
+    step: u8,
+    wait: u32,
+    /// The Pokemon's scene was drawn, the spin turned him to three facings, he rose, and where he landed.
+    saw_scene: bool,
+    facings: std::collections::HashSet<(i32, i32)>,
+    peak_lift: f32,
+    landed: Option<(String, Cell)>,
+    landed_at: f32,
+    free_after: Option<bool>,
+    /// In the CENTER: the card's note (FireRed's refusal) and whether he stayed where he was.
+    refusal: String,
+    stayed: bool,
+}
+
 #[derive(Default)]
 struct EscStats {
     gave: bool,
@@ -152,6 +172,10 @@ pub(super) enum Mode {
     /// The strip of fishing (BL-3256): `--roam-smoke fish <dir>` casts the OLD ROD at Viridian City's pond until it has six
     /// pictures (the cast, two moments of the dots, the bite, the line, the battle); `<dir>/fish-NN-<name>.png`.
     Fish,
+    /// DIG through the player's own keys (0.13.0 T-6): walks from Route 4 into Mt. Moon, opens the START MENU, the POKeMON screen and the first
+    /// Pokemon's card, chooses DIG (the Pokemon's scene, then the spin, the lift, the warp and the arrival at the cave's door) and, in the
+    /// POKeMON CENTER, chooses it again (FireRed's "Can't use that here.").
+    Dig,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -174,6 +198,7 @@ impl Mode {
             Some("fish") => Self::Fish,
             Some("talk") => Self::Talk,
             Some("escape") => Self::Escape,
+            Some("dig") => Self::Dig,
             _ => Self::Route1,
         }
     }
@@ -182,7 +207,7 @@ impl Mode {
             Self::Route22 => "route22",
             Self::MtMoon | Self::MtMoonBaseline => "mt_moon_1f",
             Self::Count => count_args().0.as_str(),
-            Self::Escape => "route4",
+            Self::Escape | Self::Dig => "route4",
             Self::Fish => "viridian",
             _ => "route1",
         }
@@ -205,6 +230,7 @@ enum Stage {
     Count,
     Escape,
     Fish,
+    Dig,
 }
 
 #[derive(Resource, Default)]
@@ -255,6 +281,7 @@ pub(super) struct RoamSmoke {
     count: CountStats,
     esc: EscStats,
     fish: FishStats,
+    dig: DigStats,
 }
 
 /// Two grass tiles one above the other on the map, for walking up and down.
@@ -293,7 +320,7 @@ pub(super) fn drive(
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
     mut fishing: ResMut<super::fishing_scene::FishingScene>,
-    (bag, menu): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>),
+    (bag, menu, team): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::team_screen::Team>),
 ) {
     if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
         return;
@@ -331,6 +358,14 @@ pub(super) fn drive(
                 return;
             }
             let map = sm.mode.map();
+            if sm.mode == Mode::Dig {
+                // Route 4, one step south of the cave's mouth, facing north; the POKeMON CENTER's refusal comes last.
+                s.place("route4", Cell(19, 6), Some(Cell(0, -1)));
+                s.game.elevation = s.world.map("route4").elevation(Cell(19, 6));
+                sm.dig.wait = 40;
+                set_stage(&mut sm, Stage::Dig);
+                return;
+            }
             if sm.mode == Mode::Escape {
                 // The POKeMON CENTER first (the refusal), then Route 4, one step south of the cave's mouth, facing north.
                 let center = "route4_center";
@@ -607,6 +642,111 @@ pub(super) fn drive(
                     }
                 }
                 _ => {}
+            }
+        }
+        Stage::Dig => {
+            // DIG through the player's own keys: the START MENU, POKeMON, the first Pokemon's card, the entry after SUMMARY (its field move).
+            sm.seconds += time.delta_secs();
+            let now = sm.seconds;
+            if !sm.dig.gave {
+                let dig = session.data.ids["MOVE_DIG"];
+                if let Some(m) = session.state.party.get_mut(0) {
+                    m.moves[3] = dig;
+                    sm.dig.gave = true;
+                }
+                return;
+            }
+            let mut tap = |k: KeyCode| {
+                keys.release(k);
+                keys.press(k);
+            };
+            if now < 3. {
+                return;
+            }
+            match sm.dig.phase {
+                0 => {
+                    // Walking north onto the cave's mouth, as the player does.
+                    if s.game.map == "route4" {
+                        keys.release(KeyCode::ArrowUp);
+                        keys.press(KeyCode::ArrowUp);
+                    } else if s.game.map == "mt_moon_1f" && !s.game.busy() {
+                        sm.dig.phase = 1;
+                        sm.dig.step = 0;
+                        sm.dig.wait = 40;
+                    }
+                    return;
+                }
+                2 => {
+                    // Four seconds after landing: the field has let him go (the map's entry scripts are over).
+                    if now - sm.dig.landed_at > 4. {
+                        sm.dig.free_after = Some(!s.game.script_locked);
+                        let center = "route4_center";
+                        let at = s.world.map(center).spawn;
+                        s.place(center, at, None);
+                        sm.dig.phase = 3;
+                        sm.dig.step = 0;
+                        sm.dig.wait = 60;
+                    }
+                    return;
+                }
+                4 => return,
+                _ => {}
+            }
+            // Phases 1 (in the cave) and 3 (in the CENTER) press the same keys.
+            sm.dig.wait = sm.dig.wait.saturating_sub(1);
+            if sm.dig.wait > 0 {
+                return;
+            }
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.dig.step {
+                0 => {
+                    tap(KeyCode::Enter);
+                    sm.dig.step = 1;
+                    sm.dig.wait = 20;
+                }
+                1 => {
+                    if !menu.open {
+                        sm.dig.step = 0;
+                    } else if menu.current(true, has_dex) == Some(super::start_menu::Entry::Pokemon) {
+                        tap(KeyCode::Space);
+                        sm.dig.step = 2;
+                        sm.dig.wait = 40;
+                    } else {
+                        tap(KeyCode::ArrowDown);
+                        sm.dig.wait = 8;
+                    }
+                }
+                2 => {
+                    // A on the first Pokemon: its card.
+                    tap(KeyCode::Space);
+                    sm.dig.step = 3;
+                    sm.dig.wait = 25;
+                }
+                3 => {
+                    // One to the right of SUMMARY: DIG, the field move after it (field_move.rs).
+                    tap(KeyCode::ArrowRight);
+                    sm.dig.step = 4;
+                    sm.dig.wait = 15;
+                }
+                4 => {
+                    tap(KeyCode::Space);
+                    sm.dig.step = 5;
+                    sm.dig.wait = 20;
+                }
+                _ => {
+                    if sm.dig.phase == 1 {
+                        if s.game.map == "route4" {
+                            sm.dig.landed = Some((s.game.map.clone(), s.game.position));
+                            sm.dig.landed_at = now;
+                            sm.dig.phase = 2;
+                        }
+                    } else {
+                        // In the CENTER the card stays open with FireRed's refusal, and he stays where he is.
+                        sm.dig.refusal = team.note.clone().unwrap_or_default();
+                        sm.dig.stayed = s.game.map == "route4_center" && team.open;
+                        sm.dig.phase = 4;
+                    }
+                }
             }
         }
         Stage::Fish => {
@@ -917,6 +1057,31 @@ pub(super) fn check(
                 let note = format!(
                     "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; free four seconds after landing {:?}; end state map {} at {:?}, locked {}, battle {}",
                     e.refusal, e.refused, e.ropes_end, e.line, e.ropes_before, e.ropes_after, e.facings.len(), e.landed, e.free_after, s.game.map, s.game.position, s.game.script_locked, battle.active
+                );
+                sm.notes.push(note);
+                finish = Some(error.is_none() && ok);
+            }
+        }
+        Mode::Dig => {
+            use super::escape_scene::Phase;
+            let d = &mut sm.dig;
+            d.saw_scene |= field.fx.is_some();
+            if matches!(escape.phase, Phase::Spin | Phase::Lift) {
+                d.facings.insert((s.game.facing.0, s.game.facing.1));
+            }
+            d.peak_lift = d.peak_lift.max(escape.lift);
+            if d.phase >= 4 || sm.frame > 40_000 || error.is_some() {
+                let d = &sm.dig;
+                let ok = d.saw_scene
+                    && d.facings.len() >= 3
+                    && d.peak_lift > 5.
+                    && d.landed == Some(("route4".to_string(), Cell(19, 6)))
+                    && d.free_after == Some(true)
+                    && d.refusal.contains("Can't use that here")
+                    && d.stayed;
+                let note = format!(
+                    "dig: the Pokemon's scene {}; {} facings in the spin; peak lift {:.1}; landed {:?}; free four seconds after landing {:?}; in the CENTER the card said {:?}, stayed {}; end state map {} at {:?}, locked {}, battle {}",
+                    d.saw_scene, d.facings.len(), d.peak_lift, d.landed, d.free_after, d.refusal, d.stayed, s.game.map, s.game.position, s.game.script_locked, battle.active
                 );
                 sm.notes.push(note);
                 finish = Some(error.is_none() && ok);

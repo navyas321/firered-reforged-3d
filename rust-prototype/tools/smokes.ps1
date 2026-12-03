@@ -52,6 +52,9 @@ $smokes = @(
     # arrival; pictures in the run's folder. The rope is put in the bag by the run (it is sold in the Viridian and Pewter marts, whose
     # clerks the shop smoke walks; this run is about the effect, not the till).
     @{ Label = 'escape-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'escape') },
+    # DIG through the player's own keys (0.13.0 T-6): the START MENU, POKeMON, the first card's DIG entry; in Mt. Moon the Pokemon's scene, the spin, the lift, the warp and the
+    # arrival at the cave's door; then in a CENTER FireRed's "Can't use that here.". The move is put on the first Pokemon by the run.
+    @{ Label = 'dig-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'dig') },
     # Fishing through the player's own keys (BL-3256): the START MENU, the BAG, the OLD ROD, USE facing land (FireRed's refusal) and facing the
     # water (the cast, the dots, the bite, the line, the battle from Viridian City's old rod slots); six pictures in the run's folder.
     @{ Label = 'fish-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'fish') },

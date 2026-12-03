@@ -115,6 +115,9 @@ pub(super) struct Field {
     pub(super) field_move: Option<(u16, usize)>,
     /// The field move's scene while it plays.
     pub(super) fx: Option<FieldMoveFx>,
+    /// DIG chosen in the party card: where it takes the player. The escape effect (escape_scene.rs) starts from it once the
+    /// Pokemon's scene is released.
+    pub(super) dig: Option<firered_native_prototype::escape::Destination>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
     before_game: Option<firered_native_prototype::Game>,
@@ -265,6 +268,7 @@ impl Field {
             mon_pic: None,
             field_move: None,
             fx: None,
+            dig: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
@@ -1724,6 +1728,13 @@ pub(super) struct FieldMoveFx {
     pub target: firered_native_prototype::Cell,
     pub frames: u32,
     released: bool,
+}
+
+impl FieldMoveFx {
+    /// The scene's first frame for the Pokemon of party slot `slot` (a kind `species`) working `move_id` on `target`.
+    pub(super) fn new(slot: usize, species: u16, move_id: u16, target: firered_native_prototype::Cell) -> Self {
+        Self { slot, species, move_id, target, frames: 0, released: false }
+    }
 }
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
 fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
