@@ -122,6 +122,16 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
     out
 }
 
+/// BL-3264: every FireRed signpost shows a sign. These are the ones nothing else draws, for the game's signpost: not a
+/// cell the area's model has a sign on (`model_signs`: the import's `fit.signs`), not a `sign` prop's cell where the
+/// props are drawn from the cells (`from_cells`), and not a cell `fillers` already fills (`filled`).
+pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &[(Cell, Filler)]) -> Vec<Cell> {
+    m.signs.iter().map(|s| s.at)
+        .filter(|&c| m.behavior(c) == firered_native_prototype::MB_SIGNPOST && !model_signs.contains(&c))
+        .filter(|c| !(from_cells && prop_at(m, c.0, c.1, &["sign"]).is_some()) && !filled.iter().any(|f| f.0 == *c))
+        .collect()
+}
+
 /// How far a bush filler reaches from its centre at full size (Let's Go's small tree at 0.6 is about 1.3 tiles
 /// across, with its size jitter up to 1.08).
 pub const BUSH_REACH: f32 = 0.7;
@@ -974,6 +984,17 @@ mod tests {
         assert!(fillers(&m, &area, true, &[], false).is_empty());
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false).len(), 4);
+    }
+
+    #[test]
+    fn a_firered_signpost_nothing_else_draws_gets_the_games_signpost() {
+        // Cells 0 and 1 are signposts; cell 2 has a sign event on a plain tile (a gym's statue), which is no post.
+        let mut m = map(&["XXX"], vec![1, 1, 1]);
+        m.behaviors = vec![firered_native_prototype::MB_SIGNPOST, firered_native_prototype::MB_SIGNPOST, 0];
+        m.signs = (0..3).map(|x| firered_native_prototype::Sign { at: Cell(x, 0), lines: vec![], script: String::new(), facing: None }).collect();
+        assert_eq!(bare_signposts(&m, &[], false, &[]), vec![Cell(0, 0), Cell(1, 0)], "covered by the model or not");
+        assert_eq!(bare_signposts(&m, &[Cell(0, 0)], false, &[]), vec![Cell(1, 0)], "the model's own sign stands there");
+        assert_eq!(bare_signposts(&m, &[], false, &[(Cell(1, 0), Filler::Sign)]), vec![Cell(0, 0)], "never two");
     }
 
     #[test]
