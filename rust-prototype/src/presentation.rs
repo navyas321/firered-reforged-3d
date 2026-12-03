@@ -2166,7 +2166,27 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
             continue;
         }
-        c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
+        let id = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))).id();
+        // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
+        // scene (teleporter_screen.rs); a machine's door cut from it is laid on the same spot and moves by itself.
+        if p.class == Class::Piece && matches!(p.kind.as_str(), "teleporter" | "cable") {
+            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
+            let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
+            let lo = Vec3::new(at.x - hx * ox / 2., at.y + art.bottom * scale.y, at.z - hz * oz / 2.);
+            let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art.size.y) * scale.y, at.z + hz * oz / 2.);
+            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side });
+            if let Some(door) = &art.door {
+                // The door's box in the room: the piece's frame turned to its side, scaled as the piece is.
+                let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
+                let (a, z) = (turn(door.lo), turn(door.hi));
+                c.spawn((
+                    geo(),
+                    SceneRoot(door.scene.clone()),
+                    Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale),
+                    super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), lo: a.min(z), hi: a.max(z), front: side },
+                ));
+            }
+        }
     }
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in

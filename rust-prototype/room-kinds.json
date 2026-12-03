@@ -584,6 +584,13 @@
     "cable"
    ]
   },
+  "wall computer": {
+   "class": "piece",
+   "letsgo": [
+    "pc",
+    "machine"
+   ]
+  },
   "unclear": {
    "class": "unclear"
   },
@@ -2673,8 +2680,8 @@
     "298",
     "2a0"
    ],
-   "kind": "computer",
-   "note": "computer with blinking lights"
+   "kind": "wall computer",
+   "note": "computer with blinking lights on the side wall"
   },
   {
    "tileset": "secondary/sea_cottage",

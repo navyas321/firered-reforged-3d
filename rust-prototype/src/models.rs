@@ -658,6 +658,17 @@ pub(super) struct RoomPiece {
     /// box: the importer's measure of the piece's own surface. None for an import from before: the box's top.
     pub rest: Option<f32>,
     pub tops: Option<firered_native_prototype::rooms::Tops>,
+    /// 0.12.0: a part the import cut out of the piece to move by itself (the Sea Cottage machine's door), made on the
+    /// piece's own origin so it lies where it was cut from.
+    pub door: Option<RoomDoor>,
+}
+/// A door cut from its piece: its scene, and its box in the piece's own frame (made facing south, floor at y=0,
+/// centred on x and z), in cells.
+#[derive(Clone)]
+pub(super) struct RoomDoor {
+    pub scene: Handle<Scene>,
+    pub lo: Vec3,
+    pub hi: Vec3,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -710,7 +721,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -728,6 +739,13 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     repeat: p["repeat"].as_bool().unwrap_or(false),
                     rest: p["rest"].as_f64().map(|r| r as f32),
                     tops: firered_native_prototype::rooms::Tops::from_json(&p["tops"]),
+                    door: p["door"]["path"].as_str().and_then(|f| {
+                        let v3 = |k: &str| {
+                            let a = p["door"][k].as_array().filter(|a| a.len() == 3)?;
+                            Some(Vec3::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32))
+                        };
+                        Some(RoomDoor { scene: server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), lo: v3("lo")?, hi: v3("hi")? })
+                    }),
                 }))
             })
             .collect();

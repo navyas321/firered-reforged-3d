@@ -50,6 +50,9 @@ STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
 STAIRS_BOUND = 0.45  # a staircase kept at its full height is squeezed along its run no further than this (RC-19 ii)
 FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
 ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
+# 0.12.0 (BILL's scene): a kind whose piece has a part that moves by itself (the Sea Cottage machine's door slides in the scene), by
+# the words of that part's name. The part is cut out of the piece and written as its own piece, made on the piece's own origin.
+DOORS = {"teleporter": ("door",)}
 NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
 PRIMARY_COUNT = 0x280
 
@@ -952,16 +955,28 @@ def tidy(tris):
     return out
 
 
-def made(mdl, bones, stairs, tris_wanted=True):
+def door_parts(mdl, bone, kind):
+    """The parts under `bone` that are the kind's own moving part (DOORS: a part named door under the machine), top parts only."""
+    words = set(DOORS.get(kind, ()))
+    if not words or bone in mdl.objects:
+        return []
+    out = []
+    for j in mdl.under(bone):
+        if j != bone and tokens(mdl.m["bones"][j]["name"]) & words and not any(j in mdl.under(o) for o in out):
+            out.append(j)
+    return [j for j in out if mdl.meshes.get(j) or any(mdl.meshes.get(k) for k in mdl.under(j))]
+
+
+def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
     room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
     The side it then faces in the room is the plan's (room-plans.json), never decided here. Selection, the count and
     the cut all call this, so the part is fitted in the frame it is made in. The shape is worked out once for a part
     set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
-    key = (tuple(bones), bool(stairs), TIDY[0])
+    key = (tuple(bones), bool(stairs), TIDY[0], tuple(leave))
     if key not in mdl.made_cache:
         drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
-        tris = mdl.triangles(bones, drop)
+        tris = mdl.triangles(bones, drop + tuple(leave))
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -975,7 +990,8 @@ def made(mdl, bones, stairs, tris_wanted=True):
     e, q, drop = mdl.made_cache[key]
     if not tris_wanted:
         return None, e, q, drop
-    return (tidy(mdl.triangles(bones, drop)) if TIDY[0] else mdl.triangles(bones, drop)), e, q, drop
+    gone = drop + tuple(leave)
+    return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
 
 
 def stairs_entry(model, tris, e):
@@ -1714,7 +1730,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
             TIDY[0] = info["class"] == "piece" and not stairs
-            tris, e, q, drop = made(mdl, bones, stairs)
+            # 0.12.0: a part of the piece that moves by itself (DOORS) is cut out of it and written as its own piece.
+            doors = door_parts(mdl, bone, kind) if ch["under"] is None else []
+            tris, e, q, drop = made(mdl, bones, stairs, leave=tuple(doors))
+            if doors:
+                log(f"rooms: {name}: {kind}: its own door {[mdl.name(d) for d in doors]} is cut out of the piece")
             if drop:
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
@@ -1785,6 +1805,16 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mfile = file[:-4] + "_mirror.glb"
                 piece_from_tris(mdl.m, ptex, mirrored(tris, centre[0]), os.path.join(dest, mfile), (centre[0], 0.0, centre[1]))
                 item["mirror"] = "letsgo/rooms/" + mfile
+            if doors:
+                # The door on the piece's own origin (the same centre, the same floor, the same quarter turns), so it lies where it was
+                # cut from; its box in that frame, in cells, for the game to move it by.
+                dtris = turned(mdl.triangles(doors), q, centre)
+                dpts = [(p[0] - centre[0], p[1] - floor, p[2] - centre[1]) for t in dtris for v in t[1] for p in (t[2][0][v],)]
+                dfile = file[:-4] + "_door.glb"
+                piece_from_tris(mdl.m, ptex, dtris, os.path.join(dest, dfile), (centre[0], floor, centre[1]))
+                item["door"] = {"path": "letsgo/rooms/" + dfile, "source": mdl.key + ":" + "+".join(mdl.name(d) for d in doors),
+                                "lo": [round(min(p[i] for p in dpts) / UNIT, 3) for i in range(3)],
+                                "hi": [round(max(p[i] for p in dpts) / UNIT, 3) for i in range(3)]}
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):

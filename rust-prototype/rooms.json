@@ -34,9 +34,14 @@
   {"map": "CeruleanCity_House2", "letsgo": "t004r01/t004r0101_00", "building": "house", "turned": true, "released": true, "bare": [[4, 1]]},
   {"map": "CeruleanCity_House3", "letsgo": "t004r03/t004r0301_00", "building": "house", "turned": true, "released": true},
   {"map": "CeruleanCity_House4", "letsgo": "t004r05/t004r0501_00", "building": "house", "turned": true, "released": true},
-  {"map": "CeruleanCity_House5", "letsgo": "t004r06/t004r0601_00", "building": "house", "turned": true, "released": true}
+  {"map": "CeruleanCity_House5", "letsgo": "t004r06/t004r0601_00", "building": "house", "turned": true, "released": true},
+  {"map": "Route25_SeaCottage", "letsgo": "r025r01/r025r0101_00", "building": "house", "turned": true, "released": true}
  ],
  "corrections": [
+  {"map": "Route25_SeaCottage", "at": [3, 1], "piece": "r025r01/r025r0101_00:machine01_r025r01", "why": "RC-27: the room's own machine for both pods; the kind's word machine would also match bm_machine01 to 03"},
+  {"map": "Route25_SeaCottage", "at": [5, 1], "piece": "r025r01/r025r0101_00:cable01_r025r01", "why": "RC-27: the room's own cable between the two machines"},
+  {"map": "Route25_SeaCottage", "at": [4, 5], "piece": "r025r01/r025r0101_00:pc01_r025r01", "why": "RC-27: the desk computer is the room's own pc01"},
+  {"map": "Route25_SeaCottage", "at": [1, 0], "piece": "r025r01/r025r0101_00:pc02_r025r01", "why": "RC-27: the computers on the side walls are the room's own pc02"},
   {"map": "CeruleanCity_House2", "at": [8, 2], "kind": "boxes", "why": "RC-27: the ransacked bookcase's cells beyond the three that fit along the wall are the things thrown on the floor (boxes), not more bookcases standing in each other"},
   {"map": "CeruleanCity_House2", "at": [9, 2], "kind": "boxes", "why": "RC-27: as (8, 2)"},
   {"map": "CeruleanCity_House2", "at": [9, 3], "kind": "boxes", "why": "RC-27: as (8, 2)"},
