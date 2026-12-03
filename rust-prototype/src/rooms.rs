@@ -1212,7 +1212,15 @@ mod tests {
     /// small round table under three balls on three cells. A piece that reaches, and a kind that does not repeat, stay one.
     #[test]
     fn a_piece_too_small_for_what_lies_on_its_cells_is_laid_whole() {
-        let w = world();
+        // The world's data holds no objects: the game puts them on the map from FireRed's own object list (Actors::sync).
+        let mut w = world();
+        let (data, core) = (crate::actors::Data::source(), crate::core::Data::source());
+        let state = crate::core::State::new(&core, 42, 1234);
+        for id in w.maps.iter().filter(|m| ["PalletTown_ProfessorOaksLab", "PalletTown_RivalsHouse"].contains(&m.source.as_str())).map(|m| m.id.clone()).collect::<Vec<_>>() {
+            let mut actors = crate::actors::Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.sync(&mut w, &state);
+        }
         let on = |source: &str, cell: Cell, size: [f32; 2]| {
             let m = w.maps.iter().find(|m| m.source == source).unwrap();
             let p = plan(m);
