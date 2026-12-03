@@ -6147,8 +6147,8 @@ mod gym_leader_text_tests {
     /// nothing; a control not known stays an error.
     #[test]
     fn a_text_s_song_and_pauses_leave_the_words() {
-        let (words, song) = split_text_song("Hi.\p{PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}$");
-        assert_eq!((words.as_str(), song), ("Hi.\p$", firered_native_prototype::sound::song_number("MUS_ENCOUNTER_GYM_LEADER")));
+        let (words, song) = split_text_song("Hi.\\p{PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}$");
+        assert_eq!((words.as_str(), song), ("Hi.\\p$", firered_native_prototype::sound::song_number("MUS_ENCOUNTER_GYM_LEADER")));
         let (words, song) = split_text_song("Fine.{PLAY_BGM MUS_ENCOUNTER_GYM_LEADER}$");
         assert_eq!((words.as_str(), song.is_some()), ("Fine.$", true));
         assert_eq!(split_text_song("Hi{PLAY_BGM}{MUS_NOT_A_SONG}$"), ("Hi{PLAY_BGM}{MUS_NOT_A_SONG}$".to_string(), None));
