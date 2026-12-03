@@ -325,9 +325,57 @@ const STAIRS: [&str; 5] = ["stairs", "stairs up", "stairs down", "escalator up",
 /// (FA-7; research/furniture-facts.md finding 4).
 const SOUTH_ONLY: [&str; 3] = ["TV", "wireless monitor", "records machine"];
 
+/// BL-3269, BL-3277: what a thing lying on a piece rests on is the piece's own surface where the thing is, not the top of the
+/// box round all of it (a desk's lamp, a machine's back panel are higher than the plain top). The importer measures each piece's
+/// top over a grid in the piece's own frame (made facing south: `u` from its left to its right as one faces it, `v` from its back to
+/// its front), in metres, and writes it as `tops`; `rest` is the level most of the piece's top lies at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tops {
+    pub nx: usize,
+    pub nz: usize,
+    /// Row by row from the back (v = 0) to the front (v = 1), each row from the left (u = 0) to the right.
+    pub h: Vec<f32>,
+}
+
+impl Tops {
+    /// The `tops` of a piece in rooms.json: {"nx": n, "nz": n, "h": [..]}; None when absent or malformed (an import from before).
+    pub fn from_json(v: &serde_json::Value) -> Option<Tops> {
+        let (nx, nz) = (v["nx"].as_u64()? as usize, v["nz"].as_u64()? as usize);
+        let h: Vec<f32> = v["h"].as_array()?.iter().map(|x| x.as_f64().map(|f| f as f32)).collect::<Option<_>>()?;
+        (nx > 0 && nz > 0 && h.len() == nx * nz).then_some(Tops { nx, nz, h })
+    }
+    /// The top at (`u`, `v`), each 0 to 1 over the piece's box (clamped), blended between the grid's samples.
+    pub fn at(&self, u: f32, v: f32) -> f32 {
+        let fx = (u.clamp(0., 1.) * self.nx as f32 - 0.5).clamp(0., (self.nx - 1) as f32);
+        let fz = (v.clamp(0., 1.) * self.nz as f32 - 0.5).clamp(0., (self.nz - 1) as f32);
+        let (x0, z0) = (fx.floor() as usize, fz.floor() as usize);
+        let (x1, z1) = ((x0 + 1).min(self.nx - 1), (z0 + 1).min(self.nz - 1));
+        let (tx, tz) = (fx - x0 as f32, fz - z0 as f32);
+        let g = |x: usize, z: usize| self.h[z * self.nx + x];
+        (g(x0, z0) * (1. - tx) + g(x1, z0) * tx) * (1. - tz) + (g(x0, z1) * (1. - tx) + g(x1, z1) * tx) * tz
+    }
+}
+
+/// Where the point `at` (map x, z) lies on a piece whose box is `rect` and whose front is `front`: (u, v) of `Tops`. The piece is turned
+/// by its side (`Side::yaw`) from the frame it is made in, so its left to right runs along (fz, -fx) and its back to front along (fx, fz).
+pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
+    let f = front.step();
+    let (fx, fz) = (f.0 as f32, f.1 as f32);
+    let [w, d] = rect.size();
+    let [cx, cz] = rect.centre();
+    let (dx, dz) = (at[0] - cx, at[1] - cz);
+    let (ex, ez) = (fz.abs() * w + fx.abs() * d, fx.abs() * w + fz.abs() * d);
+    (0.5 + (dx * fz - dz * fx) / ex.max(1e-3), 0.5 + (dx * fx + dz * fz) / ez.max(1e-3))
+}
+
 /// BL-3184: the height of a table's top in a room that is not built (a thing lying on a table there rests this high), in cells: a
 /// real table's, 0.75 m.
 pub const SURFACE_H: f32 = 0.75;
+/// BL-3269, BL-3277: how far above its resting surface a thing's bottom stands: a hair, so it never sinks in. A thing on the floor keeps
+/// the people's lift (0.025, the height every person and thing stands above the ground).
+pub fn thing_lift(rest: f32) -> f32 {
+    if rest > 0. { 0.004 } else { 0.025 }
+}
 /// The piece of furniture standing on cell `c` (a table, a counter, a machine), if any: what a thing placed there rests on.
 pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
     plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
@@ -1083,6 +1131,33 @@ mod tests {
         assert_eq!((m.source.as_str(), g.position, g.facing), ("PalletTown_PlayersHouse_2F", Cell(6, 6), crate::SOUTH));
         assert!(m.terrain_walkable(g.position));
         assert!(built(m), "the first room a player sees is a built room");
+    }
+
+    /// BL-3269, BL-3277: a piece's surface where a thing lies, in the piece's own frame, whichever side the piece faces.
+    #[test]
+    fn a_things_rest_is_the_pieces_top_where_it_lies() {
+        // A machine's top: a back panel (0.9) and a tray falling toward the front (0.6 at the front row), 4 wide, 3 deep.
+        let tops = Tops { nx: 4, nz: 3, h: vec![0.9, 0.9, 0.9, 0.9, 0.75, 0.75, 0.75, 0.75, 0.6, 0.6, 0.6, 0.6] };
+        assert_eq!(Tops::from_json(&serde_json::json!({"nx": 4, "nz": 3, "h": tops.h})), Some(tops.clone()));
+        assert_eq!(Tops::from_json(&serde_json::json!({"nx": 4, "nz": 3, "h": [1.0]})), None);
+        let rect = Rect { lo: [3., 1.], hi: [5., 2.] };
+        // Facing south, the front is the larger z: near the back the panel's height, near the front the tray's.
+        let (u, v) = piece_uv(&rect, Side::South, [4., 1.05]);
+        assert!((u - 0.5).abs() < 1e-5 && v < 0.1 && (tops.at(u, v) - 0.9).abs() < 0.02, "{u} {v}");
+        let (u, v) = piece_uv(&rect, Side::South, [4., 1.95]);
+        assert!(v > 0.9 && (tops.at(u, v) - 0.6).abs() < 0.02, "{u} {v}");
+        // Facing north, the same piece turned: the front is the smaller z, and left to right runs the other way.
+        let (_, v) = piece_uv(&rect, Side::North, [4., 1.05]);
+        assert!(v > 0.9);
+        let (u0, _) = piece_uv(&rect, Side::North, [3.1, 1.5]);
+        let (u1, _) = piece_uv(&rect, Side::South, [3.1, 1.5]);
+        assert!((u0 - 0.95).abs() < 0.01 && (u1 - 0.05).abs() < 0.01, "{u0} {u1}");
+        // Facing east (a machine on the west wall): the front is the larger x, the extents swap.
+        let tall = Rect { lo: [1., 3.], hi: [2., 5.] };
+        let (u, v) = piece_uv(&tall, Side::East, [1.95, 4.]);
+        assert!((u - 0.5).abs() < 1e-5 && v > 0.9, "{u} {v}");
+        let (u, v) = piece_uv(&tall, Side::East, [1.5, 3.05]);
+        assert!(v > 0.4 && v < 0.6 && u > 0.9, "{u} {v}");
     }
 
     /// BL-3184: what the things FireRed places in rooms lie on: OAK's three balls and the town map of the rival's house, by the
