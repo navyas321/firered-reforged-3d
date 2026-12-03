@@ -546,7 +546,7 @@ pub(super) fn drive(
     }
     // CT-2, CT-3: the after-catch screens, answered as a player answers them, each held up for a picture first: the page and the question
     // wait for A; YES opens the naming screen, A types the highlighted key, Enter finishes it. The lines before and after are pictured too.
-    if matches!(case, Case::Catch | Case::CatchFull | Case::Mark) {
+    if matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) {
         let last = director.player.shown.last().cloned().unwrap_or_default();
         for (i, (name, now)) in [("gotcha", last.starts_with("Gotcha!")), ("data-line", last.contains("data was")), ("pc-line", last.contains("was transferred to"))].into_iter().enumerate() {
             if now && director.player.shown.len() > 1 {
