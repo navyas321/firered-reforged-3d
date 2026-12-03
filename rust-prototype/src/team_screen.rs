@@ -835,6 +835,29 @@ mod tests {
         assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(ACTIONS.len() - 1));
     }
 
+    /// The card's entry for a field move (T-3): a Pokemon that knows CUT lists it after SUMMARY and before SWITCH, as
+    /// FireRed's party menu does; A on it is the effect that runs the tree's script; the end of the row is still CANCEL.
+    #[test]
+    fn a_pokemon_that_knows_cut_lists_it_after_summary_and_a_on_it_is_the_field_move() {
+        use firered_native_prototype::{core, field_move};
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
+        let list = card_actions(&d, &m);
+        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Cancel]);
+        assert_eq!(list[1].label(), "CUT");
+        m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
+        assert_eq!(card_actions(&d, &m), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Cancel]);
+        let mut t = Team::default();
+        t.open_at(false);
+        t.actions = list;
+        t.press(Press::Confirm, 1, "SKY");
+        assert_eq!(t.mode, Mode::Actions(0));
+        t.press(Press::Right, 1, "SKY");
+        assert_eq!(t.press(Press::Confirm, 1, "SKY"), Effect::FieldMove(field_move::CUT));
+    }
+
     #[test]
     fn the_actions_summary_switch_nickname_and_back() {
         let mut t = Team::default();
