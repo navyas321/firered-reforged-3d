@@ -4,6 +4,8 @@ game, not a list per area). Kinds:
 - ground, paving: the ground one walks on (the heightmap is made of these, and of rock outside a cave);
 - rock: cliffs and rocks (ground outdoors, where they are the terrain's steps; walls in a cave, never ground, SF-10);
 - tree, building, fence, sign, prop: things that stand (SF-5 takes them off cells one walks on);
+- ladder: a cave floor's ladder (MC-3): kept only where it stands on a FireRed warp to another floor, never in STANDING
+  (it stands on a cell one walks on on purpose);
 - walk: things one walks through (encounter grass, flowers): they stay and never show a cell blocked;
 - water.
 
@@ -65,6 +67,13 @@ def is_water(material):
     return kind(material) == 'water'
 
 
+def is_sign_node(path):
+    """MC-4: a node path (names joined by '/') one of whose names is a sign's (`sign_nodes`): every part under it is the
+    sign's, whatever its material (a sign's glass is named `bldg_*`)."""
+    segs = [s.lower() for s in path.split('/')]
+    return any(k in s for s in segs for k in table()['sign_nodes'])
+
+
 def is_door_node(path):
     """A node path (names joined by '/') one of whose names marks a doorway, gate or cave mouth."""
     segs = [s.lower() for s in path.split('/')]
@@ -86,7 +95,7 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 12  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+SCENERY_RECIPE = 13  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
 
 
 def import_recipe(letsgo_dir):

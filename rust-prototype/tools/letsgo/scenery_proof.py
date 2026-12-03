@@ -115,7 +115,8 @@ def counts(out, mid, entry, maps):
                 standing_cells=[(c, max(what[c], key=what[c].get)) for c in standing],
                 no_door=[e['at'] for e in entries if tuple(e['at']) not in doored],
                 cliff_faces=cliff_face_cells(out, entry, fm), floating_props=floating_props(out, entry, hj, ground),
-                risers=risers(fm, hj))
+                risers=risers(fm, hj), hole_cells=hj.get('hole_cells', []), ladders=fit.get('ladders', []),
+                warps_without_ladder=fit.get('warps_without_ladder', []), cave=cave)
 
 
 def risers(fm, hj):
@@ -183,6 +184,15 @@ def main(argv):
         for a, b2, d in c['risers'][:8]:
             detail.append(f'- {mid} cells {list(a)} and {list(b2)}: a riser of {d} between two walkable cells')
         bad |= bool(c['risers'])
+        if c['cave']:
+            # MC-2: no walkable cell's floor is the game's hole fill; MC-3: every ladder warp of the floor has its ladder.
+            for cell in c['hole_cells']:
+                detail.append(f'- {mid} cell {list(cell)}: its floor is the hole fill of the game, not the one of Lets Go (MC-2)')
+            for l in c['ladders']:
+                detail.append(f"- {mid} ladder kept on the warp {l['warp']} to {l['to']}, moved by {l['move']} (MC-3)")
+            for cell in c['warps_without_ladder']:
+                detail.append(f'- {mid} warp {cell}: no ladder of Lets Go near it (MC-3 finding)')
+            bad |= bool(c['hole_cells']) or bool(c['warps_without_ladder'])
         bad |= bool(c['cliff_faces']) or bool(c['floating_props'])
         bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
     if detail:

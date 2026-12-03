@@ -25,6 +25,55 @@ def walkable(fm, x, z):
     return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
 
 
+def closed_ledges(fm):
+    """MC-2: the ledge cells ('L') that are no way down: groups of ledge cells side by side (a wall's top decoration) none of
+    whose cells has a walkable cell that is not a ledge on its high or low side (the way it is jumped, `behaviors`). Such
+    a cell is wall. A ledge with any open side is a ledge."""
+    drops = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}      # world_fill.rs ledge_drop
+    w = len(fm['tiles'][0])
+    cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'L'}
+    out = set()
+    for group in patches(cells):
+        open_ = False
+        for x, z in group:
+            d = drops.get(fm['behaviors'][z * w + x])
+            sides = [(x - d[0], z - d[1]), (x + d[0], z + d[1])] if d else [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]
+            if any(c not in cells and walkable(fm, *c) for c in sides):
+                open_ = True
+                break
+        if not open_:
+            out |= group
+    return out
+
+
+def with_closed_ledges_as_wall(fm):
+    """MC-2: the map as a cave sees it: its closed ledge cells are blocked. (A new map dict; `fm` is not changed.)"""
+    closed = closed_ledges(fm)
+    if not closed:
+        return fm, set()
+    tiles = [''.join('X' if (x, z) in closed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])]
+    return dict(fm, tiles=tiles), closed
+
+
+LADDER_REACH = 1.0   # MC-3: a ladder whose foot is within a cell of a FireRed warp is that warp's ladder
+
+
+def ladder_moves(ladders, warps, reach=LADDER_REACH):
+    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired, nearest first and one to one, with a FireRed warp
+    (`warps`: [(cell, destination map)], the ones to another floor of the same cave) within `reach`. Returns
+    ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps with no ladder])."""
+    pairs = sorted((math.hypot(t['centre'][0] - c[0], t['centre'][1] - c[1]), i, j)
+                   for i, t in enumerate(ladders) for j, (c, _) in enumerate(warps))
+    used_i, used_j, out = set(), set(), {}
+    for d, i, j in pairs:
+        if d <= reach and i not in used_i and j not in used_j:
+            c = warps[j][0]
+            out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
+            used_i.add(i)
+            used_j.add(j)
+    return out, [tuple(warps[j][0]) for j in range(len(warps)) if j not in used_j]
+
+
 def cell_of(x, z):
     return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
 
@@ -34,6 +83,8 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
+    if scenery_kinds.is_sign_node(p['path']):
+        return 'sign'        # MC-4: a sign's glass (a `bldg_*` material) is the sign's
     count = {}
     for name, _ in p['tris']:
         k = scenery_kinds.kind(name)
@@ -43,6 +94,8 @@ def part_kind(p, cave):
     standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
     if standing:
         return max(standing, key=standing.get)
+    if count.get('ladder'):
+        return 'ladder'      # MC-3
     if re.search(r'_gate\d+_group', p['path'] or ''):
         return 'building'      # S-19: a gate's roof is drawn with a light-table material (a 'walk' one): it is still the gate's
     for k in ('water', 'walk'):
@@ -233,6 +286,8 @@ def things(parts):
             out[(p['kind'], p['key'])] = [p]
     for i, ps in enumerate(stacked([p for p in parts if p['kind'] == 'prop'])):
         out[('prop', i)] = ps
+    for i, ps in enumerate(stacked([p for p in parts if p['kind'] == 'ladder'])):
+        out[('ladder', i)] = ps          # MC-3: a ladder is its parts stacked, as a lamp post is
     res = []
     for (kind, _), ps in out.items():
         x0 = min(p['bbox'][0] for p in ps)
@@ -240,7 +295,7 @@ def things(parts):
         z0 = min(p['bbox'][2] for p in ps)
         z1 = max(p['bbox'][3] for p in ps)
         stem = [p for p in ps if any('miki' in (n or '').lower() for n, _ in p['tris'])]
-        if kind == 'prop':
+        if kind in ('prop', 'ladder'):
             stem = [min(ps, key=lambda p: p['low'])]     # S-30: a prop stands where its base stands
         centre = ((sum(p['centre'][0] for p in stem) / len(stem), sum(p['centre'][1] for p in stem) / len(stem)) if stem
                   else ((x0 + x1) / 2, (z0 + z1) / 2))
@@ -278,6 +333,8 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
             along_x = x1 - x0 >= z1 - z0
             line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
             (gone if world_fit.best_run(line, runs) is None and inside(fm, t) else rest).append(t)
+        elif t['kind'] == 'ladder':
+            gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
         elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
             gone.append(t)
         elif t['kind'] in ('building', 'door') and orphan_on_walkable(t, fm):

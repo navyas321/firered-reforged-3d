@@ -58,14 +58,14 @@ MAPS = {
     'viridian_forest': dict(),
     'route3': dict(),
     'route2': dict(),
+    'mt_moon_1f': dict(),
+    'mt_moon_b1f': dict(),
+    'mt_moon_b2f': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
 # A map moves from here to MAPS when its scenery is checked and shipped.
 UPCOMING = {
-    'mt_moon_1f': dict(),
-    'mt_moon_b1f': dict(),
-    'mt_moon_b2f': dict(),
 }
 
 
@@ -721,10 +721,17 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'])
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     cave = any(md['cave'] for md in md_list)
+    closed = set()
+    if cave:
+        # MC-2: a cave's closed ledge cells (wall-top decoration FireRed never lets one walk) are wall.
+        fm, closed = area_rules.with_closed_ledges_as_wall(fm)
+        log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
+    cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}
+    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and wp['map'] in cave_maps and wp['map'] != mid]
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-    firered = n_ledges > 0 and flat * 2 > n_ledges
+    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave      # MC-2: a cave's floor is always the model's own
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
@@ -771,6 +778,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     wet = {(x + dx, z + dz) for x, z in W_cells for dx in (-2, -1, 0, 1, 2) for dz in (-2, -1, 0, 1, 2)}
     g_cells = area_rules.cells_of(fm, 'g')
     inside = lambda c: -0.5 <= c[0] <= w - 0.5 and -0.5 <= c[1] <= h - 0.5
+    ladders_kept, ladder_cells = [], set()
     entries_out, report = [], dict(doors=[], signs=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[],
                                    standins=[])
     kept_trees, things_by_model, rocks_by_model = [], [], []
@@ -871,9 +879,25 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         old = md['grid']
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
+        ladder_keep = set()
+        if cave:
+            # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp
+            # cell; any other ladder is taken away (cull). The move is printed.
+            lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
+            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
+            for i, (cell, (dx, dz)) in sorted(moves.items()):
+                for p in lads[i]['parts']:
+                    md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
+                    ladder_keep.add(p['key'])
+                to = next(m2 for c2, m2 in cave_warps if c2 == cell)
+                ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model']))
+                ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+                log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
+            log(f'{mid} {md["row"]["model"]}: {len(lads) - len(moves)} ladder(s) with no warp near taken away; warps with no ladder: {[list(c) for c in no_ladder]}')
+            report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
-        culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=placed, log=log, lift=up)
+        culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up)
         culled_total += n_culled
         log(f'{mid} {md["row"]["model"]}: {n_culled} thing(s) standing on cells one walks on taken away (SF-5); '
             f'{len(gone)} part(s) with no FireRed place (SF-4)')
@@ -972,6 +996,12 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         wetr = [[any(water[jj][ii] for jj in range(max(0, j - 1), min(len(water), j + 2))
                      for ii in range(max(0, i - 1), min(len(water[0]), i + 2))) for i in range(len(water[0]))] for j in range(len(water))]
         holes = [[holes[j][i] and not wetr[j][i] for i in range(len(holes[0]))] for j in range(len(holes))]
+        if cave:
+            # MC-3: Let's Go's opening round a ladder stays drawn: the game does not fill it (the walking height is the ground's).
+            for j in range(h * res):
+                for i in range(w * res):
+                    if holes[j][i] and (i // res, j // res) in ladder_cells:
+                        holes[j][i] = False
     # S-17: FireRed's water cells, one pond per group of them (four neighbours): its level is one rim below the lowest ground
     # beside it; the ground under it goes down to a bed under the level, so its banks are faces. The game draws one surface.
     ponds = area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered else []   # (a model-ground map keeps its model's water)
@@ -1012,6 +1042,13 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
+        if cave:
+            # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
+            hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
+                                 and area_rules.walkable(fm, i // res, j // res)})
+            heights['hole_cells'] = [list(c) for c in hole_cells]
+            log(f'{mid}: walkable cells whose floor comes from the hole fill of the game (MC-2, must be 0): {len(hole_cells)}'
+                + (f' (first {hole_cells[:12]})' if hole_cells else ''))
     made[mid] = heights
     # How much of each cell the area's models cover, as the game draws them (after every move).
     node_tris = [t for e in entries_out for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])))]
@@ -1119,6 +1156,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         entry['ground'] = 'firered'
     if cave:
         entry['cave'] = True
+        # MC-2, MC-3: what a cave's rules did, listed for the proof (a cave only: no other map's file changes, MC-8).
+        entry['fit'].update(ladders=ladders_kept, warps_without_ladder=report.get('warps_without_ladder', []),
+                            closed_ledges=sorted(list(c) for c in closed))
     log(f'{mid}: done; {culled_total} thing(s) taken off walkable cells; {len(report["standins"])} building(s) stood on '
         f'entries without a door; {sum(1 for f in heights["fill"] if f["source"] is None)} blocking cell(s) with no thing '
         f'of their kind to fill them')

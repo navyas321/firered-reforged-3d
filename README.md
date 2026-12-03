@@ -68,7 +68,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
 | Pewter City | Done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
 | Route 3 | Partly done | Not yet | Yes | No buildings | Yes |
-| Mt. Moon | Not done | Not yet | Not yet | No buildings | Yes |
+| Mt. Moon | Partly done | Not yet | Yes | No buildings | Yes |
 | Route 4 | Partly done | Not yet | Yes | All 2 | Yes |
 | The rest of Kanto | Not done | Not yet | Not yet | Not yet | In part |
 

@@ -199,7 +199,8 @@ def is_building(p):
 
 
 def is_sign(p):
-    return any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
+    return (any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
+            or scenery_kinds.is_sign_node(p['path']))      # MC-4: a sign's glass goes with its sign
 
 
 def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0):
