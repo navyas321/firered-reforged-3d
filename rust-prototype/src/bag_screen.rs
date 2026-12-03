@@ -167,6 +167,50 @@ pub(super) fn cant_use_line(player: &str) -> String {
     format!("OAK: {player}! This isn't the time to use that!")
 }
 
+/// One field use of an item, beyond the chooser: what USE does with it where FireRed has a use function of its own. A row is the
+/// use function's name in the item data and the function that does it; `true` ends the BAG (the effect has begun), `false` is
+/// FireRed's refusal ("not the time"). A new field use is a new row here (the fishing rods' is one: FieldUseFunc_Rod).
+type FieldUse = fn(&mut persistence::Session, &super::Simulation, &mut FieldScenes, u16) -> bool;
+const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope), ("FieldUseFunc_Rod", use_rod)];
+
+/// What a field use can start: the scenes it hands the effect to, and whether a roaming touch has begun.
+struct FieldScenes<'a> {
+    escape: &'a mut super::escape_scene::EscapeScene,
+    fishing: &'a mut super::fishing_scene::FishingScene,
+    roaming_touched: bool,
+}
+
+/// FieldUseFunc_Rod (item_use.c 286-295): used facing water it starts fishing (all three rods are this one part, fishing_scene.rs);
+/// anywhere else FireRed's own refusal.
+fn use_rod(session: &mut persistence::Session, sim: &super::Simulation, scenes: &mut FieldScenes, id: u16) -> bool {
+    let busy = scenes.fishing.busy() || scenes.roaming_touched;
+    match super::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, busy) {
+        Some(super::fishing_scene::RodUse::Cast(rod)) => {
+            scenes.fishing.start = Some(rod);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// ItemUseOutOfBattle_EscapeRope (item_use.c 622-632): used where the map allows it and there is an escape warp to go to, the rope
+/// is used up and the effect begins (escape_scene.rs); anywhere else FireRed's refusal and the rope is kept.
+fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, scenes: &mut FieldScenes, id: u16) -> bool {
+    let escape = &mut *scenes.escape;
+    if escape.busy() {
+        return false;
+    }
+    let persistence::Session { data, state, .. } = session;
+    match firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) {
+        Ok(dest) => {
+            let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
+            escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
 pub(super) const NOT_YET: &str = "This can't be used yet.";
 
@@ -292,7 +336,7 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    (sim, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
+    (sim, mut escape, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
     mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
     bag.just_closed = false;
@@ -329,23 +373,23 @@ pub(super) fn controls(
         let current = list.get(cursor).copied();
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
-        // A rod (FieldUseFunc_Rod, item_use.c 286-295): used facing water it starts fishing and the BAG closes; anywhere else
-        // FireRed's own refusal (Oak's line). All three rods are this one part (fishing_scene.rs).
+        // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions(bag.pocket)[*i] == Action::Use) {
-            if let Some(rod_use) = current.and_then(|(id, _)| super::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, fishing.busy() || roamers.touched())) {
-                match rod_use {
-                    super::fishing_scene::RodUse::Cast(rod) => {
-                        fishing.start = Some(rod);
-                        menu.leave_for_field();
-                        bag.open = false;
-                        bag.just_closed = true;
-                        bag.mode = Mode::List;
-                        hand.by_key();
-                    }
-                    super::fishing_scene::RodUse::Refuse => {
-                        super::sound_device::ask("menu.refuse");
-                        bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
-                    }
+            let row = current.and_then(|(id, _)| {
+                let name = session.data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str())?;
+                FIELD_USES.iter().find(|(n, _)| *n == name).map(|(_, f)| (id, *f))
+            });
+            if let Some((id, field_use)) = row {
+                let mut scenes = FieldScenes { escape: &mut escape, fishing: &mut fishing, roaming_touched: roamers.touched() };
+                if field_use(&mut session, &sim, &mut scenes, id) {
+                    menu.leave_for_field();
+                    bag.open = false;
+                    bag.just_closed = true;
+                    bag.mode = Mode::List;
+                    hand.by_key();
+                } else {
+                    super::sound_device::ask("menu.refuse");
+                    bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
                 }
                 break;
             }

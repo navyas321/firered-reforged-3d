@@ -404,6 +404,13 @@ pub enum OtId {
 fn default_poke_ball() -> u16 {
     4
 }
+/// A place to warp to: the map and the cell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EscapeWarp {
+    pub map: String,
+    pub cell: [i32; 2],
+}
+
 fn default_respawn() -> u16 {
     1
 }
@@ -1140,6 +1147,10 @@ pub struct State {
     pub play_seconds: u64,
     #[serde(default = "default_respawn")]
     pub respawn: u16,
+    /// FireRed's escape warp (see lib.rs Game::escape_warp). Absent in a save made before it: None, and the ESCAPE ROPE
+    /// then takes the player to the last healing place (escape::destination).
+    #[serde(default)]
+    pub escape_warp: Option<EscapeWarp>,
     /// The moves Pokemon passed in a version that taught none (0.4.0) are owed (learn::catch_up). Absent
     /// in older saves, so the catch-up runs once when one loads; a new game starts with it done.
     #[serde(default)]
@@ -1620,6 +1631,7 @@ impl State {
             play_seconds: 0,
             moves_caught_up: true,
             respawn: default_respawn(),
+            escape_warp: None,
             met_here: Default::default(),
             rules: Some(Rules::modern()),
             play: None,

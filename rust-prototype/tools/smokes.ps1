@@ -48,6 +48,10 @@ $smokes = @(
     @{ Label = 'pad-smoke'; Mode = 'pad-smoke' },
     @{ Label = 'grass-smoke'; Mode = 'grass-smoke' },
     @{ Label = 'roam-smoke'; Mode = 'roam-smoke' },
+    # The ESCAPE ROPE through the player's own keys (BL-3258): the refusal in a CENTER, then in Mt. Moon the line, the spin, the lift, the warp and the
+    # arrival; pictures in the run's folder. The rope is put in the bag by the run (it is sold in the Viridian and Pewter marts, whose
+    # clerks the shop smoke walks; this run is about the effect, not the till).
+    @{ Label = 'escape-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'escape') },
     # Fishing through the player's own keys (BL-3256): the START MENU, the BAG, the OLD ROD, USE facing land (FireRed's refusal) and facing the
     # water (the cast, the dots, the bite, the line, the battle from Viridian City's old rod slots); six pictures in the run's folder.
     @{ Label = 'fish-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'fish') },
