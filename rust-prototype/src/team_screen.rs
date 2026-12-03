@@ -21,17 +21,33 @@ pub(super) enum Action {
     Summary,
     Switch,
     Nickname,
+    /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
+    Ride,
+    GetOff,
     Cancel,
     /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
     Field(usize),
 }
 pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
+/// The same with RIDE, for a Pokemon that may carry RED here (ride_field::may_ride), and with GET OFF while he rides it.
+pub(super) const ACTIONS_RIDE: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Ride, Action::Cancel];
+pub(super) const ACTIONS_GET_OFF: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::GetOff, Action::Cancel];
+/// The actions of the highlighted Pokemon's panel.
+pub(super) fn actions(entry: super::ride_field::Entry) -> &'static [Action] {
+    match entry {
+        super::ride_field::Entry::None => &ACTIONS,
+        super::ride_field::Entry::Ride => &ACTIONS_RIDE,
+        super::ride_field::Entry::GetOff => &ACTIONS_GET_OFF,
+    }
+}
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Summary => "SUMMARY",
             Action::Switch => "SWITCH",
             Action::Nickname => "NICKNAME",
+            Action::Ride => "RIDE",
+            Action::GetOff => "GET OFF",
             Action::Cancel => "CANCEL",
             Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
         }
@@ -114,6 +130,8 @@ pub(super) struct Team {
     /// A script's `special ChangePokemonNickname` opened the screen on the name entry of one Pokemon (FireRed's
     /// naming screen over the field): finishing or leaving closes the screen and the script goes on.
     pub script_name: bool,
+    /// The highlighted Pokemon's riding entry (R6): none, RIDE or GET OFF. Set by the controls before each press.
+    pub ride_entry: super::ride_field::Entry,
 }
 
 /// One press on the open screen.
@@ -196,6 +214,8 @@ pub(super) enum Effect {
     Chosen(usize),
     /// The script's chooser: B or Esc (the screen has closed).
     Cancelled,
+    /// RIDE on this card (the screen has closed).
+    Ride(usize),
 }
 
 /// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
@@ -294,7 +314,7 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            // SUMMARY, SWITCH, NICKNAME and CANCEL are drawn side by side: left and right move them (BL-3244).
+            // SUMMARY, SWITCH, NICKNAME (RIDE) and CANCEL are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let (Some(d), Some(shape)) = (press.dir(), shape) {
                     *i = shape.step(*i, actions.len(), d, Wrap::Stops);
@@ -313,6 +333,11 @@ impl Team {
                     self.mode = Mode::List;
                 }
                 Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
+                Action::Ride | Action::GetOff => {
+                    let slot = self.cursor;
+                    self.close();
+                    return Effect::Ride(slot);
+                }
                 Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
@@ -342,7 +367,7 @@ impl Team {
     }
     /// The choices of the card: the highlighted Pokemon's own, or the plain four before `controls` has set them.
     pub fn list(&self) -> Vec<Action> {
-        if self.actions.is_empty() { ACTIONS.to_vec() } else { self.actions.clone() }
+        if self.actions.is_empty() { actions(self.ride_entry).to_vec() } else { self.actions.clone() }
     }
     /// Up or down on the MOVES page: the highlighted move among the `known` moves, wrapping.
     pub fn step_move(&mut self, known: usize, back: bool) {
@@ -477,9 +502,11 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    (catalog, mut ride): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>),
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
+    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() {
         return;
@@ -591,8 +618,11 @@ pub(super) fn controls(
             team.note = Some(format!("{name}, is it?\nThat is a truly impeccable name!"));
             break;
         }
+        // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
+        team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
+            Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
             Effect::FieldMove(k) => use_field_move(&mut team, &mut field, &mut s, &session, k),
             _ => {}
@@ -605,19 +635,26 @@ pub(super) fn controls(
         hand.by_key();
     }
     team.cursor = team.cursor.min(len.saturating_sub(1));
-    // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY).
-    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m)).unwrap_or_default();
+    // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY; RIDE or GET OFF before CANCEL).
+    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
+    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry)).unwrap_or_default();
     if team.actions != listed {
         team.actions = listed;
     }
 }
 
 /// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
-/// moves it knows, SWITCH, NICKNAME, CANCEL.
-pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon) -> Vec<Action> {
+/// moves it knows, SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
+pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry) -> Vec<Action> {
     let mut list = vec![Action::Summary];
     list.extend(firered_native_prototype::field_move::listed(data, m).into_iter().map(Action::Field));
-    list.extend([Action::Switch, Action::Nickname, Action::Cancel]);
+    list.extend([Action::Switch, Action::Nickname]);
+    match ride {
+        super::ride_field::Entry::None => {}
+        super::ride_field::Entry::Ride => list.push(Action::Ride),
+        super::ride_field::Entry::GetOff => list.push(Action::GetOff),
+    }
+    list.push(Action::Cancel);
     list
 }
 
@@ -853,11 +890,11 @@ mod tests {
         let mut rng = core::Rng { state: 3, calls: 0 };
         let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
-        let list = card_actions(&d, &m);
+        let list = card_actions(&d, &m, super::super::ride_field::Entry::None);
         assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Cancel]);
         assert_eq!(list[1].label(), "CUT");
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Cancel]);
         let mut t = Team::default();
         t.open_at(false);
         t.actions = list;

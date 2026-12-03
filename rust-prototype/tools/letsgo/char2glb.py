@@ -1072,6 +1072,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     walk_low = None
     walk_touch = None
     ride_low = None
+    ride_top = None
     field_low = None
     idle_s = None
     float_m = 0.0
@@ -1151,6 +1152,15 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         # The field clips with the same raise (D-36): the usual lowest point of the walk and of the field
         # idle, metres above the floor (negative is under). Roaming Pokemon play these; feet sinking or
         # floating while roaming is where a player sees it.
+        def usual_high(clip):
+            last_f = max(0, int(clip['frames']) - 1)
+            fstep = max(1, -(-last_f // 60))
+            found = []
+            for f in range(0, last_f + 1, fstep):
+                parts = [posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (11 in cols and 12 in cols) else pos for pos, cols, body, _ in groups if body]
+                if parts:
+                    found.append(float(np.vstack(parts)[:, 1].max()))
+            return round(float(np.median(found)) * scale + lift, 3) if found else 0.0
         def usual_low(clip, touch=False, pct=None):
             last_f = max(0, int(clip['frames']) - 1)
             fstep = max(1, -(-last_f // 60))
@@ -1174,6 +1184,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         # Where the ride pose usually stands against the floor (metres at the size drawn: a flier hovers, a swimmer sinks).
         if clips.get('RideIdle') is not None:
             ride_low = usual_low(clips['RideIdle'][0])
+            # How high the ride pose reaches (metres at the size drawn): the camera keeps the rider in view by it.
+            ride_top = max(usual_high(clips[k][0]) for k in ('RideIdle', 'RideWalk') if clips.get(k) is not None)
         # The look report's check (D-34): everything the game draws (flames too), at nine moments an
         # eighth of the Idle clip apart; the sheet holds the pose at the same moments.
         for i in range(9):
@@ -1271,7 +1283,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     return dict(throw_release=release, bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low, ride_low_m=ride_low, portrait=portrait, envelope=envelope, eye_pairs=pair_report)
+                walk_touch_m=walk_touch, field_low_m=field_low, ride_low_m=ride_low, ride_top_m=ride_top, portrait=portrait, envelope=envelope, eye_pairs=pair_report)
 
 if __name__ == '__main__':
     a = sys.argv[1:]

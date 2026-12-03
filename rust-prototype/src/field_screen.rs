@@ -2189,10 +2189,11 @@ pub(super) fn update(
                 if roamers.applies {
                     return Ok(());
                 }
-                let modifiers = firered_native_prototype::encounter::RateModifiers::from_party(
-                    &session.data,
-                    &session.state,
-                );
+                // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
+                let modifiers = firered_native_prototype::encounter::RateModifiers {
+                    cycling: simulation.game.mount.is_some(),
+                    ..firered_native_prototype::encounter::RateModifiers::from_party(&session.data, &session.state)
+                };
                 let step = firered_native_prototype::encounter::LandStep {
                     behavior,
                     eligible_terrain: terrain == 1,
@@ -5225,7 +5226,7 @@ mod scripted_walk_tests {
                     // the rig's range and its eye above his head's height, on every frame of the walk.
                     let target = simulation.displayed + Vec3::Y * 1.15;
                     let scenery = world.resource::<super::super::models::Scenery>();
-                    let (pitch, boom) = super::super::presentation::clear_view(&simulation.world, &simulation.game.map, scenery, true, target, 0., 0.42);
+                    let (pitch, boom) = super::super::presentation::clear_view(&simulation.world, &simulation.game.map, scenery, true, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
                     let direction = super::super::presentation::boom_direction(0., pitch);
                     assert!((super::super::presentation::MIN_BOOM..=4.6).contains(&boom), "frame {frame}: boom {boom}");
                     let eye = super::super::presentation::eye_of(target, direction, boom, |x, z| scenery.ground(true, &simulation.game.map, x, z));
@@ -5540,6 +5541,7 @@ mod no_save_tests {
         .init_resource::<super::super::report::ReportScreen>()
         .init_resource::<super::super::launcher::Launcher>()
         .init_resource::<super::super::hand_back::HandBack>()
+        .init_resource::<super::super::ride_field::RideAsk>()
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
         .add_message::<AppExit>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()

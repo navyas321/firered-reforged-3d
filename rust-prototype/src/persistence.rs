@@ -36,6 +36,9 @@ struct Position {
     cell: Cell,
     facing: Cell,
     running_shoes: bool,
+    /// The Pokemon he rides (the avatar's state: on the bike), with its own identity; missing in saves made on foot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mount: Option<firered_native_prototype::riding::Mount>,
 }
 impl Position {
     fn capture(game: &Game) -> Self {
@@ -44,6 +47,7 @@ impl Position {
             cell: game.position,
             facing: game.facing,
             running_shoes: game.running_shoes,
+            mount: game.mount,
         }
     }
 }
@@ -435,10 +439,13 @@ impl Session {
         session
     }
     fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
+        // The avatar's state is in the save (0.13.0): he is on the Pokemon he rode while it is still in its slot and has not fainted\n        // (RD-8) and the map allows riding; else on foot. Whatever the running game was riding goes.\n        game.mount = None;
         game.map = saved.exploration_fixture.map;
         game.position = saved.exploration_fixture.cell;
         game.facing = saved.exploration_fixture.facing;
         game.running_shoes = saved.exploration_fixture.running_shoes;
+        let party: Vec<(u16, u32, u16)> = saved.state.party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
+        game.mount = saved.exploration_fixture.mount.filter(|m| m.still_ridden(&party) && world.map(&game.map).allow_cycling);
         game.elevation = world.map(&game.map).elevation(game.position);
         // The scripts-off Route 1 Potion is in the real bag; only its "picked up" mark goes to the field.
         if saved.state.events.flag_get(0x230) {
@@ -796,6 +803,45 @@ mod tests {
         World::load(Path::new("data/world.json")).unwrap()
     }
 
+    /// R6 (0.13.0, the owner's ruling): the avatar's state is in the save. A save taken while riding loads on the same Pokemon when it is
+    /// still in its slot (its kind and personality) and has not fainted; a save in which it fainted or left the party loads on foot (RD-8),
+    /// and so does a map that does not allow riding. The running game's own mount never carries over.
+    #[test]
+    fn a_save_taken_while_riding_loads_on_the_same_pokemon_or_on_foot() {
+        use firered_native_prototype::riding::Mount;
+        let world = world();
+        let save = std::env::temp_dir().join(format!("fr3d-ride-{}.json", std::process::id()));
+        let mut game = Game::new(&world, "route1");
+        let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
+        let data = &session.data;
+        let mut rng = firered_native_prototype::core::Rng { state: 3, calls: 0 };
+        let mon = firered_native_prototype::core::Pokemon::create(data, &mut rng, data.ids["SPECIES_ARCANINE"], 30, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        let (species, pid) = (mon.species, mon.personality);
+        session.state.party = vec![mon];
+        game.mount = Some(Mount::new(species, 8.0, 0, pid));
+        session.save_now(&game).unwrap();
+        // Another game is running, riding something else; the save is loaded into it: on the saved Pokemon.
+        let mut running = Game::new(&world, "route1");
+        running.mount = Some(Mount::new(78, 8.4, 2, 99));
+        let loaded = Session::open(save.clone(), true, &mut running, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert_eq!(running.mount.map(|m| (m.species, m.slot, m.pid)), Some((species, 0, pid)), "he rides the Pokemon the save had him on");
+        // The same save with that Pokemon fainted: on foot.
+        let mut fainted = session.state.clone();
+        fainted.party[0].hp = 0;
+        session.state = fainted;
+        session.save_now(&game).unwrap();
+        let mut running = Game::new(&world, "route1");
+        let _ = Session::open(save.clone(), true, &mut running, &world);
+        assert!(running.mount.is_none(), "a fainted Pokemon is not ridden after a load");
+        // And with it gone from the party: on foot.
+        session.state.party.clear();
+        session.save_now(&game).unwrap();
+        let mut running = Game::new(&world, "route1");
+        let _ = Session::open(save.clone(), true, &mut running, &world);
+        assert!(running.mount.is_none(), "a Pokemon that left the party is not ridden after a load");
+        let _ = std::fs::remove_file(save);
+    }
     /// BL-3113 (D-296 RB-4, RB-5): a save made before 0.7.4 by the quick start (the choice never recorded, the rival's
     /// ball wrong for CHARMANDER and SQUIRTLE) loads with VAR_STARTER_MON set and the lab right; a new quick start
     /// records both itself.

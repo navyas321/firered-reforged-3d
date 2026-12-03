@@ -2330,10 +2330,14 @@ pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
 /// that it cannot sit inside buildings (past the map's edge the neighbour's trees and walls count too, S3, SW-9).
 pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
+    clear_boom_up_to(world, map, scenery, letsgo, target, direction, firered_native_prototype::riding::CAMERA_BOOM)
+}
+/// clear_boom for a boom that may be longer than the game's own 4.6 (a tall mount, riding::framing).
+pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3, longest: f32) -> f32 {
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
-    let mut distance = 4.6;
-    for step in 3..47 {
+    let mut distance = longest;
+    for step in 3..((longest * 10.).ceil() as i32 + 1) {
         let t = step as f32 * 0.1;
         let point = target + direction * t;
         let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
@@ -2383,11 +2387,11 @@ const PITCH_MOST: f32 = 1.4;
 /// The camera's pitch and boom behind the player, one rule on every map: his own pitch while the boom is free to MIN_BOOM;
 /// where something that does not fade stands nearer, the camera is lifted over it, by the least that gives MIN_BOOM (a wall
 /// right behind him: looking down on him from over the wall's edge), so he is whole in the frame and nothing is in front.
-pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32) -> (f32, f32) {
+pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32, longest: f32) -> (f32, f32) {
     const STEPS: usize = 14;
     for k in 0..=STEPS {
         let lifted = pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32;
-        let boom = clear_boom(world, map, scenery, letsgo, target, boom_direction(angle, lifted));
+        let boom = clear_boom_up_to(world, map, scenery, letsgo, target, boom_direction(angle, lifted), longest);
         if boom >= MIN_BOOM {
             return (lifted, boom);
         }
@@ -2713,7 +2717,13 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     view: Res<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
+    catalog: Res<models::Catalog>,
 ) {
+    // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
+    // on foot they are the game's own.
+    let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
+        s.game.mount.and_then(|m| catalog.land_mount(m.species)).map_or(0., |r| r.top),
+    );
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -2793,7 +2803,7 @@ pub(super) fn animate(
         };
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
         let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
-        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
+        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * frame_height);
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
         let rate = if look.1 { 4. } else { 14. };
@@ -2803,12 +2813,12 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch);
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch, frame_boom);
         let lift = lifted - p.pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, p.pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
-        let distance = distance.min(clear_boom(&s.world, &s.game.map, &scenery, letsgo, target, direction).max(MIN_BOOM));
+        let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -2927,14 +2937,14 @@ mod tests {
         // The trees of Pewter City's south-east corner (row 24) stand right behind a player on row 23, column 45.
         let target = Vec3::new(45., 0., 23.) + Vec3::Y * 1.15;
         assert!(clear_boom(&world, "pewter", &scenery, false, target, boom_direction(0., 0.42)) < MIN_BOOM);
-        let (pitch, boom) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42);
+        let (pitch, boom) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
         let direction = boom_direction(0., pitch);
         assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
         assert!(clear_boom(&world, "pewter", &scenery, false, target, direction) >= MIN_BOOM, "the lifted way is clear");
         // Let's Go's trees there fade: the camera keeps his own pitch.
-        assert_eq!(clear_view(&world, "pewter", &scenery, true, target, 0., 0.42).0, 0.42);
+        assert_eq!(clear_view(&world, "pewter", &scenery, true, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM).0, 0.42);
         // Route 3's pocket (1, 12), a low stand-in block beside him: the camera is not lifted over it as over a tree.
-        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42);
+        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
         assert!(pitch < 1.1, "{pitch}");
         // Every cell one can stand on, the four ways round: the camera keeps the floor.
         for map in ["pewter", "viridian", "route3", "viridian_center"] {
@@ -2943,7 +2953,7 @@ mod tests {
                 for k in 0..4 {
                     let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
                     for letsgo in [true, false] {
-                        let (_, boom) = clear_view(&world, map, &scenery, letsgo, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42);
+                        let (_, boom) = clear_view(&world, map, &scenery, letsgo, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42, firered_native_prototype::riding::CAMERA_BOOM);
                         assert!((MIN_BOOM..=4.6).contains(&boom), "{map} {at:?} {k}: {boom}");
                     }
                 }

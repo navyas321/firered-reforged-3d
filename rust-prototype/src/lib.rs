@@ -36,6 +36,7 @@ pub mod roam;
 pub mod shops;
 pub mod talk;
 pub mod tm_case;
+pub mod riding;
 pub mod route;
 pub mod show;
 pub mod sound;
@@ -319,6 +320,13 @@ pub struct Map {
     /// here. Read from each map's own data by the import; an import from before it has false everywhere.
     #[serde(default)]
     pub allow_escaping: bool,
+    /// FireRed's `allow_cycling` (the map header's bikingAllowed, Overworld_IsBikingAllowed): the BICYCLE and a ridden Pokemon
+    /// are allowed here. False for an import from before riding.
+    #[serde(default)]
+    pub allow_cycling: bool,
+    /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
+    #[serde(default)]
+    pub region_section: String,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
     pub music: u16,
@@ -636,6 +644,8 @@ impl Map {
             map_type: String::new(),
             allow_running: true,
             allow_escaping: false,
+            allow_cycling: false,
+            region_section: String::new(),
             music: 0,
             props: vec![],
             npcs: vec![],
@@ -831,6 +841,9 @@ pub struct Game {
     pub inventory: HashMap<String, u16>,
     pub ticks: u64,
     pub last_collision: Collision,
+    /// The Pokemon the player rides (FireRed's bike avatar state, riding.rs): set by the BICYCLE or RIDE, cleared by the same use
+    /// again or by a warp into a map that does not allow cycling; it moves at the mount's speed.
+    pub mount: Option<riding::Mount>,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
     pub body: Option<[f32; 2]>,
     turn_ticks: u8,
@@ -876,6 +889,7 @@ impl Game {
             inventory: HashMap::new(),
             ticks: 0,
             last_collision: Collision::None,
+            mount: None,
             turn_ticks: 0,
             continuous: false,
             pending_potion: false,
@@ -891,9 +905,27 @@ impl Game {
     pub fn body_pos(&self) -> [f32; 2] {
         self.body.filter(|b| free::cell(*b) == self.position).unwrap_or([self.position.0 as f32, self.position.1 as f32])
     }
+    /// Riding is allowed where the player stands: the map's header allows cycling and the tile does not forbid it
+    /// (FieldUseFunc_Bike: Overworld_IsBikingAllowed and IsBikingDisallowedByPlayer; MB_RUNNING_DISALLOWED).
+    pub fn can_ride_here(&self, world: &World) -> bool {
+        let m = world.map(&self.map);
+        m.allow_cycling && riding::bike_tile(m.behavior(self.position)) != riding::BikeTile::Forbidden
+    }
+    /// GetOnOffBike, getting on: false (nothing changes) where riding is not allowed.
+    pub fn get_on(&mut self, world: &World, mount: riding::Mount) -> bool {
+        if !self.can_ride_here(world) {
+            return false;
+        }
+        self.mount = Some(mount);
+        true
+    }
     pub fn tick(&mut self, world: &World, input: Input) {
         self.body = None;
         self.ticks += 1;
+        // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
+        if self.mount.is_some() && !world.map(&self.map).allow_cycling {
+            self.mount = None;
+        }
         if let Some(m) = &mut self.motion {
             m.ticks += 1;
             if m.ticks >= m.duration {
@@ -927,14 +959,23 @@ impl Game {
         if ![NORTH, SOUTH, EAST, WEST].contains(&d) && !(self.allow_diagonal && diagonal) {
             return;
         }
-        // CheckMovementInputNotOnBike: a fresh direction turns in place; continuous movement can turn directly.
+        // CheckMovementInputNotOnBike: a fresh direction turns in place; continuous movement can turn directly. On the bike
+        // (BikeInputHandler_Normal, _Turning) the same input is BikeTransition_TurnDirection = PlayerFaceDirection, one frame
+        // with no wait: he faces it and moves on the next tick.
         if d != self.facing && !self.continuous {
             self.facing = d;
-            self.turn_ticks = 7;
+            self.turn_ticks = if self.mount.is_some() { 0 } else { 7 };
             return;
         }
         self.facing = d;
         self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        // GetBikeCollisionAt: the bike rides onto cracked ice whatever else the tile's collision says.
+        if self.mount.is_some() {
+            let ahead = world.destination(&self.map, self.position.offset(d));
+            if ahead.is_some_and(|(m, c)| riding::bike_tile(world.map(&m).behavior(c)) == riding::BikeTile::Passes) {
+                self.last_collision = Collision::None;
+            }
+        }
         let distance = if self.last_collision == Collision::Ledge {
             2
         } else {
@@ -953,10 +994,18 @@ impl Game {
         if distance == 2 && !world.map(&target).walkable(to) {
             return;
         }
+        // GetBikeCollisionAt: a tile that forbids biking is impassable for the bike.
+        if self.mount.is_some() && riding::bike_tile(world.map(&target).behavior(to)) == riding::BikeTile::Forbidden {
+            self.continuous = false;
+            return;
+        }
         let running = input.run
             && self.running_shoes
             && world.map(&self.map).allow_running
             && world.map(&self.map).behavior(self.position) != 0x0a;
+        // Riding moves at the mount's own speed (PlayerWalkFast at the bicycle's, the run's below the line), whatever the B button
+        // says; a ledge is jumped as on foot.
+        let ridden = self.mount.map(riding::Mount::ticks_per_tile);
         self.motion = Some(Motion {
             from: self.position,
             to,
@@ -964,6 +1013,8 @@ impl Game {
             ticks: 0,
             duration: if distance == 2 {
                 32
+            } else if let Some(t) = ridden {
+                if diagonal { u8::try_from(u16::from(t) * 23 / 16).unwrap_or(u8::MAX) } else { t }
             } else if diagonal {
                 if running { 11 } else { 23 }
             } else if running {

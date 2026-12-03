@@ -36,6 +36,9 @@ pub(super) enum Action {
     Cancel,
     /// The TM CASE's own word for leaving the context menu (gOtherText_Exit).
     Exit,
+    /// A key item's REGISTER and DESELECT (item_menu.c ITEMMENUACTION_REGISTER, _DESELECT): the item goes to or off SELECT.
+    Register,
+    Deselect,
 }
 impl Action {
     pub fn label(self) -> &'static str {
@@ -44,18 +47,26 @@ impl Action {
             Action::Toss => "TOSS",
             Action::Cancel => "CANCEL",
             Action::Exit => "EXIT",
+            Action::Register => "REGISTER",
+            Action::Deselect => "DESELECT",
         }
     }
 }
 
-/// The actions for an item in a pocket: Key Items cannot be tossed (D-61).
+/// The actions for an item in a pocket: Key Items cannot be tossed (D-61); they are used, registered and left (item_menu.c, the key
+/// items' context menu: USE, REGISTER, CANCEL).
 pub(super) fn actions(pocket: usize) -> Vec<Action> {
     match pocket {
-        1 => vec![Action::Use, Action::Cancel],
+        1 => vec![Action::Use, Action::Register, Action::Cancel],
         // The TM CASE's context menu: USE and EXIT (tm_case.c sMenuActions; GIVE waits for held items, D-61).
         3 => vec![Action::Use, Action::Exit],
         _ => vec![Action::Use, Action::Toss, Action::Cancel],
     }
+}
+
+/// ctions, with DESELECT in REGISTER's place for the item that is on SELECT already.
+pub(super) fn actions_for(pocket: usize, registered: bool) -> Vec<Action> {
+    actions(pocket).into_iter().map(|a| if registered && a == Action::Register { Action::Deselect } else { a }).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -82,6 +93,8 @@ pub(super) struct BagScreen {
     pub just_closed: bool,
     /// An item is being used on the POKéMON screen (item_flow.rs): the BAG waits, not drawn, and comes back.
     pub hidden: bool,
+    /// The highlighted item is the one on SELECT (set each frame by `controls`): its menu says DESELECT.
+    pub registered_here: bool,
 }
 
 /// One press on the open screen.
@@ -122,6 +135,8 @@ pub(super) enum Effect {
     Toss(u16),
     /// USE on an item that goes to a Pokemon: the chooser opens (item_flow.rs).
     Choose,
+    /// REGISTER or DESELECT on the highlighted key item: the one on SELECT is this one, or none (Task_ItemMenuAction_ToggleSelect).
+    Register,
 }
 
 /// An item's name as FireRed writes it.
@@ -217,6 +232,10 @@ pub(super) const NOT_YET: &str = "This can't be used yet.";
 /// What USE says for an item (D-98): FireRed's own refusal where FireRed refuses it in the field (no field
 /// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
+    // The BICYCLE (FieldUseFunc_Bike) is used on the field itself: no line here, the riding answers (ride_field.rs).
+    if data.ids.get("ITEM_BICYCLE") == Some(&id) {
+        return String::new();
+    }
     // An item for a Pokemon (medicine, PP, RARE CANDY, stones, SACRED ASH) opens the chooser: no line (item_flow.rs).
     if matches!(firered_native_prototype::item_use::field_use(data, id), firered_native_prototype::item_use::FieldUse::Party | firered_native_prototype::item_use::FieldUse::Pouch(_)) {
         return String::new();
@@ -253,6 +272,7 @@ impl BagScreen {
             self.mode = Mode::List;
             return Effect::None;
         }
+        let acts = actions_for(pocket, self.registered_here);
         match (&mut self.mode, press) {
             (Mode::List, Press::Up) => self.cursors[pocket] = step(self.cursor(), true),
             (Mode::List, Press::Down) => self.cursors[pocket] = step(self.cursor(), false),
@@ -266,10 +286,10 @@ impl BagScreen {
             // USE, TOSS and CANCEL are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let Some(d) = press.dir() {
-                    *i = ACTIONS_SHAPE.step(*i, actions(pocket).len(), d, Wrap::Stops);
+                    *i = ACTIONS_SHAPE.step(*i, acts.len(), d, Wrap::Stops);
                 }
             }
-            (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
+            (Mode::Actions(i), Press::Confirm) => match acts[*i] {
                 // An item for a Pokemon says nothing here: the POKéMON screen opens to choose one (0.10.0 S-7).
                 Action::Use if use_says.is_empty() => {
                     self.mode = Mode::List;
@@ -281,6 +301,11 @@ impl BagScreen {
                     self.mode = Mode::Message(use_says.to_string());
                 }
                 Action::Toss => self.mode = Mode::TossCount(1),
+                // The toggle, and the list is back (Task_ItemMenuAction_ToggleSelect ends in Task_ItemMenuAction_Cancel).
+                Action::Register | Action::Deselect => {
+                    self.mode = Mode::List;
+                    return Effect::Register;
+                }
                 Action::Cancel | Action::Exit => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
@@ -336,6 +361,7 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    mut ride: ResMut<super::ride_field::RideAsk>,
     (sim, mut escape, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
     mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
@@ -371,10 +397,11 @@ pub(super) fn controls(
         let list = items(&session, bag.pocket);
         let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
         let current = list.get(cursor).copied();
+        bag.registered_here = current.is_some_and(|(id, _)| session.state.registered_item == id);
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
         // An item with a field use of its own: the use-function table (FIELD_USES).
-        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions(bag.pocket)[*i] == Action::Use) {
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             let row = current.and_then(|(id, _)| {
                 let name = session.data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str())?;
                 FIELD_USES.iter().find(|(n, _)| *n == name).map(|(_, f)| (id, *f))
@@ -395,13 +422,23 @@ pub(super) fn controls(
             }
         }
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
+        if let (Effect::Register, Some((id, _))) = (effect.clone(), current) {
+            // The item on SELECT is this one, or none when it was.
+            session.state.registered_item = if session.state.registered_item == id { 0 } else { id };
+        }
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
             state.bag.remove(data, id, n);
         }
         if let (Effect::Choose, Some((id, _))) = (effect, current) {
+            // The BICYCLE leaves the menus and asks the field to get RED on or off (FieldUseFunc_Bike, ride_field.rs).
+            if session.data.ids.get("ITEM_BICYCLE") == Some(&id) {
+                ride.0 = Some(super::ride_field::Ask::Bicycle);
+                bag.open = false;
+                bag.just_closed = true;
+                bag.mode = Mode::List;
             // The POKéMON screen opens as the chooser; the BAG waits behind it (item_flow.rs).
-            if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
+            } else if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
                 // The TM CASE and the BERRY POUCH open their own list (FieldUseFunc_TmCase, _BerryPouch).
                 bag.pocket = pouch;
                 bag.mode = Mode::List;
@@ -431,7 +468,8 @@ mod tests {
 
     #[test]
     fn toss_asks_how_many_then_confirms_and_key_items_have_no_toss() {
-        assert_eq!(actions(1), vec![Action::Use, Action::Cancel]);
+        assert_eq!(actions(1), vec![Action::Use, Action::Register, Action::Cancel]);
+    assert_eq!(actions_for(1, true), vec![Action::Use, Action::Deselect, Action::Cancel]);
         let mut b = BagScreen::default();
         b.open_bag();
         let potion = Some(("POTION", 3));
@@ -466,6 +504,25 @@ mod tests {
         assert_eq!(b.mode, Mode::Message("Threw away 2 POTION(s).".into()));
         b.press(Press::Confirm, 1, potion, "RED");
         assert_eq!(b.mode, Mode::List);
+    }
+
+    /// A key item's menu is USE, REGISTER, CANCEL; REGISTER is the toggle (item_menu.c): the list is back and the bag is asked to put the item on SELECT, and
+    /// on the item that is on SELECT the same place reads DESELECT and does the same.
+    #[test]
+    fn register_is_the_second_choice_of_a_key_item_and_deselect_takes_its_place() {
+        let mut b = BagScreen::default();
+        b.open_bag();
+        b.pocket = 1;
+        b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), "");
+        assert_eq!(b.mode, Mode::Actions(0));
+        b.press(Press::Right, 1, Some(("BICYCLE", 1)), "");
+        assert_eq!(b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), ""), Effect::Register);
+        assert_eq!(b.mode, Mode::List);
+        b.registered_here = true;
+        b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), "");
+        b.press(Press::Right, 1, Some(("BICYCLE", 1)), "");
+        assert_eq!(actions_for(1, true)[1].label(), "DESELECT");
+        assert_eq!(b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), ""), Effect::Register);
     }
 
     #[test]
