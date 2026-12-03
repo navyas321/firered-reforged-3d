@@ -922,7 +922,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
-        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (0.025 + rest));
+        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest));
         c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon }));
         if !is_pokemon {
             return;
@@ -2610,7 +2610,7 @@ pub(super) fn rebuild(
             let rest = plan
                 .as_ref()
                 .and_then(|p| firered_native_prototype::rooms::surface_at(p, n.at))
-                .map_or(0., |piece| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| art.size.y + art.bottom));
+                .map_or(0., |piece| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
             let ground = scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32);
             thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p));
             continue;

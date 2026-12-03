@@ -31,7 +31,8 @@ pub fn recipes() -> Vec<Recipe> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Recipe {
+        .map(|r| {
+            let mut r = Recipe {
             group: r["group"].as_str().unwrap_or_default().into(),
             folder: r["folder"].as_str().unwrap_or_default().into(),
             from: r["from"].as_str().unwrap_or_default().into(),
@@ -50,6 +51,11 @@ pub fn recipes() -> Vec<Recipe> {
                 .flatten()
                 .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
                 .collect(),
+            };
+            // The table's keys come back in text order ("10" before "2"): the recipes are in number order.
+            r.changes.sort_by_key(|(n, _)| *n);
+            r.gains.sort_by_key(|(n, _)| *n);
+            r
         })
         .collect()
 }
@@ -404,7 +410,7 @@ mod tests {
         }
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into()]));
+        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into()]));
         assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
@@ -412,7 +418,7 @@ mod tests {
         // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
         // recipe 0, so an update makes them; one with no Let's Go import has none to add.
         std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();
-        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Four rooms built to FireRed's plan with Let's Go's own furniture, floor and walls: your house's two floors, a house in Viridian City and Viridian City's Pokémon Center".into(), "Six more rooms with Let's Go's furniture, floor and walls (your rival's house, Viridian City's school, Pewter City's two houses, Route 2's house and the Route 22 gate), and your first four put right: the PC with its screen, floor cushions on the floor, a low TV, plants against their wall, a mat as wide as its door".into(), "Three more rooms with Let's Go's furniture, floor and walls: Pewter City's Gym (a sand floor and its two statues whole) and the Marts of Viridian City and Pewter City (Let's Go's own shelves). A way up keeps its full height, and the ten rooms you already have keep their look".into(), "Seven more rooms with Let's Go's furniture, floor and walls: the Museum's upper floor, the three Route 2 gates and the upper floors of the Pokémon Centers. A piece goes with what it stands on, and a way up stays clear; the thirteen rooms you already have keep their look".into(), "Professor Oak's lab with Let's Go's furniture, floor and walls, its bookcases whole; the twenty rooms you already have keep their look".into(), "Viridian City's Gym with Let's Go's floor, walls and arrows (its tiles, not stripes); the twenty-one rooms you already have keep their look".into(), "Pewter City's Museum ground floor with Let's Go's counter, shelves, fossil cases and stairs, and the ground-floor Pokémon Centers' PC drawn as a real computer; the rooms you already have keep their look".into(), "Cerulean City's rooms with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, Misty's Gym with its pool and walkways, the Bike Shop and the five houses (the burgled one with its broken wall); the rooms you already have keep their look".into()]));
+        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Four rooms built to FireRed's plan with Let's Go's own furniture, floor and walls: your house's two floors, a house in Viridian City and Viridian City's Pokémon Center".into(), "Six more rooms with Let's Go's furniture, floor and walls (your rival's house, Viridian City's school, Pewter City's two houses, Route 2's house and the Route 22 gate), and your first four put right: the PC with its screen, floor cushions on the floor, a low TV, plants against their wall, a mat as wide as its door".into(), "Three more rooms with Let's Go's furniture, floor and walls: Pewter City's Gym (a sand floor and its two statues whole) and the Marts of Viridian City and Pewter City (Let's Go's own shelves). A way up keeps its full height, and the ten rooms you already have keep their look".into(), "Seven more rooms with Let's Go's furniture, floor and walls: the Museum's upper floor, the three Route 2 gates and the upper floors of the Pokémon Centers. A piece goes with what it stands on, and a way up stays clear; the thirteen rooms you already have keep their look".into(), "Professor Oak's lab with Let's Go's furniture, floor and walls, its bookcases whole; the twenty rooms you already have keep their look".into(), "Viridian City's Gym with Let's Go's floor, walls and arrows (its tiles, not stripes); the twenty-one rooms you already have keep their look".into(), "Pewter City's Museum ground floor with Let's Go's counter, shelves, fossil cases and stairs, and the ground-floor Pokémon Centers' PC drawn as a real computer; the rooms you already have keep their look".into(), "Things lying on furniture rest on its real surface: the Pokémon Center's balls sit on the healing machine's tray while it heals, and Professor Oak's balls and POKéDEXes lie on his table and desk; the rooms you already have keep their look".into(), "Cerulean City's rooms with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, Misty's Gym with its pool and walkways, the Bike Shop and the five houses (the burgled one with its broken wall); the rooms you already have keep their look".into()]));
         std::fs::remove_file(dir.join("assets/letsgo/scenery.json")).unwrap();
         assert_eq!(of_after(&dir, "letsgo_rooms"), State::NotAdded);
         // An import at the current recipe writes notes; two groups share assets/models.
