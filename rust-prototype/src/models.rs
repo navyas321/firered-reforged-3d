@@ -656,6 +656,10 @@ pub(super) struct RoomPiece {
     pub unbound: bool,
     /// RC-19 (i): laid as N whole pieces side by side over its cells.
     pub repeat: bool,
+    /// BL-3269, BL-3277: the level most of the piece's top lies at, in metres (what a thing lying on it rests on), and its top over its
+    /// box: the importer's measure of the piece's own surface. None for an import from before: the box's top.
+    pub rest: Option<f32>,
+    pub tops: Option<firered_native_prototype::rooms::Tops>,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -708,7 +712,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -724,6 +728,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     bottom: p["y"][0].as_f64().unwrap_or(0.) as f32,
                     unbound: p["unbound"].is_number(),
                     repeat: p["repeat"].as_bool().unwrap_or(false),
+                    rest: p["rest"].as_f64().map(|r| r as f32),
+                    tops: firered_native_prototype::rooms::Tops::from_json(&p["tops"]),
                 }))
             })
             .collect();
@@ -1399,7 +1405,7 @@ pub(super) fn update(
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
                     if let Some((at, facing)) = field.actors.displayed(id) {
-                        transform.translation = Vec3::new(at[0], 0.025 + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         transform.rotation = if root.previous.is_none() { goal }
