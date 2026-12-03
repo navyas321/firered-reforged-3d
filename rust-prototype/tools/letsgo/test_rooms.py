@@ -76,6 +76,26 @@ class KindTable(unittest.TestCase):
             self.assertNotIn("counter_obj", pins[kind]["source"], kind)
             self.assertIn("size", pins[kind], kind)
 
+    CERULEAN = ("CeruleanCity_PokemonCenter_1F", "CeruleanCity_Mart", "CeruleanCity_Gym", "CeruleanCity_BikeShop", "CeruleanCity_House1",
+                "CeruleanCity_House2", "CeruleanCity_House3", "CeruleanCity_House4", "CeruleanCity_House5")
+
+    def test_rc27_cerulean_citys_nine_rooms_are_built_pinned_and_each_piece_is_a_whole_part(self):
+        listed = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        pins = load("room-plans-released.json")["rooms"]
+        plans = load("room-plans.json")["rooms"]
+        for name in self.CERULEAN:
+            self.assertTrue(listed[name].get("released"), name)
+            self.assertIn(name, pins)
+            self.assertIn(name, plans)
+            for kind, item in pins[name]["pieces"].items():
+                self.assertNotIn("counter_obj", item["source"], (name, kind))
+                self.assertIn("size", item, (name, kind))
+        # Misty's pool is the plan's water, so no floor under it is the gym's own (the importer makes no piece of the pool).
+        self.assertNotIn("pool", pins["CeruleanCity_Gym"]["pieces"])
+        # The Center's one-cell staircase is the named one (a correction row), squeezed no further than the rules allow.
+        stairs = pins["CeruleanCity_PokemonCenter_1F"]["pieces"]["escalator up"]
+        self.assertIn("floor_stairs_t001r0102", stairs["source"])
+
     # BL-3286: the Museum's ground floor. Its pieces are pinned parts (room-plans-released.json); with the room import here, each
     # piece's picture is read: no part of a piece without a texture, and the straight things (counter, bookshelf, display case,
     # stairs) have their walls on the room's axes, never turned off them.
