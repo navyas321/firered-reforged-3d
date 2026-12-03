@@ -68,6 +68,8 @@ pub(super) struct BillSmoke {
 }
 
 const SHOTS: [&str; 7] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket", "bill-7-route5"];
+/// FLAG_HIDE_NUGGET_BRIDGE_ROCKET (include/constants/flags.h: 0x031), which the ticket's script sets.
+const HIDE_NUGGET_BRIDGE_ROCKET: u16 = 0x031;
 /// The story's end line (field_screen STORY_END_LINE), as the smoke reads it (lower case).
 const END_LINE: &str = "as far as the story goes";
 
@@ -306,8 +308,7 @@ pub(super) fn drive(
                 if quiet && sm.taken[6] {
                     let said = sm.lines.iter().filter(|l| l.contains(END_LINE)).count();
                     sm.check("the end line is said once, on Route 5", said == 1, format!("{said} times: {:?}", sm.lines));
-                    let rocket = session.data.ids.get("FLAG_HIDE_NUGGET_BRIDGE_ROCKET").copied();
-                    sm.check("FLAG_HIDE_NUGGET_BRIDGE_ROCKET is set", rocket.is_some_and(|f| session.state.events.flag_get(f)), format!("{rocket:?}"));
+                    sm.check("FLAG_HIDE_NUGGET_BRIDGE_ROCKET is set", session.state.events.flag_get(HIDE_NUGGET_BRIDGE_ROCKET), String::new());
                     sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
                     finish(sm, &path, &session, &mut exit);
                 }

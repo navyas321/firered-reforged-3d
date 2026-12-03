@@ -37,12 +37,15 @@ pub(super) struct PlacedPiece {
     pub lo: Vec3,
     pub hi: Vec3,
     pub front: Side,
+    /// The box of the lamp the import left out of the piece (its dome), in the room.
+    pub lamp: Option<(Vec3, Vec3)>,
 }
-/// A machine's door cut out of its piece: where its scene stands (`base`), its box in the room, and the side it faces.
+/// A machine's door cut out of its piece: where its scene stands (`base`) and how it is scaled, its box in the room, and the side it faces.
 #[derive(Component)]
 pub(super) struct PlacedDoor {
     pub map: String,
     pub base: Vec3,
+    pub scale: Vec3,
     pub lo: Vec3,
     pub hi: Vec3,
     pub front: Side,
@@ -55,6 +58,8 @@ pub(super) struct Pod {
     pub hi: Vec3,
     pub front: Side,
     pub door: Option<(Vec3, Vec3)>,
+    /// The box of its lamp, when the import cut the lamp out of the machine.
+    pub lamp: Option<(Vec3, Vec3)>,
 }
 /// The room's pieces the lights go on: the machines in `Machines`' order (right, left) and the cable.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,7 +81,15 @@ fn extent(lo: Vec3, hi: Vec3, side: Side) -> (f32, f32) {
     (d.dot(front).abs(), d.dot(across).abs())
 }
 
-/// Where the lamp's bead lies on a machine: its top, at the middle of its front.
+/// The lamp: where the lit part lies and its size. A machine whose lamp the import cut out has it lit in its own place and shape (the
+/// box of the dome); with none, a bead on the machine's top at the middle of its front.
+pub(super) fn lamp_shape(p: &Pod) -> (Vec3, Vec3) {
+    match p.lamp {
+        Some((lo, hi)) => ((lo + hi) / 2., Vec3::new((hi.x - lo.x).max(0.05), (hi.y - lo.y).max(0.05), (hi.z - lo.z).max(0.05))),
+        None => (lamp_spot(p), Vec3::new(0.3, 0.08, 0.3)),
+    }
+}
+/// Where the lamp's bead lies on a machine with no lamp part of its own: its top, at the middle of its front.
 pub(super) fn lamp_spot(p: &Pod) -> Vec3 {
     let (front, _) = axes(p.front);
     let (depth, _) = extent(p.lo, p.hi, p.front);
@@ -131,7 +144,7 @@ pub(super) fn gather<'a>(map: &str, machines: &Machines, pieces: impl Iterator<I
             .filter(|d| d.map == map && (d.base.x - (p.lo.x + p.hi.x) / 2.).abs() < 0.6)
             .map(|d| (d.lo, d.hi))
             .next();
-        Some(Pod { lo: p.lo, hi: p.hi, front: p.front, door })
+        Some(Pod { lo: p.lo, hi: p.hi, front: p.front, door, lamp: p.lamp })
     };
     let (right, left) = (pod(machines.right)?, pod(machines.left)?);
     let cable = pieces.iter().find(|p| p.kind == "cable").map(|p| (p.lo, p.hi, p.front));
@@ -303,13 +316,16 @@ pub(super) fn update(
             l.intensity = 90_000. * working * (0.4 + 0.6 * level.max(open));
         }
     }
-    // A door of the machine's own slides up into it by its own height as it opens.
+    // A door of the machine's own slides up into the machine as it opens: it draws up under its top edge (Let's Go gives the door no
+    // slide of its own: the room's animation has no track for it), a hand's breadth left showing when it is wide open.
     for (d, mut t) in &mut door_pieces {
         if d.map != s.game.map {
             continue;
         }
         let machine = if (d.base.x - m.right.door.0 as f32).abs() <= (d.base.x - m.left.door.0 as f32).abs() { m.right } else { m.left };
-        t.translation = d.base + Vec3::Y * (scene.door_open(machine.door) * (d.hi.y - d.lo.y));
+        let k = 1. - 0.95 * scene.door_open(machine.door);
+        t.scale = Vec3::new(d.scale.x, d.scale.y * k, d.scale.z);
+        t.translation = d.base + Vec3::Y * (d.hi.y * (1. - k));
     }
     // The cable's bead on the cell FireRed's task has it on, and its light.
     let ball = scene.ball().and_then(|i| m.cable.get(i).copied().map(|cell| (i, cell)));
@@ -358,9 +374,9 @@ fn spawn(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Sta
     let lamp_material = [0, 1].map(|_| unlit(materials, lit(lamp_colour(Lamp::Green), 1.), false));
     let lamp = [0, 1].map(|i| {
         let machine: Machine = if i == 0 { machines.right } else { machines.left };
-        // On the room's own machine: its top at the front's middle; on a block: the block's top.
+        // On the room's own machine: its lamp part, lit (a bead on its top with none); on a block: the block's top.
         let (at, scale) = match &built {
-            Some(b) => (lamp_spot(&b.pods[i]), Vec3::new(0.3, 0.08, 0.3)),
+            Some(b) => lamp_shape(&b.pods[i]),
             None => (Vec3::new(machine.light.0 as f32, TOP + 0.05, machine.light.1 as f32), Vec3::new(0.36, 0.1, 0.36)),
         };
         c.spawn((
@@ -441,7 +457,7 @@ mod tests {
 
     fn pod(x: f32) -> Pod {
         // A machine 3 wide, 3 deep, 2.2 high on cells x-1..x+1, y 0..2, facing south.
-        Pod { lo: Vec3::new(x - 1.4, 0., 0.2), hi: Vec3::new(x + 1.4, 2.2, 2.6), front: Side::South, door: None }
+        Pod { lo: Vec3::new(x - 1.4, 0., 0.2), hi: Vec3::new(x + 1.4, 2.2, 2.6), front: Side::South, door: None, lamp: None }
     }
 
     #[test]
@@ -451,6 +467,16 @@ mod tests {
         assert!((at.x - 3.).abs() < 1e-4, "the middle of the front");
         assert!(at.y > p.hi.y, "on the top");
         assert!(at.z > (p.lo.z + p.hi.z) / 2. && at.z < p.hi.z, "toward the front, inside the machine's depth: {at:?}");
+    }
+
+    #[test]
+    fn a_lamp_the_import_cut_out_is_lit_where_and_as_big_as_it_is() {
+        let mut p = pod(3.);
+        p.lamp = Some((Vec3::new(2.5, 2.0, 1.0), Vec3::new(3.5, 2.3, 2.0)));
+        let (at, size) = lamp_shape(&p);
+        assert!((at - Vec3::new(3., 2.15, 1.5)).length() < 1e-4 && (size - Vec3::new(1., 0.3, 1.)).length() < 1e-4, "{at:?} {size:?}");
+        p.lamp = None;
+        assert_eq!(lamp_shape(&p).0, lamp_spot(&p), "a bead on the top with no lamp part");
     }
 
     #[test]

@@ -661,6 +661,9 @@ pub(super) struct RoomPiece {
     /// 0.12.0: a part the import cut out of the piece to move by itself (the Sea Cottage machine's door), made on the
     /// piece's own origin so it lies where it was cut from.
     pub door: Option<RoomDoor>,
+    /// 0.12.0: the box of the lamp the import left out of the piece (the machine's dome), in the piece's own frame, in cells: the game
+    /// draws it lit in the scene's colour.
+    pub lamp: Option<(Vec3, Vec3)>,
 }
 /// A door cut from its piece: its scene, and its box in the piece's own frame (made facing south, floor at y=0,
 /// centred on x and z), in cells.
@@ -684,6 +687,14 @@ impl RoomArt {
         // RC-19: a room holding a piece below the squeeze bound is not built.
         (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind)) && (!look.pieces.values().any(|p| p.unbound) || rooms::room(map).is_some_and(|r| r.released))).then_some((look, plan))
     }
+}
+/// A box written by the room import: `lo` and `hi`, in cells, in the piece's own frame.
+fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
+    let v3 = |k: &str| {
+        let a = v[k].as_array().filter(|a| a.len() == 3)?;
+        Some(Vec3::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32))
+    };
+    Some((v3("lo")?, v3("hi")?))
 }
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -721,7 +732,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -740,12 +751,10 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     rest: p["rest"].as_f64().map(|r| r as f32),
                     tops: firered_native_prototype::rooms::Tops::from_json(&p["tops"]),
                     door: p["door"]["path"].as_str().and_then(|f| {
-                        let v3 = |k: &str| {
-                            let a = p["door"][k].as_array().filter(|a| a.len() == 3)?;
-                            Some(Vec3::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32))
-                        };
-                        Some(RoomDoor { scene: server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), lo: v3("lo")?, hi: v3("hi")? })
+                        let a = box_of(&p["door"])?;
+                        Some(RoomDoor { scene: server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), lo: a.0, hi: a.1 })
                     }),
+                    lamp: box_of(&p["lamp"]),
                 }))
             })
             .collect();

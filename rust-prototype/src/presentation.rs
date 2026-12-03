@@ -2174,16 +2174,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
             let lo = Vec3::new(at.x - hx * ox / 2., at.y + art.bottom * scale.y, at.z - hz * oz / 2.);
             let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art.size.y) * scale.y, at.z + hz * oz / 2.);
-            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side });
+            // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
+            let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
+            let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
+            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp });
             if let Some(door) = &art.door {
-                // The door's box in the room: the piece's frame turned to its side, scaled as the piece is.
-                let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
                 let (a, z) = (turn(door.lo), turn(door.hi));
                 c.spawn((
                     geo(),
                     SceneRoot(door.scene.clone()),
                     Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale),
-                    super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), lo: a.min(z), hi: a.max(z), front: side },
+                    super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), scale, lo: a.min(z), hi: a.max(z), front: side },
                 ));
             }
         }

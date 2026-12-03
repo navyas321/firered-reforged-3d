@@ -42,6 +42,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
 RECIPE = 11
 UNIT = 100.0          # Let's Go units to a cell
+# 0.12.0: a piece of a twin part this near its mirror plane (Let's Go units) is a tube joining the twins, not part of either.
+TWIN_JOIN = 60.0
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
@@ -50,9 +52,6 @@ STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
 STAIRS_BOUND = 0.45  # a staircase kept at its full height is squeezed along its run no further than this (RC-19 ii)
 FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
 ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
-# 0.12.0 (BILL's scene): a kind whose piece has a part that moves by itself (the Sea Cottage machine's door slides in the scene), by
-# the words of that part's name. The part is cut out of the piece and written as its own piece, made on the piece's own origin.
-DOORS = {"teleporter": ("door",)}
 NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
 PRIMARY_COUNT = 0x280
 
@@ -529,6 +528,66 @@ class Model:
         self.splits[bone] = ids
         return ids
 
+    def pieces_of(self, bone):
+        """The separate pieces of a part: [(triangles, centre x)], the triangles joined by shared vertices (per mesh)."""
+        key = ("pieces", bone)
+        if key not in self.lump_cache:
+            parent = {}
+
+            def find(v):
+                while parent.setdefault(v, v) != v:
+                    parent[v] = parent[parent[v]]
+                    v = parent[v]
+                return v
+            tris = self.triangles([bone])
+            for t in tris:
+                a = (id(t[2]), t[1][0])
+                for v in t[1][1:]:
+                    ra, rv = find(a), find((id(t[2]), v))
+                    if ra != rv:
+                        parent[rv] = ra
+            groups = {}
+            for t in tris:
+                groups.setdefault(find((id(t[2]), t[1][0])), []).append(t)
+            out = []
+            for g in groups.values():
+                xs = [t[2][0][v][0] for t in g for v in t[1]]
+                out.append((g, (min(xs) + max(xs)) / 2, min(xs), max(xs)))
+            self.lump_cache[key] = out
+        return self.lump_cache[key]
+
+    def twin_cut(self, bone):
+        """BILL's machine (0.12.0): a part that holds two mirror twins side by side (the Sea Cottage's two machines in one
+        part, with the tubes that join them in the middle, each twin keeping its half): the x of its mirror plane, the middle of
+        the part's extent (stray single triangles do not count)."""
+        spans = [(lo, hi) for g, _, lo, hi in self.pieces_of(bone) if len(g) >= 4]
+        if not spans:
+            raise SystemExit(f"rooms: {self.m['bones'][bone]['name']} has no pieces to cut into twins")
+        return (min(lo for lo, _ in spans) + max(hi for _, hi in spans)) / 2
+
+    def half(self, bone, side, cut, only=(), leave=(), via=None):
+        """The triangles of the twin on `side` ("left": smaller x) of x = `cut` in the part `bone` (or in `via`, another
+        part cut at the same x), keeping only the materials named in `only` or leaving those named in `leave`."""
+        out = []
+        for g, cx, _, _ in self.pieces_of(bone if via is None else via):
+            if (cx < cut) != (side == "left") or abs(cx - cut) < TWIN_JOIN:
+                continue    # (the other twin's, or a tube that joins the two, left to the cable)
+            for t in g:
+                mat = self.m["materials"][t[0]]["name"]
+                if (only and mat not in only) or mat in leave:
+                    continue
+                out.append(t)
+        return out
+
+    def half_object(self, bone, side, leave=()):
+        """One twin of a part as an object of its own (an id in self.objects, named 'part#left'), made once."""
+        key = ("half", bone, side, tuple(leave))
+        if key not in self.splits:
+            i = len(self.m["bones"]) + len(self.objects)
+            self.objects[i] = (bone, self.half(bone, side, self.twin_cut(bone), leave=leave), side)
+            self.splits[key] = i
+        return self.splits[key]
+
     def together(self, ids):
         """RC-12: things that share one support are one piece. Objects of one part that stand on the same support (a
         PC's tower, monitor, keyboard and mouse on their desk) and are unlike (not copies of one object) are taken
@@ -953,18 +1012,6 @@ def tidy(tris):
         if not (floating or chip):
             out += b[6]
     return out
-
-
-def door_parts(mdl, bone, kind):
-    """The parts under `bone` that are the kind's own moving part (DOORS: a part named door under the machine), top parts only."""
-    words = set(DOORS.get(kind, ()))
-    if not words or bone in mdl.objects:
-        return []
-    out = []
-    for j in mdl.under(bone):
-        if j != bone and tokens(mdl.m["bones"][j]["name"]) & words and not any(j in mdl.under(o) for o in out):
-            out.append(j)
-    return [j for j in out if mdl.meshes.get(j) or any(mdl.meshes.get(k) for k in mdl.under(j))]
 
 
 def made(mdl, bones, stairs, tris_wanted=True, leave=()):
@@ -1502,6 +1549,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
+                    # 0.12.0: one twin of a part ('part#left'), as the correction row cut it.
+                    twin = re.fullmatch(r"(.+)#(left|right)", part_names[0])
+                    if bone is None and twin and twin.group(1) in by_bone and hand:
+                        bone = mdl.half_object(by_bone[twin.group(1)], twin.group(2), tuple(hand[0].get("leave_materials", ())))
                     if len(part_names) > 1:
                         under = by_bone.get(part_names[1])
                 if bone is None or (len(part_names) > 1 and under is None):
@@ -1525,6 +1576,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     bone = next(i for i in groups if mdl.name(i) == bone_name)
                 else:
                     bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
+                if hand[0].get("half"):
+                    # 0.12.0: the part holds two mirror twins (the Sea Cottage's two machines): one twin is the piece, without the
+                    # materials named to leave out (the lamp, drawn by the game as its own lit part).
+                    bone = mdl.half_object(bone, hand[0]["half"], tuple(hand[0].get("leave_materials", ())))
                 e = mdl.extent([bone])
                 under = support(mdl, bone, e) if hand[0].get("include_support", True) else None
                 ext = mdl.extent([bone] + ([under] if under is not None else []))
@@ -1700,7 +1755,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
             lowest = e_c[1][0] if e_c else e[1][0]   # of the piece as cut (tidied), not of the part with its floating bits
             lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
-            chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
+            chosen[kind] = dict(hand=hand[0] if hand else None, mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
@@ -1730,11 +1785,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
             TIDY[0] = info["class"] == "piece" and not stairs
-            # 0.12.0: a part of the piece that moves by itself (DOORS) is cut out of it and written as its own piece.
-            doors = door_parts(mdl, bone, kind) if ch["under"] is None else []
-            tris, e, q, drop = made(mdl, bones, stairs, leave=tuple(doors))
-            if doors:
-                log(f"rooms: {name}: {kind}: its own door {[mdl.name(d) for d in doors]} is cut out of the piece")
+            tris, e, q, drop = made(mdl, bones, stairs)
             if drop:
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
@@ -1805,16 +1856,28 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mfile = file[:-4] + "_mirror.glb"
                 piece_from_tris(mdl.m, ptex, mirrored(tris, centre[0]), os.path.join(dest, mfile), (centre[0], 0.0, centre[1]))
                 item["mirror"] = "letsgo/rooms/" + mfile
-            if doors:
-                # The door on the piece's own origin (the same centre, the same floor, the same quarter turns), so it lies where it was
-                # cut from; its box in that frame, in cells, for the game to move it by.
-                dtris = turned(mdl.triangles(doors), q, centre)
-                dpts = [(p[0] - centre[0], p[1] - floor, p[2] - centre[1]) for t in dtris for v in t[1] for p in (t[2][0][v],)]
-                dfile = file[:-4] + "_door.glb"
-                piece_from_tris(mdl.m, ptex, dtris, os.path.join(dest, dfile), (centre[0], floor, centre[1]))
-                item["door"] = {"path": "letsgo/rooms/" + dfile, "source": mdl.key + ":" + "+".join(mdl.name(d) for d in doors),
-                                "lo": [round(min(p[i] for p in dpts) / UNIT, 3) for i in range(3)],
-                                "hi": [round(max(p[i] for p in dpts) / UNIT, 3) for i in range(3)]}
+            extras = ch["hand"] or {}
+            if extras.get("half") and (extras.get("door_part") or extras.get("lamp_material")):
+                # 0.12.0: the twin's moving door and its lamp, cut at the same x as the twin, on the piece's own origin (the same centre,
+                # the same floor, the same quarter turns) so they lie where they were cut from; their boxes in that frame, in cells.
+                by_name = {x["name"]: k for k, x in enumerate(mdl.m["bones"])}
+                whole = by_name[extras["piece"].split(":")[1]]
+                cut = mdl.twin_cut(whole)
+
+                def framed(tris_):
+                    pts_ = [(p[0] - centre[0], p[1] - floor, p[2] - centre[1]) for t in tris_ for v in t[1] for p in (t[2][0][v],)]
+                    if not pts_:
+                        raise SystemExit(f"rooms: {name}: {kind}: the {extras['half']} twin has none of {extras.get('door_part') or extras.get('lamp_material')}")
+                    return {"lo": [round(min(p[i] for p in pts_) / UNIT, 3) for i in range(3)], "hi": [round(max(p[i] for p in pts_) / UNIT, 3) for i in range(3)]}
+                if extras.get("door_part"):
+                    dtris = turned(mdl.half(by_name[extras["door_part"]], extras["half"], cut), q, centre)
+                    dfile = file[:-4] + "_door.glb"
+                    piece_from_tris(mdl.m, ptex, dtris, os.path.join(dest, dfile), (centre[0], floor, centre[1]))
+                    item["door"] = {"path": "letsgo/rooms/" + dfile, "source": mdl.key + ":" + extras["door_part"] + "#" + extras["half"], **framed(dtris)}
+                    log(f"rooms: {name}: {kind}: its own door {extras['door_part']}#{extras['half']} is a piece of its own, box {item['door']['lo']}..{item['door']['hi']}")
+                if extras.get("lamp_material"):
+                    ltris = turned(mdl.half(whole, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
+                    item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
