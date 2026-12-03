@@ -177,6 +177,8 @@ pub(super) struct Field {
     shift_pending: bool,
     /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
+    /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
+    item_pc: Option<firered_native_prototype::item_pc::Flow>,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
@@ -295,6 +297,7 @@ impl Field {
             trainer_label: String::new(),
             shift_pending: false,
             pc: Default::default(),
+            item_pc: None,
             fade: Default::default(),
             teleporter: Default::default(),
         }
@@ -337,7 +340,7 @@ impl Field {
     }
     /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        matches!(self.waiting, Some(Host::Choice(_))) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+        (matches!(self.waiting, Some(Host::Choice(_))) || self.item_pc.is_some()) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
     }
     /// The script's list, open or suspended, for the part that draws it and the prompt bar.
     pub fn choice(&self) -> Option<&ChoiceList> {
@@ -380,8 +383,17 @@ impl Field {
         // What a script lit or opened ends with it, in this one place (an end, an early end, "I'm stuck"): the PC's screen goes dark.
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
+        self.item_pc = None;
         // A fade that was still going stops at once, and a colour it held is gone.
         self.fade.abandon();
+    }
+    /// The player's PC's item storage is up (its script waits for it).
+    pub(super) fn item_pc_active(&self) -> bool {
+        self.item_pc.is_some()
+    }
+    /// The item storage asks a quantity: the arrows' repeat is the game's list repeat (menu_repeat.rs), as FireRed's JOY_REPT.
+    pub(super) fn item_pc_asking(&self) -> bool {
+        self.item_pc.as_ref().is_some_and(|f| matches!(f.phase, firered_native_prototype::item_pc::Phase::Ask { .. }))
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
     /// script waits can act again after the move.
@@ -1775,6 +1787,104 @@ pub(super) struct FieldMoveFx {
     pub frames: u32,
     released: bool,
 }
+
+/// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
+/// to read, or the quantity (the text box says the question and the amount).
+fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
+    use firered_native_prototype::item_pc::{Out, SHOWN};
+    let Some(flow) = field.item_pc.as_ref() else { return };
+    let name = field.name.clone();
+    match flow.out(&session.data, &session.state) {
+        Out::List(l) => {
+            let first_line = l.lines.get(l.start.min(l.lines.len().saturating_sub(1))).cloned().unwrap_or_default();
+            // The menus stand at the top left as the PC's list does; an item list to its right (item_pc.c's window).
+            let list = if l.scrolls {
+                ChoiceList::scrolling(l.rows, l.start, l.back, SHOWN, (7, 1))
+            } else {
+                ChoiceList::from_rows(l.rows, l.start, l.back, firered_native_prototype::pc_menu::MENU_AT)
+            };
+            field.choice = Some(list);
+            field.choice_answer = None;
+            simulation.game.dialogue = Some((name, vec![first_line], 0));
+        }
+        Out::Message(line) => {
+            field.choice = None;
+            simulation.game.dialogue = Some((name, vec![line], 0));
+        }
+        Out::Ask { question, n } => {
+            field.choice = None;
+            simulation.game.dialogue = Some((name, vec![format!("{question}  \u{d7}{n:02}")], 0));
+        }
+        Out::Done => {
+            field.choice = None;
+            simulation.game.dialogue = None;
+        }
+    }
+}
+
+/// One frame of the item storage while its script waits: an answered list goes on, a read line is acknowledged, the quantity takes the
+/// arrows (a held key repeats: menu_repeat.rs), and a list with a line for each row shows the one under the cursor. True when the
+/// storage has been left.
+fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, keys: &ButtonInput<KeyCode>) -> Result<bool, String> {
+    use firered_native_prototype::item_pc::{Out, Press};
+    let Some(mut flow) = field.item_pc.take() else { return Ok(true) };
+    let Session { data, state, .. } = &mut *session;
+    let pressed = |k: &[KeyCode]| k.iter().any(|k| keys.just_pressed(*k));
+    let before = flow.phase.clone();
+    match flow.out(data, state) {
+        Out::Done => {
+            field.choice = None;
+            simulation.game.dialogue = None;
+            return Ok(true);
+        }
+        Out::List(l) => {
+            if let Some((value, _)) = field.choice_answer.take() {
+                field.choice = None;
+                flow.answer(value, data, state);
+            } else if l.lines.len() > 1 {
+                // FireRed prints the description of the row under the cursor.
+                if let (Some(list), Some(page)) = (field.choice.as_ref(), simulation.game.dialogue.as_mut()) {
+                    if let Some(line) = l.lines.get(list.cursor()) {
+                        page.1 = vec![line.clone()];
+                    }
+                }
+            }
+        }
+        Out::Message(_) => {
+            if pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
+                flow.ack(state);
+            }
+        }
+        Out::Ask { .. } => {
+            let press = if pressed(&[KeyCode::Space, KeyCode::Enter]) {
+                Some(Press::A)
+            } else if pressed(&[KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
+                Some(Press::B)
+            } else if pressed(&[KeyCode::ArrowUp, KeyCode::KeyW]) {
+                Some(Press::Up)
+            } else if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
+                Some(Press::Down)
+            } else if pressed(&[KeyCode::ArrowLeft, KeyCode::KeyA]) {
+                Some(Press::Left)
+            } else if pressed(&[KeyCode::ArrowRight, KeyCode::KeyD]) {
+                Some(Press::Right)
+            } else {
+                None
+            };
+            if let Some(press) = press {
+                flow.ask_press(press, data, state);
+            }
+        }
+    }
+    // (an ask's amount is part of its phase, so a press that changes it shows it again)
+    let changed = flow.phase != before;
+    field.item_pc = Some(flow);
+    if changed {
+        item_pc_show(field, simulation, session);
+    }
+    Ok(false)
+}
+
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
 fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
     simulation.game.dialogue = Some((field.name.clone(), vec![line.into()], 0));
@@ -2421,6 +2531,21 @@ pub(super) fn update(
                         before.keep_players_work(&session.state, firered_native_prototype::core::PlayersScreen::Boxes);
                     }
                 }
+                // The player's PC (item_pc.rs): its lists are asked one after another, each answered by the player, until TURN OFF.
+                Host::Special { ref name, .. } if name == "BedroomPC" || name == "PlayerPC" => {
+                    if !item_pc_step(&mut field, &mut simulation, &mut session, &keys)? {
+                        return Ok(());
+                    }
+                    // TURN OFF: what the player did in it (the items he stored or took) is his work, kept if the script is abandoned.
+                    if let Some(before) = field.before.as_mut() {
+                        before.keep_players_work(&session.state, firered_native_prototype::core::PlayersScreen::ItemStorage);
+                    }
+                    // The bedroom's TURN OFF takes the script over (player_pc.c Task_PlayerPcTurnOff: ScriptContext_SetupScript); {PLAYER}'s
+                    // PC in a Center goes on with the script, which asks its menu again.
+                    if name == "BedroomPC" {
+                        field.vm = Some(Vm::start(&field.data, "EventScript_PalletTown_PlayersHouse_2F_ShutDownPC")?);
+                    }
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -2814,13 +2939,15 @@ pub(super) fn update(
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
-                        // Rows of the PC's list that are not built: one honest line, then FireRed's own way on (the script goes back to
-                        // the menu from the player's PC; the HALL OF FAME's own exit answers 4, LOG OFF). tools/test_script_coverage.py
-                        // lists them in STUBS while they stand in.
-                        "PlayerPC" => {
-                            stand_in(&mut field, &mut simulation, &format!("{}'s PC is not in the game yet.", session.state.player_name()));
+                        // The player's PC: the bedroom's and the Center's open the item storage and the script waits for it.
+                        "BedroomPC" | "PlayerPC" => {
+                            field.item_pc = Some(firered_native_prototype::item_pc::Flow::new(name == "BedroomPC"));
+                            field.waiting = Some(Host::Special { name, destination });
+                            item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
+                        // The HALL OF FAME (only after the game is cleared, which the game has no end for yet): one honest line, then its
+                        // own exit's answer, 4 (LOG OFF). tools/test_script_coverage.py lists it in STUBS while it stands in.
                         "HallOfFamePCBeginFade" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
                             stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
@@ -3107,7 +3234,6 @@ pub(super) fn update(
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
                         | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "BedroomPC"
                         | "ChangeBoxPokemonNickname" => {}
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
                         // is its slot. It opens over the field; the script goes on when it closes (the name is kept on

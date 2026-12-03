@@ -173,7 +173,7 @@ pub(super) fn items(session: &persistence::Session, pocket: usize) -> Vec<(u16, 
         .bag
         .pockets
         .get(pocket)
-        .map(|slots| slots.iter().filter(|s| s.item != 0 && s.quantity > 0).map(|s| (s.item, s.quantity)).collect())
+        .map(|slots| slots.iter().filter(|s| s.holds()).map(|s| (s.item, s.quantity)).collect())
         .unwrap_or_default()
 }
 

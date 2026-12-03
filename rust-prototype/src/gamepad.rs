@@ -562,6 +562,9 @@ pub(super) fn context(
     } else if field.active() && field.wants_choice() {
         let list = field.choice();
         Ctx::List { back: list.is_some_and(|l| l.b_answers()), direct: list.is_some_and(|l| l.direct_keys()) }
+    } else if field.active() && field.item_pc_asking() {
+        // How many, and YES / NO, of the player's PC: the directions, A and B, as a list that B answers.
+        Ctx::List { back: true, direct: false }
     } else if field.active() || s.game.dialogue.is_some() {
         Ctx::Dialogue
     } else if slice_start::needs_starter(p, session) {

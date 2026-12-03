@@ -104,6 +104,10 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "Forget which move?: a move's own button", &[K::F21, K::F22, K::F23, K::F24], Key(Ctx::BattleLearn, b(B::West))),
     // The field: scripts, the start question, walking, the camera.
     ("field_screen.rs", "continue the text", &[K::Enter, K::Space], Key(Ctx::Dialogue, b(B::South))),
+    // The player's PC's item storage asks how many (and YES / NO): the list context's keys.
+    ("field_screen.rs", "item storage: how many; YES or NO", &MOVE, Key(Ctx::List { back: true, direct: false }, b(B::DPadUp))),
+    ("field_screen.rs", "item storage: choose", &[K::Space, K::Enter], Key(Ctx::List { back: true, direct: false }, b(B::South))),
+    ("field_screen.rs", "item storage: back", &[K::Escape, K::Backspace, K::ShiftLeft], Key(Ctx::List { back: true, direct: false }, b(B::East))),
     // The lists a script asks (choice_screen.rs, LP-6): the cursor, A chooses, B backs out where the list lets B answer, and a
     // two-row list keeps its direct keys (key 2 is X; key 1 is the cursor's own first row, A).
     ("choice_screen.rs", "move the cursor", &MOVE, Key(Ctx::List { back: true, direct: false }, b(B::DPadUp))),
