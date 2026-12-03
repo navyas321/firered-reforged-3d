@@ -191,6 +191,19 @@ pub(super) fn effects(mut c: Commands, time: Res<Time<Real>>, screen: Res<Screen
     }
 }
 
+/// The page's panel. It grows with its text, and the button's cue stands in its corner taking no room in the layout, so the
+/// panel keeps the cue's own room under the last line: an entry of any length ends above the button (BL-3292).
+fn page_panel() -> Node {
+    Node {
+        padding: UiRect { bottom: px(t::CUE_ROOM), ..UiRect::all(px(t::PANEL_PAD)) },
+        flex_direction: FlexDirection::Column,
+        row_gap: px(t::PANEL_ROW_GAP),
+        align_items: AlignItems::Center,
+        max_width: px(t::TEXT_BOX_W),
+        ..default()
+    }
+}
+
 /// The screen on the stage: the kind's page, or the question with its YES / NO, or the naming screen.
 #[derive(Component)]
 pub(super) struct AfterCatchUi;
@@ -246,7 +259,7 @@ pub(super) fn draw(
                 let entry = data.text.dex_descriptions.get(&number.to_string()).cloned().unwrap_or_default();
                 // No dim: the page stands on the white the battle faded to.
                 root.spawn((DexZoom, Node { width: percent(100.), height: percent(100.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() })).with_children(|centre| {
-                    parts::panel(centre, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, max_width: px(t::TEXT_BOX_W), ..default() }, |p| {
+                    parts::panel(centre, page_panel(), |p| {
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
                             parts::big_disc(top, &kit, Some(picture));
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|id| {
@@ -287,7 +300,23 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
-    use super::{dex_zoom, nickname, DEX_FADE, DEX_ZOOM_STEP};
+    use super::{dex_zoom, nickname, page_panel, DEX_FADE, DEX_ZOOM_STEP};
+    use crate::{ui_parts, ui_tokens as t};
+    use bevy::prelude::*;
+
+    /// BL-3292: the page's last line never runs under the button. The cue as the game spawns it stands over the panel's
+    /// bottom edge; the room the panel keeps under its text is at least as high as the cue's top at the top of its bob.
+    #[test]
+    fn the_page_keeps_the_button_s_room_under_its_text() {
+        let mut world = World::new();
+        let (fonts, icons) = (t::Fonts { bold: Handle::default(), medium: Handle::default() }, crate::ui_icons::Icons::default());
+        let kit = ui_parts::Kit { fonts: &fonts, icons: &icons, mock: false };
+        world.commands().spawn(Node::default()).with_children(|b| ui_parts::wait_cue(b, &kit, "Space / Enter"));
+        world.flush();
+        let cue = world.query_filtered::<&Node, With<ui_parts::WaitCue>>().single(&world).unwrap().clone();
+        let (Val::Px(bottom), Val::Px(height), Val::Px(room)) = (cue.bottom, cue.height, page_panel().padding.bottom) else { panic!("pixels") };
+        assert!(room >= bottom + height + t::CUE_BOB / 2., "{room} under the text, the cue's top is at {}", bottom + height + t::CUE_BOB / 2.);
+    }
 
     /// FD-1: nothing shows while the white comes up, then six zoom steps of four frames from a sixth of the size to the full size.
     #[test]
