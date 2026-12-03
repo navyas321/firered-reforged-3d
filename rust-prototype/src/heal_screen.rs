@@ -29,6 +29,18 @@ pub(super) fn seat(top: f32, at: [f32; 2]) -> Vec3 {
     Vec3::new(at[0], top + LIFT, at[1])
 }
 
+/// BL-3269: how the machine's glow pad lies on its top: tilted along the slope of the surface (the tray falls toward the machine's front),
+/// and the height of its middle. A flat pad at `top` where the surface is not known.
+fn pad_lie(machine: &heal_scene::Machine, tops: Option<&firered_native_prototype::rooms::Tops>, top: f32) -> (Quat, f32) {
+    let Some(t) = tops else { return (Quat::IDENTITY, top) };
+    let f = machine.front.step();
+    let [w, d] = machine.rect.size();
+    let deep = (f.0 as f32).abs() * w + (f.1 as f32).abs() * d;
+    let slope = (t.at(0.5, 0.85) - t.at(0.5, 0.15)) / (0.7 * deep.max(1e-3));
+    let normal = Vec3::new(-slope * f.0 as f32, 1., -slope * f.1 as f32).normalize();
+    (Quat::from_rotation_arc(Vec3::Y, normal), t.at(0.5, 0.5))
+}
+
 /// The close view of the machine's balls: the camera on the machine's front side looking along it, the box of the machine's SIX places
 /// (and the balls' own size) widened so that the row spans a third of the picture's width, from slightly above. The same framing
 /// whatever the team's size (as Let's Go's own healing shot): one function gives the six places, the view is made from all six.
@@ -180,12 +192,17 @@ pub(super) fn update(
         if let Some(nurse) = nurse_of(map, field.selected_person()).filter(|_| map.indoor) {
             if let Some(machine) = heal_scene::machine(map, nurse.at) {
                 let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
-                let drawn = built.and_then(|(look, _)| look.pieces.get("healing machine").map(|a| a.size.y));
-                let top = drawn.unwrap_or(FLAT_TOP);
+                let art = built.and_then(|(look, _)| look.pieces.get("healing machine"));
+                let drawn = art.map(|a| a.size.y);
+                let tops = art.and_then(|a| a.tops.as_ref());
                 let keys = ball_models(&team, &|k| catalog.has(k));
-                heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let timeline = Timeline::new(team.len());
                 let spots = heal_scene::places(&machine, timeline.mons);
+                // BL-3269: each ball stands on the machine's surface where it lies (its back panel is higher than its tray); the machine's
+                // highest point only where its surface is not known (an import from before).
+                let levels = heal_scene::heights(&machine, tops, &spots, drawn.unwrap_or(FLAT_TOP));
+                let top = if levels.is_empty() { drawn.unwrap_or(FLAT_TOP) } else { levels.iter().sum::<f32>() / levels.len() as f32 };
+                heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let [cx, cz] = machine.rect.centre();
                 let [w, d] = machine.rect.size();
                 let hidden = || (Visibility::Hidden, NotShadowCaster, NotShadowReceiver, HealPart);
@@ -194,7 +211,7 @@ pub(super) fn update(
                 let plain_material = materials.add(StandardMaterial { base_color: Color::srgb(0.9, 0.15, 0.12), perceptual_roughness: 0.4, ..default() });
                 let mut balls = Vec::new();
                 for (k, at) in spots.iter().enumerate() {
-                    let base = seat(top, *at);
+                    let base = seat(levels[k], *at);
                     let root = match keys.get(k).copied().flatten() {
                         Some(key) => c.spawn((SceneRoot(catalog.scene(key)), Transform::from_translation(base).with_scale(Vec3::ZERO), hidden())).id(),
                         None => c.spawn((Mesh3d(plain.clone()), MeshMaterial3d(plain_material.clone()), Transform::from_translation(base + Vec3::Y * BALL_RADIUS).with_scale(Vec3::ZERO), hidden())).id(),
@@ -204,7 +221,8 @@ pub(super) fn update(
                     balls.push(Ball { plain: keys.get(k).copied().flatten().is_none(), root, halo, halo_material });
                 }
                 let pad_material = glow_material(&mut materials);
-                let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, top + 0.006, cz).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
+                let (tilt, pad_at) = pad_lie(&machine, tops, top);
+                let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, pad_at + 0.006, cz).with_rotation(tilt).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
                 let light = c
                     .spawn((
                         PointLight { color: Color::srgb(WARM[0], WARM[1], WARM[2]), intensity: 0., range: 4., shadows_enabled: false, ..default() },

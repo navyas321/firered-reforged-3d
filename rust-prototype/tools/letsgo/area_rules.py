@@ -139,6 +139,37 @@ def standing_samples(p, ground, dy=0.0):
     return out
 
 
+STACK_GAP = 0.05   # S-30: parts of one prop touch: no more than this (tiles) between one's top and the next's bottom
+
+
+def top_of(p):
+    return max(v[1] for _, tri in p['tris'] for v in tri)
+
+
+def stacked(props):
+    """S-30: a prop (a lamp post) is made of parts one above the other (base, pole, head). Parts whose boxes overlap on the
+    ground and whose heights touch are ONE prop: it stands, goes or is checked as a whole, by its lowest part. Judged one
+    part at a time a lamp whose pole stood on a path was taken away and its head, whose middle fell in the next cell, hung in
+    the air (Viridian City)."""
+    n = len(props)
+    parent = list(range(n))
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    tops = [top_of(p) for p in props]
+    for i in range(n):
+        for j in range(i + 1, n):
+            a, b = props[i]['bbox'], props[j]['bbox']
+            if a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3]                     and props[i]['low'] <= tops[j] + STACK_GAP and props[j]['low'] <= tops[i] + STACK_GAP:
+                parent[find(j)] = find(i)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(props[i])
+    return list(groups.values())
+
+
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
 
 
@@ -198,8 +229,10 @@ def things(parts):
     for i, p in enumerate(trees):
         out.setdefault(('tree', find(i)), []).append(p)
     for p in parts:
-        if p['kind'] in ('prop', 'fence', 'sign', 'building', 'door'):
+        if p['kind'] in ('fence', 'sign', 'building', 'door'):
             out[(p['kind'], p['key'])] = [p]
+    for i, ps in enumerate(stacked([p for p in parts if p['kind'] == 'prop'])):
+        out[('prop', i)] = ps
     res = []
     for (kind, _), ps in out.items():
         x0 = min(p['bbox'][0] for p in ps)
@@ -207,10 +240,24 @@ def things(parts):
         z0 = min(p['bbox'][2] for p in ps)
         z1 = max(p['bbox'][3] for p in ps)
         stem = [p for p in ps if any('miki' in (n or '').lower() for n, _ in p['tris'])]
+        if kind == 'prop':
+            stem = [min(ps, key=lambda p: p['low'])]     # S-30: a prop stands where its base stands
         centre = ((sum(p['centre'][0] for p in stem) / len(stem), sum(p['centre'][1] for p in stem) / len(stem)) if stem
                   else ((x0 + x1) / 2, (z0 + z1) / 2))
         res.append(dict(kind=kind, parts=ps, centre=centre, bbox=(x0, x1, z0, z1)))
     return res
+
+
+PROP_ON_GROUND = 0.3   # S-30: tiles
+
+
+def prop_off_ground(t, ground, lift=None):
+    """S-30: by how much a prop's lowest part stands above (+) or below (-) the ground under it, when more than
+    PROP_ON_GROUND, else None. `lift` as in standing_samples_of."""
+    base = min(t['parts'], key=lambda p: p['low'])
+    x, z = base['centre']
+    d = base['low'] + (lift(x, z) if lift else 0.0) - ground(x, z)
+    return d if abs(d) > PROP_ON_GROUND else None
 
 
 def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
@@ -259,6 +306,11 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
         alive[worst[0]] = False
     gone += [t for t, a in zip(rest, alive) if not a]
     kept = [t for t, a in zip(rest, alive) if a and t['kind'] != 'building']
+    # S-30: a prop stands ON the ground: its lowest geometry, where it will be drawn, is within PROP_ON_GROUND of the ground
+    # under it. One that hangs above it (or is sunk below it) is a piece of something that is not here: taken away.
+    off = [t for t in kept if t['kind'] == 'prop' and prop_off_ground(t, ground, lift)]
+    gone += off
+    kept = [t for t in kept if t not in off]
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
 
 

@@ -6,6 +6,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
+### What's new in 0.11.2
+
+- **Viridian City's lamp posts stand on the ground,** and the ground from Viridian City on is one level where FireRed has it, without striped steps.
+- **Balls and POKéDEXes rest on their furniture:** the Pokémon Center's balls sit on the healing machine's tray while it heals, and Professor Oak's balls and POKéDEXes lie on his table and desk.
+- **Fire Pokémon's flames are drawn whole:** Charmander's tail and the other fire Pokémon.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the changed Let's Go scenery, rooms and Pokémon again.
+
+**Not yet:** the game's memory use at start, invisible walls in a few places, Pallet Town's water and the floating sign in Viridian Forest.
+
 ### What's new in 0.11.1
 
 - **Setup makes 0.11.0's new scene songs:** updating to 0.11.0 stopped at the music on a short tune (JIGGLYPUFF's song). Open the new setup and click **Update**; your saves and settings are kept.
