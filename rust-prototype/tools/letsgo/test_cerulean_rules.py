@@ -55,6 +55,8 @@ def test_cerulean_materials_have_their_kinds():
     assert k('fountain01_01_area04') == 'prop' and sk.is_fountain('fountain01_01_area04') and not sk.is_fountain('lamp01')
     assert k('stairs01_03_area04') == 'paving' and sk.is_ground('stairs01_03_area04')
     assert sk.door_kind('route25_sea_cottage') == 'house'
+    for n in ('masaki_house01_area04', 'masaki_roof01_area04'):          # BILL's cottage outside (P2): a building of its own
+        assert k(n) == 'building', n
     assert sk.door_kind('doorway_01_pc') == 'pc' and sk.door_kind('cerulean_gym') == 'gym'
 
 
@@ -150,6 +152,11 @@ def test_the_decks_highest_up_facing_triangle_is_the_walking_surface():
     assert cells == {(x, z) for x in (2, 3, 4) for z in range(4)}              # only the walkable cells; never a rail (X) cell
     other = part(quad('wall01', 0, 1, 0, 1, 3.0), 'building')
     assert f.deck_surface([other], fm, RES) == {}
+
+
+def test_a_model_that_draws_two_maps_takes_the_root_of_the_map_made():
+    src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "rows_by_model.update({r['model']: r for r in rows})" in src      # CE-8: town004_00 is Cerulean's and Route 24's
 
 
 def test_a_ramped_end_piece_gives_its_slope_and_a_wall_gives_nothing():

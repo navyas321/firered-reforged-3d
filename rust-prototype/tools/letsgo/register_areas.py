@@ -365,6 +365,15 @@ def register(romfs, rows, log=print, released=None):
                     to['how'] = 'chain from ' + frm + ', settled'
                 placed[to['map']] = to
                 queue.append(to['map'])
+                # CE-8: the other models of the same map in the frame (a map drawn by two models of one area) share its start
+                for other in frame:
+                    if other['map'] == to['map'] and other is not to:
+                        other['chain'] = start
+                        if other['model'] in released:
+                            other['root'], other['how'] = tuple(float(v) for v in released[other['model']]), 'released'
+                        else:
+                            other['root'] = settle(other['_raster'], maps[other['map']], start, other['_cave'])
+                            other['how'] = 'chain from ' + frm + ', settled'
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
         mine = [mdl for mdl in models if mdl['map'] == mid]
         for mdl, band in zip(mine, bands(maps[mid], mine)):

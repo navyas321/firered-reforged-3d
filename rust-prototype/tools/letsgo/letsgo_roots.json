@@ -434,6 +434,69 @@
     -82.0,
     10.0
    ]
+  },
+  {
+   "map": "route24",
+   "area": "area04",
+   "model": "road024_00",
+   "root": [
+    -94.0,
+    50.0
+   ],
+   "how": "chain from cerulean, chain start (register_areas.py settles it on the game files)",
+   "band": [
+    0,
+    24,
+    0,
+    36
+   ],
+   "cave": false,
+   "chain_start": [
+    -94.0,
+    50.0
+   ]
+  },
+  {
+   "map": "route24",
+   "area": "area04",
+   "model": "town004_00",
+   "root": [
+    -94.0,
+    50.0
+   ],
+   "how": "chain from cerulean, chain start (register_areas.py settles it on the game files)",
+   "band": [
+    0,
+    24,
+    32,
+    40
+   ],
+   "cave": false,
+   "chain_start": [
+    -94.0,
+    50.0
+   ]
+  },
+  {
+   "map": "route25",
+   "area": "area04",
+   "model": "road025_00",
+   "root": [
+    -118.0,
+    50.0
+   ],
+   "how": "chain from route24, chain start (register_areas.py settles it on the game files)",
+   "band": [
+    0,
+    72,
+    0,
+    20
+   ],
+   "cave": false,
+   "chain_start": [
+    -118.0,
+    50.0
+   ]
   }
  ]
 }

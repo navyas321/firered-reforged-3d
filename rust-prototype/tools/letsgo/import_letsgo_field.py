@@ -54,6 +54,8 @@ MAPS = {
     'route22': dict(),
     'route4': dict(),
     'cerulean': dict(),
+    'route24': dict(),
+    'route25': dict(),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -1316,6 +1318,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
     # written once), the last of its scenes.
     rows_by_model = {r['model']: r for rows_ in plan().values() for r in rows_}
+    rows_by_model.update({r['model']: r for r in rows})     # CE-8: a model that draws two maps (town004_00: Cerulean, Route 24) has this map's root here
     made_things = {}
 
     def place_fills(skip_cells):
