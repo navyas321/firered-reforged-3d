@@ -230,8 +230,12 @@ pub(super) fn draw(
     let data = &session.data;
     let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };
     let picture = model.unwrap_or_else(|| portraits.of_kind(&server, &flow.key));
-    let root = c
-        .spawn((full.clone(), GlobalZIndex(t::MENU_Z), AfterCatchUi, DexPageRoot, if flow.stage == FlowStage::Dex { Visibility::Hidden } else { Visibility::Inherited }))
+    let mut spawned = c.spawn((full.clone(), GlobalZIndex(t::MENU_Z), AfterCatchUi));
+    // Only the page's own screen waits for the white (the question and the naming screen are shown at once).
+    if flow.stage == FlowStage::Dex {
+        spawned.insert((DexPageRoot, Visibility::Hidden));
+    }
+    let root = spawned
         .with_children(|root| match flow.stage {
             FlowStage::Dex => {
                 // The kind's page (DexScreen_RegisterMonToPokedex): number, name, category, height, weight, FireRed's entry text.
