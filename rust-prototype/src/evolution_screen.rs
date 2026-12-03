@@ -1160,7 +1160,7 @@ mod tests {
     fn the_evolution_song_ends_with_the_evolution_and_gives_the_map_its_song_back() {
         let mut evo = Evolution::default();
         assert_eq!(evo.theme(), None, "no scene: the map's song");
-        evo.run = Some(Run { slot: 0, name: "X".into(), into: 1, phase: Phase::Hold(2.0) });
+        evo.run = Some(Run { slot: 0, name: "X".into(), into: 1, phase: Phase::Hold(2.0), trade: None });
         assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "silence until the intro is over");
         evo.cues.song_on = true;
         assert_eq!(evo.theme(), Some("song-264"));
