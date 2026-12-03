@@ -1953,6 +1953,30 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     floor.spawn(c, meshes, look.floor.0.clone());
+    // RC-27: a pool (Misty's gym) is water below the walkways: the water's surface under each of its cells, and the walkways'
+    // edges (in the floor's own picture) going down to it.
+    if !plan.water.is_empty() {
+        const DEPTH: f32 = 0.3;
+        let mut surface = Quads::default();
+        let mut edges = Quads::default();
+        for cell in &plan.water {
+            let r = Rect::of_cell(*cell);
+            surface.floor(r, -DEPTH, 1.);
+            for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
+                let o = cell.offset(d);
+                if !plan.floor.contains(&o) {
+                    continue;
+                }
+                let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
+                let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
+                let (lo, hi) = (Vec3::new(x, -DEPTH, z) - along, Vec3::new(x, -DEPTH, z) + along);
+                let up = Vec3::new(0., DEPTH, 0.);
+                edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.3], [0., 0.3]]);
+            }
+        }
+        surface.spawn(c, meshes, a.colors[WATER].clone());
+        edges.spawn(c, meshes, look.floor.0.clone());
+    }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
     // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
     // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
