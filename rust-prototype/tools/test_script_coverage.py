@@ -53,12 +53,6 @@ NOT_YET_GROUPS = {
     'move tutors': {
         'ChooseMonForMoveTutor': 'the move tutors (PEWTER Museum, Route 4): the team chooser for a tutor',
     },
-    'trades': {
-        'GetTradeSpecies': "the in-game trades (Route 2's REYLEY, Cerulean House 3's; the stretch's UndergroundPath_NorthEntrance_EventScript_Saige, Route11_EastEntrance_2F_EventScript_Turner, VermilionCity_House2_EventScript_Elyssa)",
-        'GetInGameTradeSpeciesInfo': 'the in-game trades (same scripts)',
-        'CreateInGameTradePokemon': 'the in-game trades (same scripts)',
-        'DoInGameTradeScene': 'the in-game trades (same scripts)',
-    },
     'Cable Club': {
         'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
         'setwarp': "the Centers' Cable Club rooms (link play)",

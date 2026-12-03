@@ -984,13 +984,17 @@ impl Vm {
             "bufferspeciesname" => {
                 let i = self.byte(data)? as usize;
                 let species = self.value(data, state)?;
-                let name = core
-                    .ids
-                    .iter()
-                    .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
-                    .map(|(k, _)| k.strip_prefix("SPECIES_").unwrap_or(k))
-                    .ok_or_else(|| format!("Unknown species {species}"))?;
-                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name.into();
+                // gSpeciesNames (species_names.h): "MR. MIME", "FARFETCH'D", "NIDORAN" with its sign; the id's own name where the table has none.
+                let name = match core.species_labels.get(&species) {
+                    Some(label) => label.clone(),
+                    None => core
+                        .ids
+                        .iter()
+                        .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
+                        .map(|(k, _)| k.strip_prefix("SPECIES_").unwrap_or(k).to_string())
+                        .ok_or_else(|| format!("Unknown species {species}"))?,
+                };
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
             }
             "bufferleadmonspeciesname" => {
                 let i = self.byte(data)? as usize;

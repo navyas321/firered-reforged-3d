@@ -20,6 +20,13 @@
 //! A held button hurries nothing. A kind without a Let's Go model keeps its picture (the battle picture) through the same steps.
 //! Only the level method acts after a battle, and only into a kind the battles can run (N-11: otherwise it waits for a later
 //! level-up).
+//!
+//! The same stage plays an in-game trade (`Trade`, trade_scene.c DoInGameTradeScene; a script's `special DoInGameTradeScene`): the
+//! player's Pokémon goes into its ball ("X will be sent to Y." with its cry, "Bye-bye, X!"), the two balls cross (SE_WARP_OUT,
+//! SE_WARP_IN) and the other Pokémon's ball comes down, bounces and opens; the new Pokémon stands there ("Y sent over Z." with its
+//! cry), FireRed's fanfare (MUS_EVOLVED), "Take good care of Z!" until A. The music is MUS_EVOLUTION all through, as
+//! FireRed's STATE_START plays it. Its times are `trade_look` and the TRADE_ table, FireRed's frame counts (60 a second) where
+//! the C has them (80 frames to "Bye-bye", 250 frames of fanfare before "Take good care", 60 frames after it); B stops nothing.
 use super::letsgo_material::{self, FieldMaterial};
 use super::models::{self, Catalog, Role};
 use super::persistence::Session;
@@ -83,6 +90,29 @@ const PULSE_F0: f32 = 1.2;
 const PULSE_F1: f32 = 4.2;
 /// The model stands this much above the middle of the picture (the text box takes the bottom), as a share of the distance.
 const LIFT: f32 = 0.085;
+// The trade's table (seconds from its start; trade_scene.c DoTradeAnim_Wireless counts frames at 60 a second).
+/// "Bye-bye, X!": 80 frames after "X will be sent to Y." (STATE_BYE_BYE), and the Pokémon goes into its ball.
+const TRADE_BYE_AT: f32 = 80. / 60.;
+/// The Pokémon is taken into the ball over this long.
+const TRADE_IN_SECS: f32 = 0.5;
+/// The player's ball leaves (rising out of the picture) and the other ball comes down, crossing it; SE_WARP_OUT at the start of
+/// the crossing and SE_WARP_IN when they pass (STATE_WAIT_FADE_IN_TO_CROSSING, STATE_CROSSING_MON_PICS_MOVE).
+const TRADE_OUT_AT: f32 = 3.0;
+const TRADE_OUT_SECS: f32 = 1.6;
+const TRADE_DROP_AT: f32 = 3.4;
+const TRADE_PASS_AT: f32 = 3.9;
+/// The ball lands and bounces four times (sTradeBallVerticalVelocityTable's four bounces, SE_BALL_BOUNCE_1 to 4), then rests.
+const TRADE_LAND_AT: f32 = 4.6;
+const TRADE_BOUNCES: [(f32, f32, f32); 4] = [(4.6, 0.35, 0.55), (4.95, 0.35, 0.3), (5.3, 0.3, 0.16), (5.6, 0.3, 0.07)];
+/// The ball opens (SE_BALL_OPEN) and the other Pokémon stands out of it, white at first.
+const TRADE_OPEN_AT: f32 = 6.4;
+/// "Y sent over Z." with Z's cry (STATE_NEW_MON_MSG).
+const TRADE_SENT_OVER_AT: f32 = 6.6;
+/// "Take good care of Z!": the cry, then the fanfare, then 250 frames (STATE_TAKE_CARE_OF_MON).
+const TRADE_CARE_AT: f32 = TRADE_SENT_OVER_AT + 1.2 + 250. / 60.;
+/// 60 frames later the line waits for A (STATE_AFTER_NEW_MON_DELAY, STATE_END_LINK_TRADE).
+const TRADE_END_AT: f32 = TRADE_CARE_AT + 60. / 60.;
+const _: () = assert!(TRADE_BYE_AT + TRADE_IN_SECS < TRADE_OUT_AT && TRADE_DROP_AT < TRADE_PASS_AT && TRADE_PASS_AT < TRADE_LAND_AT && TRADE_BOUNCES[3].0 + TRADE_BOUNCES[3].1 < TRADE_OPEN_AT && TRADE_OPEN_AT < TRADE_SENT_OVER_AT);
 /// How many lights fly in, and how many specks of dust fall.
 const LIGHTS: u32 = 56;
 const DUST: u32 = 44;
@@ -216,6 +246,70 @@ pub(super) fn look_at(t: f32) -> Look {
     }
 }
 
+/// The stage `t` seconds into a trade: the player's Pokémon taken into its ball (it shrinks and whitens), the other one standing out
+/// of its ball white and draining to its colours; the balls themselves are `trade_balls`.
+pub(super) fn trade_look(t: f32) -> Look {
+    let t = t.clamp(0., TRADE_END_AT);
+    let ramp = |from: f32, to: f32| smooth((t - from) / (to - from));
+    let bell = |centre: f32, width: f32| (1. - (t - centre).abs() / width).clamp(0., 1.);
+    let taken = ramp(TRADE_BYE_AT, TRADE_BYE_AT + TRADE_IN_SECS);
+    Look {
+        old_size: 1. - taken,
+        old_white: taken,
+        new_size: ramp(TRADE_OPEN_AT, TRADE_OPEN_AT + 0.7),
+        new_white: 1. - ramp(TRADE_OPEN_AT + 0.2, TRADE_OPEN_AT + 1.4),
+        ball: 0.,
+        glow: 0.45 * bell(TRADE_BYE_AT + 0.25, 0.45) + 0.6 * bell(TRADE_OPEN_AT + 0.3, 0.7),
+        charge: 0.,
+        rays: 0.,
+        warm: 0.,
+        dust: ramp(TRADE_OPEN_AT + 0.6, TRADE_OPEN_AT + 1.4),
+        flash: 0.,
+        dolly: DOLLY_REST,
+        focus_new: t >= TRADE_OPEN_AT,
+    }
+}
+
+/// Where the two balls are `t` seconds into a trade: (size 0 to 1, x, height of its foot), the distances in model heights. The
+/// player's ball takes the Pokémon in, rests, then rises out of the picture; the other ball comes down from above crossing it,
+/// lands, bounces four times (`TRADE_BOUNCES`: start, length, height), rests, and shuts out at the opening.
+pub(super) fn trade_balls(t: f32) -> [(f32, f32, f32); 2] {
+    let ramp = |from: f32, to: f32| smooth((t - from) / (to - from));
+    const REST: f32 = 0.0;
+    const TOP: f32 = 2.0;
+    // The player's ball: grows where the Pokémon stood, drops to the floor beside it, rests, rises away.
+    let mine = {
+        let size = ramp(TRADE_BYE_AT, TRADE_BYE_AT + TRADE_IN_SECS) * (1. - ramp(TRADE_OUT_AT + TRADE_OUT_SECS - 0.2, TRADE_OUT_AT + TRADE_OUT_SECS));
+        let drop = ramp(TRADE_BYE_AT + 0.2, TRADE_BYE_AT + 0.8);
+        let rise = ramp(TRADE_OUT_AT, TRADE_OUT_AT + TRADE_OUT_SECS);
+        (size, lerp(0., -0.45, rise) + lerp(0., -0.2, drop), lerp(0.5, REST, drop) + TOP * rise * rise)
+    };
+    // The other ball: it falls (quickening) from the top, crossing the first, then bounces.
+    let fall = ((t - TRADE_DROP_AT) / (TRADE_LAND_AT - TRADE_DROP_AT)).clamp(0., 1.);
+    let mut height = lerp(TOP, REST, fall);
+    for (start, length, hop) in TRADE_BOUNCES {
+        if t >= start && t < start + length {
+            let u = (t - start) / length;
+            height = REST + hop * 4. * u * (1. - u);
+        }
+    }
+    let theirs = ((t >= TRADE_DROP_AT) as u8 as f32 * (1. - ramp(TRADE_OPEN_AT, TRADE_OPEN_AT + 0.4)), lerp(0.45, 0., fall), height);
+    [mine, theirs]
+}
+
+/// FireRed's four lines of the trade (strings.c gText_XWillBeSentToY, gText_ByeByeVar1, gText_XSentOverY, gText_TakeGoodCareOfX) at `t`.
+fn trade_line(run: &Run, trade: &Trade, t: f32) -> String {
+    if t < TRADE_BYE_AT {
+        format!("{} will be\nsent to {}.", run.name, trade.ot_name)
+    } else if t < TRADE_SENT_OVER_AT {
+        format!("Bye-bye, {}!", run.name)
+    } else if t < TRADE_CARE_AT {
+        format!("{} sent over {}.", trade.ot_name, trade.new_name)
+    } else {
+        format!("Take good care of {}!", trade.new_name)
+    }
+}
+
 /// The look of a stopped scene `s` seconds after the stop, which came at `at` seconds into it: what was there grows back.
 pub(super) fn stopped_look(at: f32, s: f32) -> Look {
     look_at(at).toward(Look::rest(), s / STOP_BACK_SECS)
@@ -250,9 +344,23 @@ pub(super) enum Phase {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Run {
     pub slot: usize,
+    /// The name of the Pokémon on the stage at the start (its nickname): the one evolving, or the one sent away.
     pub name: String,
+    /// The kind it becomes, or (a trade) the kind it is traded for.
     pub into: u16,
     pub phase: Phase,
+    /// Set for an in-game trade: the same stage, FireRed's trade scene's lines (`trade_look`, `trade_balls`).
+    pub trade: Option<Trade>,
+}
+
+/// What an in-game trade's scene says and shows besides the Pokémon sent: the other trainer's name, the nickname of the Pokémon that
+/// comes (STR_VAR_1 and STR_VAR_3 of TradeBufferOTnameAndNicknames) and the balls of the two (the player's own, and the POKe BALL
+/// of the one coming).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Trade {
+    pub ot_name: String,
+    pub new_name: String,
+    pub balls: [u16; 2],
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -272,6 +380,13 @@ struct Cues {
     song_on: bool,
     swapped: bool,
     fanfare_waits: bool,
+    // A trade's sounds and its change, each once (`trade_update`).
+    bye: bool,
+    out: bool,
+    pass: bool,
+    bounces: u8,
+    opened: bool,
+    sent_over: bool,
 }
 
 #[derive(Resource, Default)]
@@ -286,9 +401,25 @@ pub(super) struct Evolution {
     /// The stop button may stop the scene on screen (stop_tap).
     stop_armed: bool,
     cues: Cues,
+    /// A trade's Pokémon that comes (CreateInGameTradePokemon's gEnemyParty[0]): it takes the sent one's place when the ball opens.
+    pub incoming: Option<firered_native_prototype::core::Pokemon>,
 }
 
 impl Evolution {
+    /// One frame of a trade's run (`trade_update`, then the fanfare after the cry); true when A has ended it, which clears the run.
+    /// The one place a trade is advanced: the game's update and the tests' keys both come here.
+    pub(super) fn advance_trade(&mut self, session: &mut Session, sound: &mut SoundPlayer, dt: f32, ok: bool) -> bool {
+        let Some(run) = self.run.as_mut().filter(|r| r.trade.is_some()) else { return false };
+        let done = trade_update(run, &mut self.cues, &mut self.incoming, session, sound, dt, ok);
+        if done {
+            self.run = None;
+            self.cues = Cues::default();
+            self.just_closed = true;
+        }
+        fanfare_after_cry(&mut self.cues, sound);
+        done
+    }
+
     pub fn blocks_field(&self) -> bool {
         self.run.is_some() || self.just_closed
     }
@@ -299,6 +430,10 @@ impl Evolution {
     /// BL-3263: the evolution song never plays on through the lines that wait or into the overworld).
     pub fn theme(&self) -> Option<&'static str> {
         let run = self.run.as_ref()?;
+        // FireRed's STATE_START: PlayNewMapMusic(MUS_EVOLUTION) for the whole trade.
+        if run.trade.is_some() {
+            return Some("song-264");
+        }
         Some(match run.phase {
             Phase::Hold(_) if self.cues.song_on && !self.cues.swapped => "song-264",
             _ => super::music::NO_SONG,
@@ -309,6 +444,12 @@ impl Evolution {
 /// FireRed's three lines (battle_message.c gText_PkmnIsEvolving, gText_CongratsPkmnEvolved,
 /// gText_PkmnStoppedEvolving), without their control codes.
 pub(super) fn line(run: &Run, into_name: &str) -> String {
+    if let Some(trade) = &run.trade {
+        return match run.phase {
+            Phase::Hold(t) => trade_line(run, trade, t),
+            _ => trade_line(run, trade, TRADE_END_AT),
+        };
+    }
     match run.phase {
         Phase::Hold(_) | Phase::Stopping(..) => format!("What?\n{} is evolving!", run.name),
         Phase::Done => format!("Congratulations! Your {}\nevolved into {into_name}!", run.name),
@@ -327,7 +468,7 @@ pub(super) fn next_run(queue: &mut VecDeque<usize>, session: &Session, runnable:
         // An EVERSTONE holder does not evolve (GetEvolutionTargetSpecies, D-275).
         if let Some(into) = session.data.evolution_target(m).filter(|k| runnable(*k)) {
             let name = m.nickname.clone().unwrap_or_else(|| super::team_screen::species_name(&session.data, m.species));
-            return Some(Run { slot, name, into, phase: Phase::Hold(0.) });
+            return Some(Run { slot, name, into, phase: Phase::Hold(0.), trade: None });
         }
     }
     None
@@ -386,6 +527,13 @@ pub(super) fn update(
     let ok = [KeyCode::Space, KeyCode::Enter].iter().any(|k| keys.just_pressed(*k)) || new_stop_press;
     let Some(run) = evo.run.as_mut() else { return };
     let cry = |sound: &mut SoundPlayer, species: u16| sound.sounds.cry(species, CryMode::Normal, 0);
+    if run.trade.is_some() {
+        // A trade: B stops nothing, and the scene's end is A.
+        if evo.advance_trade(&mut session, &mut sound, dt, ok) {
+            hand.by_key();
+        }
+        return;
+    }
     match run.phase {
         Phase::Hold(s) if stop && stoppable(s) => {
             run.phase = Phase::Stopping(s, 0.);
@@ -453,10 +601,78 @@ pub(super) fn update(
         }
         Phase::Done | Phase::Stopped => {}
     }
-    // FireRed plays the fanfare when the new kind's cry is over.
-    if evo.cues.fanfare_waits && !sound.sounds.cry_waiting() {
-        evo.cues.fanfare_waits = false;
+    fanfare_after_cry(&mut evo.cues, &mut sound);
+}
+
+/// FireRed plays the fanfare when the new kind's cry is over.
+fn fanfare_after_cry(cues: &mut Cues, sound: &mut SoundPlayer) {
+    if cues.fanfare_waits && !sound.sounds.cry_waiting() {
+        cues.fanfare_waits = false;
         sound.sounds.hook("evolved");
+    }
+}
+
+/// One frame of a trade (trade_scene.c DoTradeAnim_Wireless, the states an in-game trade runs): the sounds at their moments, the
+/// change (TradeMons, 1054) when the ball opens, "Take good care" waiting for A. True when A ends it.
+fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_native_prototype::core::Pokemon>, session: &mut Session, sound: &mut SoundPlayer, dt: f32, ok: bool) -> bool {
+    match run.phase {
+        Phase::Hold(s) => {
+            let t = s + dt;
+            let fx = |sound: &mut SoundPlayer, name: &str| sound.sounds.effect(name);
+            if !cues.cried {
+                // STATE_SEND_MSG: the line and the cry of the Pokémon sent (an egg has none; the game has no eggs).
+                cues.cried = true;
+                if let Some(m) = session.state.party.get(run.slot) {
+                    sound.sounds.cry(m.species, CryMode::Normal, 0);
+                }
+            }
+            if !cues.bye && t >= TRADE_BYE_AT {
+                cues.bye = true;
+                fx(sound, "SE_BALL");
+            }
+            if !cues.out && t >= TRADE_OUT_AT {
+                cues.out = true;
+                fx(sound, "SE_WARP_OUT");
+            }
+            if !cues.pass && t >= TRADE_PASS_AT {
+                cues.pass = true;
+                fx(sound, "SE_WARP_IN");
+            }
+            while usize::from(cues.bounces) < TRADE_BOUNCES.len() && t >= TRADE_BOUNCES[usize::from(cues.bounces)].0 {
+                fx(sound, ["SE_BALL_BOUNCE_1", "SE_BALL_BOUNCE_2", "SE_BALL_BOUNCE_3", "SE_BALL_BOUNCE_4"][usize::from(cues.bounces)]);
+                cues.bounces += 1;
+            }
+            if !cues.opened && t >= TRADE_OPEN_AT {
+                // The ball opens on the stage only: the party and the POKeDEX change when A ends the last line (below), as the C's
+                // STATE_TRY_EVOLUTION does after STATE_END_LINK_TRADE's wait for A (trade_scene.c 1776).
+                cues.opened = true;
+                fx(sound, "SE_BALL_OPEN");
+            }
+            if !cues.sent_over && t >= TRADE_SENT_OVER_AT {
+                // STATE_NEW_MON_MSG: the line and the cry of the one that came; the fanfare follows the cry (STATE_TAKE_CARE_OF_MON).
+                cues.sent_over = true;
+                sound.sounds.cry(run.into, CryMode::Normal, 0);
+                cues.fanfare_waits = true;
+            }
+            run.phase = if t >= TRADE_END_AT { Phase::Done } else { Phase::Hold(t) };
+            false
+        }
+        // STATE_END_LINK_TRADE waits for A; STATE_TRY_EVOLUTION then calls TradeMons (1054): the Pokémon that came (at friendship 70:
+        // `Pokemon::from_in_game_trade`) takes the sent one's place, and the POKeDEX has it (UpdatePokedexForReceivedMon). Nothing else
+        // changes: the script's flag is the script's to set after the scene, and the scene counts as the script running meanwhile.
+        Phase::Done if ok => {
+            if let Some(got) = incoming.take() {
+                let Session { state, error, .. } = session;
+                if let Err(e) = state.pokedex.set_caught(got.species, got.personality) {
+                    *error = e;
+                }
+                if let Some(place) = state.party.get_mut(run.slot) {
+                    *place = got;
+                }
+            }
+            true
+        }
+        _ => false,
     }
 }
 
@@ -494,6 +710,8 @@ struct Parts {
     floor: Entity,
     backdrop: Entity,
     rays: Vec<(Entity, Entity)>,
+    /// A trade's two balls (the player's own, then the other one's): empty for an evolution.
+    balls: Vec<Actor>,
     lights: Vec<Entity>,
     dust: Vec<Entity>,
     halo_mat: Handle<StandardMaterial>,
@@ -564,6 +782,24 @@ fn glow_material(mats: &mut Assets<StandardMaterial>, texture: &Handle<Image>, c
 }
 
 /// The model of a kind put on the stage at `at`, or (a kind without one) its picture on a card.
+/// A ball for a trade: Let's Go's model of it (the kind of ball the Pokémon was caught in, the same keys the battle and the Center's
+/// healing use), or a plain sphere where not even the POKe BALL's is in the game. Both are the model's real size, 8.5 cm across.
+fn spawn_ball(c: &mut Commands, catalog: Option<&Catalog>, mats: &mut Assets<StandardMaterial>, sphere: &Handle<Mesh>, layers: &RenderLayers, ball: u16, at: Vec3) -> Actor {
+    let key = super::battle_stage::ball_key(ball);
+    if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
+        let entity = models::spawn(c, catalog, key, Role::Portrait(SLOT), at);
+        return Actor { entity, height: BALL_SIZE, middle: 0., base: None, picture: None, owned: HashMap::new() };
+    }
+    let material = mats.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
+    let entity = c.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(material), Transform::from_translation(at).with_scale(Vec3::splat(BALL_SIZE)), Visibility::Inherited, layers.clone())).id();
+    Actor { entity, height: BALL_SIZE, middle: BALL_SIZE * 0.5, base: Some(Vec3::splat(BALL_SIZE)), picture: None, owned: HashMap::new() }
+}
+
+/// The ball model is 8.5 cm across at its own size (battle_stage.rs BALL_SCALE).
+const BALL_SIZE: f32 = 0.085;
+/// A trade's ball is drawn this share of the height of the Pokémon in view across.
+const TRADE_BALL_SHARE: f32 = 0.25;
+
 fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &AssetServer, mats: &mut Assets<StandardMaterial>, card: &Handle<Mesh>, layers: &RenderLayers, key: &str, at: Vec3) -> Actor {
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
         let entity = models::spawn(c, catalog, key, Role::Portrait(SLOT), at);
@@ -600,7 +836,7 @@ pub(super) fn stage(
     let Some(run) = evo.run.as_ref() else {
         if let Some(p) = st.parts.take() {
             // Everything of light hangs from the camera and goes with it (a despawn takes the children): each entity once.
-            for e in [p.camera, p.light, p.old.entity, p.new.entity, p.floor] {
+            for e in [p.camera, p.light, p.old.entity, p.new.entity, p.floor].into_iter().chain(p.balls.iter().map(|b| b.entity)) {
                 c.entity(e).despawn();
             }
         }
@@ -621,6 +857,10 @@ pub(super) fn stage(
         let cat = catalog.as_deref();
         let old = spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &from_key, AT);
         let new = spawn_actor(&mut c, cat, &server, &mut mats, &card, &layers, &into_key, AT + HIDE);
+        let balls = match &run.trade {
+            Some(trade) => trade.balls.iter().map(|b| spawn_ball(&mut c, cat, &mut mats, &ball_mesh, &layers, *b, AT + HIDE)).collect(),
+            None => Vec::new(),
+        };
         let camera = c
             .spawn((
                 Camera3d::default(),
@@ -654,11 +894,13 @@ pub(super) fn stage(
         }
         let lights = (0..LIGHTS).map(|_| hang(&mut c, &card, &spark_mat)).collect();
         let dust = (0..DUST).map(|_| hang(&mut c, &card, &dust_mat)).collect();
-        st.parts = Some(Parts { image, camera, light, old, new, ball, halo, floor, backdrop, rays, lights, dust, halo_mat, rays_mat, floor_mat, back_mat, clock: 0., charge_phase: 0. });
+        st.parts = Some(Parts { image, camera, light, old, new, ball, halo, floor, backdrop, rays, balls, lights, dust, halo_mat, rays_mat, floor_mat, back_mat, clock: 0., charge_phase: 0. });
     }
     let Some(p) = st.parts.as_mut() else { return };
     p.clock += dt;
     let look = match run.phase {
+        Phase::Hold(t) if run.trade.is_some() => trade_look(t),
+        Phase::Done if run.trade.is_some() => trade_look(TRADE_END_AT),
         Phase::Hold(t) => look_at(t),
         Phase::Stopping(at, s) => stopped_look(at, s),
         Phase::Done => look_at(END_AT),
@@ -698,6 +940,20 @@ pub(super) fn stage(
         }
     }
 
+    // A trade's two balls, in model heights of the Pokémon in view (the camera's own unit), each a share of that height across.
+    if let Phase::Hold(t) = run.phase {
+        let unit = (if look.focus_new { p.new.height } else { p.old.height }).max(0.3);
+        for (ball, (size, x, y)) in p.balls.iter_mut().zip(trade_balls(t)) {
+            if ball.base.is_none() {
+                ball.base = transforms.get(ball.entity).ok().map(|t| t.scale);
+            }
+            let k = TRADE_BALL_SHARE * unit / BALL_SIZE * size;
+            if let (Some(base), Ok(mut tf)) = (ball.base, transforms.get_mut(ball.entity)) {
+                tf.translation = if size > 0.002 { AT + Vec3::new(x * unit, y * unit + ball.middle * k, 0.) } else { AT + HIDE };
+                tf.scale = base * k.max(0.001);
+            }
+        }
+    }
     // The camera: on the kind in view, pushing in or pulling back, the model a little above the middle of the picture.
     let (h, middle) = if look.focus_new { (p.new.height, p.new.middle) } else { (p.old.height, p.old.middle) };
     let d = look.dolly * h;
@@ -799,7 +1055,7 @@ pub(super) fn draw(
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let pad_ui = pad.shows_pad();
     let prompts = match run.phase {
-        Phase::Hold(s) if stoppable(s) => vec![if pad_ui { p(pad.name(Gb::East), "STOP") } else { p(super::prompt_keys::BACK, "STOP") }],
+        Phase::Hold(s) if run.trade.is_none() && stoppable(s) => vec![if pad_ui { p(pad.name(Gb::East), "STOP") } else { p(super::prompt_keys::BACK, "STOP") }],
         Phase::Hold(_) | Phase::Stopping(..) => Vec::new(),
         Phase::Done | Phase::Stopped => vec![if pad_ui { p(pad.name(Gb::South), "OK") } else { p(super::prompt_keys::OK, "OK") }],
     };
@@ -842,7 +1098,7 @@ mod tests {
 
     #[test]
     fn firered_s_three_lines() {
-        let mut run = Run { slot: 0, name: "CATERPIE".into(), into: 0, phase: Phase::Hold(0.) };
+        let mut run = Run { slot: 0, name: "CATERPIE".into(), into: 0, phase: Phase::Hold(0.), trade: None };
         assert_eq!(line(&run, "METAPOD"), "What?\nCATERPIE is evolving!");
         run.phase = Phase::Done;
         assert_eq!(line(&run, "METAPOD"), "Congratulations! Your CATERPIE\nevolved into METAPOD!");
@@ -904,7 +1160,7 @@ mod tests {
     fn the_evolution_song_ends_with_the_evolution_and_gives_the_map_its_song_back() {
         let mut evo = Evolution::default();
         assert_eq!(evo.theme(), None, "no scene: the map's song");
-        evo.run = Some(Run { slot: 0, name: "X".into(), into: 1, phase: Phase::Hold(2.0) });
+        evo.run = Some(Run { slot: 0, name: "X".into(), into: 1, phase: Phase::Hold(2.0), trade: None });
         assert_eq!(evo.theme(), Some(super::super::music::NO_SONG), "silence until the intro is over");
         evo.cues.song_on = true;
         assert_eq!(evo.theme(), Some("song-264"));

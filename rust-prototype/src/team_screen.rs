@@ -392,12 +392,10 @@ pub(super) fn rename(data: &firered_native_prototype::core::Data, state: &mut fi
     }
 }
 
-/// A species' name from the core data ids ("SPECIES_BULBASAUR" -> "BULBASAUR").
+/// A species' name as FireRed's texts say it (gSpeciesNames: "MR. MIME", "NIDORAN" with its sign): the one imported table
+/// (`Data::species_label`), read by every screen that shows a kind's name.
 pub(super) fn species_name(data: &firered_native_prototype::core::Data, species: u16) -> String {
-    data.ids
-        .iter()
-        .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
-        .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
+    data.species_label(species)
 }
 
 /// Where the screen may open (D-40): where you can walk. Not in a battle, its fade back, the settings,
@@ -520,7 +518,7 @@ pub(super) fn controls(
                     bag.hidden = false;
                     hand.by_key();
                     let name = super::battle_screen::party_name_of(data, &state.party[slot]);
-                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.) });
+                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.), trade: None });
                 }
             }
             break;
@@ -582,6 +580,17 @@ pub(super) fn controls(
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
+        // NICKNAME of a Pokemon that is not the player's: FireRed's Name Rater refuses (LavenderTown_House2_EventScript_CheckCanRateMon:
+        // IsMonOTIDNotPlayers, IsMonOTNameNotPlayers -> ..._CantNicknameTradeMon) and says the first two lines of
+        // LavenderTown_House2_Text_TrulyImpeccableName, in its words; the third ("Take good care of X!") is left out.
+        if press == Press::Confirm
+            && matches!(team.mode, Mode::Actions(i) if ACTIONS[i] == Action::Nickname)
+            && session.state.party.get(team.cursor).is_some_and(|m| session.state.is_other_trainer(m))
+        {
+            super::sound_device::ask("menu.refuse");
+            team.note = Some(format!("{name}, is it?\nThat is a truly impeccable name!"));
+            break;
+        }
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
