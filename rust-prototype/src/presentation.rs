@@ -2382,18 +2382,15 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
 /// How many connections out from the player's map a map's Let's Go scenes are held (BL-3287). `in_view` draws two out,
 /// so this ring is the one the player has not reached yet: it is loaded before its edge, never at it.
 const RESIDENT_RING: usize = 3;
-/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and the ring beyond.
-pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> Vec<String> {
-    let mut ids: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
-    for (id, _) in neighbourhood(world, start, RESIDENT_RING) {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids
+/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and (second) the ring beyond.
+pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
+    let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
+    let ring = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    (now, ring)
 }
 /// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
-/// every map it draws is held. Inside a building the outdoor maps stay held: the door out opens onto them.
+/// every map it draws is held; the ring beyond loads one map at a time. Inside a building the outdoor maps stay held: the
+/// door out opens onto them.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
@@ -2402,19 +2399,18 @@ pub(super) fn keep_scenes(
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool)>>,
 ) {
+    let load = |p: &str| server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
     let key = (s.game.map.clone(), preferences.letsgo_scenery);
-    if last.as_ref() == Some(&key) {
-        return;
+    if last.as_ref() != Some(&key) {
+        *last = Some(key);
+        if !preferences.letsgo_scenery {
+            held.keep(&[], &[], &scenery.scenes, &load);
+        } else if !s.world.map(&s.game.map).indoor {
+            let (now, ring) = resident_maps(&s.world, &s.game.map);
+            held.keep(&now, &ring, &scenery.scenes, &load);
+        }
     }
-    *last = Some(key);
-    let wanted = if !preferences.letsgo_scenery {
-        Vec::new()
-    } else if s.world.map(&s.game.map).indoor {
-        return;
-    } else {
-        resident_maps(&s.world, &s.game.map)
-    };
-    held.keep(&wanted, &scenery.scenes, &|p| server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned())));
+    held.step(&scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
 }
 pub(super) fn rebuild(
     mut c: Commands,
@@ -2844,9 +2840,10 @@ mod tests {
     fn the_resident_maps_are_the_drawn_maps_and_one_ring_not_the_world() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let all = neighbourhood(&world, "route1", usize::MAX);
-        let held = resident_maps(&world, "route1");
+        let (now, ring) = resident_maps(&world, "route1");
+        let held: Vec<String> = now.iter().chain(&ring).cloned().collect();
         for (id, _) in in_view(&world, "route1").0 {
-            assert!(held.contains(&id), "{id} is drawn, so it is held");
+            assert!(now.contains(&id), "{id} is drawn, so it is held at once");
         }
         for (step, _) in neighbourhood(&world, "route1", 1) {
             for (id, _) in neighbourhood(&world, &step, 2) {

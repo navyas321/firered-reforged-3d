@@ -848,17 +848,32 @@ pub(super) struct Kit {
 #[derive(Resource, Default)]
 pub(super) struct SceneResidency {
     pub handles: HashMap<String, Vec<Handle<Scene>>>,
+    /// The ring maps still to load, nearest first: one at a time, each once the ones before it have loaded, so the
+    /// decoding of many maps' meshes and textures never happens at once (BL-3287: the peak was every map's at once).
+    pub queue: Vec<String>,
 }
 impl SceneResidency {
-    /// Holds exactly the `wanted` maps' scenes (those that have any): loads what is missing through `load`, lets go of
-    /// the rest.
-    pub fn keep(&mut self, wanted: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-        self.handles.retain(|id, _| wanted.contains(id));
-        for id in wanted {
+    /// Holds exactly the `now` maps' scenes and the `ring` maps' (those that have any) and lets go of the rest. The `now`
+    /// maps (drawn) are loaded at once; the ring maps wait in the queue for `step`.
+    pub fn keep(&mut self, now: &[String], ring: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+        self.handles.retain(|id, _| now.contains(id) || ring.contains(id));
+        for id in now {
             if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
             }
         }
+        self.queue = ring.iter().filter(|id| !self.handles.contains_key(*id) && paths.contains_key(*id)).cloned().collect();
+    }
+    /// Loads the next queued ring map, when every scene held so far (`loaded` says) has loaded. True when one was started.
+    pub fn step(&mut self, paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, loaded: &dyn Fn(&Handle<Scene>) -> bool) -> bool {
+        if self.queue.is_empty() || !self.handles.values().flatten().all(|h| loaded(h)) {
+            return false;
+        }
+        let id = self.queue.remove(0);
+        if let Some(files) = paths.get(&id) {
+            self.handles.insert(id, files.iter().map(|f| load(f)).collect());
+        }
+        true
     }
 }
 fn load_scenery() -> Scenery {
@@ -1863,15 +1878,28 @@ mod tests {
         let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut held = SceneResidency::default();
-        held.keep(&ids(&["a", "b", "x"]), &paths, &load);
+        held.keep(&ids(&["a", "b", "x"]), &[], &paths, &load);
         assert_eq!((held.handles.len(), asked.get()), (2, 3), "a and b are loaded; x has no scenery");
-        held.keep(&ids(&["b", "c"]), &paths, &load);
+        held.keep(&ids(&["b", "c"]), &[], &paths, &load);
         let mut now: Vec<&String> = held.handles.keys().collect();
         now.sort();
         assert_eq!(now, ["b", "c"], "a is let go, c is loaded");
         assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
-        held.keep(&[], &paths, &load);
+        held.keep(&[], &[], &paths, &load);
         assert!(held.handles.is_empty(), "nothing wanted, nothing held");
+        // The ring loads one map at a time, each after everything held has loaded; a map in the ring is not dropped.
+        asked.set(0);
+        held.keep(&ids(&["a"]), &ids(&["b", "c", "d", "x"]), &paths, &load);
+        assert_eq!((held.handles.len(), held.queue.len(), asked.get()), (1, 3, 2), "a now; b, c and d wait (x has no entry)");
+        assert!(!held.step(&paths, &load, &|_| false), "while a scene is still loading, no new map starts");
+        assert_eq!(asked.get(), 2);
+        assert!(held.step(&paths, &load, &|_| true));
+        assert_eq!((held.handles.len(), held.queue.len(), asked.get()), (2, 2, 3), "b started");
+        assert!(held.step(&paths, &load, &|_| true) && held.step(&paths, &load, &|_| true) && !held.step(&paths, &load, &|_| true), "c and d started, then the queue is empty");
+        held.keep(&ids(&["b"]), &ids(&["c"]), &paths, &load);
+        let mut kept: Vec<&String> = held.handles.keys().collect();
+        kept.sort();
+        assert_eq!(kept, ["b", "c"], "c, a ring map already loaded, is kept; a is let go");
     }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
