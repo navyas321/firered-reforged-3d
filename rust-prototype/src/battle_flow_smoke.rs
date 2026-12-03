@@ -829,8 +829,8 @@ pub(super) fn drive(
                 }
             }
             let slot = 0;
-            // BL-3284: Status and Mark fight a PIDGEY the POKéDEX has as caught; Catch and CatchFull, the first catch, one it has not.
-            if matches!(case, Case::Mark | Case::Status | Case::Catch | Case::CatchFull) {
+            // BL-3284: Status and Mark fight a PIDGEY the POKéDEX has as caught; Catch, CatchFull and Ball, the first catch, one it has not.
+            if matches!(case, Case::Mark | Case::Status | Case::Catch | Case::CatchFull | Case::Ball) {
                 let persistence::Session { data, state, .. } = &mut *session;
                 let pidgey = data.ids["SPECIES_PIDGEY"];
                 if matches!(case, Case::Mark | Case::Status) {
