@@ -70,6 +70,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 3 | Partly done | Not yet | Yes | No buildings | Yes |
 | Mt. Moon | Partly done | Not yet | Yes | No buildings | Yes |
 | Route 4 | Partly done | Not yet | Yes | All 2 | Yes |
+| Route 24 and Route 25 | Partly done | Not yet | Yes | Not yet | Yes |
 | The rest of Kanto | Partly done | Not yet | In part | Not yet | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
