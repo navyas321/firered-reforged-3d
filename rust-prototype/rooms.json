@@ -29,12 +29,12 @@
   {"map": "CeruleanCity_PokemonCenter_1F", "letsgo": "t004pc01/t004pc01_00", "building": "center", "turned": true, "released": true},
   {"map": "CeruleanCity_Mart", "letsgo": "t004fs01/t004fs01_00", "building": "mart", "turned": true, "released": true},
   {"map": "CeruleanCity_Gym", "letsgo": "t004gym/t004gym01_00", "building": "gym", "turned": true, "released": true},
-  {"map": "CeruleanCity_BikeShop", "letsgo": "t004r04/t004r0401_00", "building": "house", "released": true},
-  {"map": "CeruleanCity_House1", "letsgo": "t004r02/t004r0201_00", "building": "house", "released": true},
-  {"map": "CeruleanCity_House2", "letsgo": "t004r01/t004r0101_00", "building": "house", "released": true, "bare": [[4, 1]]},
-  {"map": "CeruleanCity_House3", "letsgo": "t004r03/t004r0301_00", "building": "house", "released": true},
-  {"map": "CeruleanCity_House4", "letsgo": "t004r05/t004r0501_00", "building": "house", "released": true},
-  {"map": "CeruleanCity_House5", "letsgo": "t004r06/t004r0601_00", "building": "house", "released": true}
+  {"map": "CeruleanCity_BikeShop", "letsgo": "t004r04/t004r0401_00", "building": "house", "turned": true, "released": true},
+  {"map": "CeruleanCity_House1", "letsgo": "t004r02/t004r0201_00", "building": "house", "turned": true, "released": true},
+  {"map": "CeruleanCity_House2", "letsgo": "t004r01/t004r0101_00", "building": "house", "turned": true, "released": true, "bare": [[4, 1]]},
+  {"map": "CeruleanCity_House3", "letsgo": "t004r03/t004r0301_00", "building": "house", "turned": true, "released": true},
+  {"map": "CeruleanCity_House4", "letsgo": "t004r05/t004r0501_00", "building": "house", "turned": true, "released": true},
+  {"map": "CeruleanCity_House5", "letsgo": "t004r06/t004r0601_00", "building": "house", "turned": true, "released": true}
  ],
  "corrections": [
   {"map": "CeruleanCity_House2", "at": [8, 2], "kind": "boxes", "why": "RC-27: the ransacked bookcase's cells beyond the three that fit along the wall are the things thrown on the floor (boxes), not more bookcases standing in each other"},
