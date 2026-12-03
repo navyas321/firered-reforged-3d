@@ -400,6 +400,7 @@
     0.0
    ],
    "sharpness": 0.027,
+   "released_check": 0.0,
    "strip_scores": [
     0.0,
     0.076,
@@ -419,10 +420,10 @@
    "area": "area04",
    "model": "town004_00",
    "root": [
-    -82.0,
-    10.0
+    -83.75,
+    7.25
    ],
-   "how": "chain from route4, chain start (register_areas.py settles it on the game files)",
+   "how": "chain from route4, settled",
    "band": [
     0,
     48,
@@ -430,6 +431,12 @@
     40
    ],
    "cave": false,
+   "score": 0.309,
+   "registration": [
+    -83.75,
+    7.25
+   ],
+   "sharpness": 0.044,
    "chain_start": [
     -82.0,
     10.0
@@ -440,20 +447,32 @@
    "area": "area04",
    "model": "road024_00",
    "root": [
-    -94.0,
-    50.0
+    -94.25,
+    48.5
    ],
-   "how": "chain from cerulean, chain start (register_areas.py settles it on the game files)",
+   "how": "chain from cerulean, settled",
    "band": [
     0,
     24,
     0,
-    36
+    30
    ],
    "cave": false,
+   "score": 0.572,
+   "registration": [
+    -94.25,
+    48.5
+   ],
+   "sharpness": 0.117,
    "chain_start": [
-    -94.0,
-    50.0
+    -95.75,
+    47.25
+   ],
+   "strip_scores": [
+    0.99,
+    0.449,
+    0.647,
+    0.059
    ]
   },
   {
@@ -461,20 +480,32 @@
    "area": "area04",
    "model": "town004_00",
    "root": [
-    -94.0,
-    50.0
+    -93.25,
+    47.0
    ],
-   "how": "chain from cerulean, chain start (register_areas.py settles it on the game files)",
+   "how": "chain from cerulean, settled",
    "band": [
     0,
     24,
-    32,
+    30,
     40
    ],
    "cave": false,
+   "score": 0.09,
+   "registration": [
+    -83.0,
+    10.75
+   ],
+   "sharpness": 0.042,
    "chain_start": [
-    -94.0,
-    50.0
+    -95.75,
+    47.25
+   ],
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    0.5
    ]
   },
   {
@@ -482,10 +513,10 @@
    "area": "area04",
    "model": "road025_00",
    "root": [
-    -118.0,
-    50.0
+    -118.5,
+    48.75
    ],
-   "how": "chain from route24, chain start (register_areas.py settles it on the game files)",
+   "how": "chain from route24, settled",
    "band": [
     0,
     72,
@@ -493,9 +524,15 @@
     20
    ],
    "cave": false,
+   "score": 0.716,
+   "registration": [
+    -118.5,
+    48.75
+   ],
+   "sharpness": 0.288,
    "chain_start": [
-    -118.0,
-    50.0
+    -118.25,
+    48.5
    ]
   }
  ]
