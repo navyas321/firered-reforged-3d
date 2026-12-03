@@ -445,7 +445,7 @@ def node_matrix(n):
             [r[2][0] * sx, r[2][1] * sy, r[2][2] * sz, tz], [0, 0, 0, 1]]
 
 
-def glb_triangles(path, materials=False):
+def glb_triangles(path, materials=False, pictures=False):
     """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin)."""
     b = open(path, 'rb').read()
     n = struct.unpack_from('<I', b, 12)[0]
@@ -476,7 +476,7 @@ def glb_triangles(path, materials=False):
                     tri = [pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]]
                     if materials:
                         mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-                        out.append((names, mat.split('|')[0], tri))
+                        out.append((names, mat if pictures else mat.split('|')[0], tri))
                     else:
                         out.append((names, tri))
         for c in nd.get('children', []):

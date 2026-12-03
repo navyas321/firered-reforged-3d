@@ -31,7 +31,8 @@ pub fn recipes() -> Vec<Recipe> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Recipe {
+        .map(|r| {
+            let mut r = Recipe {
             group: r["group"].as_str().unwrap_or_default().into(),
             folder: r["folder"].as_str().unwrap_or_default().into(),
             from: r["from"].as_str().unwrap_or_default().into(),
@@ -50,6 +51,11 @@ pub fn recipes() -> Vec<Recipe> {
                 .flatten()
                 .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
                 .collect(),
+            };
+            // The table's keys come back in text order ("10" before "2"): the recipes are in number order.
+            r.changes.sort_by_key(|(n, _)| *n);
+            r.gains.sort_by_key(|(n, _)| *n);
+            r
         })
         .collect()
 }
