@@ -263,6 +263,26 @@ pub(super) struct Scene<'a> {
     pub piece: u32,
 }
 
+/// THE RULE of the shared materials: what picks a piece's material (its colour, opacity and sheet frame) is read at whole steps of
+/// its life, never between them. A battle's start walks exactly these steps (move_look::warm_set), so no moment of any look, at
+/// any frame rate, can ask for a material that was not made. Sizes and places stay smooth.
+pub(super) const AGE_STEPS: u32 = 200;
+
+/// `age` (0 to 1 of a life) at its nearest step.
+pub(super) fn age_step(age: f32) -> f32 {
+    (age.clamp(0., 1.) * AGE_STEPS as f32).round() / AGE_STEPS as f32
+}
+
+/// A particle's opacity at `age`: from the emitter's first value to its second, fading in over the first twelfth.
+pub(super) fn emitter_alpha(e: &Emitter, age: f32) -> f32 {
+    (e.alpha[0] + (e.alpha[1] - e.alpha[0]) * age).clamp(0., 1.) * (age / 0.08).min(1.)
+}
+
+/// The frame of its sheet a particle wears at `age`, of the emitter's own count of frames.
+pub(super) fn emitter_frame(e: &Emitter, age: f32) -> u32 {
+    ((age * e.frames as f32) as u32).min(e.frames.saturating_sub(1))
+}
+
 /// Particle `k` of emitter `e` at `u` (0 to 1 of the look), or None when it is not alive then. Stateless: the same `k`, `u` and scene
 /// always give the same particle.
 pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particle> {
@@ -292,13 +312,13 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
     let start = (s.origin)(prog);
     let throw = dir * e.speed * s.height * (0.6 + 0.8 * a3);
     let pos = start + throw * secs - Vec3::Y * 0.5 * e.gravity * s.height * secs * secs;
-    let fade_in = (age / 0.08).min(1.);
+    let step = age_step(age);
     Some(Particle {
         pos,
         radius: ((e.size[0] + (e.size[1] - e.size[0]) * age) * s.height).max(0.012),
-        alpha: (e.alpha[0] + (e.alpha[1] - e.alpha[0]) * age).clamp(0., 1.) * fade_in,
-        age,
-        frame: ((age * e.frames as f32) as u32).min(e.frames.saturating_sub(1)),
+        alpha: emitter_alpha(e, step),
+        age: step,
+        frame: emitter_frame(e, step),
     })
 }
 
