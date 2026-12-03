@@ -47,6 +47,8 @@ pub struct KindInfo {
     pub class: Class,
     /// FA-8: one stands on it where FireRed lets one walk (a bed's head and middle).
     pub stand: bool,
+    /// RC-19 (i): a kind that repeats: whole pieces side by side fill its cells.
+    pub repeat: bool,
     /// The words of Let's Go's piece and part names that are this kind, best first.
     pub letsgo: Vec<String>,
 }
@@ -88,7 +90,7 @@ fn parse_kinds(text: &str) -> Kinds {
                 _ => Class::Unclear,
             };
             let letsgo = i["letsgo"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect();
-            (k.clone(), KindInfo { class, stand: i["stand"].as_bool().unwrap_or(false), letsgo })
+            (k.clone(), KindInfo { class, stand: i["stand"].as_bool().unwrap_or(false), repeat: i["repeat"].as_bool().unwrap_or(false), letsgo })
         })
         .collect();
     Kinds { tilesets, by_metatile, kinds }
@@ -379,6 +381,24 @@ pub fn thing_lift(rest: f32) -> f32 {
 /// The piece of furniture standing on cell `c` (a table, a counter, a machine), if any: what a thing placed there rests on.
 pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
     plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
+}
+/// BL-3291: whether `piece`, though its room was imported with one piece for all its cells (a released room, RC-24), is laid
+/// as whole pieces over them after all: its kind repeats, and one piece at its own width and depth (`size`, as made facing
+/// south), drawn at the middle of the cells and never stretched, does not reach under every thing FireRed lays on them (the
+/// outer two of OAK's three balls beside one small round table).
+pub fn laid_whole(map: &Map, piece: &Piece, size: [f32; 2]) -> bool {
+    if !kinds().kinds.get(&piece.kind).is_some_and(|k| k.repeat) {
+        return false;
+    }
+    let people = crate::people_models::table();
+    let turned = matches!(piece.front, Side::East | Side::West);
+    let [w, d] = piece.rect.size();
+    let [cx, cz] = piece.rect.centre();
+    let (along_x, along_z) = if turned { (size[1], size[0]) } else { (size[0], size[1]) };
+    map.npcs
+        .iter()
+        .filter(|n| !n.invisible && piece.cells.contains(&n.at) && !people.is_person(&n.graphics))
+        .any(|n| (n.at.0 as f32 - cx).abs() > along_x.min(w) / 2. || (n.at.1 as f32 - cz).abs() > along_z.min(d) / 2.)
 }
 /// Whether a piece of `kind` covers cell `c` or a cell beside it (above, below, left or right).
 pub fn has_beside(plan: &Plan, kind: &str, c: Cell) -> bool {
@@ -1186,6 +1206,24 @@ mod tests {
         let piece = lab_plan.pieces.iter().find(|q| q.class == Class::Piece).unwrap();
         let (cell, far) = (piece.cells[0], Cell(piece.cells[0].0 + 40, piece.cells[0].1));
         assert!(has_beside(&lab_plan, &piece.kind, cell) && !has_beside(&lab_plan, &piece.kind, far) && surface_at(&lab_plan, cell).is_some());
+    }
+
+    /// BL-3291: a repeating piece too small to be under everything FireRed lays on its cells is laid as whole pieces: OAK's
+    /// small round table under three balls on three cells. A piece that reaches, and a kind that does not repeat, stay one.
+    #[test]
+    fn a_piece_too_small_for_what_lies_on_its_cells_is_laid_whole() {
+        let w = world();
+        let on = |source: &str, cell: Cell, size: [f32; 2]| {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            let p = plan(m);
+            let piece = surface_at(&p, cell).unwrap();
+            (piece.kind.clone(), laid_whole(m, piece, size))
+        };
+        let lab = "PalletTown_ProfessorOaksLab";
+        assert_eq!(on(lab, Cell(8, 4), [0.991, 0.991]), ("table".into(), true));
+        assert_eq!(on(lab, Cell(8, 4), [2.9, 0.9]), ("table".into(), false));
+        assert_eq!(on(lab, Cell(4, 1), [0.5, 0.5]), ("desk".into(), false));
+        assert_eq!(on("PalletTown_RivalsHouse", Cell(6, 4), [1.6, 1.6]), ("table".into(), false));
     }
 
     /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).
