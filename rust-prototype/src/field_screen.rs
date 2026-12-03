@@ -1599,9 +1599,9 @@ pub(super) struct StoryEnd {
 pub(super) const STORY_ENDS: [StoryEnd; 2] = [
     // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
     StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
-    // 0.12.0 (G-4): Bill's door on Route 25 (arriving in his SEA COTTAGE) while his scene is not built; built when the
-    // stretch to the CASCADEBADGE is in the game.
-    StoryEnd { badge: 2, place: "route25_sea_cottage", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: false },
+    // 0.12.0 (G-4): the story plays on to the CASCADEBADGE and Bill's scene (his S.S. TICKET), so the line moves to the first
+    // step onto Route 5, the first map only the ticket opens (Cerulean's south exit); Route 3's row is no longer said.
+    StoryEnd { badge: 2, place: "route5", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: true },
 ];
 
 /// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
@@ -4039,28 +4039,32 @@ mod map_load_tests {
 mod trainer_battle_tests {
     use super::*;
 
-    /// S-9 (Y-12): the end-for-now line is due on Route 3 in a Story game with the BOULDERBADGE, once; not before the
-    /// badge, not elsewhere, not in Free play.
+    /// S-9 (Y-12), moved by G-4: the end-for-now line is due on Route 5 in a Story game with the CASCADEBADGE, once; not before the
+    /// badge, not elsewhere (not on Route 3 with the BOULDERBADGE, not in Bill's cottage), not in Free play.
     #[test]
     fn the_story_says_where_it_ends_for_now_once() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_BOULDER");
-        assert!(story_ends_here("route3", st).is_none(), "not before the badge");
+        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE");
+        assert!(story_ends_here("route5", st).is_none(), "not before the badge");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_ends_here("route3", st).is_some());
-        assert!(story_ends_here("pewter", st).is_none(), "only on Route 3");
+        assert!(story_ends_here("route3", st).is_none(), "not on Route 3 any more");
+        assert!(story_ends_here("route5", st).is_none(), "not before the CASCADEBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
+        assert!(story_ends_here("route5", st).is_some(), "today's end: Route 5");
+        assert!(story_ends_here("route25_sea_cottage", st).is_none(), "not said in the cottage");
+        assert!(story_ends_here("route3", st).is_none(), "nor on Route 3");
         st.events.flag_set(said);
-        assert!(story_ends_here("route3", st).is_none(), "once");
+        assert!(story_ends_here("route5", st).is_none(), "once");
         st.play = Some(firered_native_prototype::core::Play::Free);
         st.events.flag_clear(said);
-        assert!(story_ends_here("route3", st).is_none(), "not in Free play");
+        assert!(story_ends_here("route5", st).is_none(), "not in Free play");
     }
 
     /// G-4: the story's end is the table's furthest built row. With the CASCADEBADGE's stretch built, Route 3 says
-    /// nothing any more and Bill's door says the line after the second badge, once; every row's flag is the game's own.
+    /// nothing any more and Route 5 says the line after the second badge, once; every row's flag is the game's own.
     #[test]
     fn only_the_furthest_built_stretch_says_where_the_story_ends() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -4068,25 +4072,27 @@ mod trainer_battle_tests {
             assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
             let _ = firered_native_prototype::game_flags::id(row.said);
         }
-        // The built rows are the table's first ones, so exactly one is the furthest built; today it is 0.10.0's Route 3
-        // row (the CASCADEBADGE's row is turned on with the story smoke's pass to that badge, G-1).
+        // The built rows are the table's first ones, so exactly one is the furthest built; today it is the CASCADEBADGE's
+        // row, Route 5 (the first map only Bill's S.S. TICKET opens).
         let built = STORY_ENDS.iter().take_while(|r| r.built).count();
         assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
-        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route3"), "today's end: Route 3");
+        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route5"), "today's end: Route 5");
         let both = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
         ];
+        assert_eq!(both.iter().rev().find(|r| r.built).map(|r| r.place), Some("route5"));
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
         assert!(story_end_in(&both, "route3", st).is_none(), "Route 3's row is no longer said");
-        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not before the CASCADEBADGE");
+        assert!(story_end_in(&both, "route5", st).is_none(), "not before the CASCADEBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert_eq!(story_end_in(&both, "route25_sea_cottage", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"));
+        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not said in the cottage");
+        assert_eq!(story_end_in(&both, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"));
         st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE"));
-        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "once");
+        assert!(story_end_in(&both, "route5", st).is_none(), "once");
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the

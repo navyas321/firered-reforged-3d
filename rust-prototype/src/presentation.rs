@@ -1319,7 +1319,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
 }
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
-fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool, bodies: &[Cell]) {
+fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool, bodies: &[Cell], model_signs: &[Cell]) {
     use super::world_fill::Filler;
     let trees: Vec<Vec2> = g.map(|g| g.trees.clone()).unwrap_or_default();
     // BL-3283: a building the kit draws behind a door covers its cells.
@@ -1335,7 +1335,10 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
     // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
-    for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass) {
+    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass);
+    // BL-3264: and the game's signpost on every FireRed signpost nothing else draws (the cells are drawn where kit_pass).
+    let posts = super::world_fill::bare_signposts(m, model_signs, kit_pass, &filled);
+    for (cell, kind) in filled.into_iter().chain(posts.into_iter().map(|c| (c, Filler::Sign))) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
@@ -1953,6 +1956,30 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     floor.spawn(c, meshes, look.floor.0.clone());
+    // RC-27: a pool (Misty's gym) is water below the walkways: the water's surface under each of its cells, and the walkways'
+    // edges (in the floor's own picture) going down to it.
+    if !plan.water.is_empty() {
+        const DEPTH: f32 = 0.3;
+        let mut surface = Quads::default();
+        let mut edges = Quads::default();
+        for cell in &plan.water {
+            let r = Rect::of_cell(*cell);
+            surface.floor(r, -DEPTH, 1.);
+            for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
+                let o = cell.offset(d);
+                if !plan.floor.contains(&o) {
+                    continue;
+                }
+                let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
+                let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
+                let (lo, hi) = (Vec3::new(x, -DEPTH, z) - along, Vec3::new(x, -DEPTH, z) + along);
+                let up = Vec3::new(0., DEPTH, 0.);
+                edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.3], [0., 0.3]]);
+            }
+        }
+        surface.spawn(c, meshes, a.colors[WATER].clone());
+        edges.spawn(c, meshes, look.floor.0.clone());
+    }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
     // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
     // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
@@ -2040,7 +2067,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
         // piece keeps its height and may be squeezed along its depth or width alone.
         // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
-        let repeat = (art.repeat && whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
+        // BL-3291: and so is one that would leave a thing FireRed lays on its cells in the air (rooms::laid_whole).
+        let repeat = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none()
+            && (art.repeat || firered_native_prototype::rooms::laid_whole(m, p, [art.size.x, art.size.z])))
             .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
         let mut scale = if let Some((nw, nd)) = repeat {
             squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
@@ -2187,6 +2216,16 @@ pub(super) fn sway(time: Res<Time>, p: Res<Preferences>, mut q: Query<(&Sway, &m
         transform.rotation = s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
+/// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
+/// (FireRed's MAP_TYPE_UNDERGROUND, whatever the cave is drawn from). Gives the distance haze's colour (none when
+/// closed over) and the sun's colour (white when closed over, as Let's Go's dungeon light is).
+fn map_light(indoor: bool, map_type: &str) -> (Option<Color>, Color) {
+    if indoor || map_type == "MAP_TYPE_UNDERGROUND" {
+        (None, Color::WHITE)
+    } else {
+        (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9))
+    }
+}
 /// Bloom, tonemapping, anti-aliasing and distance haze on the scene camera (Settings K).
 pub(super) fn effects(
     mut c: Commands,
@@ -2194,10 +2233,11 @@ pub(super) fn effects(
     s: Res<Simulation>,
     camera: Single<Entity, With<SceneCamera>>,
     mut tonemap: Query<&mut Tonemapping, With<SceneCamera>>,
-    mut state: Local<Option<(bool, bool)>>,
+    mut state: Local<Option<(bool, Option<Color>)>>,
 ) {
-    let indoor = s.world.map(&s.game.map).indoor;
-    let want = (p.effects, indoor);
+    let m = s.world.map(&s.game.map);
+    let haze = map_light(m.indoor, &m.map_type).0;
+    let want = (p.effects, haze);
     if *state == Some(want) {
         return;
     }
@@ -2212,14 +2252,10 @@ pub(super) fn effects(
             bevy::post_process::bloom::Bloom { intensity: 0.08, ..bevy::post_process::bloom::Bloom::NATURAL },
             bevy::anti_alias::fxaa::Fxaa::default(),
         ));
-        if indoor {
-            e.remove::<DistanceFog>();
+        if let Some(color) = haze {
+            e.insert(DistanceFog { color, falloff: FogFalloff::Linear { start: 28., end: 120. }, ..default() });
         } else {
-            e.insert(DistanceFog {
-                color: Color::srgb_u8(170, 214, 235),
-                falloff: FogFalloff::Linear { start: 28., end: 120. },
-                ..default()
-            });
+            e.remove::<DistanceFog>();
         }
     } else {
         e.remove::<(bevy::post_process::bloom::Bloom, bevy::anti_alias::fxaa::Fxaa, DistanceFog)>();
@@ -2478,7 +2514,7 @@ pub(super) fn rebuild(
             let bodies = if kit_on && (!lg || overlay) { door_bodies(map, &s.world, scenery_doors) } else { Vec::new() };
             if kit_on && !lg {
                 use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
-                spawn_fillers(&mut c, &a, map, None, true, &bodies);
+                spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]);
                 spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END);
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
@@ -2501,7 +2537,7 @@ pub(super) fn rebuild(
                     };
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
-                spawn_fillers(&mut c, &a, map, ground, overlay, &bodies);
+                spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
                 if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
                     // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
                     for &(x, z) in cells {
@@ -2529,7 +2565,7 @@ pub(super) fn rebuild(
             let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
             // RC-15a: a way that leads to a place the game does not have gets no mat.
             let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
-            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x)).collect();
+            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x) && !firered_native_prototype::rooms::room(m).is_some_and(|r| x.cells.iter().any(|c| r.bare.contains(c)))).collect();
             spawn_mats(&mut c, &a, &mut meshes, &rest);
             // RC-23: going up, the warp cell's first step is a riser of the stairs' own wood, as wide as the stairs and as high as
             // their first step, joined to them. Going down the first step is the stairwell's rim: nothing is drawn.
@@ -2539,12 +2575,11 @@ pub(super) fn rebuild(
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
     }
-    // RC-14: no sky outside an indoor map, built room or not: black outside it and no outdoor sun colour (the map's own
-    // indoor mark decides, FireRed's MAP_TYPE_INDOOR).
-    let built = m.indoor;
-    clear.0 = super::letsgo_material::outside(built, false);
+    // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
+    // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
+    clear.0 = super::letsgo_material::outside(m.indoor, false);
     for mut sun in &mut sun {
-        sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };
+        sun.color = map_light(m.indoor, &m.map_type).1;
     }
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
@@ -2774,6 +2809,18 @@ pub(super) fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MC-7: a cave is lit as a room is (no distance haze, a white sun); a field keeps its haze and its warm sun.
+    #[test]
+    fn a_cave_has_no_haze_and_a_white_sun() {
+        let closed = (None, Color::WHITE);
+        let open = (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9));
+        assert_eq!(map_light(false, "MAP_TYPE_UNDERGROUND"), closed);
+        assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
+        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
+            assert_eq!(map_light(false, kind), open, "{kind}");
+        }
+    }
 
     /// TS-4: a trainer ahead of the camera is in the picture; one behind it, or far to a side, is not.
     #[test]
