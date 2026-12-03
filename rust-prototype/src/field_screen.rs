@@ -6192,9 +6192,10 @@ mod gym_leader_text_tests {
                 continue;
             }
             checked += 1;
-            if let Err(e) = decode_pages(raw, &strings, &names) {
+            let raw = split_text_song(raw).0;
+            if let Err(e) = decode_pages(&raw, &strings, &names) {
                 let mut left = Vec::new();
-                let mut rest = strip_look_controls(raw);
+                let mut rest = strip_look_controls(&raw);
                 while let Some(open) = rest.find('{') {
                     match rest[open..].find('}') {
                         Some(close) => {
