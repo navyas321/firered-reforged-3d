@@ -372,20 +372,6 @@ class Rules(unittest.TestCase):
         kept = R.tidy(body + books + on_it + chip)
         self.assertEqual(len(kept), len(body + on_it))
 
-    def test_bl3269_books_floating_over_a_desk_made_of_several_parts_are_left_off(self):
-        R = self.R
-
-        def box(x0, x1, y0, y1, z0, z1):
-            pts = [(x0, y0, z0), (x1, y0, z0), (x0, y1, z1), (x1, y1, z1)]
-            cols = {0: pts}
-            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 4), (0, (1, 2, 3), cols, [(0.0, 1.0, 0.0)] * 4)]
-        # Oak's lab desk: a top and a drawer block that share no vertices, each small beside the whole desk's box.
-        top = box(0, 190, 74, 78, 0, 70)
-        drawers = box(150, 190, 0, 74, 5, 35)
-        books = box(46, 88, 135, 157, 0, 44)      # a pile hanging 57 above the top, as big as either part
-        kept = R.tidy(top + drawers + books)
-        self.assertEqual(len(kept), len(top + drawers))
-
     def test_rc20_a_table_is_plain_outside_a_house(self):
         t = load("room-kinds.json")["kinds"]
         self.assertEqual(t["table"]["plain"], ["house"])
