@@ -807,6 +807,9 @@ pub(super) struct Player {
     /// The after-catch screen the queue waits at, and its answer (set by after_catch.rs).
     pub flow: Option<FlowStage>,
     pub flow_done: bool,
+    /// BL-3288: the message box is empty from the moment a flow screen begins until the next line (FireRed's own print of the question
+    /// clears the window, battle_message.c BattlePutTextOnWindow: the data line does not stay under "Give a nickname...").
+    pub line_cleared: bool,
     /// A scripted battle (scripted_battle.rs): the battle takes no choice of the player's, though its buttons are drawn.
     pub demo: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
@@ -822,6 +825,10 @@ fn exp_bar_before(beats: &[Beat]) -> Option<(u32, u32)> {
 }
 
 impl Player {
+    /// The line the message box shows now: the last one said, or none while a flow screen has cleared the box.
+    pub fn box_line(&self) -> String {
+        if self.line_cleared { String::new() } else { self.shown.last().cloned().unwrap_or_default() }
+    }
     pub fn begin(&mut self, beats: Vec<Beat>) {
         *self = Self::default();
         self.exp_bar = exp_bar_before(&beats);
@@ -1102,10 +1109,12 @@ impl Player {
             self.t = 0.;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
+                self.line_cleared = false;
             }
             match self.current.clone() {
                 Some(Beat::Flow(stage)) => {
                     self.flow = Some(stage);
+                    self.line_cleared = true;
                     self.flow_done = false;
                 }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
@@ -3156,6 +3165,32 @@ fainted!".into(), id: None },
         assert!(p.choosing() && p.shown.len() == 2, "the question passed by itself to the buttons");
         // A person's words from the field's script wait, every page.
         assert!(waits_for_button(firered_native_prototype::engine::SPEECH_ID));
+    }
+
+    /// BL-3288: the nickname question (a flow screen) clears the message box: the data line does not stay under it, and the next line
+    /// shows as usual.
+    #[test]
+    fn a_flow_screen_clears_the_message_box() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Page("PIDGEY's data was
+added to the POKéDEX.".into()), Beat::Flow(FlowStage::Ask), Beat::Line("PIDGEY was added to your team.".into()), Beat::Choose]);
+        let mut cleared = false;
+        let mut after = String::new();
+        for frame in 0..3000 {
+            // A passes the page; the screen answers itself once it has been up a while.
+            p.step(1. / 60., frame % 5 == 0, false);
+            if p.flow == Some(FlowStage::Ask) {
+                cleared |= p.box_line().is_empty();
+                assert!(p.box_line().is_empty(), "the data line is gone while the question is up");
+                if frame % 7 == 0 {
+                    p.flow_done = true;
+                }
+            } else if cleared && after.is_empty() {
+                after = p.box_line();
+            }
+        }
+        assert!(cleared, "the question was up");
+        assert_eq!(after, "PIDGEY was added to your team.", "the next line shows again");
     }
 
     /// CT-2, CT-3 (BattleScript_SuccessBallThrow): after "Gotcha!" come, for a kind never caught, its data line and its Pokedex page, then the
