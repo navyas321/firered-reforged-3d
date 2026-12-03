@@ -2,11 +2,10 @@
 //! and event_object_movement.c IsElevationMismatchAt turn him back), and this game has no surfing: so wherever a player can
 //! come into a map (its first cell, a warp's landing, across a connection), the cells he can walk to by the game's own
 //! collision rule are never water. One walk over every map; any water cell reached is named with the way there.
-use firered_native_prototype::{collision, Cell, Collision, World, EAST, NORTH, SOUTH, WEST};
+use crate::{collision, Cell, Collision, World, EAST, NORTH, SOUTH, WEST};
 use std::collections::{HashSet, VecDeque};
 
-/// The elevation FireRed gives a player who stands on `cell`: the tile's own, 3 on a tile that keeps the one he had
-/// (height 0 or 15).
+/// The elevation FireRed gives a player who stands on `cell`: the tile's own, or the one he had on a tile of height 0 or 15.
 fn elevation_on(world: &World, map: &str, cell: Cell, had: u8) -> u8 {
     let e = world.map(map).elevation(cell);
     if e != 0 && e != 15 { e } else { had }
@@ -52,9 +51,8 @@ fn no_walk_over_any_map_reaches_a_water_cell() {
                 continue;
             }
             let Some((to_map, to)) = world.destination(&map, cell.offset(d)) else { continue };
-            let target = world.map(&to_map);
-            if target.water(to) {
-                wet.push(format!("{map} ({}, {}) {} -> {to_map} ({}, {}) at elevation {e}", cell.0, cell.1, d.0 * 2 + d.1, to.0, to.1));
+            if world.map(&to_map).water(to) {
+                wet.push(format!("{map} ({}, {}) -> {to_map} ({}, {}) at elevation {e}", cell.0, cell.1, to.0, to.1));
                 continue;
             }
             let e2 = elevation_on(&world, &to_map, to, e);
@@ -63,7 +61,12 @@ fn no_walk_over_any_map_reaches_a_water_cell() {
             }
         }
     }
+    // FireRed's own data lets one step into the one cell below: Route 14 (22, 56) is a water-terrain tile at elevation 3, the
+    // same as the shore beside it, so IsElevationMismatchAt has nothing to turn a walker back with. Kept as FireRed has it.
+    wet.retain(|w| !w.starts_with("route14 (21, 56) -> route14 (22, 56)"));
     wet.sort();
     wet.dedup();
-    assert!(wet.is_empty(), "a player on foot can walk into water ({} ways); first ones:\n{}", wet.len(), wet.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(wet.is_empty(), "a player on foot can walk into water ({} ways); first ones:
+{}", wet.len(), wet.iter().take(30).cloned().collect::<Vec<_>>().join("
+"));
 }

@@ -42,6 +42,8 @@ pub mod heal_scene;
 pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod rooms;
+#[cfg(test)]
+mod water_rule;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
