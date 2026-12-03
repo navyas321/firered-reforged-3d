@@ -40,7 +40,7 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 8
+RECIPE = 9
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
@@ -1486,7 +1486,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                     bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
                 e = mdl.extent([bone])
                 under = support(mdl, bone, e) if hand[0].get("include_support", True) else None
-                ext = mdl.extent([bone] + ([under] if under is not None else []))
+                if under is not None and info.get("device"):
+                    # as a pinned room replays it (RC-24): the pin must hold the size the shipped import makes
+                    mdl.narrow_pairs.add((bone, under))
+                ext =mdl.extent([bone] + ([under] if under is not None else []))
                 _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                 sqh = squeeze(ext_h, qh, want)
                 sc = min(sqh[0], sqh[1])
