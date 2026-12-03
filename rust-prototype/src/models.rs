@@ -525,9 +525,9 @@ pub(super) struct Scenery {
     /// Maps whose ground is FireRed's own (D-184, LS-3b): the import dropped the model's ground, and the game
     /// draws one from the height map, which follows FireRed's ledge rows.
     pub own_ground: std::collections::HashSet<String>,
-    /// The base height of each outdoor map without a Let's Go height map (S2a, SW-15): the height of the edge
-    /// of the nearest connected map that has one, so the border is level (Viridian City stands where Route 1's
-    /// north edge is). Filled once the world is loaded (`spread`).
+    /// The level of each outdoor map (S2a, SW-15, BL-3258; `spread_bases`): a map without a Let's Go height map stands flat
+    /// at it, a map with one is lifted by it, so every border is level (Viridian City stands where Route 1's north edge is,
+    /// and Route 22 is lifted to stand level with Viridian City). Filled once the world is loaded.
     pub bases: HashMap<String, f32>,
     bases_done: bool,
     /// SF-10: maps the import marks as caves (a map nothing joins whose model has no tree): no sky over them.
@@ -613,7 +613,11 @@ impl Scenery {
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
         let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);
-        stand + self.heights.get(map).map_or_else(|| self.bases.get(map).copied().unwrap_or(0.), |h| h.at(x, z))
+        stand + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
+    }
+    /// How far a map stands above the world's lowest ground (BL-3258): its flat height, or the lift of its height map.
+    pub fn level(&self, map: &str) -> f32 {
+        self.bases.get(map).copied().unwrap_or(0.)
     }
 }
 
@@ -654,6 +658,10 @@ pub(super) struct RoomPiece {
     pub unbound: bool,
     /// RC-19 (i): laid as N whole pieces side by side over its cells.
     pub repeat: bool,
+    /// BL-3269, BL-3277: the level most of the piece's top lies at, in metres (what a thing lying on it rests on), and its top over its
+    /// box: the importer's measure of the piece's own surface. None for an import from before: the box's top.
+    pub rest: Option<f32>,
+    pub tops: Option<firered_native_prototype::rooms::Tops>,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -706,7 +714,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -722,6 +730,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     bottom: p["y"][0].as_f64().unwrap_or(0.) as f32,
                     unbound: p["unbound"].is_number(),
                     repeat: p["repeat"].as_bool().unwrap_or(false),
+                    rest: p["rest"].as_f64().map(|r| r as f32),
+                    tops: firered_native_prototype::rooms::Tops::from_json(&p["tops"]),
                 }))
             })
             .collect();
@@ -739,42 +749,47 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
     out
 }
 
-/// The base heights of S2a: each map with a height map gives the maps beside it the mean height of the edge
-/// they meet, over the cells open in both maps (WR-7: where one walks across; the whole edge when none is); a
-/// map without one passes its base on to its own neighbours, breadth first.
+/// The level of every outdoor map (S2a, BL-3258): how far each map stands above the world's lowest ground, so that at every
+/// border the walkable ground of the two maps meets at one height. A map without a Let's Go height map is flat at its level;
+/// a map with one is lifted by its level (`Scenery::ground` adds it; the scenes and the kit are moved by it). The lowest
+/// ground of the world's height maps (Pallet Town's) is level 0 and every other map takes its level from the map it is
+/// reached through, breadth first: that map's level plus the mean, over the cells open in both maps (WR-7: where one walks
+/// across; the whole edge when none is), of its edge height less its own. One rule for every pair, whichever of the two has
+/// a height map: a kit map beside Route 1 and Route 22 stands at Route 1's north edge and Route 22 is lifted to it (before,
+/// each kit map took the first height map the hash order gave it, a step of two or three tiles at one of its borders).
 pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> HashMap<String, f32> {
     let mut out: HashMap<String, f32> = HashMap::new();
-    let mut queue = std::collections::VecDeque::new();
-    for (id, h) in heights {
-        let m = world.map(id);
-        for c in &m.connections {
-            if heights.contains_key(&c.map) || out.contains_key(&c.map) || world.map(&c.map).indoor {
-                continue;
-            }
-            let edge = shared_edge(m, world.map(&c.map), c);
-            let open: Vec<(f32, f32)> = edge.iter().filter(|e| e.1).map(|e| e.0).collect();
-            let edge: Vec<(f32, f32)> = if open.is_empty() { edge.iter().map(|e| e.0).collect() } else { open };
-            let base = edge.iter().map(|(x, z)| h.at(*x, *z)).sum::<f32>() / edge.len().max(1) as f32;
-            out.insert(c.map.clone(), base);
-            queue.push_back(c.map.clone());
+    let mut anchors: Vec<&String> = heights.keys().filter(|id| !world.map(id).indoor).collect();
+    anchors.sort_by(|a, b| heights[*a].lowest().total_cmp(&heights[*b].lowest()).then(a.cmp(b)));
+    for anchor in anchors {
+        if out.contains_key(anchor) {
+            continue;
         }
-    }
-    while let Some(id) = queue.pop_front() {
-        let base = out[&id];
-        for c in &world.map(&id).connections {
-            if heights.contains_key(&c.map) || out.contains_key(&c.map) || world.map(&c.map).indoor {
-                continue;
+        out.insert(anchor.clone(), 0.);
+        let mut queue = std::collections::VecDeque::from([anchor.clone()]);
+        while let Some(id) = queue.pop_front() {
+            let (m, level) = (world.map(&id), out[&id]);
+            for c in &m.connections {
+                if out.contains_key(&c.map) || world.map(&c.map).indoor {
+                    continue;
+                }
+                let pairs = shared_edge(m, world.map(&c.map), c);
+                let open: Vec<_> = pairs.iter().filter(|e| e.2).collect();
+                let used: Vec<_> = if open.is_empty() { pairs.iter().collect() } else { open };
+                let rise = |map: &str, p: (f32, f32)| heights.get(map).map_or(0., |h| h.at(p.0, p.1));
+                let step = used.iter().map(|e| rise(&id, e.0) - rise(&c.map, e.1)).sum::<f32>() / used.len().max(1) as f32;
+                out.insert(c.map.clone(), level + step);
+                queue.push_back(c.map.clone());
             }
-            out.insert(c.map.clone(), base);
-            queue.push_back(c.map.clone());
         }
     }
     out
 }
 
-/// The points of map `m`'s outer edge it shares with `nb` through connection `c` (just inside `m`, one per
-/// shared cell), each with whether the cell on both sides is open (not blocked, not water).
-pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native_prototype::Map, c: &firered_native_prototype::Connection) -> Vec<((f32, f32), bool)> {
+/// The cells map `m` shares with `nb` through connection `c`, one per shared cell: the point just outside `m`'s edge cell
+/// (in `m`'s own frame), the point just outside `nb`'s edge cell it meets (in `nb`'s frame), and whether the cell on both
+/// sides is open (not blocked, not water).
+pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native_prototype::Map, c: &firered_native_prototype::Connection) -> Vec<((f32, f32), (f32, f32), bool)> {
     let (w, d) = (m.width() as i32, m.height() as i32);
     let (nw, nd) = (nb.width() as i32, nb.height() as i32);
     let open = |map: &firered_native_prototype::Map, x: i32, z: i32| {
@@ -784,20 +799,20 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
     let mut out = Vec::new();
     match c.direction.as_str() {
         "up" | "down" => {
-            let (z, nz, edge) = if c.direction == "up" { (0, nd - 1, -IN) } else { (d - 1, 0, (d - 1) as f32 + IN) };
+            let (z, nz, edge, back) = if c.direction == "up" { (0, nd - 1, -IN, nd as f32 - 1. + IN) } else { (d - 1, 0, (d - 1) as f32 + IN, -IN) };
             for x in 0..w {
                 let nx = x - c.offset;
                 if (0..nw).contains(&nx) {
-                    out.push(((x as f32, edge), open(m, x, z) && open(nb, nx, nz)));
+                    out.push(((x as f32, edge), (nx as f32, back), open(m, x, z) && open(nb, nx, nz)));
                 }
             }
         }
         _ => {
-            let (x, nx, edge) = if c.direction == "left" { (0, nw - 1, -IN) } else { (w - 1, 0, (w - 1) as f32 + IN) };
+            let (x, nx, edge, back) = if c.direction == "left" { (0, nw - 1, -IN, nw as f32 - 1. + IN) } else { (w - 1, 0, (w - 1) as f32 + IN, -IN) };
             for z in 0..d {
                 let nz = z - c.offset;
                 if (0..nd).contains(&nz) {
-                    out.push(((edge, z as f32), open(m, x, z) && open(nb, nx, nz)));
+                    out.push(((edge, z as f32), (back, nz as f32), open(m, x, z) && open(nb, nx, nz)));
                 }
             }
         }
@@ -1338,7 +1353,7 @@ pub(super) fn update(
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
-                // Not drawn while the camera is pushed right up to him (presentation::close_camera).
+                // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
                 p.red_model && !close.0
             }
             Role::FieldMove => {
@@ -1367,7 +1382,7 @@ pub(super) fn update(
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
                     if let Some((at, facing)) = field.actors.displayed(id) {
-                        transform.translation = Vec3::new(at[0], 0.025 + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         transform.rotation = if root.previous.is_none() { goal }
@@ -2041,7 +2056,66 @@ mod tests {
         assert!((bases["pallet"] - 0.5).abs() < 0.1, "Pallet Town (no height map here) at {}", bases["pallet"]);
         let beyond = world.map("viridian").connections.iter().map(|c| c.map.clone()).find(|m| m != "route1").unwrap();
         assert_eq!(bases[&beyond], viridian, "{beyond} carries Viridian City's base on");
-        assert!(!bases.contains_key("route1"));
+        assert_eq!(bases["route1"], 0., "the map with the height map is the world's ground: level 0");
+    }
+
+    /// A height map of `world`'s map `id` from a function of the map-local position (tiles), 4 samples a tile.
+    fn made_heights(world: &firered_native_prototype::World, id: &str, f: &dyn Fn(f32, f32) -> f32) -> Heights {
+        let m = world.map(id);
+        let (w, h, res) = (m.width(), m.height(), 4usize);
+        let grid = (0..h * res).flat_map(|j| (0..w * res).map(move |i| (i, j))).map(|(i, j)| f((i as f32 + 0.5) / res as f32 - 0.5, (j as f32 + 0.5) / res as f32 - 0.5)).collect();
+        Heights::new(res, w, h, grid)
+    }
+
+    /// BL-3258 (S-1, the owner's find after 0.10.8: the ground of Viridian City, Route 1, Route 2 and Pewter City stepped at the
+    /// borders): at EVERY border of EVERY outdoor map pair, whatever maps have a Let's Go height map and whichever of the two
+    /// does, the walkable ground of the two maps meets at one height, cell by cell. The installed import has height maps for
+    /// Pallet Town, Route 1, Route 22 and Route 4 (made up here with their shapes: Route 1 rising north to 3.0, Route 22's
+    /// east edge at 0.77, Route 4 at 0 along Route 3 and east); every other map is the kit's. Before, each kit map took the first
+    /// height map the hash order gave it: Route 22 or Route 1 stepped by 2.2 at Viridian City, Pewter City by 3.0 at Route 2.
+    #[test]
+    fn the_ground_of_every_two_maps_meets_at_one_height_at_every_border() {
+        use super::Scenery;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let shape = |id: &str| -> Box<dyn Fn(f32, f32) -> f32> {
+            let (w, h) = (world.map(id).width() as f32, world.map(id).height() as f32);
+            match id {
+                "pallet" => Box::new(move |_, z| 0.4 * (z + 0.5) / h),
+                "route1" => Box::new(move |_, z| 3.0 * (1. - (z + 0.5) / h)),
+                "route22" => Box::new(move |x, z| 0.77 + 1.2 * (1. - (x + 0.5) / w) * (1. + (z + 0.5) / h) / 2.),
+                _ => Box::new(move |x, z| 7. * (1. - (x + 0.5) / 8.).max(0.) * (1. - 0.3 * (z + 0.5) / h)),
+            }
+        };
+        let known = ["pallet", "route1", "route22", "route4"];
+        let mut checked = std::collections::BTreeSet::new();
+        // The installed import's four maps, each alone, and every pair of them.
+        let mut sets: Vec<Vec<&str>> = known.iter().map(|k| vec![*k]).collect();
+        sets.extend((0..4).flat_map(|i| (i + 1..4).map(move |j| vec![known[i], known[j]])));
+        sets.push(known.to_vec());
+        for set in sets {
+            let mut scenery = Scenery::default();
+            for id in &set {
+                scenery.heights.insert(id.to_string(), made_heights(&world, id, &*shape(id)));
+            }
+            scenery.bases = spread_bases(&world, &scenery.heights);
+            for m in world.maps.iter().filter(|m| !m.indoor) {
+                for c in &m.connections {
+                    let nb = world.map(&c.map);
+                    if nb.indoor {
+                        continue;
+                    }
+                    for (p, q, open) in super::shared_edge(m, nb, c).into_iter().filter(|e| e.2) {
+                        let (a, b) = (scenery.ground(true, &m.id, p.0, p.1), scenery.ground(true, &nb.id, q.0, q.1));
+                        assert!((a - b).abs() < 0.05, "with height maps for {set:?}: {} at {p:?} is {a}, {} at {q:?} is {b} ({open})", m.id, nb.id);
+                        checked.insert((m.id.clone(), nb.id.clone()));
+                    }
+                }
+            }
+        }
+        for pair in [("viridian", "route1"), ("route1", "viridian"), ("viridian", "route22"), ("route2", "viridian"), ("pewter", "route2"), ("route2", "pewter"), ("pewter", "route3"), ("route3", "route4"), ("pallet", "route1")] {
+            assert!(checked.contains(&(pair.0.to_string(), pair.1.to_string())), "{pair:?} was not checked");
+        }
+        assert!(checked.len() > 40, "{} pairs", checked.len());
     }
 
     use super::Lru;

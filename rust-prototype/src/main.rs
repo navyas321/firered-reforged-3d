@@ -1268,7 +1268,7 @@ fn main() {
                 (at(3).unwrap_or_default(), Cell(num(4), num(5)), Cell(num(6), num(7)))
             });
             let dir = (roam_mode == roam_smoke::Mode::ScriptWalk).then(|| at(2).map_or_else(|| base.join("script-walk"), PathBuf::from));
-            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), base.join("roam-smoke-result.json"))
+            script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), at(8).as_deref() == Some("stand"), base.join("roam-smoke-result.json"))
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))
@@ -1339,6 +1339,7 @@ fn main() {
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
+        .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
@@ -1363,7 +1364,7 @@ fn main() {
                 field_screen::replay,
                 (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, fishing_scene::drive, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1376,7 +1377,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::caught_mark, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -1680,6 +1681,12 @@ fn input(
         if pick == Some(KeyCode::F30) {
             let mut r = session.state.rules();
             r.nickname_catch = Some(!r.nickname_after_catch());
+            session.state.rules = Some(r);
+        }
+        // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
+        if pick == Some(KeyCode::F31) {
+            let mut r = session.state.rules();
+            r.premier_bonus = Some(!r.premier_ball_bonus());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.

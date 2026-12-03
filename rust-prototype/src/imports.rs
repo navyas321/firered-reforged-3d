@@ -19,11 +19,12 @@ pub(super) fn still_missing(assets: &Path) -> Option<String> {
         if have >= current {
             continue;
         }
-        for (n, gain) in r["gains"].as_object().into_iter().flatten() {
-            if n.parse::<u64>().is_ok_and(|n| n > have) {
-                if let Some(g) = gain.as_str().filter(|g| !gains.iter().any(|x| x == g)) {
-                    gains.push(g.to_string());
-                }
+        // In recipe-number order ("10" comes before "2" as text).
+        let mut numbered: Vec<(u64, &str)> = r["gains"].as_object().into_iter().flatten().filter_map(|(n, g)| Some((n.parse::<u64>().ok()?, g.as_str()?))).collect();
+        numbered.sort_by_key(|(n, _)| *n);
+        for (n, g) in numbered {
+            if n > have && !gains.iter().any(|x| x == g) {
+                gains.push(g.to_string());
             }
         }
     }
@@ -50,52 +51,52 @@ mod tests {
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":8}]"#).unwrap();
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // People from recipe 6 (0.10.4): recipe 7 gains Let's Go's own fossil and amber (0.10.5, BL-3184).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 5 (0.10.3): recipe 6 gains the talking move (0.10.4).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":5},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":5},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 4: recipe 5 gains the trainers that throw their balls in battle (BL-3231, BL-3189).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 3 (0.10.0): recipe 4 gains the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) (0.11.0 W-2).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older people. Recipe 2 (the hotfix, 0.7.5: the eyes, MR-8) gains Let's Go's model of everyone FireRed
         // places (recipe 3, BL-3109) and the ball; recipe 1 (0.7.4) gains all three.
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape and Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         // Pokémon from recipe 6 (0.10.2): recipe 7 gains the walk with the feet on the ground (BL-3183).
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions and flames drawn whole (Charmander's tail and the other fire Pokémon) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         // Older music: recipe 4 gains the repeat without a gap (BL-3051), recipe 5 FireRed's sounds and cries (W-3),
         // recipe 6 the music of a catch (BL-3203).
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
@@ -121,7 +122,7 @@ mod tests {
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
-        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions"), "{:?}", still_missing(&dir));
+        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions"), "{:?}", still_missing(&dir));
         // Pokemon from recipe 4 (0.7.4): recipe 5 gains GASTLY's and MEOWTH's eyes (EY-10) and the clips found by name (BL-3124).
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":4}]"#).unwrap();
         let line = still_missing(&dir).unwrap();
@@ -131,23 +132,53 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground and Pokémon in their true shape with all their own attack motions from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions and flames drawn whole (Charmander's tail and the other fire Pokémon) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
-        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4; from recipe 4, nothing.
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":8}]"#).unwrap();
+        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground; from recipe 10, nothing.
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":8}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one and Let's Go's scenery on Route 22 and Route 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one, Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 22 and Route 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":4}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":5}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":6}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":7}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":8}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":9}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":10}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.
