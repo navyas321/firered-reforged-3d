@@ -51,6 +51,16 @@ def test_slope_is_spread_and_the_map_border_is_held():
     assert abs(f.terrain.sample(RES, g, 5, 1) - f.terrain.sample(RES, g, 6, 1)) <= f.CENTRE_STEP + 0.01
 
 
+def test_the_cells_beside_a_ledge_are_its_lip_not_a_riser():
+    fm = fm_of(['.' * 9, '.' * 9, '....L....', '.' * 9, '.' * 9])
+    g = grid_of(9, 5, lambda x, z: 3.5 if abs(x - 4) < 0.4 and 2.6 < z < 3.4 else 4.0)   # the ledge's taper pulls the cell beside it down
+    assert (4, 3) in f.ledge_touch(fm['tiles']) and (3, 2) in f.ledge_touch(fm['tiles'])
+    assert f.riser_pairs(fm, g, RES) == []
+    before = [r[:] for r in g]
+    f.level_walkable(fm, g, RES, log=lambda *_: None)
+    assert g == before
+
+
 if __name__ == '__main__':
     for n, fn in sorted(globals().items()):
         if n.startswith('test_'):

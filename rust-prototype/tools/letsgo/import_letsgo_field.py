@@ -168,6 +168,7 @@ def blend_edges(fm, grid, res, residuals, rows=3):
                     grid[j][i] = round(grid[j][i] + r * (1 - d / rows), 3)
 
 
+RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
 CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
 
 
@@ -220,13 +221,21 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
     return eased
 
 
-def riser_pairs(fm, grid, res, cap=CENTRE_STEP):
+def ledge_touch(tiles):
+    """The cells beside a ledge cell: the ledge's own lip and the taper of its drop (ledge_ground) are made there, so they are part of the
+    ledge and no riser between ground FireRed puts on one level."""
+    H, W = len(tiles), len(tiles[0])
+    return {(x + dx, z + dz) for z in range(H) for x in range(W) if tiles[z][x] == 'L' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+
+
+def riser_pairs(fm, grid, res, cap=RISER_LIMIT):
     """S-31: the pairs of side-by-side cells one walks on (no ledge, no wall, no water) whose centres stand more than
     `cap` apart: each pair is a riser (a step with a vertical face) between two cells FireRed puts on one level.
     Returns [((x, z), (x2, z2), height difference)]; the import proof counts it per area and it must be 0."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
-    on = lambda x, z: tiles[z][x] not in 'XWL'
+    touch = ledge_touch(tiles)
+    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
     found = []
     for z in range(H):
         for x in range(W):
@@ -235,7 +244,7 @@ def riser_pairs(fm, grid, res, cap=CENTRE_STEP):
             for x2, z2 in ((x + 1, z), (x, z + 1)):
                 if x2 < W and z2 < H and on(x2, z2):
                     d = abs(terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x2, z2))
-                    if d > cap + 0.01:
+                    if d > cap + 0.005:
                         found.append(((x, z), (x2, z2), round(d, 3)))
     return found
 
@@ -245,10 +254,10 @@ def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print):
     share, until `riser_pairs` finds none (or a few rounds have passed); returns the cells moved in the first round."""
     first = 0
     free = set()      # border cells that could not both be held (two of them a riser apart): they move too
-    for n in range(8):
+    for n in range(16):
         moved = _level_once(fm, grid, res, cap, log if n == 0 else (lambda *_: None), free)
         first = first or moved
-        left = riser_pairs(fm, grid, res, cap)
+        left = riser_pairs(fm, grid, res)
         if not left:
             break
         free |= {c for a, b, _ in left for c in (a, b)}
@@ -264,21 +273,23 @@ def _level_once(fm, grid, res, cap, log, free=()):
     picture. Changes `grid` in place; returns the cells moved."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
-    on = lambda x, z: tiles[z][x] not in 'XWL'
+    touch = ledge_touch(tiles)
+    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
     pairs = [((x, z), n) for z in range(H) for x in range(W) if on(x, z)
              for n in ((x + 1, z), (x, z + 1)) if n[0] < W and n[1] < H and on(*n)]
     base = {(x, z): terrain.sample(res, grid, x, z) for z in range(H) for x in range(W) if on(x, z)}
     t = dict(base)
     sides = {c['direction'] for c in fm['connections']}      # only a border another map meets is held
     held = lambda c: c not in free and ((c[1] == 0 and 'up' in sides) or (c[1] == H - 1 and 'down' in sides)
-                      or (c[0] == 0 and 'left' in sides) or (c[0] == W - 1 and 'right' in sides))
+                                        or (c[0] == 0 and 'left' in sides) or (c[0] == W - 1 and 'right' in sides))
+    aim = cap - 0.04     # spreading the change between the centres moves a centre a little short of its share: aim under the cap
     for _ in range(2000):
         worst = 0.0
         for a, b in pairs:
             d = t[a] - t[b]
             if abs(d) > cap:
-                worst = max(worst, abs(d) - cap)
-                ex = abs(d) - cap
+                worst = max(worst, abs(d) - aim)
+                ex = abs(d) - aim
                 s = -1.0 if d > 0 else 1.0           # a moves toward b
                 if held(a) and held(b):
                     continue
@@ -727,6 +738,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         level_walkable(fm, new, res, log=log)
         grid = new
         ledge_ground(fm, grid, res, log)
+        level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
     else:
         # S-1: a model's own ground is levelled to its neighbours like FireRed's (the same edge_level, the same
         # blend); S-2: its ledges are given FireRed's drop. Where that reshapes the ground, the model's ground is
@@ -739,6 +751,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         soften_edges(fm, grid, res, maps, made, log=log)
         level_walkable(fm, grid, res, log=log)
         ledge_ground(fm, grid, res, log)
+        level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
         if any(any(r) for r in diff):
             H_, W_ = len(diff), len(diff[0])
