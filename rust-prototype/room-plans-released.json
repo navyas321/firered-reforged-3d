@@ -1984,11 +1984,11 @@
    ],
    "pieces": {
     "PC": {
-     "source": "t010champ/t010champ01_00:com_pc_obj#4",
+     "source": "r025r01/r025r0101_00:pc01_1+bm_desk02_1",
      "size": [
-      0.716,
-      0.4,
-      0.716
+      1.762,
+      1.362,
+      0.938
      ]
     },
     "bookshelf": {
