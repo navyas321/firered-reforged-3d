@@ -339,6 +339,7 @@ mod tests {
         .insert_resource(prefs)
         .insert_resource(field)
         .insert_resource(field_screen::Replay::new(false, Default::default(), false))
+        .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(Screen::new(false))
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))

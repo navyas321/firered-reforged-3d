@@ -3757,6 +3757,18 @@ impl Battle {
         if winner != 0 {
             return;
         }
+        self.award_exp(data);
+    }
+    /// BL-3271: under MODERN a wild Pokémon that is caught gives the experience defeating it would (Generation 6 on: the
+    /// catch counts as a defeat for the experience), after "Gotcha!"; FireRed's own catch (the CATCH FORMULA row off) gives
+    /// none, as pokefirered's BattleScript_SuccessBallThrow has no getexp. Nothing for a trainer's Pokémon or a lesson.
+    pub fn give_catch_exp(&mut self, data: &Data) {
+        if self.caught && self.modern_catch && self.is_wild {
+            self.award_exp(data);
+        }
+    }
+    /// Cmd_getexp for the player's Pokémon against the foe on the field: the yield, the lines and the bar's fills, in order.
+    fn award_exp(&mut self, data: &Data) {
         // Cmd_getexp: the yield split evenly between the participants still standing, at least 1 each, then the held items'
         // and the trainer's and a traded Pokemon's x1.5 (engine_items::exp_gained). The field credits the benched participants (D-42).
         let rival_idx = data
@@ -4588,6 +4600,38 @@ mod tests {
     /// low-level bonus ((36 - 10) / 10 at level 5) and the status (2.5 asleep) multiply it; the NEST BALL rounds its
     /// (41 - level) / 10 half up; 255 or more is certain, with no draw; a critical capture needs more than 30 kinds
     /// caught; with the row off FireRed's catch draws as before.
+    #[test]
+    fn a_modern_catch_gives_the_experience_of_a_defeat_and_a_firered_catch_gives_none() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let mut weak = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        (weak.hp, weak.status) = (1, 2);
+        let catch = |modern: bool| {
+            let mut b = Battle::wild(&d, me.clone(), weak.clone(), 255, 7);
+            b.modern_catch = modern;
+            let _ = b.catch(2).unwrap();
+            b.caught = true;
+            let before = b.mons[0].experience;
+            b.give_catch_exp(&d);
+            (b.mons[0].experience - before, b.show_events())
+        };
+        let (gain, events) = catch(true);
+        assert!(gain > 0, "the catch gave experience");
+        assert!(events.iter().any(|e| matches!(e, ShowEvent::ExpBar { side: 0, .. })), "and the bar fills: {events:?}");
+        let gotcha = events.iter().position(|e| matches!(e, ShowEvent::Line { text, .. } if text.starts_with("Gotcha!"))).unwrap();
+        let bar = events.iter().position(|e| matches!(e, ShowEvent::ExpBar { .. })).unwrap();
+        assert!(gotcha < bar, "after Gotcha!");
+        let (none, events) = catch(false);
+        assert_eq!(none, 0, "FireRed's catch gives none");
+        assert!(!events.iter().any(|e| matches!(e, ShowEvent::ExpBar { .. })));
+        // The same experience as defeating it: the faint path's yield.
+        let mut beaten = Battle::wild(&d, me.clone(), weak.clone(), 255, 7);
+        beaten.mons[1].hp = 0;
+        let before = beaten.mons[0].experience;
+        beaten.resolve_faint(&d, 0);
+        assert_eq!(beaten.mons[0].experience - before, gain, "a catch is worth a defeat");
+    }
+
     #[test]
     fn the_modern_catch_formula_is_the_newest_generation_s() {
         let d = Data::source();

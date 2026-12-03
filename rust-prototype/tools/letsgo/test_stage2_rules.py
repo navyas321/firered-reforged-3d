@@ -48,10 +48,15 @@ def test_s4_a_building_is_never_drawn_under_three_quarters_except_a_landmark():
     world_fit.door_face = lambda d: (0.0, 0.0)
     world_fit.tile_face = lambda at, op: (0.0, 0.0)
     # Every scale of a quarter or more covers a walkable cell; only a smaller one clears.
-    area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0)] if k >= 0.7 else [], 0.0)
+    area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
     try:
         gate = dict(kind='gate', at=(1, 1), cells=[(1, 1)], map='gate')
         assert imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None) is None
+        # S-23: the building paired with the way in by its door that edges ONE cell is kept over the kind's stand-in
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0)] if k >= 0.7 else [], 0.0)
+        got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
+        assert got is not None and got['cells'] == [(0, 0)]
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
         gym = dict(kind='gym', at=(1, 1), cells=[(1, 1)], map='gym')
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, {}, lambda x, z: 0.0, log=lambda *x: None)
         assert got is not None and got['scale'] < 0.75      # a landmark keeps its own building at the scale that fits

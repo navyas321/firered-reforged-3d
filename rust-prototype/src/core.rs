@@ -1314,6 +1314,11 @@ pub struct Rules {
     /// original, off in Modern. Missing from a save made before it: it follows CATCH FORMULA's row the other way (MODERN's catch, no question).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname_catch: Option<bool>,
+    /// FREE PREMIER BALL (BL-3276): ON, buying ten POKé BALLS at a time throws in a PREMIER BALL for every ten (today's games'
+    /// mart; FireRed's own shop.c adds only what was bought: its `gText_ThrowInPremierBall` is a Japanese line no code uses),
+    /// OFF is FireRed's. On in Modern, off in FireRed original. Missing from a save made before it: it follows CATCH FORMULA's row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub premier_bonus: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1330,10 +1335,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false) }
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
@@ -1349,7 +1354,11 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), ..self }
+    }
+    /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
+    pub fn premier_ball_bonus(self) -> bool {
+        self.premier_bonus.unwrap_or(self.catch_formula())
     }
     /// NICKNAME AFTER A CATCH's value: the row's own, else the other way from CATCH FORMULA (a save from before the row).
     pub fn nickname_after_catch(self) -> bool {
@@ -1365,7 +1374,7 @@ impl Rules {
         if self.poison_field.is_some() {
             return false;
         }
-        let modern = Self { poison_field: None, nickname_catch: None, ..self.settled() } == Self { poison_field: None, nickname_catch: None, ..Self::modern() };
+        let modern = Self { poison_field: None, nickname_catch: None, premier_bonus: None, ..self.settled() } == Self { poison_field: None, nickname_catch: None, premier_bonus: None, ..Self::modern() };
         self.poison_field = Some(!modern);
         modern
     }
@@ -1379,7 +1388,7 @@ impl Rules {
         if self.catch_formula.is_some() {
             return false;
         }
-        let modern = Self { catch_formula: None, poison_field: None, nickname_catch: None, ..self.settled() } == Self { catch_formula: None, poison_field: None, nickname_catch: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, poison_field: None, nickname_catch: None, premier_bonus: None, ..self.settled() } == Self { catch_formula: None, poison_field: None, nickname_catch: None, premier_bonus: None, ..Self::modern() };
         self.catch_formula = Some(modern);
         modern
     }
@@ -1390,7 +1399,7 @@ impl Rules {
         if self.exp_share.is_some() {
             return false;
         }
-        let modern = Self { catch_formula: None, poison_field: None, nickname_catch: None, ..self.settled() } == Self { exp_share: None, catch_formula: None, poison_field: None, nickname_catch: None, ..Self::modern() };
+        let modern = Self { catch_formula: None, poison_field: None, nickname_catch: None, premier_bonus: None, ..self.settled() } == Self { exp_share: None, catch_formula: None, poison_field: None, nickname_catch: None, premier_bonus: None, ..Self::modern() };
         self.exp_share = Some(modern);
         modern
     }
@@ -1400,7 +1409,7 @@ impl Rules {
         if self.autosave.is_some() {
             return false;
         }
-        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, poison_field: self.poison_field.or(Some(true)), ..Self::firered() };
+        let firered = Self { autosave: None, exp_share: self.exp_share, catch_formula: self.catch_formula, poison_field: self.poison_field.or(Some(true)), premier_bonus: Some(self.premier_ball_bonus()), ..Self::firered() };
         self.autosave = Some(self.settled() != firered);
         true
     }

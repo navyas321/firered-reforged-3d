@@ -133,11 +133,13 @@ fn in_order<T: PartialEq>(heard: &[T], want: &[T]) -> bool {
 /// the old kind growing back, and its line.
 fn strip_due(stop: bool, shot: usize, phase: evolution_screen::Phase) -> Option<&'static str> {
     use evolution_screen::Phase;
-    const AT: [(f32, &str); 6] = [(0.8, "a"), (3.2, "b"), (5.4, "c"), (7.5, "d"), (9.1, "e"), (11.0, "f")];
+    use evolution_screen::{BALL_AT, BURST_AT, CHARGE_AT, REVEAL_AT, WHITE_AT};
+    // BL-3262: by the table's steps (FireRed's own frame counts), not by seconds written here.
+    let at: [(f32, &str); 6] = [(0.8, "a"), (CHARGE_AT + 1.7, "b"), (WHITE_AT + 0.9, "c"), (BALL_AT + 1.5, "d"), (BURST_AT + 0.1, "e"), (REVEAL_AT + 1.0, "f")];
     match (stop, shot, phase) {
-        (false, 0..=5, Phase::Hold(t)) if t >= AT[shot].0 => Some(AT[shot].1),
+        (false, 0..=5, Phase::Hold(t)) if t >= at[shot].0 => Some(at[shot].1),
         (false, 6, Phase::Done) => Some("g"),
-        (true, 0, Phase::Hold(t)) if t >= 5.4 => Some("a"),
+        (true, 0, Phase::Hold(t)) if t >= WHITE_AT + 0.9 => Some("a"),
         (true, 1, Phase::Stopping(_, s)) if s >= 0.3 => Some("b"),
         (true, 2, Phase::Stopped) => Some("c"),
         _ => None,

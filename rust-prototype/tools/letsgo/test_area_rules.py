@@ -60,6 +60,26 @@ def test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays():
     assert gone == {parts[2]['key'], parts[3]['key']}
 
 
+def test_a_lamp_post_is_taken_away_whole_or_stays_whole_and_stands_on_the_ground():
+    # S-30: a lamp is base, pole and head, one above the other. Its pole stands on a path cell and its head's middle falls in
+    # the blocking cell beside it: judged by part the head stayed in the air (Viridian City); judged as a lamp it goes with its base.
+    fm = made_map(['..', '.X'])
+    lamp = [part('prop', (1.0, 0.4), size=0.2, low=0.0), part('prop', (1.0, 0.45), size=0.2, low=1.0),
+            part('prop', (1.0, 0.7), size=0.4, low=2.0)]
+    for i, p in enumerate(lamp):
+        p['key'] = (0, i)
+    gone, kept, n = area_rules.cull(lamp, fm, lambda x, z: 0.0)
+    assert gone == {(0, 0), (0, 1), (0, 2)} and kept == [] and n == 1, (gone, kept)
+    fm2 = made_map(['XX'])
+    gone, kept, n = area_rules.cull(lamp, fm2, lambda x, z: 0.0)
+    assert gone == set() and len(kept) == 1 and len(kept[0]['parts']) == 3
+    # the ground-level check: the same lamp over ground one and a half tiles lower hangs in the air, over ground higher it is sunk
+    gone, kept, n = area_rules.cull(lamp, fm2, lambda x, z: -1.5)
+    assert len(gone) == 3 and kept == []
+    gone, kept, n = area_rules.cull(lamp, fm2, lambda x, z: 1.5)
+    assert len(gone) == 3 and kept == []
+
+
 def test_fill_kind_reads_firered_tiles():
     fm = made_map(['XX'], tree_metatiles=[5], props=[dict(kind='house', at=[1, 0], size=[1, 1])])
     fm['cells'] = [5, 9]

@@ -17,6 +17,14 @@ More pictures of the game than the [front page](../README.md) shows. Each was ta
 | *Route 1, with wild Pidgey in and above the grass.* | *Route 4, under Mt. Moon's cliffs.* |
 | ![In a tree's shade](screenshots/reforged-shade.jpg) | ![A trainer spots you](screenshots/reforged-trainer-spots.jpg) |
 | *Step under a tree and your character is in its shade.* | *A trainer spots you, walks up and challenges you.* |
+| ![Viridian City](screenshots/reforged-viridian-city.jpg) | ![Route 2](screenshots/reforged-route2.jpg) |
+| *Viridian City in Let's Go's scenery.* | *The path through Route 2.* |
+| ![Viridian Forest](screenshots/reforged-viridian-forest.jpg) | ![Route 3](screenshots/reforged-route3.jpg) |
+| *Viridian Forest, with its trees and grass.* | *The ledges and paths of Route 3.* |
+| ![Pewter City](screenshots/reforged-pewter-city.jpg) | ![OAK's lab](screenshots/reforged-oak-lab.jpg) |
+| *Pewter City, on the way to Brock's Gym.* | *OAK's lab, made from Let's Go's furniture.* |
+| ![The Pewter Museum](screenshots/reforged-pewter-museum.jpg) | ![The Pewter Museum from above](screenshots/reforged-pewter-museum-top.jpg) |
+| *The Museum's ground floor, with its reception counter and exhibits.* | *The Museum's ground floor plan, seen from above.* |
 
 ## Rooms
 
@@ -30,6 +38,12 @@ More pictures of the game than the [front page](../README.md) shows. Each was ta
 | *Viridian City's school.* | *Its blackboard asks with FireRed's own list of topics.* |
 | ![Pewter City's Gym](screenshots/reforged-pewter-gym.jpg) | ![Shopping](screenshots/reforged-shop.jpg) |
 | *Pewter City's Gym: a sand floor and its two statues.* | *The Mart sells FireRed's items at FireRed's prices.* |
+| ![Viridian City's Gym](screenshots/reforged-viridian-gym.jpg) | ![Pewter City's Pokémon Center](screenshots/reforged-pewter-center-1f.jpg) |
+| *Viridian City's Gym, built on FireRed's floor plan.* | *The ground floor of Pewter City's Pokémon Center.* |
+| ![Pewter Center's upstairs PC](screenshots/reforged-pewter-center-2f.jpg) | ![Route 4 Center](screenshots/reforged-route4-center-1f.jpg) |
+| *The PC upstairs in Pewter City's Pokémon Center.* | *The ground floor of Route 4's Pokémon Center.* |
+| ![Route 4 Center's upstairs PC](screenshots/reforged-route4-center-2f.jpg) | |
+| *The PC upstairs in Route 4's Pokémon Center.* | |
 
 ## Battles
 
