@@ -440,14 +440,37 @@ def _ground_lookup(m, mesh, cols, weight):
     return near
 
 
+def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
+    """The vertices `pos` of one mesh with each part named in `shift` moved by its (dx, dz). A part named in `seat_keys` is also
+    set on the ground it lands on (BL-3264): it moves up or down by the model's own ground at its new middle less the
+    model's own ground at its old middle (`seat(x, z)`, in the same units as `pos`), so a sign moved onto FireRed's sign cell
+    across a slope stands on the ground there, not as high above it as it stood where it was drawn."""
+    moved = list(pos)
+    for comp in comps:
+        key = (gi, min(comp))
+        d = shift.get(key)
+        if not (d and (d[0] or d[1])):
+            continue
+        dy = 0.0
+        if seat is not None and seat_keys and key in seat_keys:
+            cx = sum(pos[v][0] for v in comp) / len(comp)
+            cz = sum(pos[v][2] for v in comp) / len(comp)
+            dy = seat(cx + d[0], cz + d[1]) - seat(cx, cz)
+        for v in comp:
+            x, y, z = moved[v]
+            moved[v] = (x + d[0], y + dy, z + d[1])
+    return moved
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, seat=None, seat_keys=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
     with no FireRed entry, a thing standing on a cell one walks on).
     shift: {(group index, lowest vertex of a connected part): (dx, dz) in model units} (world_fit.fit_moves): each
     part named moves as one (buildings onto their doors' entry tiles, signs onto FireRed's sign cells).
+    seat, seat_keys: the model's own ground (model units) and the shifted parts that stand on it (the signs): see `apply_shift`.
     flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
     triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
@@ -491,14 +514,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 moved.append((x, y, z))
             pos = moved
         if shift:
-            moved = list(pos)
-            for comp in mesh_parts(mesh, len(pos)):
-                d = shift.get((gi, min(comp)))
-                if d and (d[0] or d[1]):
-                    for v in comp:
-                        x, y, z = moved[v]
-                        moved[v] = (x + d[0], y, z + d[1])
-            pos = moved
+            pos = apply_shift(pos, mesh_parts(mesh, len(pos)), gi, shift, seat, seat_keys)
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
             # middle, so a tree across a step is set down whole rather than sheared (BL-3047 option B).
