@@ -1319,7 +1319,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
 }
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
-fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool, bodies: &[Cell]) {
+fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool, bodies: &[Cell], model_signs: &[Cell]) {
     use super::world_fill::Filler;
     let trees: Vec<Vec2> = g.map(|g| g.trees.clone()).unwrap_or_default();
     // BL-3283: a building the kit draws behind a door covers its cells.
@@ -1335,7 +1335,10 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
     // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
-    for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass) {
+    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass);
+    // BL-3264: and the game's signpost on every FireRed signpost nothing else draws (the cells are drawn where kit_pass).
+    let posts = super::world_fill::bare_signposts(m, model_signs, kit_pass, &filled);
+    for (cell, kind) in filled.into_iter().chain(posts.into_iter().map(|c| (c, Filler::Sign))) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
@@ -2487,7 +2490,7 @@ pub(super) fn rebuild(
             let bodies = if kit_on && (!lg || overlay) { door_bodies(map, &s.world, scenery_doors) } else { Vec::new() };
             if kit_on && !lg {
                 use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
-                spawn_fillers(&mut c, &a, map, None, true, &bodies);
+                spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]);
                 spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END);
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
@@ -2510,7 +2513,7 @@ pub(super) fn rebuild(
                     };
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
-                spawn_fillers(&mut c, &a, map, ground, overlay, &bodies);
+                spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
                 if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
                     // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
                     for &(x, z) in cells {

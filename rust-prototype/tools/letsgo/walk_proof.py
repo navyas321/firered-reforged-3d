@@ -25,6 +25,11 @@ BIG = 0.3
 UNDER = 0.05
 
 
+def scenery_kinds_floor(mat, tri, cave):
+    import scenery_kinds
+    return scenery_kinds.is_floor_face(mat, terrain.tri_normal_y(tri), cave)
+
+
 def drawn_ground(out, entry, hj, w, h):
     """The height of the drawn ground at each sample: the highest ground triangle of the scenes there, None where none."""
     res = hj['res']
@@ -34,7 +39,7 @@ def drawn_ground(out, entry, hj, w, h):
         if sc.get('fills'):
             continue
         for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(sc['path'])), materials=True):
-            if not (terrain.is_ground(mat, cave) or scenery_kinds.is_bridge_deck(mat)):     # CE-3: a bridge's deck is ground over its river
+            if not (scenery_kinds_floor(mat, tri, cave) or scenery_kinds.is_bridge_deck(mat)):     # CE-3: a bridge's deck is ground over its river
                 continue
             for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, w * res, h * res):
                 if top[j][i] is None or y > top[j][i]:

@@ -83,8 +83,8 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
-    if scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n, _ in p['tris']):
-        return 'sign'        # MC-4: a sign's glass (a `bldg_*` material) is the sign's (CE-6: not a building's own big sign)
+    if cave and scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n, _ in p['tris']):
+        return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8); CE-6: not a building's own big sign
     count = {}
     for name, _ in p['tris']:
         k = scenery_kinds.kind(name)
@@ -104,6 +104,13 @@ def part_kind(p, cave):
         if k in count:
             return k
     return 'rock' if count.get('rock', 0) > count.get('ground', 0) + count.get('paving', 0) else 'ground'
+
+
+def notice_boards(parts):
+    """BL-3264: the parts of Let's Go's notice board (a node `signboard_keiziban`). Of it only the glass pane reached the
+    game's files and hung in the air beside FireRed's sign: none of it is drawn, and the game stands its signpost on
+    FireRed's sign cell."""
+    return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p['path'] or '').split('/'))}
 
 
 def model_parts(m, root, cave, decode):

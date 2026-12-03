@@ -64,9 +64,11 @@ def test_a_bridge_part_is_a_bridge_and_a_buildings_own_sign_is_a_building():
     deck = part(quad('bridge02_area04', 22, 25, 0, 4, 0.98), 'x')
     deck['kind'] = area_rules.part_kind(deck, False)
     assert deck['kind'] == 'bridge'
-    # a sign's node makes its parts a sign (MC-4), but the Bike Shop's big sign is its building's
+    # in a cave a sign's node makes its parts a sign (MC-4; outdoors as released, MC-8), but the Bike Shop's big sign is its building's
     sign = dict(path='root/signboard01', tris=quad('bldg_glass01', 0, 1, 0, 1, 0))
-    assert area_rules.part_kind(sign, False) == 'sign'
+    assert area_rules.part_kind(sign, True) == 'sign'
+    big_cave = dict(path='root/signboard01_03_area04', tris=quad('signboard01_03_area04', 0, 1, 0, 1, 0))
+    assert area_rules.part_kind(big_cave, True) == 'building'
     big = dict(path='root/signboard01_03_area04', tris=quad('signboard01_03_area04', 0, 1, 0, 1, 0))
     assert area_rules.part_kind(big, False) == 'building'
     # a bridge is never a thing that stands: SF-5 never takes it away

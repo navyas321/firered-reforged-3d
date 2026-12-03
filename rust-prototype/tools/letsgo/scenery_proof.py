@@ -155,6 +155,8 @@ def counts(out, mid, entry, maps):
             mats.add(mat)
             if not scenery_kinds.is_standing(mat, cave):
                 continue
+            if cave and scenery_kinds.is_floor_face(mat, terrain.tri_normal_y(tri), cave):
+                continue        # MC-2: an up-facing rock triangle is a cave's floor, not a wall standing on it
             cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
             g = ground(cx, cz)
             # SF-5a: what stands on a cell is what lies below head height there; a crown above it stands on nothing.

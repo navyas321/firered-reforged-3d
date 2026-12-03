@@ -531,6 +531,9 @@ pub(super) struct Scenery {
     /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
     /// kit draws no door of its own there.
     pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
+    /// BL-3264: the FireRed sign cells each map's Let's Go signs were moved onto (the import's `fit.signs`); the game
+    /// stands its signpost on every other signpost.
+    pub signs: HashMap<String, Vec<firered_native_prototype::Cell>>,
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
@@ -882,6 +885,10 @@ fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -
         if !doors.is_empty() {
             out.doors.insert(map.clone(), doors);
         }
+        let signs = entry["fit"]["signs"].as_array().into_iter().flatten()
+            .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))
+            .collect();
+        out.signs.insert(map.clone(), signs);
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         if let Some(h) = heights {
