@@ -135,7 +135,7 @@ mod tests {
             Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions and flames drawn whole (Charmander's tail and the other fire Pokémon) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
-        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground, recipe 11 signs standing on the ground, recipe 12 the ground's flowers in their own shapes; from recipe 12, nothing.
+        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground, recipe 11 signs standing on the ground, recipe 12 the ground flowers drawn as flowers; from recipe 12, nothing.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":8}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
