@@ -131,7 +131,7 @@ def risers(fm, hj):
 # The README's areas (tests/readme_facts.rs AREAS): which rows a map's scenery answers for.
 AREAS = [('Pallet Town', ['pallet']), ('Route 1', ['route1']), ('Viridian City', ['viridian']), ('Route 22', ['route22']),
          ('Route 2', ['route2']), ('Viridian Forest', ['viridian_forest']), ('Pewter City', ['pewter']),
-         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4'])]
+         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f']), ('Route 4', ['route4'])]
 
 
 def readme_rows():

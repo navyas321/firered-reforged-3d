@@ -60,12 +60,14 @@ MAPS = {
     'route2': dict(),
     'mt_moon_1f': dict(),
     'mt_moon_b1f': dict(),
-    'mt_moon_b2f': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
 # A map moves from here to MAPS when its scenery is checked and shipped.
 UPCOMING = {
+    # Mt. Moon B2F: Let's Go's floor there is terraced (0.0, 1.0, 2.0) under FireRed's one flat level, so the cave
+    # rules leave 530 cells on the game's own fill and a step of 0.45; it waits for a rule that levels it (design MC-2).
+    'mt_moon_b2f': dict(),
 }
 
 
