@@ -32,6 +32,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
   model's own ground, whose holes the game fills (BL-3103).
 - The height file carries, per cell, how much the area's models cover it (WR-2, WR-3).
 """
+import gc
 import hashlib
 import json
 import math
@@ -1452,6 +1453,7 @@ def main(romfs, out, work, only=None, log=print):
         wanted = [k for k in order if not want or k in want]
         later = set(wanted[wanted.index(mid) + 1:])   # made after this one in this run: levelled to this map
         manifest[mid] = import_map(mid, rows, maps, models, out, made, kept_by_model, log, later)
+        gc.collect()      # a map's big lists hold reference cycles: freed here, the whole run peaked at 5.4 GB by its fourth map without it (3.5 GB with)
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
 

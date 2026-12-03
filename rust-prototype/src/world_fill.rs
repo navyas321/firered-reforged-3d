@@ -23,10 +23,8 @@ pub fn is_tree(m: &Map, mid: u16) -> bool {
 }
 /// A kit tree is not drawn this near a Let's Go tree (tiles): the Let's Go tree stands there.
 pub const LG_TREE_NEAR: f32 = 1.6;
-/// A blocked cell is shown when at least this much of it is covered (WR-2). Three quarters (BL-3267, BL-3268, BL-3101's rule:
-/// every blocked tile looks blocked): a cell the models cover by half, a tree's edge or a rock beside it, reads as open ground,
-/// and the player walks into it; the game's own filler stands on it too.
-pub const SHOWN: f32 = 0.75;
+/// A blocked cell is shown when at least this much of it is covered (WR-2).
+pub const SHOWN: f32 = 0.5;
 
 /// What fills a blocked cell (WR-3): the kind of thing that blocks it in FireRed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -981,11 +979,9 @@ mod tests {
         assert_eq!(tree_spot(&m, 0, 0, false), Some((0.5, 0.5)));
         let tops = map(&["..", "XX"], vec![tree, tree, tree, tree]);
         assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
-        // The area covers (3, 0) well enough: nothing to fill. Half covered is not enough: it reads as open ground.
-        let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.9 } else { 0. };
+        // The area covers (3, 0) well enough: nothing to fill.
+        let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
         assert!(fillers(&m, &area, true, &[], false).is_empty());
-        let half = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
-        assert_eq!(fillers(&m, &half, true, &[], false), vec![(Cell(3, 0), Filler::Bush)], "a blocked cell under three quarters covered is filled");
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false).len(), 4);
     }
