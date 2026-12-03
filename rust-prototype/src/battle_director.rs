@@ -645,7 +645,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
 /// FireRed's order after "Gotcha!" (BattleScript_SuccessBallThrow): `first` (trysetcaughtmondexflags found a new kind) "{mon}'s data was added to
 /// the POKeDEX." and its page, then, with the nickname question on (`ask`), the question; FireRed says nothing of where a Pokemon that
 /// joined the team went, so with the question on that line of this game's is left out.
-fn catch_beats(mut beats: Vec<Beat>, foe: &str, first: bool, ask: bool) -> Vec<Beat> {
+fn gotcha_beats(mut beats: Vec<Beat>, foe: &str, first: bool, ask: bool) -> Vec<Beat> {
     let Some(at) = beats.iter().position(|b| matches!(b, Beat::Page(l) | Beat::Line(l) if l.starts_with("Gotcha!"))) else { return beats };
     let mut extra = Vec::new();
     if first {
@@ -1601,7 +1601,7 @@ pub(super) fn run(
             if kept && screen.battle.caught {
                 let first = cry_species(&session.data, &screen.battle.mons[1].species).is_ok_and(|id| !session.state.pokedex.caught(id));
                 let ask = session.state.rules().nickname_after_catch();
-                beats = catch_beats(beats, &foe, first, ask);
+                beats = gotcha_beats(beats, &foe, first, ask);
             }
             d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {
@@ -3148,13 +3148,13 @@ fainted!".into(), id: None },
     #[test]
     fn what_follows_gotcha_is_firered_s_order() {
         let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
-        let all = catch_beats(base(), "Pidgey", true, true);
+        let all = gotcha_beats(base(), "Pidgey", true, true);
         assert_eq!(all, vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Page("PIDGEY's data was
 added to the POKéDEX.".into()), Beat::Flow(FlowStage::Dex), Beat::Flow(FlowStage::Ask), Beat::Return]);
         // Not a first catch, no question (Modern): nothing is added and the line stays.
-        assert_eq!(catch_beats(base(), "Pidgey", false, false), base());
+        assert_eq!(gotcha_beats(base(), "Pidgey", false, false), base());
         // A first catch without the question keeps the line, after the page.
-        let page_only = catch_beats(base(), "Pidgey", true, false);
+        let page_only = gotcha_beats(base(), "Pidgey", true, false);
         assert_eq!(page_only[2], Beat::Flow(FlowStage::Dex));
         assert!(page_only.contains(&Beat::Line("Pidgey was added to your team.".into())));
     }
