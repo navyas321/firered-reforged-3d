@@ -112,6 +112,8 @@ pub(super) enum Beat {
     SendOut(BoxMon, u16),
     /// The experience bar fills (WS-7): FireRed's 13 frames' wait, then its pace; `level_up` ends it full.
     ExpFill { side: usize, from: u32, to: u32, max: u32, level_up: bool, stats: Option<(u16, u16)> },
+    /// The level-up window (Cmd_drawlvlupbox): page 1 the gains, a press, page 2 the new stats, a press (the stats are the Pokemon's own order).
+    LevelUp { before: [u16; 6], after: [u16; 6] },
     /// A sound, `after` seconds from now (W-3): FireRed's own at the event's moment.
     Sound(Ask, f32),
     /// The cry of the Pokemon on a side, in an occasion (W-3): the faint's low cry.
@@ -796,6 +798,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::ExpBar { side, from, to, max, level_up, stats } => {
                 beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up, stats: *stats });
             }
+            ShowEvent::LevelUpStats { before, after, .. } => beats.push(Beat::LevelUp { before: *before, after: *after }),
             ShowEvent::BallRock => beats.push(Beat::Rock),
             ShowEvent::BallClick => {
                 clicked = true;
@@ -1085,6 +1088,8 @@ pub(super) struct Player {
     pub line_cleared: bool,
     /// A scripted battle (scripted_battle.rs): the battle takes no choice of the player's, though its buttons are drawn.
     pub demo: bool,
+    /// The page of the level-up window (0 the gains, 1 the new stats) while its beat is up.
+    pub level_up_page: u8,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
     pub exp_bar: Option<(u32, u32)>,
     /// The battler whose card the experience bar above is for: 0, or 2 in a double battle.
@@ -1195,7 +1200,13 @@ impl Player {
     }
     /// A page is up that waits for a button (the prompt shows).
     pub fn waiting_for_button(&self) -> bool {
-        matches!(self.current, Some(Beat::Page(_)))
+        matches!(self.current, Some(Beat::Page(_) | Beat::LevelUp { .. }))
+    }
+    /// The level-up window as it stands (Cmd_drawlvlupbox): its rows, a stat's name and its gain on the first page or its new value on the
+    /// second; None when no window is up.
+    pub fn level_up_rows(&self) -> Option<Vec<(&'static str, String)>> {
+        let Some(Beat::LevelUp { before, after }) = &self.current else { return None };
+        Some(if self.level_up_page == 0 { show::level_up_gains(before, after) } else { show::level_up_new_stats(after) })
     }
     /// Nothing queued or playing.
     #[cfg(test)]
@@ -1503,6 +1514,7 @@ impl Player {
                 self.shown.push(l.to_owned());
                 self.line_cleared = false;
             }
+            self.level_up_page = 0;
             match self.current.clone() {
                 Some(Beat::Flow(stage)) => {
                     self.flow = Some(stage);
@@ -1584,6 +1596,18 @@ impl Player {
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
             Beat::Page(_) => confirm,
+            // Cmd_drawlvlupbox states 6 and 8: a new press draws page 2, the next closes the window (SE_SELECT each).
+            Beat::LevelUp { .. } => {
+                if confirm {
+                    self.sounds.push(Ask::Hook("menu.confirm"));
+                }
+                if confirm && self.level_up_page == 0 {
+                    self.level_up_page = 1;
+                    false
+                } else {
+                    confirm
+                }
+            }
             // A timed wait runs its own time: a beat that carries an animation or a pause is not passed by a press (D-462).
             Beat::Wait(secs) => self.t >= *secs,
             Beat::Choose => false,
@@ -2203,6 +2227,33 @@ mod tests {
         assert_eq!(asked, [Ask::Hook("exp"), Ask::Stop("exp"), Ask::Hook("level.full")]);
         assert_eq!(p.exp_bar, Some((0, 100)), "the next level's bar starts empty");
         assert!(firered_native_prototype::sound_hooks::lookup("level.full").is_some());
+    }
+
+    /// Cmd_drawlvlupbox: a level gained puts the window up with the gains, each new press turns it to the new stats and then closes it,
+    /// and the turn goes on only after the second press (a held button passes none).
+    #[test]
+    fn the_level_up_window_takes_two_presses() {
+        let ev = ShowEvent::LevelUpStats { side: 0, before: [20, 11, 10, 9, 12, 8], after: [22, 12, 10, 11, 13, 9] };
+        let mut p = Player::default();
+        p.begin(turn_beats(&[ev], false, "PIDGEY", true));
+        for _ in 0..600 {
+            if p.level_up_rows().is_some() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.waiting_for_button());
+        let rows = p.level_up_rows().unwrap();
+        assert_eq!(rows[0], ("MAX. HP", "+ 2".to_string()));
+        assert_eq!(rows[5], ("SPEED", "+ 2".to_string()), "Speed is last, as the window lists it");
+        p.step(1. / 60., true, false);
+        assert_eq!(p.level_up_rows().unwrap()[0], ("MAX. HP", "22".to_string()), "the second page: the new numbers");
+        for _ in 0..30 {
+            p.step(1. / 60., false, true);
+        }
+        assert!(p.level_up_rows().is_some(), "held, not pressed: it stays");
+        p.step(1. / 60., true, false);
+        assert!(p.level_up_rows().is_none(), "the second press closes it");
     }
 
     /// BL-3272: the experience was given by the engine before the move was shown, but the bar stands where it was while the

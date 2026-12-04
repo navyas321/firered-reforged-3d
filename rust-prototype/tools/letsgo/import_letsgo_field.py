@@ -70,6 +70,7 @@ MAPS = {
     'mt_moon_b1f': dict(),
     'digletts_cave_north_entrance': dict(),
     'digletts_cave_b1f': dict(),
+    'digletts_cave_south_entrance': dict(),
     'mt_moon_b2f': dict(terraced=True),      # MC-10: Let's Go's floor there has three levels; it is kept as it is, never levelled
 }
 
@@ -1497,8 +1498,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
+            # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
+            # and soil, never grass (presentation::ground_kind); it is the ladder's rim, not a floor that should have been Let's Go's.
+            rim = {(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)}
             hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
-                                 and area_rules.walkable(fm, i // res, j // res)})
+                                 and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in rim})
             heights['hole_cells'] = [list(c) for c in hole_cells]
             log(f'{mid}: walkable cells whose floor comes from the hole fill of the game (MC-2, must be 0): {len(hole_cells)}'
                 + (f' (first {hole_cells[:12]})' if hole_cells else ''))

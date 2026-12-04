@@ -87,6 +87,9 @@ pub enum ShowEvent {
     ExpBar { side: u8, from: u32, to: u32, max: u32, level_up: bool, stats: Option<(u16, u16)> },
     /// fanfare: a fanfare by FireRed's name (BattleScript_LevelUp's MUS_LEVEL_UP before "grew to LV.").
     Fanfare { song: String },
+    /// drawlvlupbox (battle_script_commands.c 5665-5750, BattleScript_LevelUp): the level-up window after "grew to LV.": page 1 the gains,
+    /// page 2 the new stats, each waiting for a button. Stats are the Pokemon's own order (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def).
+    LevelUpStats { side: u8, before: [u16; 6], after: [u16; 6] },
     BallRock,
     BallClick,
     BallBreakOut,
@@ -119,10 +122,36 @@ impl ShowEvent {
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
-            Self::ExpBar { .. } | Self::AwayChanged { .. } => return None,
+            Self::ExpBar { .. } | Self::AwayChanged { .. } | Self::LevelUpStats { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } => return None,
         })
     }
+}
+
+/// The level-up window's stat names (sLevelUpWindowStatNames, pokemon_special_anim_scene.c 1486-1493; strings.c 914-919), in the order the window
+/// lists them: HP, Attack, Defense, Sp. Atk, Sp. Def, Speed.
+pub const LEVEL_UP_NAMES: [&str; 6] = ["MAX. HP", "ATTACK", "DEFENSE", "SP. ATK", "SP. DEF", "SPEED"];
+
+/// The window's order of the Pokemon's own stat order (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def): DrawLevelUpWindowPg1 and Pg2 take
+/// stats 0, 1, 2, then 4, 5, then 3.
+const LEVEL_UP_ORDER: [usize; 6] = [0, 1, 2, 4, 5, 3];
+
+/// DrawLevelUpWindowPg1 (pokemon_special_anim_scene.c 1495-1526): each row a stat's name and its gain, "+" (or "-" when it fell) and the
+/// number.
+pub fn level_up_gains(before: &[u16; 6], after: &[u16; 6]) -> Vec<(&'static str, String)> {
+    LEVEL_UP_ORDER
+        .iter()
+        .zip(LEVEL_UP_NAMES)
+        .map(|(&i, name)| {
+            let diff = i32::from(after[i]) - i32::from(before[i]);
+            (name, format!("{} {}", if diff >= 0 { '+' } else { '-' }, diff.abs()))
+        })
+        .collect()
+}
+
+/// DrawLevelUpWindowPg2 (1528-1563): each row a stat's name and its new value.
+pub fn level_up_new_stats(after: &[u16; 6]) -> Vec<(&'static str, String)> {
+    LEVEL_UP_ORDER.iter().zip(LEVEL_UP_NAMES).map(|(&i, name)| (name, after[i].to_string())).collect()
 }
 
 /// FireRed's wait constants (include/constants/battle.h 308-310) or a number, in sixtieths of a second.
@@ -261,5 +290,24 @@ mod tests {
         assert_eq!(wait_frames("B_WAIT_TIME_LONG"), 64);
         assert_eq!(wait_frames("B_WAIT_TIME_SHORT"), 32);
         assert_eq!(wait_frames("1"), 1);
+    }
+}
+
+#[cfg(test)]
+mod level_up_tests {
+    use super::*;
+
+    /// The window lists HP, ATTACK, DEFENSE, SP. ATK, SP. DEF, SPEED while the Pokemon keeps Speed fourth: page 1 shows each gain, page 2 each new value.
+    #[test]
+    fn the_level_up_window_lists_stats_in_its_own_order() {
+        // HP, Attack, Defense, Speed, Sp. Atk, Sp. Def
+        let before = [20, 11, 10, 12, 12, 10];
+        let after = [22, 13, 12, 14, 15, 11];
+        let gains = level_up_gains(&before, &after);
+        assert_eq!(gains.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>(), ["MAX. HP + 2", "ATTACK + 2", "DEFENSE + 2", "SP. ATK + 3", "SP. DEF + 1", "SPEED + 2"]);
+        let now = level_up_new_stats(&after);
+        assert_eq!(now.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>(), ["MAX. HP 22", "ATTACK 13", "DEFENSE 12", "SP. ATK 15", "SP. DEF 11", "SPEED 14"]);
+        // A stat that fell shows "-" (diffStats < 0).
+        assert_eq!(level_up_gains(&after, &before)[0].1, "- 2");
     }
 }
