@@ -4628,6 +4628,107 @@ mod trainer_battle_tests {
         let walk = 16 * (sight - 1);
         assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
     }
+    /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
+    /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
+    /// then ONE target draw `Random() & BIT_FLANK` (flipped when that place is absent; battle_ai_script_commands.c 302-324),
+    /// the four moves scored against that target by the same scripts a single battle runs, then the one tie-break draw
+    /// `Random() % numOfBestMoves` (408, with the duplicate a better later move leaves in the list), and the aim
+    /// (battle_controller_opponent.c 1376-1384). One draw more than a single battle's decision makes, and none in a single.
+    #[test]
+    fn twins_ai_picks_a_target_then_a_move() {
+        use firered_native_prototype::battle::{choose_in, Battle, DoubleAction, Mon};
+        let core = firered_native_prototype::core::Data::source();
+        let rules = firered_native_prototype::battle::Data::source();
+        let (_, twins) = trainer_foes(&rules, &core, 484).unwrap();
+        let twins: Vec<Mon> = twins.into_iter().collect();
+        assert_eq!(twins.len(), 2, "ELI and ANNE share one party of two");
+        let player = |name: &str| {
+            let index = rules.species.iter().position(|s| s.name.eq_ignore_ascii_case(name)).unwrap();
+            let mut m = Mon::create_at_level(&rules, index, 22, [31; 6], [0; 6], 0).unwrap();
+            m.moves = vec!["MOVE_TACKLE".into()];
+            m.pp = vec![35];
+            m
+        };
+        let mut aims = std::collections::BTreeSet::new();
+        let mut targets = [0usize; 4];
+        for left_gone in [false, true] {
+            let mut b = Battle::from_double(&rules, vec![player("Pidgey"), player("Pikachu")], twins.clone(), 0x0D6).unwrap();
+            if left_gone {
+                // The player's left place is empty (gAbsentBattlerFlags): the target draw is still made and flips to the right.
+                b.mons[0].hp = 0;
+                b.absent[0] = true;
+            }
+            for round in 0..40 {
+                for foe in [1usize, 3] {
+                    let start = b.rng;
+                    // The decomp's draws, read off the generator.
+                    let mut walk = start;
+                    let simulated: [u16; 4] = std::array::from_fn(|_| 100 - walk.next() % 16);
+                    let mut target = usize::from(walk.next() & 2);
+                    if b.absent[target] {
+                        target ^= 2;
+                    }
+                    // The same scripts against that target in a single battle's call: its first four draws are the same.
+                    let mut single = start;
+                    let want = choose_in(&rules, &b.mons[foe], &b.mons[target], &mut single, b.split, b.ai_view_for(foe, target)).unwrap();
+                    let single_draws = single.calls - start.calls;
+                    assert_eq!(single_draws, 5, "the Twins' scripts draw only the four rolls and the tie-break, so the target draw is the only shift");
+                    assert_eq!(want.simulated, simulated);
+                    // numOfBestMoves as C builds it, and the draw after the target and the scripts.
+                    let (mut n, mut best, mut list) = (1usize, want.scores[0], [0usize; 8]);
+                    for i in 1..4 {
+                        if best < want.scores[i] {
+                            (n, best, list[0]) = (1, want.scores[i], i);
+                        }
+                        if best == want.scores[i] {
+                            list[n] = i;
+                            n += 1;
+                        }
+                    }
+                    let mut tail = start;
+                    for _ in 0..single_draws {
+                        tail.next();
+                    }
+                    let slot = list[usize::from(tail.next()) % n];
+                    // Now the battle's own.
+                    let action = b.foe_double_choice(&rules, foe).unwrap();
+                    assert_eq!(b.rng.calls - start.calls, single_draws + 1, "one draw more than a single battle's decision (round {round}, battler {foe})");
+                    assert_eq!(b.rng.state, tail.state, "the last draw is the tie-break, as the decomp draws it");
+                    let got = b.last_ai.clone().unwrap();
+                    assert_eq!((got.scores, got.simulated), (want.scores, simulated), "round {round}, battler {foe}: scored against battler {target}");
+                    let id = b.mons[foe].moves[slot].clone();
+                    let kind = firered_native_prototype::engine::active().unwrap().moves[&id].target.clone();
+                    let aim = match kind.as_str() {
+                        "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => foe,
+                        "MOVE_TARGET_BOTH" => if left_gone { 2 } else { 0 },
+                        _ => target,
+                    };
+                    assert_eq!(action, DoubleAction::Move { slot, target: Some(aim) }, "round {round}, battler {foe}: {id}");
+                    if !left_gone {
+                        targets[target] += 1;
+                    } else {
+                        assert_eq!(target, 2, "the empty left place flips the draw");
+                    }
+                    aims.insert((id, aim));
+                }
+            }
+        }
+        // Both players' places are drawn as targets, and a USER move aims at its user: the draw and the aim both show.
+        assert!(targets[0] > 10 && targets[2] > 10 && targets[1] + targets[3] == 0, "{targets:?}");
+        assert!(aims.iter().any(|(_, aim)| matches!(aim, 1 | 3)), "a move at its user: {aims:?}");
+        assert!(aims.iter().any(|(_, aim)| matches!(aim, 0 | 2)), "a move at a player: {aims:?}");
+
+        // A single battle's decision draws no target: `foe_decides` makes exactly the draws of `choose_in` and chooses its slot.
+        let mut single = Battle::new(&rules, 0x0D6);
+        single.is_wild = false;
+        single.mons[1] = twins[0].clone();
+        let mut same = single.rng;
+        let direct = choose_in(&rules, &single.mons[1], &single.mons[0], &mut same, single.split, single.ai_view()).unwrap();
+        single.foe_decides(&rules).unwrap();
+        assert!(!single.double);
+        assert_eq!((single.rng.calls, single.foe_decided), (same.calls, Some(direct.slot)));
+    }
+
     use firered_native_prototype::core::{OtId, Pokemon};
 
     /// 0.9.1 (Brock's ONIX, SCREECH): every trainer in the game's data has its party made, under both rule sets, with
