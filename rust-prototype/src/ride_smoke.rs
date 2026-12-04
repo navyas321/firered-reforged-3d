@@ -179,7 +179,7 @@ fn surf_script() -> Vec<Step> {
     v.extend([Step::HoldUntilLand(KeyCode::ArrowUp), Step::Wait(30), Step::Check("walking at the land takes him off"), Step::Shot("ride-surf-05-back-on-land")]);
     // STRENGTH: the Warden's house, a boulder one cell west of him.
     v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::Shot("ride-strength-01-before")]);
-    v.extend([Step::PushBoulder(KeyCode::ArrowLeft, "ride-strength-02-pushing"), Step::Wait(20), Step::Check("the boulder moved one cell"), Step::Shot("ride-strength-03-after")]);
+    v.extend([Step::PushBoulder(KeyCode::ArrowLeft, "ride-strength-02-pushing"), Step::Wait(20), Step::Check("the boulder moved one cell"), Step::Shot("ride-strength-03-after"), Step::Wait(20)]);
     v
 }
 
