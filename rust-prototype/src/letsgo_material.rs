@@ -66,14 +66,14 @@ const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 pub(super) struct CharShading {
     pub letsgo: bool,
     pub classic_colour: bool,
-    /// The model effects the import keeps (BL-2931: the gas of Gastly, Koffing and Weezing), drawn only with
-    /// the hidden `--model-effects` until the owner has seen the before and after sheet (D-82 X-5).
+    /// The model effects the import keeps (BL-2931: the gas of Gastly, Koffing and Weezing): drawn by default,
+    /// and hidden only with `--no-model-effects`.
     pub effects: bool,
 }
 
 impl Default for CharShading {
     fn default() -> Self {
-        Self { letsgo: false, classic_colour: true, effects: false }
+        Self { letsgo: false, classic_colour: true, effects: true }
     }
 }
 
@@ -81,7 +81,7 @@ impl CharShading {
     /// From `--char-shading <classic | classic-colour | letsgo>`; without it (or with any other value),
     /// the default.
     pub(super) fn from_args(args: &[String]) -> Self {
-        let effects = args.iter().any(|a| a == "--model-effects");
+        let effects = !args.iter().any(|a| a == "--no-model-effects");
         let shading = match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
             Some("classic") => Self { letsgo: false, classic_colour: false, effects },
             Some("letsgo") => Self { letsgo: true, classic_colour: false, effects },
@@ -498,7 +498,7 @@ pub(super) fn swap(
     }
 }
 
-/// A gas mesh casts and takes no shadow (D-82 X-3) and is drawn only with `--model-effects` (X-5).
+/// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
 fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     if !effects {
@@ -818,10 +818,10 @@ mod tests {
         assert_eq!(of(&["game.exe"]), CharShading::default());
         assert_eq!(of(&["game.exe"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading", "classic-colour"]).name(), "classic-colour");
-        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: false });
-        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false, effects: false });
-        assert!(!of(&["game.exe"]).effects, "the gas stays hidden by default (D-82 X-5)");
-        assert_eq!(of(&["game.exe", "--model-effects", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: true });
+        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: true });
+        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false, effects: true });
+        assert!(of(&["game.exe"]).effects, "the gas is drawn by default");
+        assert_eq!(of(&["game.exe", "--no-model-effects", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: false });
         // A misspelt or missing value keeps the default.
         assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
