@@ -2258,6 +2258,12 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     run_move_at(b, data, actor, slot, foe_moves_later, None)
 }
 
+/// The battler a move's effect reads as its target where the script says "the foe": gBattlerTarget in a double battle, the foe
+/// facing the actor in a single one (the same battler there, so a single battle reads what it always read).
+fn target_of(b: &Battle, r: &Run, actor: usize) -> usize {
+    if b.double { r.foe } else { battle::opposite(actor) }
+}
+
 /// `run_move_in_turn` at a battler: `target` is gBattlerTarget as the double battle's turn resolved it (None: the foe
 /// facing the actor, a single battle's only one). The move's script reads it as `r.foe` everywhere.
 pub fn run_move_at(b: &mut Battle, data: &BattleData, actor: usize, slot: usize, foe_moves_later: bool, target: Option<usize>) -> Result<Outcome, String> {
@@ -3420,11 +3426,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // D-374 SUCKER PUNCH (family 5, the pinned source's onTry): it fails unless the target chose a damaging
                 // move this turn and has not moved yet.
                 if data.moves.get(&r.move_id).and_then(|m| m.test.as_deref()) == Some("target_attacking") {
-                    let attacking = b.chosen_move[battle::opposite(actor)].as_deref().is_some_and(|m| {
+                    let attacking = b.chosen_move[target_of(b, &r, actor)].as_deref().is_some_and(|m| {
                         data.moves.get(m).is_some_and(|mv| if b.split { battle::category(m) != Some(battle::Category::Status) } else { mv.power != 0 })
                     });
                     // #106's read: and not while the target must recharge (the pinned onTry's mustrecharge).
-                    let recharging = b.mons[battle::opposite(actor)].status2 & (1 << 22) != 0;
+                    let recharging = b.mons[target_of(b, &r, actor)].status2 & (1 << 22) != 0;
                     if !(attacking && r.foe_moves_later) || recharging {
                         r.out.result |= FAILED;
                         jump(&mut r, "BattleScript_ButItFailedAtkStringPpReduce")?;
@@ -3655,7 +3661,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // set ppNotAffectedByPressure. In a single battle each case is the foe's PRESSURE.
                 let mut deduct: u8 = 1;
                 let at_self = data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER");
-                if !r.no_pressure && !at_self && b.mons[battle::opposite(actor)].ability == 46 {
+                if !r.no_pressure && !at_self && b.mons[target_of(b, &r, actor)].ability == 46 {
                     deduct += 1;
                 }
                 let skip = hit_marker_bit("HITMARKER_NO_PPDEDUCT").unwrap_or(0) | hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
@@ -5329,7 +5335,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // VARIOUS_GET_MOVE_TARGET (6084-6086): GetMoveTarget(CURSE: MOVE_TARGET_SELECTED). One against one it is
             // the one foe; its Random() draw runs only when the target was the user, which a single battle never makes.
-            "getmovetarget" => r.foe = battle::opposite(actor),
+            "getmovetarget" => {
+                if !b.double {
+                    r.foe = battle::opposite(actor);
+                }
+            }
             // Cmd_cursetarget (8093-8108): a target already cursed fails; else cursed, and half the user's most HP (at
             // least 1) is the damage the user takes.
             "cursetarget" => {
@@ -5592,7 +5602,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // move, when MIRROR MOVE can copy it.
             "trymirrormove" => {
                 let mirror = |m: &String| data.moves.get(m).is_some_and(|mv| mv.flags.iter().any(|f| f == "FLAG_MIRROR_MOVE_AFFECTED"));
-                let copied = if b.modern_details { b.mons[battle::opposite(actor)].last_move.clone().filter(|m| mirror(m)) } else { b.last_taken[actor].clone() };
+                let copied = if b.modern_details { b.mons[target_of(b, &r, actor)].last_move.clone().filter(|m| mirror(m)) } else { b.last_taken[actor].clone() };
                 if let Some(m) = copied.filter(|m| m != "MOVE_NONE" && m != MOVE_UNAVAILABLE && may_take(b, data, m)) {
                     run_called_move(b, data, &mut r, actor, &m)?;
                 } else {
@@ -5614,7 +5624,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // MB-8: the newest games read the target's last move used, landed or not (Showdown conversion2:
                     // target.lastMoveUsed, STRUGGLE as NORMAL); the type is drawn as FireRed draws it. CONVERSION 2 aims at
                     // its user in FireRed (gBattlerTarget is the user), so the foe is the other battler.
-                    match b.mons[battle::opposite(actor)].last_move.as_deref() {
+                    match b.mons[target_of(b, &r, actor)].last_move.as_deref() {
                         None | Some("MOVE_UNAVAILABLE") | Some("MOVE_NONE") => (true, 0),
                         Some(battle::STRUGGLE) => (false, 0),
                         Some(m) => (false, move_of(data, m)?.move_type),
@@ -7107,8 +7117,12 @@ mod tests {
 
     /// D-3 (design R-2-double-battles, B-3, B-4, B-8): four battlers play one turn. The actions go in FireRed's order
     /// (SetActionsAndBattlersTurnOrder, battle_main.c 3532-3640: every pair by GetWhoStrikesFirst, a higher priority first,
-    /// then speed), the end of the turn walks the same four, and a move whose chosen foe has fainted before it runs goes to the
-    /// other foe (battle_main.c 4028-4110); a side with both places empty and nobody left loses.
+    /// then speed), the end of the turn walks the same four. The decomp sets gAbsentBattlerFlags only in Cmd_openpartyscreen
+    /// (battle_script_commands.c 4647-4870, after the turn) and reads no target HP before a move runs (HandleAction_UseMove
+    /// battle_main.c 3963-4150, Cmd_attackcanceler 819-880, Cmd_accuracycheck 1003-1090), so a move aimed at a foe that fainted
+    /// earlier in the same turn is NOT sent to the other foe: it runs against the 0 HP one and tryfaintmon (2865-2872) says
+    /// the faint again. Only an absent place (nobody left) sends it to the other foe (battle_main.c 4028-4110). A side with
+    /// both places empty and nobody left loses.
     #[test]
     fn double_turn_runs_in_firered_order() {
         let (d, all) = data();
@@ -7137,17 +7151,19 @@ mod tests {
         assert_eq!(b.end_order, vec![3, 2, 1, 0], "the end of the turn walks the same four");
         assert!(b.winner.is_none() && b.mons.iter().all(|m| m.hp < 999), "each aimed at its own target: {:?}", b.log);
 
-        // A chosen foe that faints first: PIKACHU (fastest) takes RATTATA down; PIDGEY, aimed at RATTATA too, hits SPEAROW; RATTATA
-        // does nothing (it is down when its turn comes), SPEAROW hits PIDGEY.
+        // A chosen foe that faints first: PIKACHU (fastest) takes RATTATA down; PIDGEY, aimed at RATTATA too, is NOT sent to SPEAROW
+        // (RATTATA is not absent, battle_main.c 4028-4110 read gAbsentBattlerFlags): its move runs against RATTATA at 0 HP and the
+        // faint is said again (2 lines). RATTATA does nothing (it is down when its turn comes), SPEAROW hits PIDGEY.
         let mut b = build([90, 10, 80, 5], ["MOVE_POUND"; 4]);
         b.mons[1].hp = 1;
         b.play_double(&d, go([1, 0, 1, 2])).unwrap();
         assert_eq!(used(&b), vec![0, 2, 3], "{:?}", b.log);
-        assert_eq!((b.mons[1].hp, b.mons[0].hp, b.mons[2].hp < 999, b.mons[3].hp < 999), (0, 999, true, true), "{:?}", b.log);
-        assert_eq!(b.log.iter().filter(|l| l.contains("fainted!")).count(), 1, "{:?}", b.log);
+        assert_eq!((b.mons[1].hp, b.mons[0].hp, b.mons[2].hp < 999, b.mons[3].hp), (0, 999, true, 999), "{:?}", b.log);
+        assert_eq!(b.log.iter().filter(|l| l.contains("fainted!")).count(), 2, "{:?}", b.log);
+        assert_eq!(b.absent, [false, true, false, false], "RATTATA's place is empty after the turn (nobody left to send in)");
         assert!(b.winner.is_none() && !b.end_turn_owed, "one place is empty and the battle goes on two against one");
 
-        // The next turn: the empty place does nothing; a move aimed at it goes to the other foe, which takes the last HP: the
+        // The next turn: the empty place does nothing; a move aimed at it (absent now) goes to the other foe, which takes the last HP: the
         // foe's side has both places empty and nobody left, so the player wins.
         b.mons[3].hp = 1;
         b.used.clear();

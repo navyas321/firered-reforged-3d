@@ -2123,6 +2123,11 @@ pub struct Battle {
     /// BATTLE_TYPE_DOUBLE: four battlers (0 player left, 1 foe left, 2 player right, 3 foe right). Set only by `Battle::from_double`.
     #[serde(default)]
     pub double: bool,
+    /// gAbsentBattlerFlags in a double battle: a place whose Pokemon fainted with nobody left to send in (set where
+    /// Cmd_openpartyscreen finds none, battle_script_commands.c 4647-4870, after the turn's end effects). Not set by a faint
+    /// in the middle of a turn.
+    #[serde(default)]
+    pub absent: Each<bool>,
     #[serde(default)]
     pub caught: bool,
     /// How many times the log started afresh (each move turn clears it); the battle director uses it to
@@ -2538,6 +2543,7 @@ impl Battle {
             ],
             is_wild: false,
             double: false,
+            absent: [false; 4],
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2675,6 +2681,7 @@ impl Battle {
             ],
             is_wild: false,
             double: false,
+            absent: [false; 4],
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2799,6 +2806,7 @@ impl Battle {
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
             double: false,
+            absent: [false; 4],
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -4010,12 +4018,17 @@ impl Battle {
     }
     /// gBattlerTarget for `actor`'s move in a double battle: GetMoveTarget as the choice made it (battle_util.c 3060-3135;
     /// `chosen` is the target the player or the AI picked, None draws it as GetMoveTarget does) and HandleAction_UseMove's own
-    /// change when the one aimed at is gone (battle_main.c 4028-4110): a foe gone goes to the other foe (BIT_FLANK), the
-    /// partner gone to the foe facing the user, or its flank. FOLLOW ME and LIGHTNING ROD come with D-5. A move that hits many
-    /// is D-4's: an error that says so.
+    /// change when the one aimed at is absent (battle_main.c 4028-4110): a foe absent goes to the other foe (BIT_FLANK), the
+    /// partner absent to the foe facing the user, or its flank. "Absent" is gAbsentBattlerFlags, which the decomp sets only
+    /// in Cmd_openpartyscreen (battle_script_commands.c 4647, 4676, 4698, 4719, 4741, 4804, 4820, 4870: no Pokemon left for the
+    /// place, after the turn) and clears at 4528 (switchinanim), battle_util.c 1159 and pokemon.c 4269-4276 (a revive); the
+    /// battle's start sets it to 0 (battle_main.c 2280). Nothing in HandleAction_UseMove, Cmd_attackcanceler (819-880) or
+    /// Cmd_accuracycheck (1003-1090) reads the target's HP: a foe that fainted earlier in the same turn is not absent, so a
+    /// move aimed at it still runs, against its 0 HP (its tryfaintmon, 2865-2872, finds HP 0 again and says the faint again).
+    /// FOLLOW ME and LIGHTNING ROD come with D-5. A move that hits many is D-4's: an error that says so.
     fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str) -> Result<usize, String> {
         let count = self.mons.len();
-        let gone = |s: &Self, t: usize| s.mons[t].hp == 0;
+        let gone = |s: &Self, t: usize| s.absent[t];
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
         match kind {
             "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => Ok(actor),
@@ -4024,7 +4037,7 @@ impl Battle {
                     Some(t) if t < count && t != actor => t,
                     Some(t) => return Err(format!("{id}: battler {t} cannot be the target of battler {actor}'s move")),
                     None => {
-                        // Random() % gBattlersCount until it is a foe that is not gone.
+                        // Random() % gBattlersCount until it is a foe that is not absent.
                         let mut found = None;
                         for _ in 0..256 {
                             let t = usize::from(self.rng.next()) % count;
@@ -4132,7 +4145,15 @@ impl Battle {
             let later = target != actor && order[pos + 1..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
-            crate::engine::run_move_at(self, all, actor, slot, later, at)?;
+            let out = crate::engine::run_move_at(self, all, actor, slot, later, at)?;
+            // tryfaintmon (battle_script_commands.c 2865-2872) faints a target at 0 HP that is not absent, so a move that hit
+            // one already down says its faint again.
+            if out.fainted && self.mons[target].hp == 0 && target != actor {
+                reported[target] = true;
+                self.show_faint(target);
+                let line = self.fainted_line(target);
+                self.say(line, Some("STRINGID_TARGETFAINTED"));
+            }
             self.report_double_faints(&mut reported);
             // A side that has lost ends the turn's actions (as a faint does in a single battle).
             if self.settle_double() {
@@ -4143,6 +4164,12 @@ impl Battle {
         crate::engine::end_of_turn_effects(self, all)?;
         self.end_turn_owed = true;
         self.report_double_faints(&mut reported);
+        // HandleFaintedMonActions then Cmd_openpartyscreen: a place with nobody left to fill it becomes absent.
+        for b in self.battlers() {
+            if self.mons[b].hp == 0 && self.reserve(side_of(b)).is_empty() {
+                self.absent[b] = true;
+            }
+        }
         if self.settle_double() {
             self.end_turn_owed = false;
             return Ok(());
