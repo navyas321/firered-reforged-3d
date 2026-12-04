@@ -1140,9 +1140,12 @@ fn main() {
                         },
                         // Test runs keep the window hidden so they never flash up or take focus
                         // on a PC someone is using (the controller smoke feeds synthetic input and
-                        // needs no focus). A test run asked to be fullscreen has to be shown.
+                        // needs no focus). A test run asked to be fullscreen has to be shown. Every run that
+                        // TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
+                        // added here (the story smoke was missing from the list below and drew on the screen).
                         visible: force_fullscreen
-                            || (capture.is_none()
+                            || (!test_run(&args)
+                                && capture.is_none()
                                 && !smoke
                                 && !battle_smoke
                                 && !field_smoke
@@ -1738,6 +1741,12 @@ fn input(
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();
             r.premier_bonus = Some(!r.premier_ball_bonus());
+            session.state.rules = Some(r);
+        }
+        // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
+        if pick == Some(KeyCode::F33) {
+            let mut r = session.state.rules();
+            r.mega = Some(!r.mega_evolution());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
