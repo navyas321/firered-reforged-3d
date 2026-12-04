@@ -578,6 +578,7 @@ pub(super) fn draw(
                         DENSE_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if let Some(emitter) = dense.spawn(&mut c, &spec, anchor) {
                             DENSE_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            eprintln!("dense-look {} piece {} at {:?} u {:.2} rate {:.0} life {:.2} size {:?} speed {:.2} kind {:?} additive {} colors {:?}", look.move_id, i, place, u, spec.rate, spec.life, spec.size, spec.speed, spec.kind, spec.additive, spec.colors);
                             live_dense.push(DenseLive { piece: i, anchor, emitter, ended: false });
                         } else {
                             c.entity(anchor).despawn();
