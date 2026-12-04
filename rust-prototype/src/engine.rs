@@ -2189,7 +2189,8 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 return Ok(Then::Goto("BattleScript_StickyHoldActivates"));
             }
             let item = b.mons[t].held_item.clone().unwrap_or_default();
-            if b.mons[a].held_item.is_some() || item.is_empty() || item == "ITEM_ENIGMA_BERRY" || item.ends_with("_MAIL") {
+            // MG-8: a Mega Stone held by its own kind cannot be taken (data/items.ts onTakeItem).
+            if b.mons[a].held_item.is_some() || item.is_empty() || item == "ITEM_ENIGMA_BERRY" || item.ends_with("_MAIL") || crate::mega::item_locked(&b.mons[t]) {
                 return Ok(Then::Next);
             }
             r.last_item = b.mons[t].held_item_name.clone();
@@ -2213,7 +2214,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 r.with_ability = e;
                 return Ok(Then::Goto("BattleScript_StickyHoldActivates"));
             }
-            if b.mons[e].held_item.is_none() {
+            if b.mons[e].held_item.is_none() || crate::mega::item_locked(&b.mons[e]) {
                 return Ok(Then::Next);
             }
             r.last_item = b.mons[e].held_item_name.clone();
@@ -4588,7 +4589,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let knocked = |b: &Battle, side: usize| b.knocked_off_slots[battle::side_of(side)] & (1 << b.party_active[side].min(7)) != 0;
                 let unswappable = |i: &Option<String>| i.as_deref().is_some_and(|i| i == "ITEM_ENIGMA_BERRY" || i.ends_with("_MAIL"));
                 let (ia, it) = (b.mons[a].held_item.clone(), b.mons[t].held_item.clone());
-                if a == 1 || knocked(b, a) || knocked(b, t) || (ia.is_none() && it.is_none()) || unswappable(&ia) || unswappable(&it) {
+                if a == 1 || knocked(b, a) || knocked(b, t) || (ia.is_none() && it.is_none()) || unswappable(&ia) || unswappable(&it) || crate::mega::item_locked(&b.mons[a]) || crate::mega::item_locked(&b.mons[t]) {
                     jump(&mut r, arg(0))?;
                 } else if b.mons[t].ability == 60 {
                     record_ability(b, t, 60);
@@ -5203,7 +5204,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_weightdamagecalculation: LOW KICK's power from the target kind's Pokédex weight (sWeightToDamageTable,
             // battle_script_commands.c 756: under 10 kg 20, 25 kg 40, 50 kg 60, 100 kg 80, 200 kg 100, else 120).
             "weightdamagecalculation" => {
-                let weight = species_of(data, &b.mons[r.foe]).and_then(|s| s.get("weight")?.as_u64()).ok_or_else(|| format!("{}: no weight for {}", r.move_id, b.mons[r.foe].species))?;
+                // MG-6: a Mega Evolution's own weight.
+                let weight = crate::mega::weight_hg(&b.mons[r.foe]).or_else(|| species_of(data, &b.mons[r.foe]).and_then(|s| s.get("weight")?.as_u64())).ok_or_else(|| format!("{}: no weight for {}", r.move_id, b.mons[r.foe].species))?;
                 r.dynamic_power = low_kick_power(weight);
             }
             // Cmd_rapidspinfree (8435-8470): RAPID SPIN frees its user from a wrap (its line with the wrapping move),
@@ -14467,7 +14469,7 @@ mod tests {
         b.mons[0].ability = 65;
         b.mons[1].ability = 51;
         assert!(abilities_whole(&b));
-        b.mons[1].ability = 23; // SHADOW TAG, not built
+        b.mons[1].ability = 2; // DRIZZLE, not built
         assert!(!abilities_whole(&b));
         let hit = |m: &str, ability: u8, hp: u16| {
             let mut b = Battle::new(&d, 9);

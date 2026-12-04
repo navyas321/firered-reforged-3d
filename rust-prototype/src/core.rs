@@ -277,6 +277,8 @@ impl Data {
         let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/core.json"))).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
         crate::added_moves::add_to(&mut data).expect("Modern's added moves");
+        // MG-3: the KEY STONE and the 15 Mega Stones.
+        crate::mega::add_items(&mut data).expect("the Mega Stones");
         data
     }
     /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN

@@ -499,6 +499,10 @@ pub struct Mon {
     /// FLASH FIRE's flag (gBattleResources->flags RESOURCE_FLAG_FLASH_FIRE, include/battle.h 137): set when it took a
     /// FIRE move; cleared at the battle's start, every coming in (SwitchInClearSetData, BATON PASS too) and a faint.
     pub flash_fire: bool,
+    /// MG-6, MG-15: the Mega Evolution this Pokemon is in (the form's key, "charizard_mega_x"), or None. A state of the
+    /// battle only: the party Pokemon is never changed (`sync_to_pokemon` keeps its own stats).
+    #[serde(default)]
+    pub mega: Option<String>,
 }
 /// The one key rule for a battler's kind (Mon::kind_key, the show's battle boxes): the kind's name as the battle
 /// holds it ("Mr. Mime", "Farfetch'd") to the key the models and pictures use ("mr_mime", "farfetchd").
@@ -600,6 +604,7 @@ impl Mon {
             knocked_off: false,
             badges: 0,
             flash_fire: false,
+            mega: None,
             ot_id: 0,
             ot_name: None,
         })
@@ -765,6 +770,7 @@ impl Mon {
             knocked_off: false,
             badges: 0,
             flash_fire: false,
+            mega: None,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
@@ -780,7 +786,7 @@ impl Mon {
         (m.hp, m.status) = (self.hp, self.status);
         (m.held_item, m.held_item_name, m.held_item_id, m.knocked_off) = (self.held_item.clone(), self.held_item_name.clone(), self.held_item_id, self.knocked_off);
         (m.experience, m.evs) = (self.experience, self.evs);
-        if !transformed {
+        if !transformed && self.mega.is_none() {
             (m.level, m.stats) = (self.level, self.stats);
         }
         // Its own PP: now, or as it was when it transformed (a TRANSFORMED Pokemon's PP never reach the party).
@@ -807,7 +813,8 @@ impl Mon {
         pokemon.hp = self.hp;
         // A TRANSFORMED Pokemon's stats and PP are the copy's: the party keeps its own.
         let transformed = self.status2 & (1 << 21) != 0;
-        if !transformed {
+        // A Mega Evolution is a state of the battle (MG-15): the party Pokemon keeps its own stats.
+        if !transformed && self.mega.is_none() {
             pokemon.stats = self.stats;
         }
         pokemon.status = self.status;
@@ -2614,6 +2621,10 @@ pub struct Battle {
     /// own value after it (`set_modern_abilities`).
     #[serde(default)]
     pub modern_abilities: bool,
+    /// MG-1 to MG-15 (design MEGA-evolution.md): Mega Evolution in this battle (the Mega Evolution rules row, the player's
+    /// Key Stone, who has Mega Evolved); see `crate::mega`.
+    #[serde(default)]
+    pub mega: crate::mega::MegaState,
     /// CT-6a (BL-3119): the CATCH FORMULA row's MODERN: a ball is worked out the newest generation's way
     /// (modern_shakes); off, FireRed's (CT-1).
     #[serde(default)]
@@ -2788,6 +2799,7 @@ impl Battle {
             used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
+            mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
             protect_uses: [0; 4],
@@ -2936,6 +2948,7 @@ impl Battle {
             used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
+            mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
             protect_uses: [0; 4],
@@ -3072,6 +3085,7 @@ impl Battle {
             used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
+            mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
             protect_uses: [0; 4],
@@ -3672,6 +3686,8 @@ impl Battle {
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
+        // MG-5: a Pokemon that Mega Evolved comes in again as its Mega Evolution (before its switch-in effects).
+        crate::mega::come_back(self, side);
         let badges = if side_of(side) == 0 { self.badges } else { 0 };
         let new = &mut self.mons[side];
         new.badges = badges;
@@ -4301,6 +4317,8 @@ impl Battle {
         let id = self.mons[1].moves[slot].clone();
         self.chosen_move = [None, Some(id.clone()), None, None];
         crate::engine::turn_starts(self)?;
+        // MG-4, MG-13e: the other side's Mega Evolution comes first in a turn the player spent on a switch or an item too.
+        self.mega_step(data)?;
         // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
         // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
         let all = engine_data()?;
@@ -4877,6 +4895,8 @@ impl Battle {
             self.say(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()), Some("STRINGID_PKMNHASNOMOVESLEFT"));
         }
         crate::engine::turn_starts(self)?;
+        // MG-4: a Mega Evolution is the first thing of the turn, before the order of the moves is worked out.
+        self.mega_step(data)?;
         let p_mv = &self.mons[0].moves[slots[0]];
         let e_mv = &self.mons[1].moves[slots[1]];
         // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's

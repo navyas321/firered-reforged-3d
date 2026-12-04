@@ -187,6 +187,16 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "MOLD BREAKER as it comes in (the Mega Evolutions' abilities, G2): FireRed has no such ability",
     ),
     (
+        "STRINGID_MODERN_MEGA_REACT",
+        "{B_ATK_NAME_WITH_PREFIX}'s {B_BUFF1} is\\nreacting to {B_BUFF2}'s\\nKEY STONE!",
+        "A Mega Evolution begins (MG-11, G2): FireRed has no Mega Evolution; the later games' line in FireRed's letter case",
+    ),
+    (
+        "STRINGID_MODERN_MEGA_DONE",
+        "{B_ATK_NAME_WITH_PREFIX} has Mega Evolved\\ninto {B_BUFF1}!",
+        "A Mega Evolution is done (MG-11, G2): the later games' line in FireRed's letter case",
+    ),
+    (
         "STRINGID_MODERN_STEALTH_ROCK_FREE",
         "{B_ATK_NAME_WITH_PREFIX} blew away\\nthe pointed stones!",
         "RAPID SPIN clearing STEALTH ROCK (Modern's added moves, D-374)",

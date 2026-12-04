@@ -718,6 +718,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             | ShowEvent::StatusAnimation { .. }
             | ShowEvent::Status2Animation { .. }
             | ShowEvent::MakeVisible { .. }
+            // The Mega Evolution scene's beats come with the stage (MG-10).
+            | ShowEvent::MegaEvolve { .. }
             | ShowEvent::Fanfare { .. } => {}
             // Cmd_playfaintcry: the FAINT cry of the Pokemon on that side (PlayerHandleFaintingCry -25,
             // OpponentHandleFaintingCry 25).
