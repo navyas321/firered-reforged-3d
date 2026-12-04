@@ -1491,7 +1491,7 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
     // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
-    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass);
+    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass, 1 + a.kit_trees_more.len());
     // BL-3264: and the game's signpost on every FireRed signpost nothing else draws (the cells are drawn where kit_pass).
     let posts = super::world_fill::bare_signposts(m, model_signs, kit_pass, &filled);
     for (cell, kind) in filled.into_iter().chain(posts.into_iter().map(|c| (c, Filler::Sign))) {
@@ -1501,12 +1501,16 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
             Filler::Bush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
-                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes);
+                let cave = super::world_fill::is_cave(m);
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
                 let at = Vec3::new(bx, ground(bx, bz), bz);
-                match &a.kit_bush {
-                    // Let's Go's small tree at 0.6: about 1.3 tiles across and 1.2 high, so neighbours join.
-                    Some(bush) => piece(c, bush, at, seed, 0.6 * size, 0.01),
-                    None => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
+                match (cave, &a.kit_bush) {
+                    // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE).
+                    (true, Some(bush)) => piece(c, bush, at, seed, super::world_fill::CAVE_BUSH_SCALE * size, 0.01),
+                    (true, None) => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
+                    // Let's Go's small tree at 0.48: about a tile across, so neighbours meet and none leaves its cell.
+                    (false, Some(bush)) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE * size, 0.01),
+                    (false, None) => piece(c, &a.kit_tree, at, seed, 0.3 * size, 0.01),
                 }
             }
             Filler::Fence { along_x } => {
@@ -1832,7 +1836,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             if inside {
                 if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
-                    let height = if z == 0 { 2.8 } else { 0.55 };
+                    let height = if z == 0 { 2.8 } else { firered_native_prototype::rooms::BLOCK_HIGH };
                     block(
                         c,
                         &a,
