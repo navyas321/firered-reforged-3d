@@ -1456,7 +1456,8 @@ pub(super) fn clear_strip(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
-    blocks: Query<(Entity, &Transform, &Visibility), (With<super::presentation::Geometry>, With<Mesh3d>, Without<super::presentation::Sway>)>,
+    lips: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &MeshMaterial3d<StandardMaterial>, &Visibility), With<super::presentation::Geometry>>,
+    art: Res<super::presentation::Art>,
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
     if !(screen.active && battle_strip::world_battle()) {
@@ -1487,16 +1488,19 @@ pub(super) fn clear_strip(
             hidden.push(e);
         }
     }
-    // The blocks the game itself draws for what the field has (a ledge's log, a rail) that stand up within four metres of the lens,
-    // ahead of it or to its sides, at or above the strip's ground: they would cross the corner of the picture.
+    // A ledge's lip (the light rim along its upper edge, a long mesh the game draws) that comes within four metres of the lens, ahead of
+    // it or to its sides, would cross the corner of the picture like a plank: it is hidden for the battle.
     let lens = Vec2::new(a.x, a.z);
     let toward = along.normalize_or_zero();
-    for (e, t, v) in &blocks {
-        if *v == Visibility::Hidden || t.scale.max_element() > 6. {
+    for (e, gt, aabb, material, v) in &lips {
+        if *v == Visibility::Hidden || !art.is_lip(&material.0) {
             continue;
         }
-        let rel = Vec2::new(t.translation.x, t.translation.z) - lens;
-        if rel.dot(toward) > -0.5 && rel.length() < NEAR_LENS_CLEAR && t.translation.y > layout.person(0).y - 0.3 {
+        let centre = gt.affine().transform_point3a(aabb.center);
+        let half = Vec3::from(aabb.half_extents) * gt.scale();
+        let (lo, hi) = (Vec2::new(centre.x - half.x, centre.z - half.z), Vec2::new(centre.x + half.x, centre.z + half.z));
+        let near = lens.clamp(lo, hi);
+        if (near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR {
             c.entity(e).insert(Visibility::Hidden);
             hidden.push(e);
         }
