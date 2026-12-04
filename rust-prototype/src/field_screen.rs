@@ -132,6 +132,8 @@ pub(super) struct Field {
     pub(super) money_box: bool,
     /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
     pub(super) coins_box: bool,
+    /// The slot machine being played (slot_screen.rs), while a `playslotmachine` waits.
+    pub(super) slots: Option<firered_native_prototype::slots::Game>,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
@@ -277,6 +279,7 @@ impl Field {
             text_song: None,
             money_box: false,
             coins_box: false,
+            slots: None,
             exhibit: None,
             sighting: None,
             encounter: None,
@@ -377,6 +380,7 @@ impl Field {
         self.vm = None;
         self.money_box = false;
         self.coins_box = false;
+        self.slots = None;
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
@@ -2612,6 +2616,11 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                Host::PlaySlotMachine(_) => {
+                    if field.slots.is_some() {
+                        return Ok(());
+                    }
+                }
                 _ => return Err("Unimplemented field wait adapter".into()),
             }
             field.waiting = None;
@@ -2870,11 +2879,10 @@ pub(super) fn update(
                     Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
                     Host::CoinsBox(shown) => field.coins_box = shown,
-                    // The slot machines are not played yet: each says it is out of order for maintenance (A-53, D-336).
-                    Host::PlaySlotMachine(_) => {
-                        simulation.game.dialogue = Some((String::new(), vec!["This machine is out of order for maintenance.".to_string()], 0));
-                        field.message_ack = false;
-                        field.waiting = Some(Host::WaitButton);
+                    // The slot machine: played on its own screen (slot_screen.rs) until the player leaves it.
+                    Host::PlaySlotMachine(machine) => {
+                        field.slots = Some(firered_native_prototype::slots::Game::new(usize::from(machine)));
+                        field.waiting = Some(Host::PlaySlotMachine(machine));
                         return Ok(());
                     }
                     Host::SetMetatile { x, y, metatile, impassable } => {
