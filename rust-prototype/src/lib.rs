@@ -24,6 +24,7 @@ pub mod encounter;
 pub mod field;
 pub mod field_move;
 pub mod flash;
+pub mod forms;
 pub mod free;
 pub mod gait;
 pub mod game_flags;

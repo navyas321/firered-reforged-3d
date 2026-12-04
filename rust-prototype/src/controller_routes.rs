@@ -44,6 +44,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("team_screen.rs", "change the tab; step through the team", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
     ("team_screen.rs", "open the team; party order", &[K::KeyT], Key(FIELD, b(B::West))),
     ("team_screen.rs", "open the boxes", &[K::KeyX], Key(FIELD, b(B::North))),
+    ("pokedex_screen.rs", "show the kind's next form (FV-8)", &[K::KeyX], Key(FIELD, b(B::North))),
     // The boxes.
     ("boxes_screen.rs", "move the cursor; the action buttons", &MOVE, Key(FIELD, b(B::DPadLeft))),
     ("boxes_screen.rs", "choose; put down", &[K::Space, K::Enter], Key(FIELD, b(B::South))),

@@ -3843,9 +3843,13 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), requested)?;
                         }
                         // GetTradeSpecies (2514): the kind of the party slot offered (SPECIES_NONE for an egg, which the game has none of).
+                        // FV-3: an Alolan trader asks for the Kanto form of its kind: a Pokemon of another form is not the kind asked for
+                        // (SPECIES_NONE), as FireRed's own nine (all asking for the Kanto form) never see an Alolan one as theirs.
                         "GetTradeSpecies" => {
                             let slot = usize::from(session.state.events.var_get(0x8005)?);
-                            let species = session.state.party.get(slot).map_or(0, |m| m.species);
+                            let index = usize::from(session.state.events.var_get(0x8008)?);
+                            let wanted = session.data.in_game_trades.get(index).map_or(0, |row| row.requested_form);
+                            let species = session.state.party.get(slot).filter(|m| m.form == wanted).map_or(0, |m| m.species);
                             session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
                         }
                         // CreateInGameTradePokemon (2522): the trade's Pokemon at the offered one's level (Pokemon::from_in_game_trade).
@@ -3874,7 +3878,7 @@ pub(super) fn update(
                                 name,
                                 into: mon.species,
                                 phase: super::evolution_screen::Phase::Hold(0.),
-                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke] }),
+                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form }),
                             });
                             evolution.incoming = Some(mon);
                             return Ok(());
@@ -6277,6 +6281,81 @@ mod chooser_tests {
         assert!(said.iter().any(|l| l.contains("That's no ABRA!")), "{said:?}");
         let session = app.world().resource::<Session>();
         assert!(session.state.party.iter().all(|m| m.ot_name.is_none()) && !session.state.events.flag_get(FLAG_DID_MIMIEN_TRADE));
+    }
+
+    /// Puts the game's own people of the map the player stands on among its people (what the field's actors do each frame with the
+    /// scenes on), under the rules the session holds.
+    fn own_people_in(app: &mut App) {
+        app.world_mut().resource_scope(|world, session: Mut<Session>| {
+            let mut sim = world.resource_mut::<Simulation>();
+            let map = sim.game.map.clone();
+            let mut actors = firered_native_prototype::actors::Actors::default();
+            actors.load(&firered_native_prototype::actors::Data::source(), &map, &session.state, &[]).unwrap();
+            actors.sync(&mut sim.world, &session.state);
+        });
+    }
+
+    /// FV-3, FV-6, FV-8, FV-11 through the real path, from the player's A on the trader in Cerulean's POKeMON CENTER: with REGIONAL FORMS
+    /// off nobody is there; on, FireRed's own trade flow runs (the question, the chooser, the scene, FireRed's lines). A Kanto RATTATA
+    /// is taken and the Alolan RATTATA comes at its level (OT KALANI, the form's own types and abilities, friendship 70), the form is
+    /// seen on the POKeDEX, and it is not the Kanto form the trader asks for any more (the second talk refuses it in FireRed's words); a
+    /// kind that is not the one asked for is refused too, and nothing changes.
+    #[test]
+    fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
+        use firered_native_prototype::{core::Rules, forms};
+        const SCRIPT: &str = "OwnScene_AlolanTrade_Rattata";
+        let mut app = app_in("CeruleanCity_PokemonCenter_1F", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
+        // Off: no one is there to talk to.
+        app.world_mut().resource_mut::<Session>().state.rules = Some(Rules::firered());
+        own_people_in(&mut app);
+        assert!(!app.world().resource::<Simulation>().world.map("cerulean_center").npcs.iter().any(|n| n.script == SCRIPT), "REGIONAL FORMS off: no trader");
+        // On.
+        app.world_mut().resource_mut::<Session>().state.rules = Some(Rules::modern());
+        own_people_in(&mut app);
+        // A kind that is not the one asked for: FireRed's refusal, nothing changes.
+        let refused = talk(&mut app, SCRIPT, &[1], Pick::Slot(0)).said;
+        assert!(refused.iter().any(|l| l.contains("That's no RATTATA!")), "{refused:?}");
+        assert!(app.world().resource::<Session>().state.party.iter().all(|m| m.ot_name.is_none() && m.form == forms::KANTO));
+        // The trade.
+        let done = talk(&mut app, SCRIPT, &[1], Pick::Slot(1));
+        let session = app.world().resource::<Session>();
+        let rattata = session.data.ids["SPECIES_RATTATA"];
+        assert_eq!(done.at_a, Some(rattata), "while the scene waits for A the Kanto RATTATA is still in the slot");
+        let got = &session.state.party[1];
+        assert_eq!((got.species, got.form, got.level, got.friendship), (rattata, forms::ALOLAN, 9, 70));
+        assert_eq!((got.ot_name.as_deref(), got.nickname.as_deref()), (Some("KALANI"), Some("RATTATA")));
+        let row = session.data.kind_row(rattata, forms::ALOLAN).unwrap();
+        let ability = row.abilities[usize::from(got.ability_num).min(1)];
+        assert!(row.abilities.contains(&ability) && ability != session.data.species[&rattata].abilities[0], "the form's own ability, never the Kanto form's");
+        assert_eq!(super::super::pokemon_screen::types_of(&session.data, rattata, forms::ALOLAN), vec![17, 0], "DARK and NORMAL (FireRed's numbers: no FAIRY to leave out)");
+        assert!(session.state.pokedex.forms_seen(rattata) == vec![forms::ALOLAN] && session.state.pokedex.caught_national(19));
+        assert!(session.state.is_other_trainer(got) && session.state.party.len() == 2);
+        // Once, as each of FireRed's in-game trades is: the flag is set, a second Kanto RATTATA is not taken, nothing is asked.
+        assert!(app.world().resource::<Session>().state.events.flag_get(firered_native_prototype::game_flags::id("FLAG_GAME_ALOLAN_TRADE_RATTATA")));
+        app.world_mut().resource_scope(|_, mut session: Mut<Session>| {
+            let second = firered_native_prototype::core::Pokemon::create(&session.data, &mut firered_native_prototype::core::Rng { state: 3, calls: 0 }, rattata, 5, 15, Some(7), firered_native_prototype::core::OtId::Player, 1).unwrap();
+            session.state.party.push(second);
+        });
+        let again = talk(&mut app, SCRIPT, &[1], Pick::Slot(2)).said;
+        assert!(again.iter().any(|l| l.contains("Thanks again")), "{again:?}");
+        let session = app.world().resource::<Session>();
+        assert_eq!((session.state.party[1].form, session.state.party[2].form, session.state.party[2].ot_name.is_none()), (forms::ALOLAN, forms::KANTO, true));
+    }
+
+    /// FV-3: one trader per kind, ten in all, each with a flag of its own (FireRed's unused 0x0B0 to 0x0BA but 0x0B6, listed in game-flags.json),
+    /// and the Centers they stand in are Cerulean, Vermilion, Route 10, Lavender, Celadon and Fuchsia.
+    #[test]
+    fn each_alolan_trader_has_a_flag_of_its_own_and_a_place_in_a_center() {
+        let kinds = ["RATTATA", "GEODUDE", "DIGLETT", "SANDSHREW", "VULPIX", "RAICHU", "MAROWAK", "MEOWTH", "GRIMER", "EXEGGUTOR"];
+        let ids: Vec<u16> = kinds.iter().map(|k| firered_native_prototype::game_flags::id(&format!("FLAG_GAME_ALOLAN_TRADE_{k}"))).collect();
+        assert_eq!(ids, vec![0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA]);
+        let people = &firered_native_prototype::own_scenes::file().people;
+        let mut centers = std::collections::BTreeMap::<String, usize>::new();
+        for k in kinds {
+            let p = people.iter().find(|p| p.id == format!("ALOLAN_TRADER_{k}")).expect(k);
+            *centers.entry(p.map.clone()).or_default() += 1;
+        }
+        assert_eq!(centers.into_iter().collect::<Vec<_>>(), [("celadon_center".to_string(), 2), ("cerulean_center".to_string(), 2), ("fuchsia_center".to_string(), 1), ("lavender_center".to_string(), 2), ("route10_center".to_string(), 1), ("vermilion_center".to_string(), 2)]);
     }
 
     /// SAIGE in the Underground Path's north house, the same way: a NIDORAN-male for MS. NIDO, FireRed's side of the table (never

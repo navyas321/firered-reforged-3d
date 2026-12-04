@@ -1727,6 +1727,12 @@ fn input(
             r.nickname_catch = Some(!r.nickname_after_catch());
             session.state.rules = Some(r);
         }
+        // REGIONAL FORMS (FV-2): the Alolan forms and their traders, or FireRed's Kanto kinds alone.
+        if pick == Some(KeyCode::F32) {
+            let mut r = session.state.rules();
+            r.regional_forms = Some(!r.regional_forms());
+            session.state.rules = Some(r);
+        }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();

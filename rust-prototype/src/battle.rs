@@ -18,6 +18,9 @@ pub struct Species {
     /// The kind's growth curve (gExperienceTables index), from the core data.
     #[serde(default)]
     pub growth: usize,
+    /// FV-1: what the battle shows as the kind's name when `name` is a form's key ("Rattata_Alola" shows RATTATA).
+    #[serde(skip)]
+    pub label: Option<String>,
 }
 #[derive(Clone, Deserialize)]
 pub struct Move {
@@ -111,13 +114,15 @@ fn numbers_of(m: &serde_json::Value) -> Option<(u16, u16, u8, Option<u8>, i32)> 
 
 /// A kind's newest types in Modern's table, by its battle name (MB-7: CLEFAIRY FAIRY, ...); one type twice.
 pub fn modern_kind_types(name: &str) -> Option<[u8; 2]> {
-    let t = modern_table()["species"].get(format!("SPECIES_{}", name.to_ascii_uppercase()))?["types"].as_array()?;
+    let key = format!("SPECIES_{}", name.to_ascii_uppercase());
+    let t = modern_table()["species"].get(&key).or_else(|| modern_table()["alolan_forms"].get(&key))?["types"].as_array()?;
     Some([t.first()?.as_u64()? as u8, t.get(1)?.as_u64()? as u8])
 }
 
 /// A kind's base stats in Modern's table, by its battle name (`Bulbasaur`): FireRed's order.
 pub fn modern_base(name: &str) -> Option<[u16; 6]> {
-    let stats = modern_table()["species"].get(format!("SPECIES_{}", name.to_ascii_uppercase()))?["base_stats"].as_array()?;
+    let key = format!("SPECIES_{}", name.to_ascii_uppercase());
+    let stats = modern_table()["species"].get(&key).or_else(|| modern_table()["alolan_forms"].get(&key))?["base_stats"].as_array()?;
     let mut out = [0u16; 6];
     for (o, s) in out.iter_mut().zip(stats) {
         *o = s.as_u64()? as u16;
@@ -210,6 +215,20 @@ impl Data {
                     }
                 }
             }
+        }
+        // FV-1: each Alolan form is a kind of the battle data of its own, keyed by its kind's name and `_Alola` (the key the
+        // models and portraits are found by), with its kind's default moves and yields and its own stats, types and abilities;
+        // the battle shows the kind's name (`label`).
+        for row in core.forms.all() {
+            let kanto_name = core.species_id_name(row.kind).replace(' ', "_");
+            let Some(kanto) = data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&kanto_name)).cloned() else { continue };
+            let mut form = kanto.clone();
+            form.name = format!("{}_Alola", kanto.name);
+            form.label = Some(kanto.name.clone());
+            form.base = row.species.base;
+            form.abilities = row.species.abilities;
+            form.types = row.types_firered;
+            data.species.push(form);
         }
         data.growth_tables = core.experience.clone();
         for (name, mv) in &mut data.moves {
@@ -563,7 +582,7 @@ impl Mon {
             };
         }
         Ok(Self {
-            name: species.name.clone(),
+            name: species.label.clone().unwrap_or_else(|| species.name.clone()),
             species: species.name.clone(),
             level,
             stats,
@@ -666,15 +685,19 @@ impl Mon {
             .find(|(k, v)| **v == pokemon.species && k.starts_with("SPECIES_"))
             .map(|(k, _)| k.strip_prefix("SPECIES_").unwrap_or(k))
             .ok_or_else(|| format!("Unknown species {}", pokemon.species))?;
+        // FV-1: a form is the battle data's kind of its own, "Rattata_Alola" (`core.forms`).
+        let species_name = match core_data.forms.row(pokemon.species, pokemon.form) {
+            Some(row) => row.key.clone(),
+            None => species_name.to_string(),
+        };
         let species_index = data
             .species
             .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(species_name))
+            .position(|s| s.name.eq_ignore_ascii_case(&species_name))
             .ok_or_else(|| format!("Battle data missing species {species_name}"))?;
         let species = &data.species[species_index];
         let core_species = core_data
-            .species
-            .get(&pokemon.species)
+            .kind_row(pokemon.species, pokemon.form)
             .ok_or_else(|| format!("Core data missing species {}", pokemon.species))?;
         let ability = core_species
             .abilities
@@ -694,8 +717,8 @@ impl Mon {
             .and_then(serde_json::Value::as_str)
             == Some("HOLD_EFFECT_DOUBLE_PRIZE");
         let poison_immune = ability == 17
-            || core_data.species_has_type(pokemon.species, 3)?
-            || core_data.species_has_type(pokemon.species, 8)?;
+            || core_data.kind_has_type(pokemon.species, pokemon.form, 3)?
+            || core_data.kind_has_type(pokemon.species, pokemon.form, 8)?;
         let moves: Vec<String> = pokemon
             .moves
             .iter()
@@ -731,7 +754,7 @@ impl Mon {
             evs[i] = u16::from(pokemon.evs[i]);
         }
         Ok(Self {
-            name: pokemon.nickname.clone().unwrap_or_else(|| species.name.clone()),
+            name: pokemon.nickname.clone().unwrap_or_else(|| species.label.clone().unwrap_or_else(|| species.name.clone())),
             species: species.name.clone(),
             level: u16::from(pokemon.level),
             stats: pokemon.stats,
@@ -999,6 +1022,10 @@ fn base_damage_core(
     if engine && !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
         attack /= 2;
     }
+    // HUSTLE (pokemon.c 2482-2483; data/abilities.ts hustle onModifyAtk): half again the ATTACK of a physical move.
+    if engine && physical && attacker.ability == 55 {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -1012,6 +1039,8 @@ fn base_damage_core(
     } else {
         stage(defender.stats[defense_stat], defender.stages[defense_stage])
     };
+    // FUR COAT (an Alolan ability, FV-6f: owned under FireRed's rules too): a physical hit's DEFENSE doubled, after its stage.
+    let def = if engine && physical && defender.ability == 169 { def * 2 } else { def };
     let mut damage = atk * power as u32 * (2 * attacker.level as u32 / 5 + 2) / def / 50;
     // CalculateBaseDamage halves only the physical branch, before its final +2.
     if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
@@ -1091,6 +1120,9 @@ pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, mov
     // THICK FAT, FireRed's rule under both rule sets (D-380): the SP. ATK of a special FIRE or ICE move halved.
     if !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
         attack /= 2;
+    }
+    if physical && attacker.ability == 55 {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
@@ -1361,7 +1393,7 @@ pub fn accuracy_roll(
     // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
     // list, in accuracy_roll_in).
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None, false)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
@@ -1391,9 +1423,25 @@ pub fn accuracy_roll_held(
     weather: u16,
     target_item: Option<&crate::engine_items::Held>,
 ) -> bool {
+    accuracy_roll_hustle(mv, actor, flags, attacker, defender, rng, weather, target_item, false)
+}
+/// `accuracy_roll_held` for a mover with HUSTLE using a physical move (`hustle`, which the caller works out under the rules'
+/// split): the chance 80 in 100 of itself, after the stages (battle_script_commands.c 1073-1074).
+#[allow(clippy::too_many_arguments)]
+pub fn accuracy_roll_hustle(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+    target_item: Option<&crate::engine_items::Held>,
+    hustle: bool,
+) -> bool {
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
         || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item, hustle)
 }
 #[allow(clippy::too_many_arguments)]
 fn accuracy_roll_with(
@@ -1407,6 +1455,7 @@ fn accuracy_roll_with(
     script_skips_accuracy: bool,
     engine: bool,
     target_item: Option<&crate::engine_items::Held>,
+    hustle: bool,
 ) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
@@ -1437,6 +1486,11 @@ fn accuracy_roll_with(
             accuracy = accuracy * 130 / 100;
         }
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
+            accuracy = accuracy * 80 / 100;
+        }
+        // HUSTLE (battle_script_commands.c 1073-1074; data/abilities.ts hustle: 3277/4096 for a physical move): a physical move
+        // of its holder at 80 in 100 of its accuracy.
+        if hustle {
             accuracy = accuracy * 80 / 100;
         }
         // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
@@ -5025,7 +5079,8 @@ mod tests {
     #[test]
     fn every_kind_is_made_at_5_and_50() {
         let fire = Data::source();
-        assert_eq!(fire.species.len(), 151);
+        // The 151 kinds and the 18 Alolan forms the data has beside them (FV-1: each a kind of the battle data with a label).
+        assert_eq!((fire.species.iter().filter(|s| s.label.is_none()).count(), fire.species.len()), (151, 169));
         for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
             let mut beyond_today = 0;
             for (index, kind) in rules.species.iter().enumerate() {

@@ -2510,7 +2510,7 @@ mod tests {
                 .fold(0., f32::max)
         };
         let rules = firered_native_prototype::battle::Data::source();
-        let longest_kind = rules.species.iter().map(|s| s.name.to_uppercase()).max_by(|a, b| width(a, 22.).total_cmp(&width(b, 22.))).unwrap();
+        let longest_kind = rules.species.iter().map(|s| s.label.clone().unwrap_or_else(|| s.name.clone()).to_uppercase()).max_by(|a, b| width(a, 22.).total_cmp(&width(b, 22.))).unwrap();
         let ten_widest = "W".repeat(10);
         let badge = t::BATTLE_BADGE_H * t::BADGE_ASPECT;
         // A card's lines: the name line (the name, the level, the badge after it, a gap of 10), the HP line of the player's, the HP bar,
