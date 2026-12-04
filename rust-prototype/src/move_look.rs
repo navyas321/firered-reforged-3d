@@ -579,33 +579,10 @@ pub(super) fn draw(
                         // Never smaller on the screen than the kit's own quad would be (a far or small Pokemon's particles are still seen).
                         let least = floor(place, e.min_screen) * 0.6;
                         spec.size = (spec.size.0.max(least), spec.size.1.max(least));
-                        match std::env::var("FR_DD").as_deref() {
-                            Ok("1") => { let (k, d) = (spec.kind, spec.direction); spec = dense::DenseSpec::of(k); spec.direction = d; }
-                            Ok("2") => { spec.size = (0.25, 0.25); spec.life = 1.0; }
-                            Ok("3") => { spec.rate = 90.; spec.speed = 1.0; spec.life = 0.8; }
-                            _ => {}
-                        }
                         let anchor = c.spawn((LookDense, Transform::from_translation(place), GlobalTransform::default(), Visibility::Inherited)).id();
                         DENSE_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if let Some(emitter) = dense.spawn(&mut c, &spec, anchor) {
                             DENSE_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            match std::env::var("FR_DD").as_deref() {
-                                Ok("7") => {
-                                    c.queue(move |w: &mut bevy::ecs::world::World| {
-                                        if let Ok(mut en) = w.get_entity_mut(emitter) {
-                                            en.remove::<ChildOf>();
-                                            en.insert(Transform::from_translation(place));
-                                        }
-                                    });
-                                }
-                                Ok("6") => {
-                                    if let Some((root, _, _)) = roots.iter().find(|(_, ch, _)| ch.ready && ch.battle_side() == Some(look.side)) {
-                                        c.entity(emitter).insert((ChildOf(root), Transform::from_translation(Vec3::new(0., 0.4, 0.))));
-                                    }
-                                }
-                                _ => {}
-                            }
-                            eprintln!("dense-look {} piece {} at {:?} u {:.2} rate {:.0} life {:.2} size {:?} speed {:.2} kind {:?} additive {} colors {:?}", look.move_id, i, place, u, spec.rate, spec.life, spec.size, spec.speed, spec.kind, spec.additive, spec.colors);
                             live_dense.push(DenseLive { piece: i, anchor, emitter, ended: false });
                         } else {
                             c.entity(anchor).despawn();
