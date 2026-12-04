@@ -207,6 +207,7 @@ pub(super) fn update(
     mut materials: ResMut<Assets<StartMaterial>>,
     prefs: Res<super::Preferences>,
     mut layers: Query<&mut GlobalZIndex>,
+    mut dense_warm: super::dense::WarmUp,
 ) {
     // Never frozen over the settings panel (it cannot open during an opening, main.rs; this is the second guard).
     let want = if director.directing() && !prefs.menu { director.player.fx_params() } else { None };
@@ -234,6 +235,8 @@ pub(super) fn update(
         return;
     }
     fx.seen += 1;
+    // The dense particles' four shared descriptions are drawn once, unseen, under this opening's screen (dense.rs).
+    super::dense::warm_up(&mut c, &mut dense_warm);
     let mut m = StartMaterial::new(scene.0.clone());
     m.show(params, aspect, secs);
     let material = materials.add(m);

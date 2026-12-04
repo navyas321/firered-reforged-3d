@@ -374,6 +374,10 @@ pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
     (0.5 + (dx * fz - dz * fx) / ex.max(1e-3), 0.5 + (dx * fx + dz * fz) / ez.max(1e-3))
 }
 
+/// The height of a solid cell's top in a room drawn as FireRed's blocks (a low cutaway block of `BLOCK_HIGH` and its 0.08 thick cap at
+/// 0.03 above it, presentation.rs): what a thing lying on a counter or a machine of such a room rests on.
+pub const BLOCK_HIGH: f32 = 0.55;
+pub const BLOCK_TOP: f32 = BLOCK_HIGH + 0.03 + 0.04;
 /// BL-3184: the height of a table's top in a room that is not built (a thing lying on a table there rests this high), in cells: a
 /// real table's, 0.75 m.
 pub const SURFACE_H: f32 = 0.75;

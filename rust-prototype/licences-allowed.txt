@@ -1,0 +1,15 @@
+# Licences a dependency of the game may have (tests/dep_licences.rs reads this file). One SPDX identifier a line, then why.
+# The project's own work is under the PolyForm Noncommercial License 1.0.0 (LICENSING.md); a dependency is taken only under
+# terms that let it be built into and shipped with a noncommercial game, with its notice kept. A crate that offers a choice
+# (A OR B) is fine when one choice is on this list; a crate that needs several (A AND B) needs every one on this list.
+MIT                 the common permissive licence: use and ship with the notice kept; most of the lock.
+Apache-2.0          permissive with a patent grant; ship with the notice and the licence text kept.
+Zlib                permissive: ship, change, no claim to have written it.
+ISC                 permissive, MIT's short sibling.
+BSD-2-Clause        permissive: notice kept.
+BSD-3-Clause        permissive: notice kept, no endorsement by the authors.
+0BSD                permissive without even a notice.
+MIT-0               MIT without the notice.
+Unlicense           public-domain dedication.
+CC0-1.0             public-domain dedication.
+Unicode-3.0         the Unicode data licence: permissive, notice kept.
