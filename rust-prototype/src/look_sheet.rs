@@ -412,8 +412,12 @@ pub(super) fn drive(
                     return;
                 }
                 battle.battle.mons[0].stats[3] = 999;
-                if director.choosing() && sheet.frames % 10 == 0 {
-                    keys.press(KeyCode::Digit5);
+                if director.choosing() {
+                    match sheet.frames % 10 {
+                        0 => keys.press(KeyCode::Digit5),
+                        5 => keys.release(KeyCode::Digit5),
+                        _ => {}
+                    }
                 }
             }
             _ => {}
