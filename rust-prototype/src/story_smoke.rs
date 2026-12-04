@@ -305,6 +305,9 @@ pub(super) struct StorySmoke {
     grass: Option<(Cell, Cell)>,
     flip: bool,
     lead_level: u8,
+    /// Trainer battles the player lost in the beat in hand (a whiteout): each puts the beat back at its training stop, three levels higher.
+    losses: u8,
+    lost: bool,
     /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
     finish_at: Option<u32>,
     /// The moments' pictures (MOMENTS): frames each has stood on screen, and whether it is taken.
@@ -688,6 +691,9 @@ pub(super) fn drive(
             sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
         } else {
             sm.note(format!("battle over: winner {:?}", battle.battle.winner));
+            if battle.battle.winner == Some(1) && !battle.battle.is_wild {
+                sm.lost = true;
+            }
             {
                 let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
                 let tail: Vec<&str> = battle.battle.log.iter().rev().take(14).map(String::as_str).collect();
@@ -755,6 +761,7 @@ pub(super) fn drive(
             }
         }
         sm.beat += 1;
+        (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map) = (0, 0, 0, None, None, None);
         if sm.beat == sm.beats.len() {
             finish(sm, &path, &session, &mut exit);
@@ -838,6 +845,15 @@ pub(super) fn drive(
     // The beat's acts, one after another; when all are done, the beat waits to be reached.
     let Some(act) = beat.acts.get(sm.act).copied() else { return };
     sm.act_t += 1;
+    // A trainer battle lost: the player is at the Center again, and goes back to training, three levels higher than before.
+    if std::mem::take(&mut sm.lost) {
+        sm.losses = sm.losses.saturating_add(1);
+        if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
+            (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
+            sm.note(format!("lost a trainer battle ({} in this beat): back to training, {} levels higher", sm.losses, 3 * u32::from(sm.losses)));
+            return;
+        }
+    }
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     let next = |sm: &mut StorySmoke| {
         sm.act += 1;
@@ -947,6 +963,7 @@ pub(super) fn drive(
                 Some(l) => l,
                 None => match goal_level(goal, &s.world, &field, &session, &at) {
                     Ok((l, line)) => {
+                        let l = l.saturating_add(sm.losses.saturating_mul(3));
                         sm.note(line);
                         sm.goal_level = Some(l);
                         l
