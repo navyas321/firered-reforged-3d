@@ -1698,6 +1698,8 @@ impl State {
     pub fn whiteout(&mut self, data: &Data) -> Result<u32, String> {
         let loss = self.whiteout_money_loss();
         self.remove_money(loss);
+        // Overworld_ResetStateAfterWhitingOut: the light FLASH made is put out.
+        crate::flash::reset(self);
         self.heal_party(data)?;
         Ok(loss)
     }

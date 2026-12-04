@@ -187,6 +187,8 @@ pub(super) fn drive(
                 if a.lift_px >= 88. {
                     // The warp: the map load of any warp; he arrives on foot (ResetInitialPlayerAvatarState).
                     firered_native_prototype::escape::reset_avatar(&mut s.game);
+                    // Overworld_ResetStateAfterDigEscRope also puts out FLASH's light.
+                    firered_native_prototype::flash::reset(&mut session.state);
                     let dest = a.dest.clone();
                     if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
                         session.error = format!("The escape warp failed: {e}");

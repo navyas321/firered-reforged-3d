@@ -160,6 +160,9 @@ pub enum Host {
     DoFieldEffect(u16),
     WaitFieldEffect(u16),
     Delay(u16),
+    /// `animateflash level` (scrcmd.c ScrCmd_animateflash): the dark circle grows from the level the map is at to `level`'s
+    /// (flash.rs); the script stops until it is over (ScriptContext_Stop, then Task_WaitForFlashUpdate).
+    AnimateFlash(u8),
     /// A list the script asks (LP-12): `yesnobox`, `multichoice`, `multichoicedefault`, `multichoicegrid` and the specials
     /// ListMenu and ReturnToListMenu, as one request; the field shows the list and writes the answer into VAR_RESULT.
     Choice(Request),
@@ -821,6 +824,14 @@ impl Vm {
             }
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
+            }
+            // scrcmd.c ScrCmd_animateflash: AnimateFlash(ScriptReadByte), then ScriptContext_Stop.
+            "animateflash" => return Ok(Some(Host::AnimateFlash(self.byte(data)?))),
+            // scrcmd.c ScrCmd_setflashlevel: SetFlashLevel(VarGet(half)). The level is never kept apart here: it is what the map's
+            // header and FLAG_SYS_FLASH_ACTIVE say at every moment (flash::level_here, SetDefaultFlashLevel's rule), which
+            // is what this command leaves it at in the one script that calls it (EventScript_FldEffFlash: 0 after the flag).
+            "setflashlevel" => {
+                self.value(data, state)?;
             }
             "dofieldeffect" => return Ok(Some(Host::DoFieldEffect(self.value(data, state)?))),
             "waitfieldeffect" => return Ok(Some(Host::WaitFieldEffect(self.value(data, state)?))),
