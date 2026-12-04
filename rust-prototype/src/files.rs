@@ -7,7 +7,7 @@
 //! - CONTINUE loads the newest of the four, whichever kind (H-4).
 //! - Version 3 (section 11, D-281): DELETE deletes a save for good, with everything the game kept of it. Each of
 //!   SAVE 1 to SAVE 3 keeps one previous file (`<save>.bak`) as the unseen guard against a failed write (V3-5);
-//!   the AUTOSAVE keeps none (V3-13). Copies that older versions kept are moved once into `old saves` (V3-6).
+//!   the AUTOSAVE keeps none (V3-13). The folder `old saves` is deleted at start.
 // The picker's parts are used by the launcher (T2); until then only by their tests.
 #![allow(dead_code)]
 use firered_native_prototype::World;
@@ -138,40 +138,21 @@ pub(super) fn delete(base: &Path, slot: Slot) -> Result<(), String> {
     Ok(())
 }
 
-/// The folder the copies older versions kept are moved into (V3-6); the game never reads it again.
+/// The folder the copies older versions kept were moved into (V3-6); the game deletes it at start.
 pub(super) const OLD_SAVES: &str = "old saves";
 
-/// Whether a file in the saves' folder is a copy an older version kept (removed, overwritten, put back, reset,
-/// unreadable, autosave and update copies, all `native-state*.bak`). Not one: a save's own previous file (V3-5).
-fn is_old_copy(name: &str) -> bool {
-    let guard = (1..=MANUAL).any(|n| path(Path::new(""), Slot::Manual(n)).with_extension("bak").to_str() == Some(name));
-    name.starts_with("native-state") && name.ends_with(".bak") && !guard
-}
-
-/// V3-6: every copy older versions kept is moved, untouched, into `old saves` beside the saves. Returns how many
-/// moved now (0 when there were none: the title's line is said only then).
-pub(super) fn move_old_copies(base: &Path) -> Result<usize, String> {
-    let Ok(entries) = std::fs::read_dir(base) else { return Ok(0) };
-    let old: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_old_copy(&e.file_name().to_string_lossy()))
-        .map(|e| e.path())
-        .collect();
-    if old.is_empty() {
+/// Owner's decision 2026-12-04 (review row 51, A-131/A-132 changed): the game deletes the folder `old saves`
+/// (what the old recycle bin held) itself. Only that folder goes: the saves and each save's previous file (the
+/// guard against a failed write, V3-5) are never touched. Returns how many entries it held (0 when there was no
+/// such folder, so a later start does nothing and says nothing).
+pub(super) fn delete_old_saves(base: &Path) -> Result<usize, String> {
+    let folder = base.join(OLD_SAVES);
+    if !folder.is_dir() {
         return Ok(0);
     }
-    let into = base.join(OLD_SAVES);
-    std::fs::create_dir_all(&into).map_err(|e| format!("could not make the folder '{OLD_SAVES}': {e}"))?;
-    for f in &old {
-        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        // A name already there (moved by an earlier start) gets a number; nothing is written over.
-        let target = (0..)
-            .map(|k| if k == 0 { into.join(&name) } else { into.join(format!("{k} {name}")) })
-            .find(|t| !t.exists())
-            .unwrap_or_else(|| into.join(&name));
-        std::fs::rename(f, target).map_err(|e| format!("could not move {name}: {e}"))?;
-    }
-    Ok(old.len())
+    let held = std::fs::read_dir(&folder).map(|d| d.count()).unwrap_or(0);
+    std::fs::remove_dir_all(&folder).map_err(|e| format!("could not delete the folder '{OLD_SAVES}': {e}"))?;
+    Ok(held.max(1))
 }
 
 /// V3-4: the AUTOSAVE's game when no SAVE holds that game (by its trainer ID), so a new game's first autosave
@@ -292,44 +273,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// V3 test 4: the copies an older version kept are moved, byte-identical, into `old saves`; the saves and their
-    /// previous files stay; a second start moves nothing (the line is said once).
+    /// Review row 51: the folder `old saves` is deleted at start, once; the saves, their previous files and every other
+    /// file beside them stay.
     #[test]
-    fn old_copies_move_to_old_saves_once() {
+    fn old_saves_folder_is_deleted_once() {
         let world = world();
-        let base = folder("old-copies");
+        let base = folder("old-saves");
         play(&base, 1, Cell(1, 0), &world);
         play(&base, 1, Cell(0, 1), &world);
-        let old = [
-            "native-state.removed-1700000000.bak",
-            "native-state-2.overwritten-1700000001.bak",
-            "native-state.autosave-1700000002.bak",
-            "native-state.format1.bak",
-            "native-state.unreadable-1700000003.bak",
-            "native-state.reset-1700000004.bak",
-            "native-state-3.replaced-1700000005.bak",
-        ];
-        for (i, n) in old.iter().enumerate() {
-            std::fs::write(base.join(n), format!("copy {i}")).unwrap();
-        }
+        let old = base.join(OLD_SAVES);
+        std::fs::create_dir_all(old.join("inner")).unwrap();
+        std::fs::write(old.join("native-state.removed-1700000000.bak"), b"copy 0").unwrap();
+        std::fs::write(old.join("inner").join("x.bak"), b"copy 1").unwrap();
         std::fs::write(base.join("native-integration-1.json"), b"not ours").unwrap();
         let save = std::fs::read(path(&base, Slot::Manual(1))).unwrap();
         let prev = std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap();
-        assert_eq!(move_old_copies(&base).unwrap(), old.len());
-        for (i, n) in old.iter().enumerate() {
-            assert!(!base.join(n).exists(), "{n} moved");
-            assert_eq!(std::fs::read(base.join(OLD_SAVES).join(n)).unwrap(), format!("copy {i}").into_bytes(), "{n} untouched");
-        }
+        assert_eq!(delete_old_saves(&base).unwrap(), 2);
+        assert!(!old.exists(), "the folder is gone");
         assert_eq!(std::fs::read(path(&base, Slot::Manual(1))).unwrap(), save);
         assert_eq!(std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap(), prev, "the guard stays");
         assert!(base.join("native-integration-1.json").exists());
-        assert_eq!(move_old_copies(&base).unwrap(), 0, "the second start moves nothing");
+        assert_eq!(delete_old_saves(&base).unwrap(), 0, "the second start deletes nothing");
+        // A folder that is not there is not an error (a fresh install).
+        assert_eq!(delete_old_saves(&base.join("nowhere")).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The Workhorse's review: the copy 0.7.3 kept on every save is `native-state-2.json` -> `native-state-2.bak`
     /// (its persistence.rs:461, path.with_extension("bak")), which is this version's previous file. After an
-    /// update it stays beside the save (the old copies move, it does not) and a damaged save loads from it at once.
+    /// update it stays beside the save (it is not the old folder) and a damaged save loads from it at once.
     #[test]
     fn the_copy_0_7_3_kept_is_the_previous_file_after_an_update() {
         let world = world();
@@ -341,7 +313,7 @@ mod tests {
         std::fs::write(base.join("native-state-2.overwritten-1700000000.bak"), b"old").unwrap();
         std::fs::write(path(&base, Slot::Manual(2)), b"{ damaged").unwrap();
         assert_eq!(previous(&base, Slot::Manual(2)), Some(base.join("native-state-2.bak")));
-        assert_eq!(move_old_copies(&base).unwrap(), 1, "only the bin copy moves");
+        assert_eq!(delete_old_saves(&base).unwrap(), 0, "no folder, nothing deleted");
         assert_eq!(std::fs::read(base.join("native-state-2.bak")).unwrap(), good, "0.7.3's copy stays, untouched");
         assert!(matches!(card(&base, Slot::Manual(2), &world), Card::Damaged(_)), "and the damaged save loads from it");
         let _ = std::fs::remove_dir_all(&base);
@@ -392,8 +364,7 @@ mod tests {
                         // Allowed (section 11, test 5): V3-6's line, which has to name what is gone; the team and
                         // Boxes screens' own "put back", which is about a Pokemon, not about saves (planning
                         // session, 2026-11-30); and this test's own words.
-                        let allowed = s == super::super::launcher::OLD_SAVES_LINE
-                            || (name == "pokemon_screen.rs" && s == "PUT BACK")
+                        let allowed = (name == "pokemon_screen.rs" && s == "PUT BACK")
                             || (name == "controller_routes.rs" && s == "back; put back")
                             || (name == "files.rs" && (line.contains("upper.contains") || line.contains("_screen.rs") || line.contains("controller_routes.rs")));
                         if bin && !allowed {
