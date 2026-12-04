@@ -807,7 +807,9 @@ def candidates(models, row_models, entry, own=None, fm=None):
     out += near([(md['rec'], d) for md in row_models for d in md['rec']['doors'] if d['kind'] == kind])
     areas = {md['area'] for md in row_models}
     mine = {md['row']['model'] for md in row_models}
-    table = [r for rows in plan().values() for r in rows if r['model'] not in mine]
+    # (V-1: the models of the maps this piece adds are no stand-ins for an older map's entries: the maps made before keep their files.)
+    here = {md['row']['map'] for md in row_models}
+    table = [r for rows in plan().values() for r in rows if r['model'] not in mine and (r['map'] in here or r['map'] not in V1_MAPS)]
     for same in (True, False):
         for r in table:
             if (r['area'] in areas) == same:
@@ -1461,6 +1463,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
 # south over the open water and moved to lie against the east side of the pier's walkway, its middle on the gap in the walkway's bollards (the
 # gangway): the pier's frame, model units. FireRed's own S.S. ANNE is an object (OBJ_EVENT_GFX_SS_ANNE of `ssanne_exterior`) whose hide flag
 # is set by the script's `removeobject` when the ship leaves; the manifest names that object, and the game draws this scene only while it is there.
+V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 18)
+
+
 SHIPS = {
     'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl', at=(1813.0, 0.0, 8756.0),
                       yaw=math.pi / 2, leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
