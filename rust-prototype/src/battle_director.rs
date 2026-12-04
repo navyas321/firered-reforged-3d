@@ -2492,7 +2492,7 @@ fainted!".into(), id: None },
         // A ball it dodges: flown at it, it steps back then forward, nothing is pulled in, and the ball is gone at the end.
         let mut r = Player::default();
         r.begin(vec![Beat::Dodge(4), Beat::Choose]);
-        r.release = [0.5, 0.];
+        r.release = [0.5, 0., 0.];
         let (mut back, mut forward, mut flew, mut dodges, mut throws) = (0f32, 0f32, false, 0, 0);
         for _ in 0..600 {
             if r.choosing() {
