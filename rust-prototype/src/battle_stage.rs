@@ -265,9 +265,13 @@ pub(super) struct DrawnBall(pub usize);
 pub(super) fn ball_key(ball: u16) -> &'static str {
     match ball {
         1 => "ball_master",
-        2 | 5 | 11 => "ball_ultra",
-        3 | 6 | 7 => "ball_great",
-        8 | 10 | 12 => "ball_premier",
+        2 => "ball_ultra",
+        3 => "ball_great",
+        12 => "ball_premier",
+        // The seven with no pack (see above), one arm each.
+        5 | 11 => "ball_ultra",
+        6 | 7 => "ball_great",
+        8 | 10 => "ball_premier",
         _ => "ball_poke",
     }
 }
