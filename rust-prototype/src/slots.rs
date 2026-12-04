@@ -4,8 +4,8 @@
 //! GBA ran it. Every function says the C function it is. Randomness is `Random()` (`State::rng`), so a game's draws are the
 //! original's.
 //!
-//! Where the C reads outside an array (a position below 0 in StopReel1's first loop) the index wraps round the reel, which is
-//! what its neighbours in memory cannot be known to give; where the C waits on a task or a fanfare of the GBA's own, the wait is
+//! Where the C reads outside an array (a position below 0 in StopReel1's first loop, line 1361) the bytes are the ones that lie
+//! before `sReelIconAnimByReelAndPos` in the ROM, see `before_reel_zero`; where the C waits on a task or a fanfare of the GBA's own, the wait is
 //! a number of frames named below: `FADE_FRAMES` and `HELP_FRAMES` are this port's reading of the GBA's fade and slide, the
 //! fanfares' lengths are the source's (sound.c).
 use crate::core::State;
@@ -87,7 +87,7 @@ pub const HELP_FRAMES: u32 = 16;
 pub const FANFARE_WIN: u32 = 150;
 pub const FANFARE_JACKPOT: u32 = 250;
 
-/// TestReelIconAttribute (slot_machine.c 1587-1610).
+/// TestReelIconAttribute (slot_machine.c 1638-1658).
 pub fn test_icon(attr: usize, icon: u8) -> bool {
     match attr {
         PAYOUT_NONE => icon != ICON_CHERRIES,
@@ -111,7 +111,25 @@ fn icon_rank(icon: u8) -> usize {
     }
 }
 
+/// The bytes before `sReelIconAnimByReelAndPos[0][0]` (slot_machine.c 318). `StopReel1`'s first loop (line 1357 sets
+/// `destPos = nextPos - i + 1`, the check on lines 1359-1360 only guards `>= REEL_LENGTH`) reads `[0][destPos]` with `destPos` as low
+/// as -3 (nextPos 0, i 4) on reel 0 when the machine has no bias (`machineBias == 0 && whichReel == 0`, line 1353). That table is
+/// the next object after `sReelBiasChances` (line 261), a `u16[][7]` whose last entries are `[PAYOUT_ROCKET] = 0x3c8b` and
+/// `[PAYOUT_7] = 0x0073`; the compiler lays const data out in source order and a `u8` array needs no padding, so (little endian)
+/// the bytes at -3, -2 and -1 are 0x3c, 0x73 and 0x00. Not the reel's icons wrapped round. This holds only while the ROM keeps the
+/// source order; the original ROM was not read here.
+fn before_reel_zero(pos: i16) -> u8 {
+    match pos {
+        -3 => 0x3c,
+        -2 => 0x73,
+        _ => 0x00,
+    }
+}
+
 fn icon_at(reel: usize, pos: i16) -> u8 {
+    if reel == 0 && pos < 0 {
+        return before_reel_zero(pos);
+    }
     REEL_ICONS[reel][pos.rem_euclid(REEL_LENGTH) as usize]
 }
 
@@ -193,7 +211,7 @@ impl Machine {
         }
     }
 
-    /// StopReel1 (slot_machine.c 1334-1397).
+    /// StopReel1 (slot_machine.c 1345-1408).
     fn stop_reel1(&mut self, which: usize, state: &mut State) {
         let next = self.next_pos(which);
         let mut sample: Vec<i16> = Vec::new();
@@ -251,7 +269,7 @@ impl Machine {
         self.dest_pos[which] = dest;
     }
 
-    /// StopReel2 (slot_machine.c 1399-1443).
+    /// StopReel2 (slot_machine.c 1410-1455).
     fn stop_reel2(&mut self, which: usize) {
         let first = self.stop_order[0];
         let mut first_pos = self.reel_pos[first] + 1;
@@ -288,7 +306,7 @@ impl Machine {
         self.dest_pos[which] = dest;
     }
 
-    /// StopReel3 (slot_machine.c 1445-1481).
+    /// StopReel3 (slot_machine.c 1457-1493).
     fn stop_reel3(&mut self, which: usize) {
         let next = self.next_pos(which);
         let mut test = next;
@@ -314,7 +332,7 @@ impl Machine {
         self.dest_pos[which] = dest;
     }
 
-    /// OneReelBiasCheck (slot_machine.c 1535-1585).
+    /// OneReelBiasCheck (slot_machine.c 1568-1636).
     fn one_reel_bias_check(&self, reel: usize, reel_pos: i16, bias: usize) -> bool {
         let mut icons = [0u8; 9];
         let wrap = |p: i16| if p >= REEL_LENGTH { 0 } else { p };
@@ -349,7 +367,7 @@ impl Machine {
         }
     }
 
-    /// CalcSlotBias (slot_machine.c 1612-1638).
+    /// CalcSlotBias (slot_machine.c 1680-1705).
     pub fn calc_bias(&mut self, state: &mut State) {
         let rval = state.rng.next16() / 4;
         let chances = &REEL_BIAS_CHANCES[self.machine_idx];
@@ -391,7 +409,7 @@ impl Machine {
         v
     }
 
-    /// CalcPayout (slot_machine.c 1640-1690): sets `win_flags` and `payout` from where the reels stand and the bet; the best class.
+    /// CalcPayout (slot_machine.c 1712-1764): sets `win_flags` and `payout` from where the reels stand and the bet; the best class.
     pub fn calc_payout(&mut self) -> usize {
         self.win_flags = [false; NUM_MATCH_LINES];
         let v = self.visible();
@@ -419,7 +437,7 @@ impl Machine {
     }
 }
 
-/// TwoReelBiasCheck (slot_machine.c 1483-1533).
+/// TwoReelBiasCheck (slot_machine.c 1495-1566).
 fn two_reel_bias_check(reel0: usize, mut pos0: i16, reel1: usize, mut pos1: i16, icon: usize) -> bool {
     let mut icons = [7u8; 9];
     for i in 0..3 {

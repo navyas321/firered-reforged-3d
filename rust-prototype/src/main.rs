@@ -17,6 +17,7 @@ mod escape_scene;
 mod fishing_scene;
 mod choice_screen;
 mod slot_screen;
+mod slot_smoke;
 mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
@@ -477,7 +478,7 @@ const TEST_FLAGS: [&str; 28] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -634,6 +635,8 @@ fn main() {
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.5: the Pewter Museum's fossil exhibits read as a player reads them, see exhibit_smoke.
     let exhibit_smoke = args.iter().any(|a| a == "--exhibit-smoke");
+    // The Game Corner's slot machine, played as a player plays it, see slot_smoke.
+    let slot_smoke = args.iter().any(|a| a == "--slot-smoke");
     // 0.10.1 (LP-14): FireRed's own scripts ask for lists, the one part draws and the keys answer them.
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // Bill's scene in the Sea Cottage, see bill_smoke.
@@ -788,7 +791,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -859,9 +862,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke || ride_smoke {
+    if shop_smoke || choice_smoke || slot_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke || ride_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if slot_smoke { "slot-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -1154,6 +1157,7 @@ fn main() {
                                 && !own_smoke
                                 && !exhibit_smoke
                                 && !choice_smoke
+                                && !slot_smoke
                                 && !bill_smoke
                                 && !pc_smoke
                                 && !launcher_smoke),
@@ -1336,6 +1340,8 @@ fn main() {
         .add_systems(PreUpdate, own_smoke::drive.after(gamepad::translate))
         .insert_resource(exhibit_smoke::ExhibitSmoke::new(exhibit_smoke, base.join("exhibit-smoke-result.json")))
         .add_systems(PreUpdate, exhibit_smoke::drive.after(gamepad::translate))
+        .insert_resource(slot_smoke::SlotSmoke::new(slot_smoke, base.join("slot-smoke-result.json")))
+        .add_systems(PreUpdate, slot_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))

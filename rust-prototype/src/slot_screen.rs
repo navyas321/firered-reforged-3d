@@ -50,6 +50,22 @@ fn presses(keys: &ButtonInput<KeyCode>, quit_yes: bool) -> Keys {
     }
 }
 
+/// Two sets of presses as one (a press is a press if either has it).
+fn merge(a: Keys, b: Keys) -> Keys {
+    Keys {
+        down: a.down || b.down,
+        up: a.up || b.up,
+        left: a.left || b.left,
+        right: a.right || b.right,
+        r: a.r || b.r,
+        a: a.a || b.a,
+        b: a.b || b.b,
+        start: a.start || b.start,
+        a_held: b.a_held,
+        quit_yes: b.quit_yes,
+    }
+}
+
 /// Before the field's update: sixty frames a second of the machine, with the player's keys; the mouse is free while it is open.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
@@ -61,6 +77,7 @@ pub(super) fn controls(
     mut prefs: ResMut<Preferences>,
     mut cursor: Single<&mut bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>,
     mut owed: Local<f64>,
+    mut pending: Local<Keys>,
     mut screen: ResMut<SlotDraw>,
     mut was_captured: Local<Option<bool>>,
 ) {
@@ -69,6 +86,7 @@ pub(super) fn controls(
             prefs.captured = was;
         }
         *owed = 0.;
+        *pending = Keys::default();
         return;
     }
     if was_captured.is_none() {
@@ -78,6 +96,8 @@ pub(super) fn controls(
     cursor.visible = true;
     cursor.grab_mode = bevy::window::CursorGrabMode::None;
     *owed += f64::from(time.delta_secs()) * firered_native_prototype::TICK_HZ;
+    // A press is kept until a frame of the machine reads it: an update that owes no frame must not lose it.
+    *pending = merge(*pending, presses(&keys, screen.quit_yes));
     let mut first = true;
     // At most a few frames a call, so a stall does not play the machine through by itself.
     let mut budget = 6;
@@ -86,7 +106,7 @@ pub(super) fn controls(
         budget -= 1;
         let Some(game) = field.slots.as_mut() else { break };
         let asked_before = game.asking_quit;
-        let mut frame = if first { presses(&keys, screen.quit_yes) } else { Keys { a_held: keys.pressed(KeyCode::Space), quit_yes: screen.quit_yes, ..Default::default() } };
+        let mut frame = if first { std::mem::take(&mut *pending) } else { Keys { a_held: keys.pressed(KeyCode::Space), quit_yes: screen.quit_yes, ..Default::default() } };
         // The QUIT? question's cursor: YES to start with, the arrows move it.
         if game.asking_quit && first {
             if frame.up || frame.left {
