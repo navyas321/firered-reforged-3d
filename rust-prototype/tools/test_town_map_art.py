@@ -72,6 +72,8 @@ def main():
     put('sMapCursor_Gfx', lz_stored(b''.join(tile(20 + n) for n in range(8))), 0x3000)
     put('sPlayerIcon_Red', lz_stored(b''.join(tile(40 + n) for n in range(4))), 0x3200)
     put('sPlayerIcon_Leaf', lz_stored(b''.join(tile(60 + n) for n in range(4))), 0x3400)
+    put('sMiscIcon_Pal', pal(6), 0x3600)
+    put('sFlyIcon', lz_stored(b''.join(tile(80 + n) for n in range(8))), 0x3700)
     with tempfile.TemporaryDirectory() as d:
         out = Path(d)
         record = town_map_art(bytes(rom), sym, out)
@@ -107,7 +109,7 @@ def main():
             for px_y in (0, 3, 7):
                 for px_x in (0, 5, 7):
                     assert rows[ey + px_y][ex + px_x] == expected(entry_index, px_x, px_y), (entry_index, px_x, px_y)
-        for name in ('town_map_cursor_0.png', 'town_map_cursor_1.png', 'town_map_player_red.png', 'town_map_player_leaf.png'):
+        for name in ('town_map_cursor_0.png', 'town_map_cursor_1.png', 'town_map_player_red.png', 'town_map_player_leaf.png', 'town_map_fly_0.png', 'town_map_fly_1.png'):
             w, h, rows = png_pixels((out / name).read_bytes())
             assert (w, h) == (16, 16), name
         # The cursor's second frame is tiles 4 to 7: its first pixel is tile 24's first pixel in the cursor palette.
@@ -115,6 +117,12 @@ def main():
         first = tile(24)[0] & 15
         cpal = list(struct.unpack_from('<16H', rom, 0x2020))
         assert c1[0][0] == rgb(cpal[first], 255 if first else 0), c1[0][0]
+        # The fly icon's frames are tiles 0 to 3 and 4 to 7 of sFlyIcon, drawn with sMiscIcon_Pal (sAnim_FlyIcon: frame 0, frame 4).
+        mpal = list(struct.unpack_from('<16H', rom, 0x3600))
+        for name, first_tile in (('town_map_fly_0.png', 80), ('town_map_fly_1.png', 84)):
+            _, _, f = png_pixels((out / name).read_bytes())
+            v = tile(first_tile)[0] & 15
+            assert f[0][0] == rgb(mpal[v], 255 if v else 0), (name, f[0][0])
     print('town map pictures: ok')
 
 if __name__ == '__main__':

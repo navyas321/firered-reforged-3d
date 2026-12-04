@@ -740,6 +740,8 @@ mod tests {
         assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), "", "a POTION opens the POKéMON screen to choose who");
         // A REPEL is built (repel_line; the BAG's own branch before this line is asked); the COIN CASE says the coins (coin_case_line).
         assert_eq!(use_line(&data, data.ids["ITEM_COIN_CASE"], "RED"), "");
+        // B-4: a berry that is no medicine (a POMEG) has FieldUseFunc_OakStopsYou, which is OAK's refusal, never a use.
+        assert_eq!(use_line(&data, data.ids["ITEM_POMEG_BERRY"], "RED"), cant_use_line("RED"));
         assert_eq!(coin_case_line(1250), "Your COINS:
 1250");
         use firered_native_prototype::item_use::RepelUse;

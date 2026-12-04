@@ -107,6 +107,7 @@ mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
+mod level_up_panel;
 mod town_map_screen;
 mod trainer_card;
 mod report;
@@ -1256,6 +1257,7 @@ fn main() {
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .add_systems(Update, after_catch::draw)
+        .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
@@ -1417,7 +1419,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -2546,4 +2548,10 @@ mod play_tests {
         assert!(before.contains("actor_scenes=0"));
         let _ = std::fs::remove_file(&path);
     }
+}
+
+/// GetCurrentRegionMapSectionId: the map section the player stands in, kept where the core rules read it (the place a Pokemon is met,
+/// and the extra friendship when it grows fond there).
+fn keep_region_section(s: Res<Simulation>) {
+    firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
 }
