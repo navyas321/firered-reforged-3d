@@ -151,8 +151,30 @@ def test_the_decks_highest_up_facing_triangle_is_the_walking_surface():
 
 
 def test_a_model_that_draws_two_maps_takes_the_root_of_the_map_made():
-    src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert "rows_by_model.update({r['model']: r for r in rows})" in src      # CE-8: town004_00 is Cerulean's and Route 24's
+    # CE-8: town004_00 draws Cerulean and Route 24: one model in one place, so its root on Route 24 is its root on Cerulean moved by
+    # FireRed's own offset between the maps (register_areas.carry), never a second settle
+    import register_areas as ra
+    maps = {'cerulean': dict(tiles=['.' * 48] * 40, connections=[dict(map='route24', direction='up', offset=2)]),
+            'route24': dict(tiles=['.' * 24] * 36, connections=[dict(map='cerulean', direction='down', offset=-2)])}
+    placed = {'cerulean': dict(model='town004_00', map='cerulean', root=(-83.75, 7.25))}
+    other = dict(model='town004_00', map='route24')
+    assert ra.carry(other, placed, maps)
+    assert other['root'] == (-83.75 - 2, 7.25 + 36) == other['chain']
+    assert ra.chain(maps, other['root'], 'route24', 'cerulean') == (-83.75, 7.25)      # and back: the same place
+    assert not ra.carry(dict(model='road024_00', map='route24'), placed, maps)        # another model: its own root (chain, then settle)
+    # the committed table agrees: every model that draws two maps has one place, in whichever map it is read
+    table = ra.json.load(open(ra.TABLE, encoding='utf-8'))['models']
+    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    if os.path.exists(world):
+        real = ra.world()
+        by = {}
+        for r in table:
+            by.setdefault(r['model'], []).append(r)
+        for name, rows in by.items():
+            for r in rows[1:]:
+                back = ra.chain(real, r['root'], r['map'], rows[0]['map'])
+                if back is not None:
+                    assert abs(back[0] - rows[0]['root'][0]) <= 0.01 and abs(back[1] - rows[0]['root'][1]) <= 0.01, (name, rows[0]['map'], r['map'])
 
 
 def test_a_ramped_end_piece_gives_its_slope_and_a_wall_gives_nothing():

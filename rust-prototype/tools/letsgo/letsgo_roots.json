@@ -447,10 +447,10 @@
    "area": "area04",
    "model": "road024_00",
    "root": [
-    -94.25,
-    48.5
+    -95.75,
+    47.25
    ],
-   "how": "chain from cerulean, settled",
+   "how": "chain from cerulean, same model carried",
    "band": [
     0,
     24,
@@ -458,7 +458,7 @@
     30
    ],
    "cave": false,
-   "score": 0.572,
+   "score": 0.341,
    "registration": [
     -94.25,
     48.5
@@ -469,10 +469,10 @@
     47.25
    ],
    "strip_scores": [
-    0.99,
-    0.449,
-    0.647,
-    0.059
+    0.391,
+    0.418,
+    0.451,
+    0.015
    ]
   },
   {
@@ -480,10 +480,10 @@
    "area": "area04",
    "model": "town004_00",
    "root": [
-    -93.25,
-    47.0
+    -95.75,
+    47.25
    ],
-   "how": "chain from cerulean, settled",
+   "how": "chain from cerulean, same model carried",
    "band": [
     0,
     24,
@@ -491,7 +491,7 @@
     40
    ],
    "cave": false,
-   "score": 0.09,
+   "score": 0.037,
    "registration": [
     -83.0,
     10.75
@@ -505,7 +505,7 @@
     0.0,
     0.0,
     0.0,
-    0.5
+    0.206
    ]
   },
   {
@@ -531,8 +531,8 @@
    ],
    "sharpness": 0.288,
    "chain_start": [
-    -118.25,
-    48.5
+    -119.75,
+    47.25
    ]
   }
  ]

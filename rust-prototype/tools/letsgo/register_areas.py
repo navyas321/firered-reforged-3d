@@ -239,6 +239,22 @@ def search(r, fm, cave):
     return best
 
 
+def carry(mdl, placed, maps):
+    """CE-8: a model that already has a root on a connected map of its frame (town004_00 draws Cerulean and Route 24) is the SAME
+    model in the same place: its root here is that root moved by FireRed's own offset between the two maps, never a second
+    settle (two roots for one model would tear the seam between the maps). True when it took one."""
+    prior = next((p for p in placed.values() if p['model'] == mdl['model'] and p['map'] != mdl['map']), None)
+    if prior is None:
+        return False
+    start = chain(maps, prior['root'], prior['map'], mdl['map'])
+    if start is None:
+        return False
+    mdl['chain'] = start
+    mdl['root'] = start
+    mdl['how'] = 'chain from ' + prior['map'] + ', same model carried'
+    return True
+
+
 def settle(r, fm, start, cave, reach=SETTLE):
     """SF-2b: the best registration within each cells of a chained starting place: at 1 cell, then at a quarter
     cell round the best, never further than each from the start."""
@@ -357,23 +373,24 @@ def register(romfs, rows, log=print, released=None):
                 if to is None:
                     continue
                 start = chain(maps, placed[frm]['root'], frm, to['map'])
-                to['chain'] = start
-                if to['model'] in released:
-                    to['root'], to['how'] = tuple(float(v) for v in released[to['model']]), 'released'
+                # CE-8: every model of the frame that draws this map stands on ONE root (one Let's Go frame: a bridge drawn by two of them
+                # must meet). A model that already has a root on a connected map (town004_00 draws Cerulean and Route 24) fixes it: that
+                # root moved by FireRed's own offset, never a second settle; else the first model settles and the others take its root.
+                group = [to] + [other for other in frame if other['map'] == to['map'] and other is not to]
+                fixed = next((g for g in group if g['model'] in released), None)
+                if fixed is not None:
+                    root, how = tuple(float(v) for v in released[fixed['model']]), 'released'
+                elif any(carry(g, placed, maps) for g in group):
+                    fixed = next(g for g in group if g.get('how', '').endswith('carried'))
+                    root, how = fixed['root'], fixed['how']
                 else:
                     to['root'] = settle(to['_raster'], maps[to['map']], start, to['_cave'])
-                    to['how'] = 'chain from ' + frm + ', settled'
+                    root, how = to['root'], 'chain from ' + frm + ', settled'
+                for g in group:
+                    g['chain'] = start
+                    g['root'], g['how'] = root, (how if g is to or how == 'released' else how.replace(', settled', ', shared with ' + to['model']))
                 placed[to['map']] = to
                 queue.append(to['map'])
-                # CE-8: the other models of the same map in the frame (a map drawn by two models of one area) share its start
-                for other in frame:
-                    if other['map'] == to['map'] and other is not to:
-                        other['chain'] = start
-                        if other['model'] in released:
-                            other['root'], other['how'] = tuple(float(v) for v in released[other['model']]), 'released'
-                        else:
-                            other['root'] = settle(other['_raster'], maps[other['map']], start, other['_cave'])
-                            other['how'] = 'chain from ' + frm + ', settled'
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
         mine = [mdl for mdl in models if mdl['map'] == mid]
         for mdl, band in zip(mine, bands(maps[mid], mine)):
