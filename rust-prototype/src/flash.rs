@@ -74,6 +74,12 @@ pub fn set_up(map: &Map, state: &State) -> Result<(), Refusal> {
     }
 }
 
+/// FH-6 and FH-15: FLASH, once it is a technique the player has (badge and HM), lights a dark cave by itself: true where FLASH
+/// could be used (SetUpFieldMove_Flash) and it is on.
+pub fn due(map: &Map, data: &crate::core::Data, state: &State) -> bool {
+    set_up(map, state).is_ok() && crate::field_move::is_on(data, state, crate::field_move::FLASH)
+}
+
 /// FldEff_UseFlash's FlagSet: the cave stays lit until the flag is cleared.
 pub fn light(state: &mut State) {
     state.events.flag_set(FLAG_SYS_FLASH_ACTIVE);
@@ -216,6 +222,31 @@ mod tests {
         let mut mon = crate::core::Pokemon::create(&core, &mut rng, core.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
         mon.moves = [core.ids["MOVE_FLASH"], 0, 0, 0];
         assert_eq!(crate::field_move::listed(&core, &mon), vec![crate::field_move::FLASH]);
+    }
+
+    /// FH-6 and FH-15: FLASH lights a dark cave by itself, once the player holds the BOULDERBADGE and has been given the HM, with no Pokemon that
+    /// knows FLASH and an empty or unfit team (STARYU is lent); never with only one of the two, never where it is lit or outdoors; a save that already
+    /// holds both has it at once (nothing to do beyond holding them).
+    #[test]
+    fn flash_lights_a_dark_cave_on_its_own_with_the_badge_and_the_hm() {
+        use crate::field_move::{doer, Doer, FLASH, LENT_SLOT};
+        let (world, data) = (world(), Data::source());
+        let (cave, route) = (world.map("rock_tunnel_1f"), world.map("route10"));
+        let mut state = State::new(&data, 1, 2);
+        assert!(!due(cave, &data, &state), "neither");
+        state.events.flag_set(0x820);
+        assert!(!due(cave, &data, &state), "the badge alone");
+        state.events.flag_clear(0x820);
+        assert!(state.bag.add(&data, &mut state.events, data.ids["ITEM_HM05"], 1));
+        assert!(!due(cave, &data, &state), "the HM alone");
+        state.events.flag_set(0x820);
+        assert!(due(cave, &data, &state) && !due(route, &data, &state), "both: in the dark cave, not outdoors");
+        assert_eq!(doer(&data, &state, FLASH, None), Some(Doer::Lent(data.ids["SPECIES_STARYU"])), "an empty team: STARYU is lent");
+        assert_eq!(Doer::Lent(0).slot(), LENT_SLOT);
+        light(&mut state);
+        assert!(!due(cave, &data, &state), "lit already");
+        arrived(route, &mut state);
+        assert!(due(cave, &data, &state), "the way out put it out: the next cave lights again");
     }
 
     /// The exits that stay marked in the dark are the cells of the map's own warps (FireRed's header, in data/world.json) and nothing

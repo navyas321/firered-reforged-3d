@@ -60,14 +60,19 @@ pub(super) fn hint(s: &Simulation) -> Option<&'static str> {
     }
 }
 
-/// The prompt bar's items while walking.
-pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool) -> Vec<(String, String)> {
+/// The prompt bar's items while walking. `ride`: None where riding is not allowed (no item), Some(false) on foot (the ride button: a
+/// tap rides, a hold takes the BICYCLE, D-261), Some(true) while he rides (the same button gets off).
+pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let mut v = if pad_ui {
         vec![p("L-stick", "MOVE"), p(pad.name(Gb::East), "RUN"), p(pad.name(Gb::South), "TALK"), p(pad.name(Gb::Start), "MENU"), p(pad.name(Gb::West), "TEAM")]
     } else {
         vec![p("WASD", "MOVE"), p("Shift", "RUN"), p("Space", "TALK"), p("Enter", "MENU"), p("T", "TEAM")]
     };
+    if let Some(riding) = ride {
+        let action = if riding { "GET OFF" } else { "RIDE, HOLD BICYCLE" };
+        v.push(if pad_ui { p(pad.name(Gb::North), action) } else { p("X", action) });
+    }
     if look {
         v.push(if pad_ui { p("R-stick", "LOOK") } else { p("Mouse", "LOOK") });
     }
@@ -141,7 +146,7 @@ pub(super) fn draw(
         place: super::start_menu::place(&s),
         prompts: match speaking {
             Some(items) => items,
-            None if visible && free => prompts(pad_ui, &pad, p.third_person),
+            None if visible && free => prompts(pad_ui, &pad, p.third_person, s.game.can_ride_here(&s.world).then_some(s.game.mount.is_some())),
             None => Vec::new(),
         },
         hint: hint(&s)
@@ -216,14 +221,19 @@ mod tests {
 
     #[test]
     fn the_bar_names_the_device_in_use() {
-        let keys = prompts(false, &Pad::default(), true);
+        let keys = prompts(false, &Pad::default(), true, None);
         assert_eq!(keys.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["MOVE", "RUN", "TALK", "MENU", "TEAM", "LOOK"]);
         assert_eq!(keys[2].0, "Space");
-        let buttons = prompts(true, &Pad::default(), false);
+        let buttons = prompts(true, &Pad::default(), false, None);
         assert_eq!(buttons.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["L-stick", "B", "A", "Menu", "X"]);
         for (g, _) in &buttons {
             assert!(super::super::gamepad::keyboard_keys_named(g).is_empty(), "{g}");
         }
+        // The ride button where riding is allowed (D-261): X on the keyboard, Y on the controller; GET OFF while he rides.
+        let riding = |pad_ui: bool, on: bool| prompts(pad_ui, &Pad::default(), false, Some(on)).pop().unwrap();
+        assert_eq!(riding(false, false), ("X".to_string(), "RIDE, HOLD BICYCLE".to_string()));
+        assert_eq!(riding(true, false), ("Y".to_string(), "RIDE, HOLD BICYCLE".to_string()));
+        assert_eq!(riding(true, true).1, "GET OFF");
     }
 
     /// LP-6: the bar's items come from the open list's state: Choose, and Back only where B answers; Continue when no list

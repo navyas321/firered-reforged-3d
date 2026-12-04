@@ -126,14 +126,18 @@ pub(super) fn controls(
         let section = t.section(screen.cursor.0, screen.cursor.1).to_string();
         match town_map::fly_destination(&s.world, &section, |f| session.state.events.flag_get(f)) {
             Ok(dest) => {
-                let Some(mon) = session.state.party.get(slot) else {
+                // `slot` is the card FLY was chosen on. Who flies you (FH-17, FH-18): that card's Pokemon when it knows FLY, else the first
+                // team Pokemon on FLY's learner list, else the lent PIDGEOT.
+                let fly = firered_native_prototype::field_move::FLY;
+                let who = firered_native_prototype::field_move::doer_from_card(&session.data, &session.state, fly, slot);
+                let Some((who, species)) = who.and_then(|d| d.species(&session.state.party).map(|sp| (d, sp))) else {
                     s.game.script_locked = false;
                     close(&mut screen, &mut field, &mut hand);
                     return;
                 };
                 let target = s.game.position.offset(s.game.facing);
-                let move_id = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::FLY);
-                field.fx = Some(field_screen::FieldMoveFx::flying(slot, mon.species, move_id, target));
+                let move_id = firered_native_prototype::field_move::move_id(&session.data, fly);
+                field.fx = Some(field_screen::FieldMoveFx::flying(who.slot(), species, move_id, target));
                 field.dig = Some(dest);
                 close(&mut screen, &mut field, &mut hand);
             }

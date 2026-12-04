@@ -1889,5 +1889,39 @@ mod tests {
         state.events.clear_temp();
         actors.load(&data, "vermilion", &state, &[]).unwrap();
         assert!(standing(&actors), "the tree is back when the map is entered again");
+
+        // No HMs (FIELD-no-hms.md FH-15 to FH-18, the owner 2026-12-04): the technique is the player's. With the badge AND the HM given (in the BAG)
+        // the same A on the tree asks and cuts with no Pokemon that knows CUT: the first team Pokemon on FireRed's learner list does it (here
+        // the Bulbasaur, which only could learn it), and with nobody on the list the technique's own default, FARFETCH'D, is lent (slot 7, never in the team).
+        let hm_given = |state: &mut State| assert!(state.bag.add(&core, &mut state.events, core.ids["ITEM_HM01"], 1));
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(0x821);
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(v.asked && v.effect_slot == Some(0), "a team Pokemon that could learn it: asked {}, effect {:?}", v.asked, v.effect_slot);
+        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"));
+        assert!(!standing(&actors), "the tree is gone");
+        let cut_machine = 50; // CanMonLearnTMHM counts HM01 as 50
+        let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, cut_machine)).min().expect("a kind that cannot learn CUT");
+        let (mut state, mut actors, mut game) = start();
+        state.party[0].species = cannot;
+        state.events.flag_set(0x821);
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16), "nobody on the list: the lent default: effect {:?}", v.effect_slot);
+        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("FARFETCH'D", "CUT"));
+        assert!(v.cut_frames > 0 && !standing(&actors), "the tree is cut all the same");
+        assert_eq!(state.party.len(), 1, "a lent Pokemon never enters the team");
+        // Refused: the HM alone (no badge), the badge alone (no HM): FireRed's one line, no question, the tree stays.
+        let (mut state, mut actors, mut game) = start();
+        state.party[0].species = cannot;
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no badge: {:?}", v.lines);
+        let (mut state, mut actors, mut game) = start();
+        state.party[0].species = cannot;
+        state.events.flag_set(0x821);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no HM: {:?}", v.lines);
     }
 }
