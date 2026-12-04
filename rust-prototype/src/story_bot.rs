@@ -14,6 +14,8 @@
 //!   battle                             wait for a battle, use move 1 until it ends
 //!   capture <name>                     screenshot to ../captures/bot_<name>.png (no exit)
 //!   log                                print map / cell / party / flags summary
+//!   setflag <hex>                      set an event flag (a precondition: the story before the proof's own start)
+//!   mega                               print the KEY STONE count and the Mega Stones in the bag
 //!   end                                exit (report written to ../tmp/bot-report.json)
 use super::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
@@ -86,7 +88,7 @@ pub(super) fn run(
     field: Res<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -234,6 +236,24 @@ pub(super) fn run(
         "log" => {
             let party: Vec<String> = session.state.party.iter().map(|m| format!("species{} Lv{} {}hp", m.species, m.level, m.hp)).collect();
             bot.note(format!("state map {} cell {:?} party {party:?} money {}", s.game.map, s.game.position, session.state.money));
+            done(&mut bot);
+        }
+        // 0.17.0: what the bag holds of Mega Evolution (the KEY STONE and the stones by name), for the proofs that start at a person.
+        "mega" => {
+            let held = |item: &str| session.data.ids.get(item).map_or(0, |&id| session.state.bag.pockets.iter().flatten().filter(|s| s.item == id).map(|s| s.quantity).sum::<u16>());
+            let stones: Vec<String> = firered_native_prototype::mega::forms().iter().filter(|f| held(&f.stone) > 0).map(|f| f.stone.clone()).collect();
+            bot.note(format!("mega key stone {} stones {stones:?}", held(firered_native_prototype::mega::KEY_STONE)));
+            done(&mut bot);
+        }
+        // A precondition for a proof that starts at a person (the story before it already played): `setflag <hex number>`.
+        "setflag" => {
+            match line.split_whitespace().nth(1).and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+                Some(n) => {
+                    session.state.events.flag_set(n);
+                    bot.note(format!("flag {n:#x} set (a precondition)"));
+                }
+                None => bot.note(format!("unknown command {line}")),
+            }
             done(&mut bot);
         }
         "end" => {
