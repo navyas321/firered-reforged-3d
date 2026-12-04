@@ -84,8 +84,8 @@ fn key_named(n: &str) -> Option<KeyCode> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mut bot: ResMut<Bot>,
-    s: Res<Simulation>,
-    field: Res<field_screen::Field>,
+    mut s: ResMut<Simulation>,
+    mut field: ResMut<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
     mut session: ResMut<persistence::Session>,
@@ -250,6 +250,10 @@ pub(super) fn run(
             match line.split_whitespace().nth(1).and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
                 Some(n) => {
                     session.state.events.flag_set(n);
+                    // The story before it played through its scripts, which make a person again whose hide flag they clear; the same here.
+                    if field.actors.spawn_cleared(&session.state) {
+                        s.dirty = true;
+                    }
                     bot.note(format!("flag {n:#x} set (a precondition)"));
                 }
                 None => bot.note(format!("unknown command {line}")),
