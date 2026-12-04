@@ -89,7 +89,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 - **A real world:** more rooms built with Let's Go's furniture, and the north and west of Kanto fitted with its scenery.
 - **The story goes on** after the RAINBOWBADGE and the POKé FLUTE, with the Cycling Road and Saffron City.
-- **Battles worth watching:** Mega Evolution and Alolan forms.
+- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas, and battles drawn in the place where you stand.
 
 ## Install
 
