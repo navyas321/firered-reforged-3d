@@ -44,6 +44,8 @@ enum Step {
     HoldUntilSeen(KeyCode, &'static str),
     /// The map's scripts on (a trainer's sight is a script of the field; the run's other steps are without).
     ScriptsOn,
+    /// Until the map's Let's Go scenery is drawn (its scenes built and fitted): a picture before that shows the kit's stand-in trees.
+    Scenery,
     /// The BAG, to the BICYCLE and USE.
     UseBicycle,
 }
@@ -71,21 +73,21 @@ pub(super) struct RideSmoke {
 
 impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
+        let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Scenery];
         // The ARCANINE (slot 1): RIDE; three steps; grass and a real wild battle; a ledge.
         script.extend([Step::OpenCard(0), Step::Check("the PIDGEY's list has no RIDE"), Step::Back(3), Step::Wait(20)]);
         script.extend([Step::OpenCard(1), Step::Check("the ARCANINE's list reads RIDE"), Step::Shot("ride-01-card-ride")]);
         script.extend([Step::Pick(3), Step::Wait(40), Step::Check("on the ARCANINE"), Step::Shot("ride-02-on")]);
         script.extend([Step::WalkThree(KeyCode::ArrowUp), Step::Check("three steps at the bicycle's ticks"), Step::Shot("ride-03-riding")]);
-        script.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::GrassUntilBattle, Step::Check("a wild battle: the mount is still his"), Step::EndBattle,
+        script.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Check("a wild battle: the mount is still his"), Step::EndBattle,
             Step::Wait(40), Step::Check("after the battle he is on again"), Step::Shot("ride-04-after-battle")]);
-        script.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::HoldUntilJump(KeyCode::ArrowDown, "ride-05-ledge"), Step::Check("a ledge is a jump of 32 ticks"), Step::Wait(60)]);
+        script.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-05-ledge"), Step::Check("a ledge is a jump of 32 ticks"), Step::Wait(60)]);
         // The big and the small mounts, in the game's own camera.
         // One at a time: the card of a Pokemon offers RIDE only while nobody is ridden, so the one before is got off first.
         script.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::Check("off the ARCANINE")]);
         for (slot, name, check, listed) in [(2, "ride-06-onix", "on the ONIX", "the ONIX's list reads RIDE"), (3, "ride-07-aerodactyl", "on the AERODACTYL", "the AERODACTYL's list reads RIDE"), (4, "ride-08-rhyhorn", "on the RHYHORN", "the RHYHORN's list reads RIDE")] {
             // Where he stands when the card is opened is where RIDE is asked: open ground of Route 1.
-            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(120)]);
+            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)]);
             script.extend([Step::OpenCard(slot), Step::Check(listed), Step::Pick(3)]);
             script.extend([Step::Wait(90), Step::Check(check), Step::Shot(name)]);
             if slot < 4 {
@@ -98,7 +100,7 @@ impl RideSmoke {
         // Indoors the BICYCLE is refused with FireRed's line.
         script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Wait(60), Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
         // Last: ridden into a trainer's sight on Route 3.
-        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30)]);
+        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
         Self { result: enabled.then_some(result), script, ..default() }
     }
@@ -131,7 +133,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>),
+    (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>)>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -308,6 +310,13 @@ pub(super) fn drive(
                 sm.next();
             } else {
                 keys.press(k);
+            }
+        }
+        Step::Scenery => {
+            // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
+            let all = scenes.iter().all(|(_, fitted)| fitted.is_some());
+            if (all && !scenes.is_empty() && sm.t >= 30) || (scenes.is_empty() && sm.t >= 120) || sm.t > 1800 {
+                sm.next();
             }
         }
         Step::ScriptsOn => {

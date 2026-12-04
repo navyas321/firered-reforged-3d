@@ -870,7 +870,7 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
-        prefs.third_person = bill_smoke || pc_smoke || args.iter().any(|a| a == "--gym-beams");
+        prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
     }
     if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");

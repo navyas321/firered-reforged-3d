@@ -1646,6 +1646,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
+    // The Vermilion Gym's beams stand where FireRed blocks the way: the beam is the obstacle, so no wall block hides it.
+    let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     let width = m.tiles[0].len() as f32;
     let depth = m.tiles.len() as f32;
     if !terrain {
@@ -1704,7 +1706,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 );
             }
             if inside {
-                if tile == b'X' {
+                if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
                     let height = if z == 0 { 2.8 } else { 0.55 };
                     block(
