@@ -35,7 +35,8 @@ const AREAS: [(&str, &[&str]); 12] = [
 ];
 
 /// The story the game plays today, by area: NEW GAME plays FireRed's story from Oak's welcome to the
-/// BOULDERBADGE (0.10.0), and a line on Route 3 says where it ends for now. Changes with the story work (BL-2872).
+/// CASCADEBADGE and BILL's S.S. TICKET, and a line on Route 5 says where it ends for now (0.12.0). Changes with the story work
+/// (BL-2872).
 fn story(area: &str) -> &'static str {
     match area {
         "Pallet Town" => "Oak's welcome, your first Pokémon and your rival",
@@ -43,7 +44,10 @@ fn story(area: &str) -> &'static str {
         "Route 22" => "Your rival",
         "Viridian Forest" => "Its trainers",
         "Pewter City" => "Brock and the BOULDERBADGE",
-        "Route 1" | "Route 2" => "Yes",
+        "Mt. Moon" => "TEAM ROCKET and the fossils",
+        "Cerulean City" => "Your rival, Misty and the CASCADEBADGE",
+        "Route 24 and Route 25" => "NUGGET BRIDGE and BILL",
+        "Route 1" | "Route 2" | "Route 3" | "Route 4" => "Yes",
         _ => "Not yet",
     }
 }
