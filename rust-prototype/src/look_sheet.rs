@@ -370,6 +370,10 @@ pub(super) fn drive(
                 sheet.sub = 1;
                 sheet.since = 0.;
             }
+            // The battle's opening lines wait for a confirm: pressed until the buttons are up.
+            1 if director.opening() && sheet.frames % 10 == 0 => {
+                keys.press(KeyCode::Space);
+            }
             1 if director.choosing() && sheet.since > 1.0 => {
                 if person {
                     // Beside the foe, facing the player's side as the foe does.
