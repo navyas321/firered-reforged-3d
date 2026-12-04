@@ -2897,6 +2897,11 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     {
         power /= 2;
     }
+    // TECHNICIAN under FireRed's rules (FV-6f: an Alolan MEOWTH keeps its ability): the same 1.5 for a power of 60 or less,
+    // as the modern order above gives it in its place.
+    if !b.modern_details && b.mons[actor].ability == 101 && power <= 60 {
+        power = (150 * u32::from(power) / 100) as u16;
+    }
     // OVERGROW, BLAZE, TORRENT, SWARM (pokemon.c 2496-2503): at a third of the most HP or less, a GRASS,
     // FIRE, WATER or BUG move of the user's has half again its power.
     let user = &b.mons[actor];
@@ -14403,69 +14408,75 @@ mod tests {
     #[test]
     fn poison_touch_poisons_on_contact_at_three_in_ten() {
         let (d, all) = data();
-        let go = |m: &str, roll: u16, shield: bool| {
-            let mut b = Battle::new(&d, 1);
-            b.flags = 3;
-            b.mons[0] = mon(&d, "Grimer_Alola", 20, &[m], &all);
-            b.mons[0].ability = 143;
-            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
-            b.mons[1].ability = if shield { 19 } else { 0 };
-            b.mons[1].stats[0] = 999;
-            b.mons[1].hp = 999;
-            told_move(&mut b, &all, 0, false, serde_json::json!({ "secondary": roll })).unwrap();
-            b
-        };
-        let b = go("MOVE_TACKLE", 29, false);
-        assert_ne!(b.mons[1].status & (1 << 3), 0, "poisoned at the roll 29: {:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("was poisoned")), "{:?}", b.log);
-        assert_eq!(go("MOVE_TACKLE", 30, false).mons[1].status, 0, "not at 30");
-        assert_eq!(go("MOVE_EMBER", 0, false).mons[1].status & (1 << 3), 0, "no contact, no poison");
-        assert_eq!(go("MOVE_TACKLE", 0, true).mons[1].status, 0, "SHIELD DUST stops it");
+        for modern in [false, true] {
+            let go = |m: &str, roll: u16, shield: bool| {
+                let mut b = Battle::new(&d, 1);
+                under_rules(&mut b, modern);
+                b.mons[0] = mon(&d, "Grimer_Alola", 20, &[m], &all);
+                b.mons[0].ability = 143;
+                b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+                b.mons[1].ability = if shield { 19 } else { 0 };
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &all, 0, false, serde_json::json!({ "secondary": roll })).unwrap();
+                b
+            };
+            let b = go("MOVE_TACKLE", 29, false);
+            assert_ne!(b.mons[1].status & (1 << 3), 0, "poisoned at the roll 29: {:?}", b.log);
+            assert!(b.log.iter().any(|l| l.contains("was poisoned")), "{:?}", b.log);
+            assert_eq!(go("MOVE_TACKLE", 30, false).mons[1].status, 0, "not at 30");
+            assert_eq!(go("MOVE_EMBER", 0, false).mons[1].status & (1 << 3), 0, "no contact, no poison");
+            assert_eq!(go("MOVE_TACKLE", 0, true).mons[1].status, 0, "SHIELD DUST stops it");
+        }
     }
 
     /// FV-6d: CURSED BODY disables the move that hit its holder, 3 in 10, contact or not, and not again while one is disabled.
     #[test]
     fn cursed_body_disables_the_move_that_hit_it() {
         let (d, all) = data();
-        let go = |m: &str, roll: u16| {
-            let mut b = Battle::new(&d, 1);
-            b.flags = 3;
-            b.mons[0] = mon(&d, "Rattata", 20, &[m, "MOVE_GROWL"], &all);
-            b.mons[0].ability = 0;
-            b.mons[1] = mon(&d, "Marowak_Alola", 20, &["MOVE_GROWL"], &all);
-            b.mons[1].ability = 130;
-            b.mons[1].stats[0] = 999;
-            b.mons[1].hp = 999;
-            told_move(&mut b, &all, 0, false, serde_json::json!({ "onDamagingHit:3/10": roll, "durationCallback:2-6": 3 })).unwrap();
-            b
-        };
-        let b = go("MOVE_EMBER", 2);
-        assert_eq!(b.disabled_move[0].as_deref(), Some("MOVE_EMBER"), "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("EMBER") && l.contains("disabled")), "{:?}", b.log);
-        assert_eq!(go("MOVE_EMBER", 3).disabled_move[0], None, "not at 3 of 10");
-        assert_eq!(go("MOVE_GROWL", 0).disabled_move[0], None, "a move that did no damage");
+        for modern in [false, true] {
+            let go = |m: &str, roll: u16| {
+                let mut b = Battle::new(&d, 1);
+                under_rules(&mut b, modern);
+                b.mons[0] = mon(&d, "Rattata", 20, &[m, "MOVE_GROWL"], &all);
+                b.mons[0].ability = 0;
+                b.mons[1] = mon(&d, "Marowak_Alola", 20, &["MOVE_GROWL"], &all);
+                b.mons[1].ability = 130;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &all, 0, false, serde_json::json!({ "onDamagingHit:3/10": roll, "durationCallback:2-6": 3 })).unwrap();
+                b
+            };
+            let b = go("MOVE_EMBER", 2);
+            assert_eq!(b.disabled_move[0].as_deref(), Some("MOVE_EMBER"), "{:?}", b.log);
+            assert!(b.log.iter().any(|l| l.contains("EMBER") && l.contains("disabled")), "{:?}", b.log);
+            assert_eq!(go("MOVE_EMBER", 3).disabled_move[0], None, "not at 3 of 10");
+            assert_eq!(go("MOVE_GROWL", 0).disabled_move[0], None, "a move that did no damage");
+        }
     }
 
     /// FV-6d: FRISK names each foe's held item as its holder comes in, and nothing for a foe with none.
     #[test]
     fn frisk_names_the_foes_item_on_coming_in() {
         let (d, all) = data();
-        let go = |item: bool| {
-            let mut b = Battle::new(&d, 1);
-            b.flags = 3;
-            b.mons[0] = mon(&d, "Exeggutor_Alola", 40, &["MOVE_TACKLE"], &all);
-            b.mons[0].ability = 119;
-            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
-            if item {
-                b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
-                b.mons[1].held_item_name = "ORAN BERRY".into();
-            }
-            battle_start(&mut b, &all).unwrap();
-            b.log
-        };
-        assert!(go(true).iter().any(|l| l == "EXEGGUTOR frisked Foe PIDGEY
+        for modern in [false, true] {
+            let go = |item: bool| {
+                let mut b = Battle::new(&d, 1);
+                under_rules(&mut b, modern);
+                b.mons[0] = mon(&d, "Exeggutor_Alola", 40, &["MOVE_TACKLE"], &all);
+                b.mons[0].ability = 119;
+                b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+                if item {
+                    b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
+                    b.mons[1].held_item_name = "ORAN BERRY".into();
+                }
+                battle_start(&mut b, &all).unwrap();
+                b.log
+            };
+            assert!(go(true).iter().any(|l| l == "EXEGGUTOR frisked Foe PIDGEY
 and found its ORAN BERRY!"), "{:?}", go(true));
-        assert!(!go(false).iter().any(|l| l.contains("frisked")));
+            assert!(!go(false).iter().any(|l| l.contains("frisked")));
+        }
     }
 
     /// FV-6d: GLUTTONY eats a quarter-HP berry at half HP.
@@ -14527,5 +14538,126 @@ and found its ORAN BERRY!"), "{:?}", go(true));
         b.mons[1].hp = 999;
         told_move(&mut b, &all, 0, false, serde_json::json!({})).unwrap();
         assert_eq!(b.mons[0].stages[2], 5, "the Alolan DIGLETT's ability lowered the attacker's SPEED: {:?}", b.log);
+    }
+
+    /// A battle of one rule set: FireRed's (`modern` false) or the newest games' (`modern` true), the flags the engine reads.
+    fn under_rules(b: &mut Battle, modern: bool) {
+        (b.flags, b.modern_abilities, b.modern_details, b.split, b.modern_status, b.modern_crit) = (3, modern, modern, modern, modern, modern);
+    }
+
+    /// FV-6d, FV-6f through the battle (a move run through the engine, both rule sets): TECHNICIAN gives a power of 60 or less
+    /// half again its damage (a power over 60 gets none); FUR COAT takes a physical hit's damage to under two thirds of what
+    /// it would be (a special one is the same); an Alolan form's own ability needs no rule to work.
+    #[test]
+    fn technician_and_fur_coat_act_in_a_battle_under_both_rule_sets() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let hit = |attacker_ability: u8, mv: &str, foe_ability: u8| {
+                let mut b = Battle::new(&d, 9);
+                under_rules(&mut b, modern);
+                b.mons[0] = mon(&d, "Meowth_Alola", 40, &[mv], &all);
+                b.mons[0].ability = attacker_ability;
+                b.mons[1] = mon(&d, "Persian_Alola", 40, &["MOVE_GROWL"], &all);
+                b.mons[1].types = [0, 0];
+                b.mons[1].ability = foe_ability;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &all, 0, false, serde_json::json!({})).unwrap();
+                999 - b.mons[1].hp
+            };
+            let (plain, tech) = (hit(0, "MOVE_SCRATCH", 0), hit(101, "MOVE_SCRATCH", 0));
+            assert!(plain > 0 && tech * 10 >= plain * 13, "TECHNICIAN on SCRATCH (modern {modern}): {plain} {tech}");
+            let (plain, tech) = (hit(0, "MOVE_SLASH", 0), hit(101, "MOVE_SLASH", 0));
+            assert_eq!(plain, tech, "a power of 70 gets none (modern {modern})");
+            let (plain, coat) = (hit(0, "MOVE_SCRATCH", 0), hit(0, "MOVE_SCRATCH", 169));
+            assert!(coat * 10 <= plain * 6, "FUR COAT on a physical hit (modern {modern}): {plain} {coat}");
+            let (plain, coat) = (hit(0, "MOVE_EMBER", 0), hit(0, "MOVE_EMBER", 169));
+            assert_eq!(plain, coat, "FUR COAT leaves a special hit (modern {modern})");
+        }
+    }
+
+    /// FV-6d, FV-6f through the battle: HUSTLE gives a physical move half again its damage (a special one none) and takes its
+    /// accuracy to 80 in 100 (a told roll of 80 hits, 81 misses; without it 100 hits), under both rule sets.
+    #[test]
+    fn hustle_acts_in_a_battle_under_both_rule_sets() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let go = |ability: u8, mv: &str, roll: u16| {
+                let mut b = Battle::new(&d, 9);
+                under_rules(&mut b, modern);
+                b.mons[0] = mon(&d, "Raichu_Alola", 40, &[mv], &all);
+                b.mons[0].ability = ability;
+                b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+                b.mons[1].ability = 4;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &all, 0, false, serde_json::json!({ "hit": roll })).unwrap();
+                999 - b.mons[1].hp
+            };
+            let (plain, hustle) = (go(0, "MOVE_TACKLE", 0), go(55, "MOVE_TACKLE", 0));
+            assert!(plain > 0 && hustle * 10 >= plain * 13, "ATTACK x1.5 (modern {modern}): {plain} {hustle}");
+            assert_eq!(go(0, "MOVE_EMBER", 0), go(55, "MOVE_EMBER", 0), "a special move none (modern {modern})");
+            // The highest told roll that still hits is the accuracy the move has: HUSTLE's is four fifths of the plain one.
+            let reach = |ability: u8| (1..=100u16).rev().find(|roll| go(ability, "MOVE_TACKLE", *roll) > 0).unwrap_or(0);
+            let (plain, slowed) = (reach(0), reach(55));
+            assert!(plain >= 90 && slowed == plain * 80 / 100, "accuracy at 80 in 100 (modern {modern}): {plain} {slowed}");
+        }
+    }
+
+    /// FV-6d through the battle: GLUTTONY makes its holder eat a LIECHI BERRY at under half HP at the end of the turn (a
+    /// quarter is the other's), both rule sets.
+    #[test]
+    fn gluttony_eats_its_berry_in_a_battle_under_both_rule_sets() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let go = |ability: u8| {
+                let mut b = Battle::new(&d, 5);
+                under_rules(&mut b, modern);
+                b.is_wild = true;
+                b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+                b.mons[0].ability = ability;
+                b.mons[0].hp = b.mons[0].stats[0] * 2 / 5;
+                b.mons[0].held_item = Some("ITEM_LIECHI_BERRY".into());
+                b.mons[0].held_item_name = "LIECHI BERRY".into();
+                b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &all);
+                end_of_turn(&mut b, &all).unwrap();
+                b
+            };
+            let (eaten, kept) = (go(82), go(0));
+            assert_eq!((eaten.mons[0].stages[0], eaten.mons[0].held_item.as_deref()), (7, None), "modern {modern}: {:?}", eaten.log);
+            assert_eq!((kept.mons[0].stages[0], kept.mons[0].held_item.as_deref()), (6, Some("ITEM_LIECHI_BERRY")), "modern {modern}");
+        }
+    }
+
+    /// FV-6d through the battle: SNOW CLOAK takes an attacker's accuracy to 80 in 100 in hail (a told roll of 80 hits, 81 misses)
+    /// and not otherwise, both rule sets.
+    #[test]
+    fn snow_cloak_acts_in_a_battle_under_both_rule_sets() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let go = |ability: u8, hail: bool, roll: u16| {
+                let mut b = Battle::new(&d, 9);
+                under_rules(&mut b, modern);
+                if hail {
+                    b.weather = WEATHER_HAIL;
+                }
+                b.mons[0] = mon(&d, "Rattata", 40, &["MOVE_TACKLE"], &all);
+                b.mons[0].ability = 0;
+                b.mons[1] = mon(&d, "Vulpix_Alola", 40, &["MOVE_GROWL"], &all);
+                b.mons[1].types = [0, 0];
+                b.mons[1].ability = ability;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &all, 0, false, serde_json::json!({ "hit": roll })).unwrap();
+                999 - b.mons[1].hp
+            };
+            let reach = |ability: u8, hail: bool| (1..=100u16).rev().find(|roll| go(ability, hail, *roll) > 0).unwrap_or(0);
+            let plain = reach(0, false);
+            assert!(plain >= 90, "{plain}");
+            assert_eq!(reach(81, false), plain, "no hail, no cloak (modern {modern})");
+            assert_eq!(reach(0, true), plain, "no ability, no cloak (modern {modern})");
+            let cloaked = reach(81, true);
+            assert!(cloaked * 100 >= plain * 79 && cloaked * 100 <= plain * 81, "accuracy at 3277 in 4096 in hail (modern {modern}): {plain} {cloaked}");
+        }
     }
 }

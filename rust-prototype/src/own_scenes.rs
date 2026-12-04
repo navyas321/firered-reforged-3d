@@ -38,7 +38,8 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// 0.16.0: the range was full, so the range grows by single flags FireRed names "FLAG_0x..." in flags.h's own "Unused?" run (0x0AF to
 /// 0x0F3, no script, object or table of FireRed's reads one: game_flags.rs's test scans for it). Taken: 0x0AF (the LINKING CORD from
 /// BILL); every flag of this list is added here with its row in game-flags.json.
-pub const EXTRA_FLAGS: [u16; 1] = [0x0AF];
+/// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
+pub const EXTRA_FLAGS: [u16; 11] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)

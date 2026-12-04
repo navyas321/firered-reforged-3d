@@ -1034,6 +1034,8 @@ fn base_damage_core(
     } else {
         stage(defender.stats[defense_stat], defender.stages[defense_stage])
     };
+    // FUR COAT (an Alolan ability, FV-6f: owned under FireRed's rules too): a physical hit's DEFENSE doubled, after its stage.
+    let def = if engine && physical && defender.ability == 169 { def * 2 } else { def };
     let mut damage = atk * power as u32 * (2 * attacker.level as u32 / 5 + 2) / def / 50;
     // CalculateBaseDamage halves only the physical branch, before its final +2.
     if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {

@@ -6318,10 +6318,32 @@ mod chooser_tests {
         assert_eq!(super::super::pokemon_screen::types_of(&session.data, rattata, forms::ALOLAN), vec![17, 0], "DARK and NORMAL (FireRed's numbers: no FAIRY to leave out)");
         assert!(session.state.pokedex.forms_seen(rattata) == vec![forms::ALOLAN] && session.state.pokedex.caught_national(19));
         assert!(session.state.is_other_trainer(got) && session.state.party.len() == 2);
-        // The Alolan one is not the Kanto form asked for: refused again.
-        let again = talk(&mut app, SCRIPT, &[1], Pick::Slot(1)).said;
-        assert!(again.iter().any(|l| l.contains("That's no RATTATA!")), "{again:?}");
-        assert_eq!(app.world().resource::<Session>().state.party[1].form, forms::ALOLAN);
+        // Once, as each of FireRed's in-game trades is: the flag is set, a second Kanto RATTATA is not taken, nothing is asked.
+        assert!(app.world().resource::<Session>().state.events.flag_get(firered_native_prototype::game_flags::id("FLAG_GAME_ALOLAN_TRADE_RATTATA")));
+        app.world_mut().resource_scope(|_, mut session: Mut<Session>| {
+            let second = firered_native_prototype::core::Pokemon::create(&session.data, &mut firered_native_prototype::core::Rng { state: 3, calls: 0 }, rattata, 5, 15, Some(7), firered_native_prototype::core::OtId::Player, 1).unwrap();
+            session.state.party.push(second);
+        });
+        let again = talk(&mut app, SCRIPT, &[1], Pick::Slot(2)).said;
+        assert!(again.iter().any(|l| l.contains("Thanks again")), "{again:?}");
+        let session = app.world().resource::<Session>();
+        assert_eq!((session.state.party[1].form, session.state.party[2].form, session.state.party[2].ot_name.is_none()), (forms::ALOLAN, forms::KANTO, true));
+    }
+
+    /// FV-3: one trader per kind, ten in all, each with a flag of its own (FireRed's unused 0x0B0 to 0x0BA but 0x0B6, listed in game-flags.json),
+    /// and the Centers they stand in are Cerulean, Vermilion, Route 10, Lavender, Celadon and Fuchsia.
+    #[test]
+    fn each_alolan_trader_has_a_flag_of_its_own_and_a_place_in_a_center() {
+        let kinds = ["RATTATA", "GEODUDE", "DIGLETT", "SANDSHREW", "VULPIX", "RAICHU", "MAROWAK", "MEOWTH", "GRIMER", "EXEGGUTOR"];
+        let ids: Vec<u16> = kinds.iter().map(|k| firered_native_prototype::game_flags::id(&format!("FLAG_GAME_ALOLAN_TRADE_{k}"))).collect();
+        assert_eq!(ids, vec![0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA]);
+        let people = &firered_native_prototype::own_scenes::file().people;
+        let mut centers = std::collections::BTreeMap::<String, usize>::new();
+        for k in kinds {
+            let p = people.iter().find(|p| p.id == format!("ALOLAN_TRADER_{k}")).expect(k);
+            *centers.entry(p.map.clone()).or_default() += 1;
+        }
+        assert_eq!(centers.into_iter().collect::<Vec<_>>(), [("celadon_center".to_string(), 2), ("cerulean_center".to_string(), 2), ("fuchsia_center".to_string(), 1), ("lavender_center".to_string(), 2), ("route10_center".to_string(), 1), ("vermilion_center".to_string(), 2)]);
     }
 
     /// SAIGE in the Underground Path's north house, the same way: a NIDORAN-male for MS. NIDO, FireRed's side of the table (never
