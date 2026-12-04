@@ -66,6 +66,7 @@ mod palette;
 mod dex_model;
 mod fade;
 mod mosaic;
+mod darkness;
 mod battle_start;
 mod scenery_fit;
 mod persistence;
@@ -1215,6 +1216,11 @@ fn main() {
         .add_systems(Startup, mosaic::setup)
         .add_systems(Update, mosaic::update.after(roaming::update))
         .init_resource::<mosaic::Mosaic>()
+        // Darkness in a dark map: a pool of light round RED, the exits marked (0.15.0, R-1). After the frame's transforms are
+        // propagated, so the pool sits on RED exactly as the camera draws him.
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<darkness::DarkMaterial>::default())
+        .add_systems(Startup, darkness::setup)
+        .add_systems(PostUpdate, darkness::update.after(bevy::transform::TransformSystems::Propagate))
         // A battle's start over the field's picture (BL-3233).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
         .add_systems(Startup, battle_start::setup)

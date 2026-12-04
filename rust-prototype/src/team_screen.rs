@@ -723,6 +723,21 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         } else {
             line(fm::CANT_USE_HERE)
         }
+    } else if k == fm::FLASH {
+        // SetUpFieldMove_Flash (fldeff_flash.c): only in a cave, and not while it is lit. Else FireRed's line (DisplayCantUseFlashMessage).
+        // Otherwise the card closes and the Pokemon's scene plays; its release lights the cave (field_screen.rs, FldEff_UseFlash).
+        match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), session.state.party.get(team.cursor)) {
+            (Ok(()), Some(m)) => {
+                let target = s.game.position.offset(s.game.facing);
+                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.flash_use = true;
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            (Err(refusal), _) => line(refusal.line()),
+            (Ok(()), None) => line(fm::CANT_USE_HERE),
+        }
     } else {
         line(fm::NOT_BUILT)
     };

@@ -21,6 +21,7 @@ pub mod core;
 pub mod encounter;
 pub mod field;
 pub mod field_move;
+pub mod flash;
 pub mod free;
 pub mod gait;
 pub mod game_flags;
@@ -347,6 +348,10 @@ pub struct Map {
     /// are allowed here. False for an import from before riding.
     #[serde(default)]
     pub allow_cycling: bool,
+    /// FireRed's `requires_flash` (the map header's `cave` byte, gMapHeader.cave): the map is dark, a pool of light round the player
+    /// until FLASH lights it (flash.rs), and FLASH can be used here (SetUpFieldMove_Flash). False for an import from before darkness.
+    #[serde(default)]
+    pub requires_flash: bool,
     /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
     #[serde(default)]
     pub region_section: String,
@@ -683,6 +688,7 @@ impl Map {
             allow_running: true,
             allow_escaping: false,
             allow_cycling: false,
+            requires_flash: false,
             region_section: String::new(),
             music: 0,
             props: vec![],

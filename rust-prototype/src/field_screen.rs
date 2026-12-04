@@ -125,6 +125,11 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
+    /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
+    pub(super) flash_use: bool,
+    /// AnimateFlash's circle growing (flash.rs), while the script waits for it. darkness.rs draws it.
+    pub(super) flash_open: Option<firered_native_prototype::flash::Opening>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
     before_game: Option<firered_native_prototype::Game>,
@@ -313,6 +318,8 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            flash_use: false,
+            flash_open: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
@@ -404,6 +411,8 @@ impl Field {
         self.hold = Default::default();
         self.transition = false;
         self.vm = None;
+        // A circle still opening when the script ends any way is open (the flag is set: the level is full light).
+        self.flash_open = None;
         self.money_box = false;
         self.elevator_frames = 0;
         self.elevator_elapsed = 0;
@@ -480,7 +489,7 @@ impl Field {
         if !enabled {
             let map = simulation.game.map.clone();
             if self.actors.map != map || !self.actors.fixture || warped {
-                begin_map_load(session, &map);
+                begin_map_load(session, &simulation.world, &map);
             }
             if let Some(fixture) = self.fixture.take() {
                 simulation.world = fixture;
@@ -510,7 +519,7 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture || warped {
-            begin_map_load(session, &map);
+            begin_map_load(session, &simulation.world, &map);
             // FireRed loads a map's layout fresh at every entry (overworld.c LoadMapFromWarp): what a script changed with
             // `setmetatile` last visit is gone, and the map's OnLoad script (run below) puts back what the flags say. The
             // Vermilion Gym's beams are on at every entry until the script's flags say otherwise.
@@ -2258,18 +2267,36 @@ pub(super) fn update(
             let (selected, hold) = (field.selected, field.hold);
             field.pc.tick();
             field.teleporter.tick();
+            let flash_scene = field.flash_use;
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
             } else if let Some(fx) = field.fx.as_mut() {
                 fx.frames += 1;
                 if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
-                    // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on.
+                    // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
-                    sound.sounds.effect("SE_M_CUT");
+                    if !flash_scene {
+                        sound.sounds.effect("SE_M_CUT");
+                    }
                 }
                 if firered_native_prototype::field_move::over(fx.frames) {
                     field.fx = None;
+                }
+            }
+            // FLASH: once the Pokemon has done its move, FldEff_UseFlash: PlaySE(SE_M_REFLECT), FlagSet(FLAG_SYS_FLASH_ACTIVE) and
+            // the script EventScript_FldEffFlash (animateflash 0, setflashlevel 0), which opens the circle.
+            if flash_scene && field.fx.as_ref().map_or(true, |f| f.released) {
+                field.flash_use = false;
+                sound.sounds.effect("SE_M_REFLECT");
+                firered_native_prototype::flash::light(&mut session.state);
+                simulation.game.pending_script = Some(("EventScript_FldEffFlash".into(), String::new()));
+            }
+            // AnimateFlash's task (UpdateFlashLevelEffect), a call a frame.
+            if let Some(o) = field.flash_open.as_mut() {
+                o.tick();
+                if o.done() {
+                    field.flash_open = None;
                 }
             }
             let Field { data, actors, .. } = &mut *field;
@@ -2742,6 +2769,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // `animateflash`: until the circle has grown (Task_WaitForFlashUpdate: ScriptContext_Enable).
+                Host::AnimateFlash(_) => {
+                    if field.flash_open.is_some() {
+                        return Ok(());
+                    }
+                }
                 // `fadescreen`: until the palette fade is over (IsPaletteNotActive).
                 Host::WaitScreenFade => {
                     if field.fade.active() {
@@ -3105,6 +3138,14 @@ pub(super) fn update(
                             return Ok(());
                         }
                     }
+                    // scrcmd.c ScrCmd_animateflash: AnimateFlash(level) from the level the map itself is at (the flag FldEff_UseFlash set
+                    // does not change the level until setflashlevel), then ScriptContext_Stop until the circle has grown.
+                    Host::AnimateFlash(to) => {
+                        let from = firered_native_prototype::flash::default_level(simulation.world.map(&simulation.game.map).requires_flash, false);
+                        field.flash_open = Some(firered_native_prototype::flash::Opening::animate(from, to));
+                        field.waiting = Some(Host::AnimateFlash(to));
+                        return Ok(());
+                    }
                     Host::PlayerXy { x, y } => {
                         let at = simulation.game.position;
                         session.state.events.var_set(x, at.0 as u16)?;
@@ -3145,7 +3186,7 @@ pub(super) fn update(
                                 actors, actor_data, ..
                             } = &mut *field;
                             // A script's warp is a map load as any other, also onto the map it started on (LoadMapFromWarp).
-                            begin_map_load(&mut session, &target_map);
+                            begin_map_load(&mut session, &simulation.world, &target_map);
                             actors.send_home(&mut simulation.world);
                             actors.load(
                                 actor_data,
@@ -4622,8 +4663,12 @@ pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &m
     Ok(())
 }
 
-fn begin_map_load(session: &mut Session, map: &str) {
+fn begin_map_load(session: &mut Session, world: &firered_native_prototype::World, map: &str) {
     session.state.map_loaded();
+    // LoadMapFromWarp: a warp into an outdoor map puts FLASH's light out (flash.rs).
+    if let Some(m) = world.maps.iter().find(|m| m.id == map) {
+        firered_native_prototype::flash::arrived(m, &mut session.state);
+    }
     firered_native_prototype::actors::forget_templates(&mut session.actors, map);
 }
 
