@@ -1211,8 +1211,13 @@ impl Game {
     /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
     /// step began.
     pub fn spin_step(&mut self, world: &World) -> bool {
-        let Some(d) = self.spin else {
-            return false;
+        // A surfer on a water current is carried the same way (ForcedMovement_PushedBy*Current: PlayerRideWaterCurrent, MOVE_SPEED_FAST_2).
+        let (d, frames, spinning) = match self.spin {
+            Some(d) => (d, 8, true),
+            None => match surf::current_direction(world.map(&self.map).behavior(self.position)).filter(|_| self.surf.is_some()) {
+                Some(d) => (d, surf::CURRENT_TICKS, false),
+                None => return false,
+            },
         };
         if self.motion.is_some() {
             return false;
@@ -1228,8 +1233,8 @@ impl Game {
         };
         self.facing = d;
         self.continuous = true;
-        self.spun = true;
-        self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: 8, jump: false });
+        self.spun = spinning;
+        self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: frames, jump: false });
         true
     }
     /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into

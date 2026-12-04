@@ -14,8 +14,11 @@
 //!   tile onto it and is on foot (CreateStopSurfingTask): walking onto land takes him off, one press (FH-5);
 //! - overworld.c GetAdjustedInitialTransitionFlags: a player who comes into a map standing on surfable water is surfing; so a save made on
 //!   the water, or a way in that ends on it, puts him on the water again with FH-17's Pokemon (`keep`).
-//! NOT built here, said plainly: the Surf song (MUS_SURF needs Setup's music recipe), the surf blob's bobbing, and the current of fast
-//! water (it only refuses, as FireRed's script does).
+//! - The Surf song (MUS_SURF, music.rs surfing_theme) while on the water, the map's own back on land; water currents (0x50 to 0x53)
+//!   carry a surfer four frames a tile (Game::spin_step), until a wall or a person ends it, as FireRed's forced movement does.
+//! The surf blob does NOT bob in FireRed: its bob direction is only ever set to 0 (field_effect_helpers.c CreateBobbingEffect: "the
+//! surf blob sprite never bobs since sBobDirection will always be 0"), so there is nothing to build there. Fast water (MB 0x11) only
+//! refuses, as FireRed's script does; no imported map has a current tile yet, so the test builds its own room.
 use crate::core::{Data, Pokemon, State};
 use crate::field_move::{self, Doer, LENT_SLOT, SURF};
 use crate::{collision, surfable_behavior, Cell, Collision, Game, Motion, World};
@@ -26,6 +29,18 @@ pub const TICKS_PER_TILE: u8 = 8;
 pub const JUMP_FRAMES: u8 = 16;
 /// MB_FAST_WATER (metatile_behaviors.h): the current that is too fast to surf on.
 pub const MB_FAST_WATER: u16 = 0x11;
+/// MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT (metatile_behaviors.h 0x50 to 0x53): water that pushes a surfer the way it points.
+pub fn current_direction(behavior: u16) -> Option<Cell> {
+    match behavior {
+        0x50 => Some(crate::EAST),
+        0x51 => Some(crate::WEST),
+        0x52 => Some(crate::NORTH),
+        0x53 => Some(crate::SOUTH),
+        _ => None,
+    }
+}
+/// PlayerRideWaterCurrent: MOVE_SPEED_FAST_2, four frames a tile.
+pub const CURRENT_TICKS: u8 = 4;
 /// The height of FireRed's land a player walks on (CanStopSurfing: `MapGridGetElevationAt(x, y) == 3`; IsPlayerFacingSurfableFishableWater).
 pub const LAND: u8 = 3;
 /// FireRed's own script for fast water (data/scripts/surf.inc).
@@ -254,5 +269,35 @@ mod tests {
         keep(&mut g, &w, &d, &state, &|_| true);
         assert!(g.surf.is_none() && !g.strength);
         assert!(!field_move::is_on(&d, &state, SURF) && !field_move::is_on(&d, &state, field_move::STRENGTH));
+    }
+
+    /// ForcedMovement_PushedEastByCurrent: a surfer who comes onto an eastward current is carried on at four frames a tile with no key
+    /// held, until the land ahead ends it (no imported map has a current yet: Pallet's pond is made one along its middle row).
+    #[test]
+    fn a_current_carries_a_surfer_until_the_land_stops_him() {
+        let (mut w, d) = (world(), Data::source());
+        let state = holding(&d, Rules::modern());
+        let m = w.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        let width = m.width();
+        for x in 7..=10 {
+            m.behaviors[18 * width + x] = 0x50;
+        }
+        let mut g = Game::new(&w, "pallet");
+        g.position = Cell(8, 16);
+        g.facing = SOUTH;
+        let who = Surfer::of(field_move::pick(&d, &state, SURF, None, &|_| true).unwrap(), &state.party).unwrap();
+        assert!(g.start_surf(&w, who));
+        for _ in 0..JUMP_FRAMES {
+            g.tick(&w, Input::default());
+        }
+        assert_eq!(g.position, Cell(8, 17));
+        press(&mut g, &w, SOUTH);
+        assert_eq!(g.position, Cell(8, 18), "onto the current by his own key");
+        g.tick(&w, Input::default());
+        assert_eq!(g.motion.as_ref().map(|m| (m.duration, m.to)), Some((CURRENT_TICKS, Cell(9, 18))), "pushed east, no key held");
+        for _ in 0..40 {
+            g.tick(&w, Input::default());
+        }
+        assert_eq!((g.position, g.surf.is_some()), (Cell(10, 18), true), "the land ahead ends it");
     }
 }
