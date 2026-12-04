@@ -305,7 +305,7 @@ pub(super) struct StorySmoke {
     grass: Option<(Cell, Cell)>,
     flip: bool,
     lead_level: u8,
-    /// Trainer battles the player lost in the beat in hand (a whiteout): each puts the beat back at its training stop, three levels higher.
+    /// Trainer battles the player lost in the beat in hand (a whiteout): each puts the beat back at its training stop, two levels past the lead's.
     losses: u8,
     lost: bool,
     /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
@@ -845,12 +845,12 @@ pub(super) fn drive(
     // The beat's acts, one after another; when all are done, the beat waits to be reached.
     let Some(act) = beat.acts.get(sm.act).copied() else { return };
     sm.act_t += 1;
-    // A trainer battle lost: the player is at the Center again, and goes back to training, three levels higher than before.
+    // A trainer battle lost: the player is at the Center again, and goes back to training, two levels past the lead's.
     if std::mem::take(&mut sm.lost) {
         sm.losses = sm.losses.saturating_add(1);
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
-            sm.note(format!("lost a trainer battle ({} in this beat): back to training, {} levels higher", sm.losses, 3 * u32::from(sm.losses)));
+            sm.note(format!("lost a trainer battle ({} in this beat): back to training, two levels past the lead's", sm.losses));
             return;
         }
     }
@@ -963,7 +963,9 @@ pub(super) fn drive(
                 Some(l) => l,
                 None => match goal_level(goal, &s.world, &field, &session, &at) {
                     Ok((l, line)) => {
-                        let l = l.saturating_add(sm.losses.saturating_mul(3));
+                        // After a loss the lead is trained two levels past what lost.
+                        let lead = session.state.party.first().map_or(0, |m| m.level);
+                        let l = if sm.losses > 0 { l.max(lead.saturating_add(2)) } else { l };
                         sm.note(line);
                         sm.goal_level = Some(l);
                         l
