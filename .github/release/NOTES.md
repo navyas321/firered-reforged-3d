@@ -6,17 +6,18 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.15.0: to the RAINBOWBADGE and the POKé FLUTE
+### What's new in 0.16.0: Vermilion City in Let's Go's look
 
-- **The story on from the THUNDERBADGE** (#400): Lavender Town's people and scripts, the POKéMON TOWER with its ghosts, the SILPH SCOPE, MAROWAK and MR. FUJI, and Celadon City's Gym with ERIKA and the RAINBOWBADGE.
-- **Darkness and FLASH**: dark caves show FireRed's circle as a pool of light round you, and FLASH opens it.
-- **Double battles**: two Pokémon on each side, starting with the TWINS on Route 8.
-- **Coins and the Game Corner**: the COIN CASE, the counter, the prize rooms and the slot machines with FireRed's reels and payouts.
-- **The Department Store and the lifts**: its stock, the vending machines and the lifts, and the Rocket Hideout's spinner floors, LIFT KEY and GIOVANNI.
-- **The POKé FLUTE and FLY**: wake the sleeping SNORLAX on Routes 12 and 16, and fly to the towns you have visited from FireRed's town map.
+- **Vermilion City and its routes** (#403): Vermilion City, the harbour and Routes 5, 6 and 11 outdoors in Let's Go's look.
+- **Mt. Moon and Diglett's Cave** (#401, #405): Mt. Moon's lowest floor and Diglett's Cave's south entrance in Let's Go's look.
+- **Held items** (#404): GIVE and TAKE in the team screen, and BILL's LINKING CORD.
+- **Alolan forms (Modern)** (#406, #421): ten traders across Kanto trade Alolan forms, with Let's Go's models, stats and abilities; the Pokédex shows both forms.
+- **Mega Evolution, first part** (#421): the 15 Mega models and the battle rule; the Key Stone is handed over in a later release.
+- **No HMs (Modern)** (#412): CUT, FLASH and FLY are your own techniques with no question asked; one ride button, tap to ride and hold for the BICYCLE.
+- **Smaller things** (#408, #411): "Use next POKéMON?" after a faint, places not built yet say they are closed for now, the level-up panel, the FLY icons, the BERRY POWDER seller, the caught ball and held-item icons.
 
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the battle pictures again once.
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup imports the new places and models once.
 
-**Not yet (next):** Vermilion City, Routes 5, 6 and 11 outdoors, Diglett's Cave's south entrance and Mt. Moon's lowest floor in Let's Go's look; the Cycling Road and Saffron City.
+**Not yet (next, 0.16.1):** the healing balls on the Pokémon Center machine, the switch screen's buttons, the stutter when changing areas, wild Pokémon in the grass by Let's Go's numbers, no invisible walls, and the rest of the battle looks.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.

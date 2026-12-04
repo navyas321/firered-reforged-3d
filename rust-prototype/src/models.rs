@@ -1098,9 +1098,22 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             let res = num("res").max(1);
             let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
                 .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
-            let cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
+            let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
                 .flat_map(|row| row.as_array().cloned().unwrap_or_default())
                 .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+            // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
+            // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
+            let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+            let width = num("width");
+            for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
+                if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
+                    if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
+                        *v = 0.;
+                    }
+                }
+            }
             let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
@@ -2358,6 +2371,27 @@ mod tests {
         // A released-style height file (none of the fields the new importer writes) is drawn by the old rules.
         let old = sc.heights.get("a").unwrap();
         assert!(!old.walked_ground && old.ponds.is_empty(), "a file without the new fields keeps the old drawing");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover
+    /// when the game loads the map, so its own filler stands there; a map without the file, and the other cells, keep theirs.
+    #[test]
+    fn a_cell_the_import_lists_as_an_invisible_wall_loses_its_cover() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-walls-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let height = |w: usize, h: usize| serde_json::json!({"res": 1, "width": w, "height": h, "grid": vec![vec![0.0; w]; h], "trees": [], "holes": [],
+            "cover": vec![vec![1.0; w]; h], "buildings": [], "edge_tints": {}});
+        std::fs::write(dir.join("letsgo/a_height.json"), height(2, 2).to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/a_walls.json"), r#"{"cells": [[1, 0], [5, 5]]}"#).unwrap();
+        std::fs::write(dir.join("letsgo/b_height.json"), height(2, 2).to_string()).unwrap();
+        let manifest = serde_json::json!({"a": {"scenes": [], "heights": "letsgo/a_height.json"}, "b": {"scenes": [], "heights": "letsgo/b_height.json"}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let (a, b) = (sc.heights.get("a").unwrap(), sc.heights.get("b").unwrap());
+        assert_eq!((a.covered(1, 0), a.covered(0, 0), a.covered(1, 1)), (0., 1., 1.), "the listed cell is bare; a cell off the map is ignored");
+        assert_eq!(b.covered(1, 0), 1., "a map with no file keeps its cover");
         std::fs::remove_dir_all(&dir).ok();
     }
 
