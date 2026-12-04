@@ -1138,7 +1138,8 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
             }
             if by_team {
                 if !shared {
-                    screen.battle.say(TEAM_SHARE_LINE, None);
+                    // MODERN BATTLES' own line, the same as the single battle's (no FireRed id).
+                    screen.battle.say_all([(TEAM_SHARE_LINE.to_string(), None)]);
                     shared = true;
                 }
             } else {
