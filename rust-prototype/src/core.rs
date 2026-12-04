@@ -1248,6 +1248,9 @@ pub struct State {
     /// then takes the player to the last healing place (escape::destination).
     #[serde(default)]
     pub escape_warp: Option<EscapeWarp>,
+    /// FireRed's dynamic warp (see lib.rs Game::dynamic_warp): where a lift's doors lead. Absent in an older save: None.
+    #[serde(default)]
+    pub dynamic_warp: Option<EscapeWarp>,
     /// The moves Pokemon passed in a version that taught none (0.4.0) are owed (learn::catch_up). Absent
     /// in older saves, so the catch-up runs once when one loads; a new game starts with it done.
     #[serde(default)]
@@ -1773,6 +1776,7 @@ impl State {
             moves_caught_up: true,
             respawn: default_respawn(),
             escape_warp: None,
+            dynamic_warp: None,
             met_here: Default::default(),
             rules: Some(Rules::modern()),
             play: None,

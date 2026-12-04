@@ -217,6 +217,9 @@ pub enum Host {
     SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
     /// `getplayerxy`: the player's cell goes into the two variables (their numbers), x then y.
     PlayerXy { x: u16, y: u16 },
+    /// `setdynamicwarp`: where the doors of a lift lead now (scrcmd.c ScrCmd_setdynamicwarp: the map, the warp id, and x and y
+    /// through VarGet). The field keeps it on the game (Game::dynamic_warp).
+    DynamicWarp { map: [u8; 2], x: u16, y: u16 },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -1052,6 +1055,11 @@ impl Vm {
                     x,
                     y,
                 }));
+            }
+            "setdynamicwarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                return Ok(Some(Host::DynamicWarp { map: [group, num], x, y }));
             }
             "opendoor" | "closedoor" => {
                 let x = self.value(data, state)?;
