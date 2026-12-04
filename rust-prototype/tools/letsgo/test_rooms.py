@@ -76,6 +76,26 @@ class KindTable(unittest.TestCase):
             self.assertNotIn("counter_obj", pins[kind]["source"], kind)
             self.assertIn("size", pins[kind], kind)
 
+    CERULEAN = ("CeruleanCity_PokemonCenter_1F", "CeruleanCity_Mart", "CeruleanCity_Gym", "CeruleanCity_BikeShop", "CeruleanCity_House1",
+                "CeruleanCity_House2", "CeruleanCity_House3", "CeruleanCity_House4", "CeruleanCity_House5")
+
+    def test_rc27_cerulean_citys_nine_rooms_are_built_pinned_and_each_piece_is_a_whole_part(self):
+        listed = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        pins = load("room-plans-released.json")["rooms"]
+        plans = load("room-plans.json")["rooms"]
+        for name in self.CERULEAN:
+            self.assertTrue(listed[name].get("released"), name)
+            self.assertIn(name, pins)
+            self.assertIn(name, plans)
+            for kind, item in pins[name]["pieces"].items():
+                self.assertNotIn("counter_obj", item["source"], (name, kind))
+                self.assertIn("size", item, (name, kind))
+        # Misty's pool is the plan's water, so no floor under it is the gym's own (the importer makes no piece of the pool).
+        self.assertNotIn("pool", pins["CeruleanCity_Gym"]["pieces"])
+        # The Center's one-cell staircase is the named one (a correction row), squeezed no further than the rules allow.
+        stairs = pins["CeruleanCity_PokemonCenter_1F"]["pieces"]["escalator up"]
+        self.assertIn("floor_stairs_t001r0102", stairs["source"])
+
     # BL-3286: the Museum's ground floor. Its pieces are pinned parts (room-plans-released.json); with the room import here, each
     # piece's picture is read: no part of a piece without a texture, and the straight things (counter, bookshelf, display case,
     # stairs) have their walls on the room's axes, never turned off them.
@@ -372,6 +392,22 @@ class Rules(unittest.TestCase):
         kept = R.tidy(body + books + on_it + chip)
         self.assertEqual(len(kept), len(body + on_it))
 
+    def test_bl3290_a_book_pile_in_the_air_is_left_off_though_its_books_hold_each_other(self):
+        R = self.R
+
+        def box(x0, x1, y0, y1, z0, z1):
+            pts = [(x0, y0, z0), (x1, y0, z0), (x0, y1, z1), (x1, y1, z1)]
+            cols = {0: pts}
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 4), (0, (1, 2, 3), cols, [(0.0, 1.0, 0.0)] * 4)]
+        # Oak's lab desk as Let's Go has it: thin parts (a top, side panels), and two books 57 over the top, each of them
+        # a larger box than any one part of the desk.
+        desk = box(-97, 97, 77, 78, -36, 36) + box(-95, -94, 0, 68, -33, 34) + box(90, 91, 0, 68, -33, 34)
+        books = box(46, 88, 135, 146, -12, 31) + box(46, 88, 146, 157, -12, 31)
+        self.assertEqual(len(R.tidy(desk + books)), len(desk))
+        # What stands on the top stays.
+        lamp = box(46, 88, 79, 120, -12, 31)
+        self.assertEqual(len(R.tidy(desk + lamp)), len(desk + lamp))
+
     def test_rc20_a_table_is_plain_outside_a_house(self):
         t = load("room-kinds.json")["kinds"]
         self.assertEqual(t["table"]["plain"], ["house"])
@@ -430,6 +466,24 @@ class Rules(unittest.TestCase):
                 self.assertNotIn("com_pc_obj", piece["source"], name)
                 self.assertIn("pc01", piece["source"], name)
         self.assertGreaterEqual(seen, 3)
+
+    def test_a_part_of_two_mirror_twins_gives_each_machine_its_half_without_the_tubes_that_join_them(self):
+        # BILL's machine (0.12.0): one part holds both pods and the tubes between them; one twin is the pod, the lamp's material left out.
+        R = self.R
+
+        def tri(x0, x1, material):
+            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 0.), (x0, 1., 0.)]}
+            return [(material, (0, 1, 2), cols, None), (material, (0, 2, 3), cols, None)] * 2   # four triangles: not a stray bit
+        mdl = R.Model.__new__(R.Model)
+        mdl.lump_cache, mdl.m = {}, {"materials": [{"name": "body"}, {"name": "lamp"}], "bones": [{"name": "ma"}]}
+        parts = tri(0, 100, 0) + tri(40, 60, 1) + tri(110, 150, 0) + tri(170, 230, 0) + tri(250, 290, 0) + tri(300, 400, 0) + tri(340, 360, 1)
+        mdl.triangles = lambda bones, drop=(): parts
+        self.assertAlmostEqual(mdl.twin_cut(0), 200.0)
+        low = lambda tris: {min(p[0] for p in t[2][0]) for t in tris}
+        self.assertEqual(low(mdl.half(0, "left", 200.0)), {0, 40, 110}, "the tube at the mirror plane (170..230) is neither twin's")
+        self.assertEqual(low(mdl.half(0, "right", 200.0)), {250, 300, 340})
+        self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
+        self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]

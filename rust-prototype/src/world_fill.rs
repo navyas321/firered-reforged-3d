@@ -122,6 +122,16 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
     out
 }
 
+/// BL-3264: every FireRed signpost shows a sign. These are the ones nothing else draws, for the game's signpost: not a
+/// cell the area's model has a sign on (`model_signs`: the import's `fit.signs`), not a `sign` prop's cell where the
+/// props are drawn from the cells (`from_cells`), and not a cell `fillers` already fills (`filled`).
+pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &[(Cell, Filler)]) -> Vec<Cell> {
+    m.signs.iter().map(|s| s.at)
+        .filter(|&c| m.behavior(c) == firered_native_prototype::MB_SIGNPOST && !model_signs.contains(&c))
+        .filter(|c| !(from_cells && prop_at(m, c.0, c.1, &["sign"]).is_some()) && !filled.iter().any(|f| f.0 == *c))
+        .collect()
+}
+
 /// How far a bush filler reaches from its centre at full size (Let's Go's small tree at 0.6 is about 1.3 tiles
 /// across, with its size jitter up to 1.08).
 pub const BUSH_REACH: f32 = 0.7;
@@ -465,6 +475,22 @@ pub fn porch_walls(m: &Map, doors: &[KitDoor]) -> Vec<(Cell, Cell)> {
     out
 }
 
+/// MC-1 (Mt. Moon): a cave has no land past its rock and nothing to stand on beyond its walls, so the ground the game
+/// draws for a model's holes stays only over the samples whose cell the player can stand on (`standable` by the cell's
+/// column and row); everything else is black, as the area over the walls already is. `step` is a sample's size in tiles.
+pub fn keep_standable(fill: &mut [bool], cols: usize, step: f32, standable: &dyn Fn(i32, i32) -> bool) {
+    for (n, f) in fill.iter_mut().enumerate() {
+        if *f {
+            let (i, j) = ((n % cols.max(1)) as f32, (n / cols.max(1)) as f32);
+            let (x, z) = ((i + 0.5) * step - 0.5, (j + 0.5) * step - 0.5);
+            *f = standable(x.round() as i32, z.round() as i32);
+        }
+    }
+}
+/// A map of FireRed's UNDERGROUND type (a cave) has no border fill: no grass or trees past its edge.
+pub fn has_border_fill(m: &firered_native_prototype::Map) -> bool {
+    !m.indoor && m.map_type != "MAP_TYPE_UNDERGROUND" && m.border.len() == 4
+}
 /// The samples of a height grid (`cols` x `rows`, `res` per tile) where ground is drawn for a model's holes: each
 /// hole and the samples beside it (one sample round, so the new ground tucks under the model's own edge).
 pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
@@ -527,7 +553,7 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             let m = world.map(id);
             (i, m, o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
         })
-        .filter(|r| !r.1.indoor && r.1.border.len() == 4)
+        .filter(|r| has_border_fill(r.1))
         .collect();
     let shown: Vec<&Rect> = rects.iter().filter(|r| drawn.contains(&r.1.id)).collect();
     let mut out = Vec::new();
@@ -974,6 +1000,17 @@ mod tests {
         assert!(fillers(&m, &area, true, &[], false).is_empty());
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false).len(), 4);
+    }
+
+    #[test]
+    fn a_firered_signpost_nothing_else_draws_gets_the_games_signpost() {
+        // Cells 0 and 1 are signposts; cell 2 has a sign event on a plain tile (a gym's statue), which is no post.
+        let mut m = map(&["XXX"], vec![1, 1, 1]);
+        m.behaviors = vec![firered_native_prototype::MB_SIGNPOST, firered_native_prototype::MB_SIGNPOST, 0];
+        m.signs = (0..3).map(|x| firered_native_prototype::Sign { at: Cell(x, 0), lines: vec![], script: String::new(), facing: None }).collect();
+        assert_eq!(bare_signposts(&m, &[], false, &[]), vec![Cell(0, 0), Cell(1, 0)], "covered by the model or not");
+        assert_eq!(bare_signposts(&m, &[Cell(0, 0)], false, &[]), vec![Cell(1, 0)], "the model's own sign stands there");
+        assert_eq!(bare_signposts(&m, &[], false, &[(Cell(1, 0), Filler::Sign)]), vec![Cell(0, 0)], "never two");
     }
 
     #[test]

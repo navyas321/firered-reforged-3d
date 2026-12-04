@@ -16,7 +16,7 @@ import re
 import sys
 
 # The released stretch (FA-15): the indoor maps of these places.
-RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_")
+RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_")
 PRIMARY_COUNT = 0x280
 
 # What each kind is. "structure": built from the grid (walls, floor, ways through); "wall": hung flat on
@@ -47,7 +47,7 @@ PIECE = {
     "fountain": ["fountain"], "bicycle": ["bike"], "tree": ["tree", "plant"], "machine": ["machine", "machinery"],
     "network machine": ["machine", "machinery"], "generator": ["machine", "machinery"], "quiz machine": ["machine"],
     "record machine": ["machine"], "slot machine": ["machine"], "teleporter": ["machine"], "lamp post": ["lamp"],
-    "rubble": ["rock"], "truck": ["truck"],
+    "rubble": ["rock"], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
 }
 STAND = {"bed"}
 PARTS = {"counter": {"center": ["fb2558fe88db4a06964ca92fd6"]}}
@@ -72,6 +72,10 @@ WALKABLE = [
     ("GenericBuilding1", [0x296], "rug", "the rug's cell in front of Red's console, with the console's cable; walkable"),
     ("Building", [0x04b, 0x04e], "seat", "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"),
 ]
+
+
+CERULEAN_UNCLEAR = {("CeruleanGym", (0x294,)): "picture", ("BikeShop", (0x28b,)): "boxes",
+                    ("BurgledHouse", (0x2ae, 0x2af, 0x2b0)): "plant"}
 
 
 def snake(name):
@@ -123,6 +127,12 @@ def make(names, root):
         tilesets[folder] = {"first": 0 if primary else PRIMARY_COUNT, "count": count}
     rows, seen = [], {}
     for ts, ids, kind, note in read_names(names):
+        # RC-27 (Cerulean City): the four "unclear" cells of its rooms are named from the pictures by the builder:
+        # the gym's wall spout is hung on the wall, the bike shop's red object on a stand is a toolbox, the burgled
+        # house's knocked-over things are a plant.
+        if kind == "unclear" and (ts, tuple(ids)) in CERULEAN_UNCLEAR:
+            kind = CERULEAN_UNCLEAR[(ts, tuple(ids))]
+            note = "RC-27: " + note
         if ts not in used:
             continue
         folder = sets[ts][0]
