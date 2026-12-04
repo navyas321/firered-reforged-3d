@@ -894,6 +894,10 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+        // `--battle-looks-dense on|off`: the row DENSE PARTICLES for this run (the player's own saved choice is left alone).
+        if battle_looks {
+            prefs.dense_particles = args.iter().position(|a| a == "--battle-looks-dense").and_then(|i| args.get(i + 1)).is_some_and(|v| v == "on");
+        }
     }
     if style_sheet.is_some() {
         // The player's own camera on Route 1 behind the start menu; nothing moving.

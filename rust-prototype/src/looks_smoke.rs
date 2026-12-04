@@ -112,7 +112,14 @@ pub(super) struct LooksSmoke {
     tasks_played: BTreeMap<String, u32>,
     tasks_inexact: u32,
     tasks_not_ours: u32,
-    rest_scale: [f32; 2],
+    rest_scale: [f32; 4],
+    /// `--battle-looks-when tint|shake|backdrop|wash|hit`: a picture run takes ONE still of each look, at the first frame its screen
+    /// task shows (a whole-view flash, a shake, the dimmed backdrop, a colour wash on a Pokemon) or at its hit.
+    when: String,
+    /// `--battle-looks-double`: the battle is a double battle (four battlers); the user is battler 0 (or `--battle-looks-user`).
+    double: bool,
+    /// Real milliseconds of every frame while a look played: the frame-time counts of a run (DENSE PARTICLES on or off).
+    frame_ms: Vec<f32>,
     shots: Vec<String>,
     done: bool,
 }
@@ -157,6 +164,8 @@ impl LooksSmoke {
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
+            when: after("--battle-looks-when").unwrap_or_default(),
+            double: args.iter().any(|a| a == "--battle-looks-double"),
             ..default()
         }
     }
@@ -222,6 +231,12 @@ pub(super) fn drive(
             failures.push(format!("stopped after {} of {} moves", sm.at, sm.moves.len()));
         }
         let passed = failures.is_empty();
+        let frame_stats = {
+            let mut v = sm.frame_ms.clone();
+            v.sort_by(f32::total_cmp);
+            let at = |q: f32| v.get(((v.len() as f32 * q) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.);
+            serde_json::json!({"frames": v.len(), "mean": if v.is_empty() { 0. } else { v.iter().sum::<f32>() / v.len() as f32 }, "p50": at(0.5), "p95": at(0.95), "p99": at(0.99), "max": at(1.)})
+        };
         let json = serde_json::json!({
             "passed": passed,
             "moves_played": sm.at,
@@ -239,6 +254,8 @@ pub(super) fn drive(
             "stalls_outside_the_kit": sm.outside,
             "materials_made_during_looks": sm.made_now.saturating_sub(sm.made_start),
             "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
+            "frame_times_while_a_look_played_ms": frame_stats,
+            "double_battle": sm.double,
             "worst_frame_ms_by_move": if sm.pictures { serde_json::json!(sm.worst_ms) } else { serde_json::Value::Null },
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
@@ -303,6 +320,54 @@ pub(super) fn drive(
                     }
                 }
             }
+            if sm.double {
+                // A double battle: the player's two (the lead and a PIKACHU), the trainer's pair; the kinds drawn are the asked ones.
+                {
+                    use firered_native_prototype::core::{OtId, Pokemon};
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    let tackle = data.ids["MOVE_TACKLE"];
+                    let kinds = [data.ids.get(&format!("SPECIES_{}", sm.lead.clone().unwrap_or_else(|| "CHARMANDER".into()))).copied().unwrap_or(4), 25];
+                    let team: Result<Vec<Pokemon>, String> = kinds
+                        .iter()
+                        .map(|k| {
+                            let mut m = Pokemon::create(data, &mut state.rng, *k, 80, 31, Some(0), OtId::Player, state.trainer_id)?;
+                            m.moves = [tackle, 0, 0, 0];
+                            m.pp = [35, 0, 0, 0];
+                            Ok(m)
+                        })
+                        .collect();
+                    match team {
+                        Ok(team) => state.party = team,
+                        Err(e) => {
+                            sm.failures.push(format!("the double battle's team could not be made: {e}"));
+                            finish(sm, &session, &mut exit);
+                            return;
+                        }
+                    }
+                }
+                if let Err(e) = field_screen::begin_double_battle_for_smoke(484, &mut field, &mut s, &mut session, &mut battle) {
+                    sm.failures.push(format!("the double battle did not start: {e}"));
+                    finish(sm, &session, &mut exit);
+                    return;
+                }
+                for b in [1usize, 3] {
+                    if let Some(m) = battle.battle.mons.get_mut(b) {
+                        m.hp = 500;
+                        m.stats[0] = 500;
+                        m.stats[1] = 1;
+                        m.stats[3] = 1;
+                        if foe != "CATERPIE" {
+                            m.name = foe.clone();
+                        }
+                    }
+                }
+                if let Some(m) = battle.battle.mons.get_mut(2) {
+                    m.name = "PIKACHU".into();
+                }
+                sm.phase = Phase::Opening;
+                sm.phase_frames = 0;
+                return;
+            }
             if let Err(e) = field_screen::begin_wild_battle(&foe, 3, 0, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("the battle did not start: {e}"));
                 finish(sm, &session, &mut exit);
@@ -320,8 +385,18 @@ pub(super) fn drive(
         Phase::Opening => {
             // The opening plays at the game's own time; then the buttons.
             if director.player.choosing() && battle.active {
-                keys.press(KeyCode::Digit1);
-                sm.phase = Phase::Real;
+                if sm.double {
+                    // A double battle's choices take two commands and a target each: its look is played from its events, as the
+                    // moves are (the single battle's real turn already proved the path from the key).
+                    sm.real_look = Some("(a double battle: events only)".into());
+                    time.set_relative_speed(if sm.sheet || !sm.when.is_empty() { 1. } else if sm.pictures { 0.15 } else { 6. });
+                    sm.made_start = mats.made;
+                    sm.made_seen = mats.made;
+                    sm.phase = Phase::Moves;
+                } else {
+                    keys.press(KeyCode::Digit1);
+                    sm.phase = Phase::Real;
+                }
                 sm.phase_frames = 0;
             }
         }
@@ -335,7 +410,7 @@ pub(super) fn drive(
                 finish(sm, &session, &mut exit);
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
-                time.set_relative_speed(if sm.sheet { 1. } else if sm.pictures { 0.15 } else { 6. });
+                time.set_relative_speed(if sm.sheet || !sm.when.is_empty() { 1. } else if sm.pictures { 0.15 } else { 6. });
                 // From here no shared material may be made: the battle's start made every one the rows can ask for.
                 sm.made_start = mats.made;
                 sm.made_seen = mats.made;
@@ -350,6 +425,58 @@ pub(super) fn drive(
             }
             let (id, class, at_self) = sm.moves[sm.at].clone();
             let side = sm.user.unwrap_or(sm.at % 2);
+            // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`): the engine's event, played on the side.
+            if let Some(key) = id.strip_prefix("STATUS_") {
+                if !sm.injected {
+                    if !director.player.choosing() {
+                        return;
+                    }
+                    let event = match key {
+                        "BRN" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 4 },
+                        "PSN" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 3 },
+                        "PRZ" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 6 },
+                        "FRZ" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 5 },
+                        "SLP" => ShowEvent::StatusAnimation { side: side as u8, status: 1 },
+                        _ => ShowEvent::Status2Animation { side: side as u8, status2: 1 },
+                    };
+                    let mut beats = battle_director::turn_beats(&[event], false, "", true);
+                    beats.retain(|b| !matches!(b, battle_director::Beat::Choose));
+                    beats.push(battle_director::Beat::Choose);
+                    director.player.chosen(beats);
+                    sm.injected = true;
+                    sm.move_frames = 0;
+                    sm.stills = 0;
+                    return;
+                }
+                sm.move_frames += 1;
+                let status = director.player.status_look.clone();
+                if let Some(st) = &status {
+                    if sm.pictures {
+                        director.player.view = Some(battle_director::View::Main);
+                        if sm.stills == 0 && st.t >= 0.45 * st.length {
+                            let name = format!("looks-{}-{}-{}-1-1.png", id.to_lowercase(), sm.foe.to_lowercase(), side);
+                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            sm.shots.push(name);
+                            sm.stills = 1;
+                        }
+                    }
+                    sm.frame_ms.push(real.delta_secs() * 1000.);
+                } else if sm.move_frames > 12 && director.player.choosing() {
+                    if sm.stills == 0 {
+                        sm.failures.push(format!("{id}: no status look was played"));
+                    }
+                    sm.at += 1;
+                    sm.injected = false;
+                    sm.sub = 0;
+                } else if sm.move_frames > STUCK_FRAMES {
+                    sm.failures.push(format!("{id}: its look did not end"));
+                    sm.at += 1;
+                    sm.injected = false;
+                    sm.sub = 0;
+                    director.player.begin(vec![battle_director::Beat::Choose]);
+                }
+                return;
+            }
             let Some(row) = move_looks::looks().row(&id) else {
                 sm.failures.push(format!("{id}: no row"));
                 sm.at += 1;
@@ -389,7 +516,7 @@ pub(super) fn drive(
                 if row.length_secs() > move_looks::MAX_LOOK_SECS {
                     sm.failures.push(format!("{id}: its look runs {:.2} s", row.length_secs()));
                 }
-                let event = |charging: bool, plays: bool, turn: u8| ShowEvent::AttackAnimation { side: side as u8, target: (1 - side) as u8, move_id: id.clone(), class, at_self, plays, charging, turn };
+                let event = |charging: bool, plays: bool, turn: u8| ShowEvent::AttackAnimation { side: side as u8, target: (side ^ 1) as u8, move_id: id.clone(), class, at_self, plays, charging, turn };
                 let events = match kind {
                     Kind::Plain | Kind::Cut => vec![event(false, true, 0)],
                     Kind::NoEffect => vec![event(false, false, 0)],
@@ -420,6 +547,7 @@ pub(super) fn drive(
             let mut force_main = false;
             if director.player.look.is_some() {
                 let ms = real.delta_secs() * 1000.;
+                sm.frame_ms.push(ms);
                 sm.move_worst = sm.move_worst.max(ms);
                 sm.look_frame += 1;
                 let made = mats.made - sm.made_seen;
@@ -461,8 +589,27 @@ pub(super) fn drive(
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = l.hit_secs / l.length;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
-                    let plan: &[f32] = if sm.sheet { &[0.0] } else { &STILLS };
-                    while sm.stills < plan.len() && u >= at(plan[sm.stills]) {
+                    let plan: &[f32] = if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
+                    // `--battle-looks-when`: the one still is taken when the asked screen task shows (or, if it never does, near the end).
+                    let fx = &director.player.screen_fx;
+                    let shaking = fx.camera != [0.; 3] || fx.ground != [0.; 3] || director.player.mon_pose.iter().any(|p| p.offset.iter().any(|v| v.abs() > 0.05));
+                    let fx_on = match sm.when.as_str() {
+                        "tint" => fx.tint[3] > 0.25,
+                        "shake" => shaking,
+                        "backdrop" => fx.backdrop.is_some_and(|b| b.alpha > 0.25),
+                        "wash" => fx.battler_tint.iter().any(|t| t[3] > 0.2),
+                        _ => false,
+                    };
+                    if !sm.when.is_empty() && sm.when != "hit" && sm.stills == 0 && (fx_on || u >= 0.93) {
+                        let name = format!("looks-{}-{}-{}-{}-1{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), if fx_on { "" } else { "-notasked" });
+                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        sm.shots.push(name);
+                        sm.stills = 1;
+                    }
+                    while sm.when.is_empty() || sm.when == "hit" {
+                        if !(sm.stills < plan.len() && u >= at(plan[sm.stills])) {
+                            break;
+                        }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
@@ -529,7 +676,7 @@ pub(super) fn drive(
                 for (ch, tr, vis) in &characters {
                     if let Some(i) = ch.battle_side().filter(|_| ch.ready) {
                         sm.models_checked += 1;
-                        let off = (tr.translation - battle_stage::spot(i)).length();
+                        let off = (tr.translation - battle_stage::Layout::of(&battle).battler(i)).length();
                         if off > 1e-3 {
                             sm.failures.push(format!("{name}: side {i} stands {off:.3} m off its spot after the look"));
                         }
