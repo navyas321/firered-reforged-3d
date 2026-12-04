@@ -85,13 +85,13 @@ impl StutterSmoke {
             s.push(Step::Cross { label: ["pallet->route1 #1", "pallet->route1 #2", "pallet->route1 #3"][n - 1], key: KeyCode::ArrowUp, to: "route1", then_ms: 1500 });
             s.push(Step::Cross { label: ["route1->pallet #1", "route1->pallet #2", "route1->pallet #3"][n - 1], key: KeyCode::ArrowDown, to: "pallet", then_ms: 1500 });
         }
-        // Route 1 <-> Viridian City, twice.
+        // Route 1 <-> Viridian City, twice (back on Route 1 he stops above its ledge, which only a step down can pass).
         s.push(Step::Place("route1", 12, 4, Cell(0, -1)));
         s.push(Step::Cross { label: "route1->viridian #1", key: KeyCode::ArrowUp, to: "viridian", then_ms: 1500 });
         s.push(Step::Shot("stutter-01-viridian"));
-        s.push(Step::Cross { label: "viridian->route1 #1", key: KeyCode::ArrowDown, to: "route1", then_ms: 1500 });
+        s.push(Step::Cross { label: "viridian->route1 #1", key: KeyCode::ArrowDown, to: "route1", then_ms: 300 });
         s.push(Step::Cross { label: "route1->viridian #2", key: KeyCode::ArrowUp, to: "viridian", then_ms: 1500 });
-        s.push(Step::Cross { label: "viridian->route1 #2", key: KeyCode::ArrowDown, to: "route1", then_ms: 1500 });
+        s.push(Step::Cross { label: "viridian->route1 #2", key: KeyCode::ArrowDown, to: "route1", then_ms: 300 });
         // Viridian City <-> Route 2, twice.
         s.push(Step::Place("viridian", 21, 4, Cell(0, -1)));
         s.push(Step::Cross { label: "viridian->route2 #1", key: KeyCode::ArrowUp, to: "route2", then_ms: 1500 });
