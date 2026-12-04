@@ -65,6 +65,141 @@ pub fn badge_missing(state: &State, k: usize) -> bool {
     k <= LAST_HM && !state.events.flag_get(FLAG_BADGE01_GET + k as u16)
 }
 
+/// A field technique (design FIELD-no-hms.md FH-15 to FH-18, the owner 2026-11-29 and 2026-12-04): the player's, not a Pokemon's.
+/// It is ON once the player holds its badge AND has been given its HM (the HM in the BAG; teaching it stays optional and does not
+/// use the HM up, FH-10); a Pokemon that knows the move is never needed. `wired` says whether the game's world uses the technique
+/// this way yet (CUT, FLASH and FLY now; the other four come with their story and stay as they are until then).
+#[derive(Clone, Copy, Debug)]
+pub struct Technique {
+    /// The field move's number (the index into FIELD_MOVES).
+    pub k: usize,
+    /// The HM that is given (data.ids).
+    pub hm: &'static str,
+    /// The technique's own default Pokemon (A-150), all seven different: it is lent for the moment of the use only when nobody
+    /// in the team is on the learner list.
+    pub default: &'static str,
+    pub wired: bool,
+    /// Whether the POKeMON card lists the technique for every Pokemon (FLY has no object in the world to press A at).
+    pub on_card: bool,
+}
+
+pub const STRENGTH: usize = 3;
+pub const SURF: usize = 4;
+pub const ROCK_SMASH: usize = 5;
+pub const WATERFALL: usize = 6;
+
+/// The seven, in FIELD_MOVES order (so `TECHNIQUES[k]` is the technique of field move `k`).
+pub const TECHNIQUES: [Technique; 7] = [
+    Technique { k: FLASH, hm: "ITEM_HM05", default: "SPECIES_STARYU", wired: true, on_card: false },
+    Technique { k: CUT, hm: "ITEM_HM01", default: "SPECIES_FARFETCHD", wired: true, on_card: false },
+    Technique { k: FLY, hm: "ITEM_HM02", default: "SPECIES_PIDGEOT", wired: true, on_card: true },
+    Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: false, on_card: false },
+    Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: false, on_card: false },
+    Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: false, on_card: false },
+    Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: false, on_card: false },
+];
+
+/// The party slot the script and the scene give to a lent default Pokemon (FireRed's PARTY_SIZE, 6, means none; no party has a seventh).
+pub const LENT_SLOT: usize = 7;
+
+/// The technique of a field move, if it is one of the seven.
+pub fn technique(k: usize) -> Option<&'static Technique> {
+    TECHNIQUES.get(k).filter(|t| t.k == k)
+}
+
+/// The machine number of the technique's HM as CanMonLearnTMHM counts (0 is TM01, 50 is HM01).
+fn machine(data: &Data, t: &Technique) -> Option<usize> {
+    let (hm, first) = (data.ids.get(t.hm)?, data.ids.get("ITEM_HM01")?);
+    Some(50 + usize::from(hm.checked_sub(*first)?))
+}
+
+/// FH-15: the technique works when the player holds its badge and has been given its HM, both, and the game uses it this way. One
+/// rule for all seven: a save that already holds the badge and the HM has the technique at once.
+pub fn is_on(data: &Data, state: &State, k: usize) -> bool {
+    let Some(t) = technique(k).filter(|t| t.wired) else { return false };
+    // FH-14: under FireRed original there are HMs, not techniques.
+    state.rules().no_hms() && !badge_missing(state, k) && data.ids.get(t.hm).is_some_and(|hm| state.bag.has(data, *hm, 1))
+}
+
+/// FH-5, FH-15 (Modern): A at a small tree with CUT on cuts it at once, no question (the question is FireRed's, and stays where the
+/// HMs do): the script that runs the effect (FireRed's own EventScript_FldEffCut, as the card's CUT does) and who does it.
+pub fn tree_visit(data: &Data, state: &State) -> Option<(&'static str, Doer)> {
+    doer(data, state, CUT, None).map(|d| ("EventScript_FldEffCut", d))
+}
+
+/// The techniques that are on, in FIELD_MOVES order.
+pub fn on_list(data: &Data, state: &State) -> Vec<usize> {
+    TECHNIQUES.iter().map(|t| t.k).filter(|k| is_on(data, state, *k)).collect()
+}
+
+/// Whether a Pokemon is on FireRed's list of those that can do the technique (FH-17): it knows the move, or its kind can learn the
+/// technique's HM (sTMHMLearnsets, the game's own data), and it has not fainted.
+pub fn can_do(data: &Data, mon: &Pokemon, k: usize) -> bool {
+    let Some(t) = technique(k) else { return false };
+    mon.hp > 0 && (listed_knows(data, mon, k) || machine(data, t).is_some_and(|tm| data.can_learn_tmhm(mon.species, tm)))
+}
+
+fn listed_knows(data: &Data, mon: &Pokemon, k: usize) -> bool {
+    let id = move_id(data, k);
+    id != 0 && mon.moves.contains(&id)
+}
+
+/// Who is seen doing a technique (FH-17, FH-18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doer {
+    /// The team Pokemon in this slot.
+    Team(usize),
+    /// The technique's own default Pokemon (this kind), lent for the moment: not in the team, never in a battle or the POKeDEX.
+    Lent(u16),
+}
+
+impl Doer {
+    /// The slot the scene and the script carry (LENT_SLOT for a lent one).
+    pub fn slot(self) -> usize {
+        match self {
+            Doer::Team(slot) => slot,
+            Doer::Lent(_) => LENT_SLOT,
+        }
+    }
+    /// The kind that is drawn.
+    pub fn species(self, party: &[Pokemon]) -> Option<u16> {
+        match self {
+            Doer::Team(slot) => party.get(slot).map(|m| m.species),
+            Doer::Lent(species) => Some(species),
+        }
+    }
+}
+
+/// FH-17: who does technique `k`: `preferred` (the Pokemon already doing something for the player: a follower, a mount) if it is on
+/// the list, else the first team Pokemon in team order that is on the list and has not fainted, else the technique's default.
+/// None when the technique is not on (FH-15), or when the data names no default.
+pub fn doer(data: &Data, state: &State, k: usize, preferred: Option<usize>) -> Option<Doer> {
+    if !is_on(data, state, k) {
+        return None;
+    }
+    let on_list = |slot: usize| state.party.get(slot).is_some_and(|m| can_do(data, m, k));
+    if let Some(slot) = preferred.filter(|s| on_list(*s)) {
+        return Some(Doer::Team(slot));
+    }
+    if let Some(slot) = (0..state.party.len().min(6)).find(|s| on_list(*s)) {
+        return Some(Doer::Team(slot));
+    }
+    technique(k).and_then(|t| data.ids.get(t.default)).map(|s| Doer::Lent(*s))
+}
+
+/// The techniques that are on and listed on every POKeMON card (FLY: it has no object in the world to press A at).
+pub fn on_card(data: &Data, state: &State) -> Vec<usize> {
+    on_list(data, state).into_iter().filter(|k| technique(*k).is_some_and(|t| t.on_card)).collect()
+}
+
+/// Who does `k` when it is chosen on the card of the Pokemon in `card` (FireRed: that Pokemon, when it knows the move and has not fainted), else FH-17's.
+pub fn doer_from_card(data: &Data, state: &State, k: usize, card: usize) -> Option<Doer> {
+    if state.party.get(card).is_some_and(|m| m.hp > 0 && listed_knows(data, m, k)) {
+        return Some(Doer::Team(card));
+    }
+    doer(data, state, k, None)
+}
+
 /// Frames of the scene. The Pokemon comes out over `OUT`, stands, attacks from `ATTACK_AT`; at `RELEASE` the effect is over (the
 /// sound, and the script goes on with the tree's own cut); at `BACK_AT` it goes back over `BACK`.
 pub const OUT: u32 = 24;
@@ -142,5 +277,102 @@ mod tests {
         assert!(!pose(ATTACK_AT - 1).attack && pose(ATTACK_AT).attack && !pose(BACK_AT).attack);
         assert!(released(RELEASE) && !released(RELEASE - 1) && RELEASE < BACK_AT);
         assert!(pose(END).scale < 0.001 && over(END) && !over(END - 1));
+    }
+
+    /// FIELD-no-hms.md, tests of A-150: each default is on its technique's list in the game data, the seven differ, and the table is in
+    /// FIELD_MOVES' own order, so one lookup serves every technique.
+    #[test]
+    fn the_seven_default_pokemon_can_do_their_technique_and_differ() {
+        let d = Data::source();
+        let mut seen = std::collections::HashSet::new();
+        for (k, t) in TECHNIQUES.iter().enumerate() {
+            assert_eq!((t.k, technique(k).map(|t| t.k)), (k, Some(k)), "the table is in FIELD_MOVES' order");
+            let (species, tm) = (d.ids[t.default], machine(&d, t).expect("the HM is in the data"));
+            assert!(d.can_learn_tmhm(species, tm), "{} must be on the learner list of {}", t.default, FIELD_MOVES[k].1);
+            assert!(seen.insert(species), "{} is the default of two techniques", t.default);
+            assert_eq!(d.tm_hm_move(d.ids[t.hm]), Some(move_id(&d, k)), "{} teaches {}", t.hm, FIELD_MOVES[k].1);
+        }
+        assert_eq!(seen.len(), 7);
+    }
+
+    fn party_of(d: &Data, state: &mut State, kinds: &[&str]) {
+        state.party = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut rng = crate::core::Rng { state: 3 + i as u32, calls: 0 };
+                Pokemon::create(d, &mut rng, d.ids[*name], 20, 31, Some(i as u32), crate::core::OtId::Player, 1).unwrap()
+            })
+            .collect();
+    }
+
+    /// FH-15: a technique is on only with the badge AND the HM (neither, one of the two, both), for every wired one; and a save that
+    /// already holds both has it with no further step. The four not wired yet stay off whatever is held.
+    #[test]
+    fn a_technique_is_on_only_with_its_badge_and_its_hm() {
+        let d = Data::source();
+        for k in [CUT, FLASH, FLY] {
+            let mut state = State::new(&d, 1, 2);
+            assert!(!is_on(&d, &state, k), "{}: neither", FIELD_MOVES[k].1);
+            state.events.flag_set(FLAG_BADGE01_GET + k as u16);
+            assert!(!is_on(&d, &state, k), "{}: the badge alone", FIELD_MOVES[k].1);
+            state.events.flag_clear(FLAG_BADGE01_GET + k as u16);
+            state.bag.add(&d, &mut state.events, d.ids[TECHNIQUES[k].hm], 1);
+            assert!(!is_on(&d, &state, k), "{}: the HM alone", FIELD_MOVES[k].1);
+            state.events.flag_set(FLAG_BADGE01_GET + k as u16);
+            assert!(is_on(&d, &state, k), "{}: both", FIELD_MOVES[k].1);
+            assert!(on_list(&d, &state).contains(&k));
+        }
+        // FH-14: under FireRed original nothing of it: HMs are HMs, whatever is held.
+        let mut original = State::new(&d, 1, 2);
+        original.rules = Some(crate::core::Rules::firered());
+        assert!(!original.rules().no_hms() && State::new(&d, 1, 2).rules().no_hms());
+        for k in [CUT, FLASH, FLY] {
+            original.events.flag_set(FLAG_BADGE01_GET + k as u16);
+            original.bag.add(&d, &mut original.events, d.ids[TECHNIQUES[k].hm], 1);
+            assert!(!is_on(&d, &original, k) && doer(&d, &original, k, None).is_none(), "{}: FireRed original", FIELD_MOVES[k].1);
+        }
+        assert!(tree_visit(&d, &original).is_none() && on_card(&d, &original).is_empty());
+        let mut state = State::new(&d, 1, 2);
+        for k in [STRENGTH, SURF, ROCK_SMASH, WATERFALL] {
+            state.events.flag_set(FLAG_BADGE01_GET + k as u16);
+            state.bag.add(&d, &mut state.events, d.ids[TECHNIQUES[k].hm], 1);
+            assert!(!is_on(&d, &state, k), "{} is data-ready only", FIELD_MOVES[k].1);
+        }
+    }
+
+    /// FH-17's order over made-up teams: the preferred Pokemon when it is on the list; else the first on the list in team order; a
+    /// fainted one passed over; nobody: the technique's own default, lent (never in the team).
+    #[test]
+    fn who_does_it_follows_the_learner_list_in_order_and_ends_at_the_default() {
+        let d = Data::source();
+        let mut state = State::new(&d, 1, 2);
+        state.events.flag_set(FLAG_BADGE01_GET + CUT as u16);
+        assert_eq!(doer(&d, &state, CUT, None), None, "off: nobody");
+        state.bag.add(&d, &mut state.events, d.ids["ITEM_HM01"], 1);
+        // A kind that cannot learn CUT, found in the data itself.
+        let cut_tm = machine(&d, &TECHNIQUES[CUT]).unwrap();
+        let mut cannot: Vec<(&u16, &str)> = d.tmhm_learnsets.keys().filter(|s| !d.can_learn_tmhm(**s, cut_tm)).map(|s| (s, "")).collect();
+        cannot.sort();
+        let cannot_name = d.ids.iter().find(|(k, v)| k.starts_with("SPECIES_") && **v == *cannot[0].0).map(|(k, _)| k.clone()).unwrap();
+        let can = ["SPECIES_BULBASAUR", "SPECIES_FARFETCHD"];
+        assert!(d.can_learn_tmhm(d.ids[can[0]], cut_tm));
+        party_of(&d, &mut state, &[&cannot_name, can[0], can[1]]);
+        assert_eq!(doer(&d, &state, CUT, None), Some(Doer::Team(1)), "the first on the list, in team order");
+        assert_eq!(doer(&d, &state, CUT, Some(2)), Some(Doer::Team(2)), "the preferred one, when on the list");
+        assert_eq!(doer(&d, &state, CUT, Some(0)), Some(Doer::Team(1)), "a preferred one not on the list is passed over");
+        state.party[1].hp = 0;
+        assert_eq!(doer(&d, &state, CUT, None), Some(Doer::Team(2)), "a fainted one is passed over");
+        state.party[2].hp = 0;
+        assert_eq!(doer(&d, &state, CUT, None), Some(Doer::Lent(d.ids["SPECIES_FARFETCHD"])), "nobody on the list: the default");
+        party_of(&d, &mut state, &[&cannot_name]);
+        let lent = doer(&d, &state, CUT, None).unwrap();
+        assert_eq!((lent.slot(), lent.species(&state.party)), (LENT_SLOT, Some(d.ids["SPECIES_FARFETCHD"])));
+        assert_eq!(state.party.len(), 1, "a lent Pokemon never enters the team");
+        // From a card: the Pokemon that knows the move does it itself, else FH-17's.
+        state.party[0].moves[0] = move_id(&d, CUT);
+        assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(0)));
+        state.party[0].moves[0] = 0;
+        assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(lent));
     }
 }

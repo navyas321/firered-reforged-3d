@@ -12,7 +12,7 @@
 //! - Nothing happens while a script runs or a line is up (FireRed's field controls are locked): the ask is dropped.
 use super::*;
 use firered_native_prototype::core::{Data, Pokemon};
-use firered_native_prototype::riding::Mount;
+use firered_native_prototype::riding::{self, Mount};
 
 /// What the screens asked for since the last frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +21,21 @@ pub(super) enum Ask {
     Slot(usize),
     /// The BICYCLE, used from the BAG.
     Bicycle,
+    /// The ride button's tap (D-261): the first Pokemon of the party that may carry him, or off again whatever he rides.
+    Ride,
+    /// The ride button's hold: the BICYCLE itself (RD-7), or off again when he is on it.
+    BicycleOnly,
+}
+
+/// The line when the ride button is tapped where riding is allowed and no Pokemon of the party may carry him (RD-2).
+pub(super) const NO_MOUNT: &str = "None of your POK\u{e9}MON can carry you here.";
+
+/// What a press of the ride button asks (D-261).
+pub(super) fn ask_of(press: riding::Press) -> Ask {
+    match press {
+        riding::Press::Tap => Ask::Ride,
+        riding::Press::Hold => Ask::BicycleOnly,
+    }
 }
 
 #[derive(Resource, Default)]
@@ -77,16 +92,28 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
             game.mount = None;
             return;
         }
+        (Ask::Ride, Some(_)) => {
+            game.mount = None;
+            return;
+        }
+        (Ask::BicycleOnly, Some(m)) if m.species == Mount::BICYCLE => {
+            game.mount = None;
+            return;
+        }
         _ => {}
     }
     let mount = match asked {
         Ask::Slot(slot) => on(game, slot),
         Ask::Bicycle => (0..party.len()).find_map(|slot| on(game, slot)).or_else(|| bicycle(game, world, land_speed)),
+        Ask::Ride => (0..party.len()).find_map(|slot| on(game, slot)),
+        Ask::BicycleOnly => bicycle(game, world, land_speed),
     };
     match mount {
         Some(m) => {
             game.mount = Some(m);
         }
+        // Riding is allowed here, but nobody of the team may carry him: the ride button's tap says so (RD-2).
+        None if asked == Ask::Ride && game.can_ride_here(world) => game.dialogue = Some((String::new(), vec![NO_MOUNT.to_string()], 0)),
         None => game.dialogue = Some((String::new(), vec![refusal], 0)),
     }
 }
@@ -155,23 +182,37 @@ pub(super) fn handle(
     mut menu: ResMut<start_menu::StartMenu>,
     (keys, prefs, battle, field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<battle_director::Director>),
     (team, bag, boxes, mut fishing, roamers, mut itemfinder): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>),
+    (time, mut state): (Res<Time<Real>>, Local<(riding::Button, Option<riding::Press>)>),
 ) {
-    // SELECT (the registered item): only where the field takes keys, with no screen up, as FireRed's field controls (the key is N, LT on a controller).
-    if keys.just_pressed(KeyCode::KeyN)
-        && !prefs.menu
+    // The keys of the field (SELECT, the ride button) act only where the field takes keys, with no screen up, as FireRed's field controls.
+    let quiet = !prefs.menu
         && !prefs.title
         && !menu.open
         && !battle.active
         && !director.returning()
         && !team.open
+        && !team.just_closed
         && !bag.blocks_field()
         && !boxes.blocks_field()
         && field_screen::field_takes_keys(&field, &sim.game)
-        && !sim.game.busy()
         && !fishing.busy()
-        && !itemfinder.busy()
-    {
+        && !itemfinder.busy();
+    let free = quiet && !sim.game.busy();
+    // SELECT (the registered item): the key is N, LT on a controller.
+    if keys.just_pressed(KeyCode::KeyN) && free {
         ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder);
+    }
+    // The ride button (D-261): X, Y on a controller. A tap rides your Pokemon (the card's RIDE, from the field) or gets off; a hold is the BICYCLE.
+    // A press is let go or held out between two steps as well as standing still: its answer waits for the step to end.
+    let (button, pending) = &mut *state;
+    if let Some(press) = button.update(keys.pressed(KeyCode::KeyX), quiet, time.delta_secs()) {
+        *pending = Some(press);
+    }
+    if !quiet {
+        *pending = None;
+    }
+    if free && ask.0.is_none() {
+        ask.0 = pending.take().map(ask_of);
     }
     let Some(asked) = ask.0.take() else { return };
     menu.forget_back();
@@ -311,6 +352,76 @@ mod tests {
         let mut g = fresh(Some(Ask::Bicycle));
         answer(&mut g, &world, &party, &data, &land, Ask::Slot(1), line);
         assert!(g.mount.is_none() && g.dialogue.is_none(), "the same entry gets him off");
+    }
+
+    /// D-261, through the button's own states: the frames of a tap and of a hold go through `Button` and `ask_of` to the answer the BAG's
+    /// and the card's asks go through. A tap rides the first Pokemon that may carry him (and gets off again), a hold is the BICYCLE itself
+    /// even where a Pokemon could carry him (and gets off it again); a tap where nobody may says so; indoors both give FireRed's line.
+    #[test]
+    fn a_tap_rides_a_pokemon_and_a_hold_takes_the_bicycle() {
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
+        let line = bag_screen::cant_use_line("RED");
+        let entry_of = |extra: &str| models::model_from_entry(&serde_json::from_str(&format!(r#"{{"key": "k", "file": "models/k/k.glb", "dex": 59, "rideable": true, "ride_speed": 8.0, "ride_scale": 1.0{extra}}}"#)).unwrap());
+        let mut models: HashMap<String, models::Model> = HashMap::new();
+        models.insert("arcanine".into(), entry_of(""));
+        models.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
+        models.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!(
+            {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
+        let land = |dex: u16| models::land_mount_in(&models, dex).map(|r| r.speed);
+        let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20), member(&data, "SPECIES_ARCANINE", 0xBEEF, 30)];
+        // What a player's key does: the frames down (a tap: 8; a hold: 45, at 60 a second), then up.
+        let press_of = |frames_down: usize| -> riding::Press {
+            let mut b = riding::Button::default();
+            (0..frames_down + 2).find_map(|f| b.update(f < frames_down, true, 1. / 60.)).expect("the button answers")
+        };
+        let (tap, hold) = (press_of(8), press_of(45));
+        assert_eq!((tap, hold), (riding::Press::Tap, riding::Press::Hold));
+        // A cell of Route 1 where riding is allowed (the map's header and the tile).
+        let route = world.map("route1");
+        let width = route.width() as i32;
+        let height = (route.encounter_types.len() as i32) / width;
+        let spot = (0..height).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| {
+            let mut g = Game::new(&world, "route1");
+            g.position = *c;
+            g.can_ride_here(&world)
+        }).expect("Route 1 has a cell where riding is allowed");
+        let on_route = || {
+            let mut g = Game::new(&world, "route1");
+            g.position = spot;
+            g
+        };
+        let who = |g: &Game| g.mount.map(|m| (m.species, m.slot));
+        // A tap: the ARCANINE (the first that may), as the card's RIDE does; the same tap gets off.
+        let mut g = on_route();
+        answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
+        assert_eq!(who(&g), Some((party[1].species, 1)));
+        answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
+        assert!(g.mount.is_none() && g.dialogue.is_none(), "a tap gets off again");
+        // A hold: the bicycle itself, though the ARCANINE could carry him; the same hold puts it away. From the ARCANINE a hold changes to the bicycle.
+        answer(&mut g, &world, &party, &data, &land, ask_of(hold), line.clone());
+        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)));
+        answer(&mut g, &world, &party, &data, &land, ask_of(hold), line.clone());
+        assert!(g.mount.is_none(), "a hold puts the bicycle away");
+        answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
+        answer(&mut g, &world, &party, &data, &land, ask_of(hold), line.clone());
+        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)), "a hold on a Pokemon takes the bicycle");
+        answer(&mut g, &world, &party, &data, &land, ask_of(tap), line.clone());
+        assert!(g.mount.is_none(), "a tap gets off the bicycle too");
+        // Nobody may carry him: the tap says so, the hold still gives the bicycle.
+        let pidgey = vec![party[0].clone()];
+        let mut g = on_route();
+        answer(&mut g, &world, &pidgey, &data, &land, ask_of(tap), line.clone());
+        assert!(g.mount.is_none() && g.dialogue.as_ref().map(|d| d.1[0].as_str()) == Some(NO_MOUNT), "{:?}", g.dialogue);
+        let mut g = on_route();
+        answer(&mut g, &world, &pidgey, &data, &land, ask_of(hold), line.clone());
+        assert_eq!(who(&g), Some((Mount::BICYCLE, u8::MAX)));
+        // Indoors both are FireRed's line.
+        for press in [tap, hold] {
+            let mut g = Game::new(&world, "viridian_center");
+            answer(&mut g, &world, &party, &data, &land, ask_of(press), line.clone());
+            assert!(g.mount.is_none() && g.dialogue.as_ref().map(|d| d.1[0].as_str()) == Some("OAK: RED! This isn't the time to use that!"));
+        }
     }
 
     /// RD-7: with no Pokemon he may ride, the BICYCLE puts him on the bicycle itself where the player's import made Let's Go's

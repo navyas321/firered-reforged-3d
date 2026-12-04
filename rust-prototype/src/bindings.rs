@@ -40,7 +40,7 @@ const fn bind(role: Role, row: (&'static str, &'static str), keys: &'static [K],
     Bind { role, row: Some(row), keys, pad }
 }
 
-pub(super) const GUIDE: [Bind; 21] = [
+pub(super) const GUIDE: [Bind; 23] = [
     bind(Role::Move, ("main.rs", "walk"), &WALK, Pad::Dpad),
     bind(Role::A, ("main.rs", "talk, interact"), &OK, Pad::Buttons(&[B::South], "")),
     bind(Role::B, ("start_menu.rs", "back"), &BACK, Pad::Buttons(&[B::East], "")),
@@ -50,6 +50,7 @@ pub(super) const GUIDE: [Bind; 21] = [
     bind(Role::Save, ("main.rs", "save"), &[K::F5], Pad::Words("MENU, then SAVE")),
     bind(Role::TextBox, ("main.rs", "hide or show the text box"), &[K::F1], Pad::Tap(B::Select)),
     bind(Role::Team, ("team_screen.rs", "open the team; party order"), &[K::KeyT], Pad::Buttons(&[B::West], "")),
+    bind(Role::Ride, ("ride_field.rs", "ride; hold for the bicycle"), &[K::KeyX], Pad::Buttons(&[B::North], "")),
     Bind { role: Role::Camera, row: None, keys: &[], pad: Pad::LookStick },
     bind(Role::CameraTurn, ("main.rs", "turn the camera"), &[K::KeyQ, K::KeyE], Pad::Buttons(&[B::LeftTrigger, B::RightTrigger], " / ")),
     bind(Role::CameraReset, ("main.rs", "reset the camera"), &[K::KeyR], Pad::Buttons(&[B::RightThumb], "")),
@@ -60,6 +61,7 @@ pub(super) const GUIDE: [Bind; 21] = [
     bind(Role::BattleRun, ("battle_screen.rs", "run"), &[K::Digit5], Pad::Buttons(&[BATTLE_RUN_BUTTON], "")),
     bind(Role::BattleTeam, ("battle_screen.rs", "the team chooser"), &[K::Digit6], Pad::Buttons(&[B::RightTrigger2], "")),
     bind(Role::BattleBag, ("battle_screen.rs", "the BAG"), &[K::Digit7], Pad::Buttons(&[B::LeftTrigger2], "")),
+    bind(Role::BattleMega, ("battle_screen.rs", "MEGA EVOLUTION"), &[K::KeyM], Pad::Buttons(&[super::gamepad::BATTLE_MEGA_BUTTON], "")),
     bind(Role::Select, ("ride_field.rs", "use the item on SELECT"), &[K::KeyN], Pad::Buttons(&[B::LeftTrigger2], "")),
     bind(Role::Fullscreen, ("display.rs", "fullscreen"), &FULLSCREEN, Pad::Hold(B::Select)),
 ];

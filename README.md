@@ -29,7 +29,8 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick. It stays back: a wall behind you, it rises over it; a tree behind you fades so you still see yourself.
 - **A team that grows.** Catch Pokémon with the ball you choose (a first catch opens its POKéDEX page, and a kind you have caught shows its mark in battle), fish with a rod, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
 - **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; Viridian City's old man catches his WEEDLE to show you how; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
-- **CUT, and riding.** A Pokémon that knows CUT shows it on its card, comes out beside you, cuts the tree and goes back, and the tree is back when you return, as in FireRed. Ride the Pokémon Let's Go lets you ride, with Let's Go's own riding motions, from their card; the BICYCLE works from the BAG or its button.
+- **No HMs: CUT, FLASH and FLY are yours** (the MODERN rules; FIRERED ORIGINAL keeps FireRed's HMs exactly). Once you hold a technique's badge and have been given its HM, it works with no Pokémon that knows the move and no move slot taken: a team Pokémon that could learn it steps out to do it, and if none could, the technique's own Pokémon is lent for the moment (FARFETCH'D for CUT, STARYU for FLASH, PIDGEOT for FLY). It cuts the tree with one press and goes back, and the tree is back when you return, as in FireRed. A save that already has the badge and the HM has it at once.
+- **Riding.** Ride the Pokémon Let's Go lets you ride, with Let's Go's own riding motions, from their card or with the ride button: tap it to ride your Pokémon (or to get off), hold it for the BICYCLE. The BICYCLE also works from the BAG.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
@@ -88,7 +89,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 - **A real world:** more rooms built with Let's Go's furniture, and the north and west of Kanto fitted with its scenery.
 - **The story goes on** after the RAINBOWBADGE and the POKé FLUTE, with the Cycling Road and Saffron City.
-- **Battles worth watching:** Mega Evolution and Alolan forms.
+- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas, and battles drawn in the place where you stand.
 
 ## Install
 
@@ -129,6 +130,7 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
 | Settings | Tab, or OPTION in the start menu | OPTION in the start menu |
 | Team: see your Pokémon, change their order | T | X |
+| Ride your Pokémon (tap), take the Bicycle (hold), get off (tap) | X | Y |
 | Save | F5, or SAVE in the start menu | SAVE in the start menu |
 | Choose which save SAVE writes | Q / E | LB / RB |
 | Delete a save (LOAD GAME) | Delete | X |
@@ -143,6 +145,7 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Change which ball you throw | Left / Right arrows | D-pad left / right |
 | Switch Pokémon | 6 | RT |
 | Open the BAG in battle | 7 | LT |
+| Mega Evolve (when your POKéMON can; then choose a move) | M | D-pad up |
 
 On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, X and Y, L1 and R1 for LB and RB, Create for View and Options for Menu. The game shows the right names for the controller you use.
 
@@ -180,7 +183,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup. An update makes again by itself what a new version makes differently, when your files are still where they were. If they have moved, open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after the RAINBOWBADGE and the POKé FLUTE; a line on Route 13 or Route 17 tells you so. Past that the game is not built yet: you can walk on, but Saffron City is closed. Dark caves are dark until you use FLASH from the Pokémon screen. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Buildings whose rooms are not yet built (see the table) use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after the RAINBOWBADGE and the POKé FLUTE; a line on Route 13 or Route 17 tells you so. Past that the game is not built yet: you can walk on, but Saffron City is closed. Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter. FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Buildings whose rooms are not yet built (see the table) use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 

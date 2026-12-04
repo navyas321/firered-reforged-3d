@@ -315,6 +315,9 @@ pub struct Vm {
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
+    /// The kind of the lent default Pokemon a technique's effect runs with (field_move.rs FH-18): its "slot" is LENT_SLOT; None when a
+    /// team Pokemon does it.
+    pub lent: Option<u16>,
     /// What `setwildbattle` made (species, level, held item), for the battle a special or `dowildbattle` then starts.
     pub wild: Option<(u16, u8, u16)>,
 }
@@ -376,6 +379,7 @@ impl Vm {
             intro_stage: 0,
             text_override: None,
             field_effect_arguments: [0; 8],
+            lent: None,
             wild: None,
         })
     }

@@ -58,6 +58,8 @@ mod launcher;
 mod launcher_smoke;
 mod story_smoke;
 mod story_smoke_cascade;
+mod story_smoke_flute;
+mod story_smoke_thunder;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -1138,9 +1140,12 @@ fn main() {
                         },
                         // Test runs keep the window hidden so they never flash up or take focus
                         // on a PC someone is using (the controller smoke feeds synthetic input and
-                        // needs no focus). A test run asked to be fullscreen has to be shown.
+                        // needs no focus). A test run asked to be fullscreen has to be shown. Every run that
+                        // TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
+                        // added here (the story smoke was missing from the list below and drew on the screen).
                         visible: force_fullscreen
-                            || (capture.is_none()
+                            || (!test_run(&args)
+                                && capture.is_none()
                                 && !smoke
                                 && !battle_smoke
                                 && !field_smoke
@@ -1725,10 +1730,22 @@ fn input(
             r.nickname_catch = Some(!r.nickname_after_catch());
             session.state.rules = Some(r);
         }
+        // REGIONAL FORMS (FV-2): the Alolan forms and their traders, or FireRed's Kanto kinds alone.
+        if pick == Some(KeyCode::F32) {
+            let mut r = session.state.rules();
+            r.regional_forms = Some(!r.regional_forms());
+            session.state.rules = Some(r);
+        }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();
             r.premier_bonus = Some(!r.premier_ball_bonus());
+            session.state.rules = Some(r);
+        }
+        // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
+        if pick == Some(KeyCode::F33) {
+            let mut r = session.state.rules();
+            r.mega = Some(!r.mega_evolution());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.

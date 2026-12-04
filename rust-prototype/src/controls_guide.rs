@@ -47,9 +47,11 @@ pub enum Role {
     /// The battle's POKéMON (the team chooser) and BAG.
     BattleTeam,
     BattleBag,
+    /// Mega Evolving (MG-4), when the POKéMON in battle can.
+    BattleMega,
     /// Fullscreen.
     Fullscreen,
-    /// Riding the BICYCLE (not built yet).
+    /// The ride button: a tap rides your POKeMON (or gets off), a hold takes the BICYCLE.
     Ride,
     /// Flying up and down (not built yet).
     Fly,
@@ -116,6 +118,7 @@ pub const PAGES: [Page; 7] = [
         intro: None,
         controls: &[
             c(Role::Team, Words::Own("Opens the POKéMON screen with your team.")),
+            c(Role::Ride, Words::Own("Tap to ride your POKéMON, or to get off. Hold for the BICYCLE.")),
             c(Role::Option, Words::Own("Opens OPTION from the field. On a controller, MENU leads to it.")),
             c(Role::Save, Words::Own("Saves at once. On a controller, SAVE is in the MENU.")),
             c(Role::TextBox, Words::Own("Hides the text box, or shows it again.")),
@@ -141,13 +144,13 @@ pub const PAGES: [Page; 7] = [
             c(Role::BattleRun, Words::Own("Runs from a wild POKéMON.")),
             c(Role::BattleTeam, Words::Own("Opens your team to send in another POKéMON.")),
             c(Role::BattleBag, Words::Own("Opens the BAG.")),
+            c(Role::BattleMega, Words::Own("Mega Evolves your POKéMON when it can: press it, then choose a move.")),
         ],
     },
     Page {
         title: "COMING SOON",
         intro: None,
         controls: &[
-            soon(Role::Ride, Words::Own("Rides the BICYCLE.")),
             soon(Role::Fly, Words::Own("Flies up and down.")),
             soon(Role::TownMap, Words::Own("Opens the TOWN MAP.")),
         ],
@@ -195,7 +198,7 @@ mod tests {
             [Words::FireRed("gControlsGuide_Text_DPad"), Words::FireRed("gControlsGuide_Text_AButton"), Words::FireRed("gControlsGuide_Text_BButton")]
         );
         assert_eq!(words(2)[..2], [Words::FireRed("gControlsGuide_Text_StartButton"), Words::FireRed("gControlsGuide_Text_SelectButton")]);
-        for role in [Role::Ride, Role::Fly, Role::TownMap] {
+        for role in [Role::Fly, Role::TownMap] {
             let all: Vec<&Control> = PAGES.iter().flat_map(|p| p.controls).filter(|c| c.role == role).collect();
             assert!(!all.is_empty() && all.iter().all(|c| c.soon), "{role:?} is not built yet");
         }
@@ -205,7 +208,8 @@ mod tests {
     #[test]
     fn only_what_works_is_lit() {
         let last = PAGES.len() - 1;
-        assert!(!lit(last).iter().any(|r| matches!(r, Role::Ride | Role::Fly | Role::TownMap)));
+        assert!(!lit(last).iter().any(|r| matches!(r, Role::Fly | Role::TownMap)));
+        assert!(lit(3).contains(&Role::Ride), "the ride button works, so its page lights it");
         assert!(lit(0).contains(&Role::A) && lit(1).contains(&Role::Run));
     }
 }
