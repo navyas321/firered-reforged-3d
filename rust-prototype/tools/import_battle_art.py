@@ -1,5 +1,5 @@
 """The battle pictures from the player's own FireRed file: the first ten, then every Kanto kind's front and back; and the Game Corner's
-slot machine pictures (assets/battle/slot_machine.json), as FireRed's own src/slot_machine.c draws them."""
+slot machine pictures (assets/battle/slot_machine.json), as FireRed's own slot machine screen draws them."""
 import hashlib, json, struct, zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -17,14 +17,14 @@ def lz(rom,offset):
             else:data.append(rom[offset]);offset+=1
     return bytes(data[:size])
 
-# ---- The Game Corner's slot machines (src/slot_machine.c, graphics/slot_machine/firered) ------------------------------------------
-# The machine's pictures are `static const` data of slot_machine.c, so the symbol map names them (several statics share a name:
+# ---- The Game Corner's slot machines (FireRed's slot machine source and its graphics/slot_machine/firered) ------------------------------------------
+# The machine's pictures are `static const` data of that source, so the symbol map names them (several statics share a name:
 # sBg_Pal and sBg_Tiles belong to other screens too): each is the first of its name at or after sReelIcons_Pal, where the file's
 # slot machine data begins. Tiles are 4 bits a pixel, left pixel in the low nibble; the tile data and tilemaps are LZ77, the palettes
 # are not. Everything is written as the GBA holds it (colours as 15 bit values), for the screen to put together as the GBA does.
 SLOT_SYMBOLS=('sReelIcons_Pal','sReelIcons_Tiles','sClefairy_Pal','sClefairy_Tiles','sDigits_Pal','sDigits_Tiles','sBg_Pal','sBg_Tiles',
     'sBg_Tilemap','sBgPal_MatchLines','sBgPal_PayoutLight','sButtonPressed_Tiles','sCombosWindow_Pal','sCombosWindow_Tiles','sCombosWindow_Tilemap')
-# The reel symbols in ICON_ order (slot_machine.c ICON_7 .. ICON_SHELLDER) and the palette each is drawn with (sReelIconPaletteTags,
+# The reel symbols in ICON_ order (ICON_7 .. ICON_SHELLDER of the source) and the palette each is drawn with (sReelIconPaletteTags,
 # FIRERED: PALTAG_REEL_ICONS_n is the n-th palette of sReelIcons_Pal).
 SLOT_ICONS=(('7',2),('rocket',2),('pikachu',0),('psyduck',0),('cherries',2),('magnemite',4),('shellder',3))
 SLOT_CLEFAIRY_FRAMES=6   # sClefairy_Tiles: 0xc00 bytes, 32 by 32 each
@@ -67,7 +67,7 @@ def slot_machine_art(rom,symbols):
     buttons=tiles(lz(rom,where['sButtonPressed_Tiles']));assert len(buttons)==4,len(buttons)
     reel_pals=pals('sReelIcons_Pal',5)
     return dict(
-        source='slot_machine.c as FireRed draws it',
+        source='the slot machine as FireRed draws it',
         symbols={n:hex(where[n]+0x08000000) for n in SLOT_SYMBOLS},
         reel_palettes=reel_pals,
         # Each symbol is a 32 by 32 sprite of the reel sheet, its tiles 16 apart, one palette of the five.
