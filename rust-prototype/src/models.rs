@@ -2437,11 +2437,11 @@ mod tests {
                 "route22" => Box::new(move |x, z| 0.77 + 1.2 * (1. - (x + 0.5) / w) * (1. + (z + 0.5) / h) / 2.),
                 // Cerulean City meets four maps made later (route4 is not made when only this one is): a level plain, so every border it
                 // shares with a map that is not made has one height along it.
-                "cerulean" => Box::new(|_, _| 3.0),
+                "cerulean" | "route24" | "route25" => Box::new(|_, _| 3.0),
                 _ => Box::new(move |x, z| 7. * (1. - (x + 0.5) / 8.).max(0.) * (1. - 0.3 * (z + 0.5) / h)),
             }
         };
-        let known = ["pallet", "route1", "route22", "route4", "cerulean"];
+        let known = ["pallet", "route1", "route22", "route4", "cerulean", "route24", "route25"];
         let mut checked = std::collections::BTreeSet::new();
         // The installed import's maps, each alone, and every pair of them.
         let mut sets: Vec<Vec<&str>> = known.iter().map(|k| vec![*k]).collect();
@@ -2467,7 +2467,7 @@ mod tests {
                 }
             }
         }
-        for pair in [("viridian", "route1"), ("route1", "viridian"), ("viridian", "route22"), ("route2", "viridian"), ("pewter", "route2"), ("route2", "pewter"), ("pewter", "route3"), ("route3", "route4"), ("pallet", "route1"), ("cerulean", "route4"), ("route4", "cerulean"), ("cerulean", "route24")] {
+        for pair in [("viridian", "route1"), ("route1", "viridian"), ("viridian", "route22"), ("route2", "viridian"), ("pewter", "route2"), ("route2", "pewter"), ("pewter", "route3"), ("route3", "route4"), ("pallet", "route1"), ("cerulean", "route4"), ("route4", "cerulean"), ("cerulean", "route24"), ("route24", "cerulean"), ("route24", "route25"), ("route25", "route24")] {
             assert!(checked.contains(&(pair.0.to_string(), pair.1.to_string())), "{pair:?} was not checked");
         }
         assert!(checked.len() > 40, "{} pairs", checked.len());

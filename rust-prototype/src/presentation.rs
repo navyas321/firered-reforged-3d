@@ -1323,6 +1323,78 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
 fn floor_height(own_clamped: f32, beyond: Option<f32>) -> f32 {
     beyond.map_or(own_clamped, |b| b.min(own_clamped))
 }
+/// Where the border fill (world_fill::FILL tiles) ends, past a map's edge, and how far the ground goes on from there.
+const OUTER_FROM: f32 = 8.0;
+const OUTER_TO: f32 = 56.5;
+/// R24: past a map's edge where no map joins, the ground goes on flat at the edge's height (the border fill's grass covers the first
+/// FILL tiles; the floor sheet under it is earth, never meant to be seen: past the fill it showed as brown striped faces and then the
+/// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
+/// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
+fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
+    let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    // One strip: from the fill's end outward over the row or column `lo..hi` of the edge on one side.
+    let mut strip = |along_x: bool, side: f32, lo: f32, hi: f32| {
+        // side: -1 (west or north) or +1 (east or south): the edge line at -0.5 or the far edge at w - 0.5 / h - 0.5.
+        let line = if along_x { if side < 0. { -0.5 } else { w - 0.5 } } else if side < 0. { -0.5 } else { h - 0.5 };
+        let at = |d: f32, t: f32| if along_x { (line + side * d, t) } else { (t, line + side * d) };
+        let mut reach = OUTER_TO;
+        let mut d = OUTER_FROM;
+        while d <= OUTER_TO {
+            let (x, z) = at(d, (lo + hi) / 2.);
+            if beyond(x, z).is_some() {
+                reach = d - 1.;
+                break;
+            }
+            d += 1.;
+        }
+        if reach <= OUTER_FROM {
+            return;
+        }
+        let first = pos.len() as u32;
+        for (d, t) in [(OUTER_FROM, lo), (OUTER_FROM, hi), (reach, hi), (reach, lo)] {
+            let (x, z) = at(d, t);
+            pos.push([x, edge(x, z), z]);
+            uv.push([x, z]);
+        }
+        // Wound so the up side faces the sky whichever way the strip runs (x grows with the distance on the east, z on the south).
+        if along_x == (side > 0.) {
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        } else {
+            idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+    };
+    // West and east strips reach past the corners (rows from OUTER_TO above the map to OUTER_TO under it); north and south ones only
+    // between them.
+    let span = OUTER_TO;
+    let mut z = -span;
+    while z < h + span - 0.5 {
+        for side in [-1., 1.] {
+            strip(true, side, z, z + 1.);
+        }
+        z += 1.;
+    }
+    let mut x = -OUTER_FROM;
+    while x < w + OUTER_FROM - 0.5 {
+        for side in [-1., 1.] {
+            strip(false, side, x, x + 1.);
+        }
+        x += 1.;
+    }
+    if idx.is_empty() {
+        return;
+    }
+    let n = pos.len();
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
+}
+/// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
+const LIP_MIN_DROP: f32 = 0.2;
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
@@ -1366,6 +1438,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+        spawn_outer_ground(c, a, meshes, m, g, beyond);
         return;
     }
     let y = g.lowest() - DEPTH;
@@ -1499,8 +1572,10 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
 /// whichever way it drops (read from the cell's behaviour code), from the run's first cell to its last, on the high
 /// side just above the drop, so a ledge reads from above and from every side. `front`: how far toward the drop from
 /// the run's centre line the drop is (half a tile where the ground itself steps down; the ridge's jump edge on a map
-/// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32) {
+/// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down);
+/// `min_drop`: the lip is drawn only where the ground really falls at least this far across the ledge (a ledge
+/// FireRed has and the drawn ground has no face under stays without a lip).
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32, min_drop: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
@@ -1521,10 +1596,13 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         let mirrored = run.along().0 * run.drop.1 - run.along().1 * run.drop.0 < 0;
         let n = ((u1 - u0) / STEP).round().max(1.) as usize;
         let first = pos.len() as u32;
+        let mut shown = Vec::with_capacity(n + 1);
         for k in 0..=n {
             let u = u0 + (u1 - u0) * k as f32 / n as f32;
             let back = at(u, edge - 0.2);
             let y = top(back.x, back.z);
+            let low = at(u, edge + 0.3);
+            shown.push(min_drop <= 0. || y - top(low.x, low.z) >= min_drop);
             // Half a ring from over the drop round the top to over the high ground.
             for r in 0..RING {
                 let t = std::f32::consts::PI * r as f32 / (RING - 1) as f32;
@@ -1536,6 +1614,9 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             }
         }
         for k in 0..n as u32 {
+            if !(shown[k as usize] && shown[k as usize + 1]) {
+                continue;
+            }
             for r in 0..(RING - 1) as u32 {
                 let a0 = first + k * RING as u32 + r;
                 let b0 = a0 + RING as u32;
@@ -1661,6 +1742,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
+    // A cave's stand-in floor is rock, not lawn: FireRed's own map type decides (MAP_TYPE_UNDERGROUND), never the map's name.
+    let cave = !inside && m.map_type == "MAP_TYPE_UNDERGROUND";
     // The Vermilion Gym's beams stand where FireRed blocks the way: the beam is the obstacle, so no wall block hides it.
     let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     let width = m.tiles[0].len() as f32;
@@ -1671,7 +1754,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         &a,
         Vec3::new((width - 1.) / 2., -0.26, (depth - 1.) / 2.),
         Vec3::new(width, 0.5, depth),
-        if inside { BARK } else { GRASS },
+        if inside { BARK } else if cave { STONE } else { GRASS },
     );
     }
     if preferences.source_art && !kit {
@@ -1696,6 +1779,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 match tile {
                     b'p' => PATH,
                     b'W' => WATER,
+                    _ if cave => STONE,
                     _ => {
                         if (x * 13 + z * 7) % 5 == 0 {
                             GRASS_LIGHT
@@ -1708,7 +1792,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             if terrain {
                 // Let's Go terrain already covers the ground
             } else if kit && !inside && tile != b'W' {
-                let mat = if tile == b'p' { a.kit_path.clone() } else { a.kit_grass.clone() };
+                let mat = if tile == b'p' || cave { a.kit_path.clone() } else { a.kit_grass.clone() };
                 c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(mat),
                     Transform::from_translation(p + Vec3::new(0., -0.015, 0.) + origin()).with_scale(Vec3::new(1., 0.04, 1.))));
             } else {
@@ -2105,6 +2189,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         .collect();
     spawn_mats(c, a, meshes, &doors);
     for p in &plan.pieces {
+        // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
+        if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
+            continue;
+        }
         let Some(art) = look.pieces.get(&p.kind) else { continue };
         let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
         // RC-11k: one piece over the whole group's box, laid once (at the group's first rectangle).
@@ -2673,7 +2761,7 @@ pub(super) fn rebuild(
             if kit_on && !lg {
                 use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
                 spawn_fillers(&mut c, &a, map, None, true, &bodies, &[]);
-                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END);
+                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.);
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
@@ -2705,7 +2793,7 @@ pub(super) fn rebuild(
                 }
                 // (a map made before the new importer keeps its old rule: lips only on its own ground)
                 if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
+                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP);
                 }
             }
             // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).

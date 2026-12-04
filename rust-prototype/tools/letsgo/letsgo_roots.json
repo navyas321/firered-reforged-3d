@@ -339,6 +339,52 @@
    "sharpness": 0.204
   },
   {
+   "map": "digletts_cave_north_entrance",
+   "area": "r011d01",
+   "model": "r011d0102_00",
+   "root": [
+    -145.5,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    10,
+    0,
+    8
+   ],
+   "cave": true,
+   "score": 0.947,
+   "registration": [
+    -145.5,
+    -0.75
+   ],
+   "sharpness": 0.386
+  },
+  {
+   "map": "digletts_cave_b1f",
+   "area": "r011d01",
+   "model": "r011d0101_00",
+   "root": [
+    -0.75,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    85,
+    0,
+    80
+   ],
+   "cave": true,
+   "score": 0.993,
+   "registration": [
+    -0.75,
+    -0.75
+   ],
+   "sharpness": 0.183
+  },
+  {
    "map": "route4",
    "area": "area03",
    "model": "road004_1_00",
@@ -440,6 +486,99 @@
    "chain_start": [
     -82.0,
     10.0
+   ]
+  },
+  {
+   "map": "route24",
+   "area": "area04",
+   "model": "road024_00",
+   "root": [
+    -95.75,
+    47.25
+   ],
+   "how": "chain from cerulean, same model carried",
+   "band": [
+    0,
+    24,
+    0,
+    30
+   ],
+   "cave": false,
+   "score": 0.341,
+   "registration": [
+    -94.25,
+    48.5
+   ],
+   "sharpness": 0.117,
+   "chain_start": [
+    -95.75,
+    47.25
+   ],
+   "strip_scores": [
+    0.391,
+    0.418,
+    0.451,
+    0.015
+   ]
+  },
+  {
+   "map": "route24",
+   "area": "area04",
+   "model": "town004_00",
+   "root": [
+    -95.75,
+    47.25
+   ],
+   "how": "chain from cerulean, same model carried",
+   "band": [
+    0,
+    24,
+    30,
+    40
+   ],
+   "cave": false,
+   "score": 0.037,
+   "registration": [
+    -83.0,
+    10.75
+   ],
+   "sharpness": 0.042,
+   "chain_start": [
+    -95.75,
+    47.25
+   ],
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    0.206
+   ]
+  },
+  {
+   "map": "route25",
+   "area": "area04",
+   "model": "road025_00",
+   "root": [
+    -118.5,
+    48.75
+   ],
+   "how": "chain from route24, settled",
+   "band": [
+    0,
+    72,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.716,
+   "registration": [
+    -118.5,
+    48.75
+   ],
+   "sharpness": 0.288,
+   "chain_start": [
+    -119.75,
+    47.25
    ]
   }
  ]
