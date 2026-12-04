@@ -1324,8 +1324,10 @@ pub(super) fn caught_mark(
     icons: Option<Res<super::ui_icons::Icons>>,
     mut marks: Query<(&mut Node, &mut ImageNode), With<CaughtMark>>,
 ) {
-    let name = director.player.box_of(1).filter(|_| director.directing()).map_or_else(|| screen.battle.shown_species(1), |b| b.species.clone());
-    let caught = super::battle_director::cry_species(&session.data, &name).is_ok_and(|id| session.state.pokedex.caught(id));
+    let name = director.player.box_of(1).filter(|_| director.directing()).map_or_else(|| director.player.shown_species(&screen.battle, 1), |b| b.species.clone());
+    // A GHOST the SILPH SCOPE has not unveiled has no kind the POKeDEX knows (its stand-in's is not its own).
+    let veiled = screen.battle.ghost == firered_native_prototype::battle::Ghost::Unknown || (screen.battle.ghost == firered_native_prototype::battle::Ghost::Unveiled && !director.player.unveiled);
+    let caught = !veiled && super::battle_director::cry_species(&session.data, &name).is_ok_and(|id| session.state.pokedex.caught(id));
     let want = if caught_mark_shown(screen.battle.is_wild, screen.demo.is_some(), caught) { Display::Flex } else { Display::None };
     for (mut node, mut image) in &mut marks {
         if node.display != want {
@@ -1465,7 +1467,9 @@ pub(super) fn draw(
     // when ready while retaining stable text shaping between actions.
     if screen.active {
         for (img, mut node) in &mut images {
-            let name = &screen.battle.mons[img.0].species;
+            // What stands on the spot: the GHOST's picture until it is unveiled, never the kind behind it.
+            let kind = director.player.shown_species(&screen.battle, img.0);
+            let name = &kind;
             let image = if p.pokemon_models && super::models::preview_ready(&models, img.0, name) {
                 previews.images[img.0].clone()
             } else { server.load(sprite_path(name, img.0 == 1)) };

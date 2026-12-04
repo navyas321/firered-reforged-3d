@@ -1538,12 +1538,14 @@ pub(super) fn update(
                 acting |= root.acting && i < 2;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO };
+                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] + Vec3::Z * director.player.lunge[i] } else { Vec3::ZERO };
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001));
+                    // Pinched narrow while the SILPH SCOPE's transform runs (battle_director Beat::Unveil).
+                    let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::new(width, 1., 1.);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };

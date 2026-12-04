@@ -638,6 +638,54 @@ pub(super) fn update(
     }
 }
 
+/// FireRed's own picture of the unidentified GHOST (gGhostFrontPic: `battle/ghost_front.png`, made by Setup from the player's file) on
+/// the foe's spot of the stage: a flat picture facing the player's side, as FireRed draws every Pokemon. Let's Go has no model of
+/// this GHOST (Setup makes none), so the picture is what stands there.
+#[derive(Component)]
+pub(super) struct GhostBoard;
+/// How tall the GHOST's picture stands, in metres (about a middle-sized Pokemon's model).
+const GHOST_BOARD_HEIGHT: f32 = 1.4;
+
+pub(super) fn ghost_board(
+    mut c: Commands,
+    p: Res<Preferences>,
+    stages: Res<Stages>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
+    server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut boards: Query<(Entity, &mut Transform), With<GhostBoard>>,
+) {
+    let directed = screen.active && director.directing();
+    let key = firered_native_prototype::battle::kind_key_of(firered_native_prototype::battle::GHOST_KIND);
+    let want = screen.active && p.pokemon_models && enabled(&p, &stages) && director.player.kind_on(1, directed, &screen.battle) == key && !(directed && director.player.gone[1]);
+    if !want {
+        for (e, _) in &boards {
+            c.entity(e).despawn();
+        }
+        return;
+    }
+    // Where it stands: the foe's spot, its step toward the player when it dodges, narrower while the unveiling pinches it away.
+    let (lunge, width) = if directed { (director.player.lunge[1], (1. - director.player.squeezed[1]).max(0.02)) } else { (0., 1.) };
+    let at = spot(1) + Vec3::Y * (GHOST_BOARD_HEIGHT * 0.5) + Vec3::Z * lunge;
+    if boards.is_empty() {
+        let super::ui_parts::Portrait::Battle(picture) = super::portraits::fallback(&server, &key) else { return };
+        let material = materials.add(StandardMaterial { base_color_texture: Some(picture), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });
+        c.spawn((
+            GhostBoard,
+            Mesh3d(meshes.add(Rectangle::new(1., 1.))),
+            MeshMaterial3d(material),
+            Transform::from_translation(at).with_rotation(facing(1)).with_scale(Vec3::new(GHOST_BOARD_HEIGHT * width, GHOST_BOARD_HEIGHT, 1.)),
+            Visibility::Inherited,
+        ));
+    }
+    for (_, mut t) in &mut boards {
+        t.translation = at;
+        t.scale = Vec3::new(GHOST_BOARD_HEIGHT * width, GHOST_BOARD_HEIGHT, 1.);
+    }
+}
+
 /// The camera's vertical field of view.
 const FOV_Y_DEGREES: f32 = 42.;
 /// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the

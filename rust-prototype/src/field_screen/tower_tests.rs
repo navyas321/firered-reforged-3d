@@ -204,7 +204,7 @@ fn a_step_in_the_tower_meets_a_ghost_without_the_scope_and_a_real_pokemon_with_i
             assert_eq!(screen.battle.ghost, Ghost::Unknown);
             assert_eq!(foe.name, "GHOST");
             assert_eq!(screen.opening, ["The GHOST appeared!", "Darn!\nThe GHOST can't be ID'd!"]);
-            assert_eq!(screen.battle.shown_species(1), "Gastly", "its picture is the stand-in");
+            assert_eq!(screen.battle.shown_species(1), "Ghost", "its picture is the GHOST's own");
             let seen = app.world().resource::<Session>().state.pokedex.seen(app.world().resource::<Session>().data.ids[&format!("SPECIES_{}", foe.species.to_uppercase())]);
             assert!(!seen, "a GHOST is not seen");
         }

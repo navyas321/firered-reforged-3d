@@ -1,6 +1,6 @@
 """Every script of the built story's maps (the first part, Pallet Town to Route 4 with Mt. Moon, 0.12.0's stretch: Cerulean City,
 Routes 24 and 25 with Bill's house, and the stretch to the THUNDERBADGE: Route 5 and the Day Care, the Underground Path,
-Route 6, Vermilion with its buildings, the S.S. ANNE, Route 11 and its gate, Diglett's Cave) uses only commands, specials and
+Route 6, Vermilion with its buildings, the S.S. ANNE, Route 11 and its gate, Diglett's Cave, and 0.15.0's Pokemon Tower, 1F to 7F) uses only commands, specials and
 movement actions the game's script runner has: the next gap is a red test, not a player's dead end. What is not built waits on
 NOT_YET by name, grouped by the piece that will build it; what the runner answers with a stand-in that is not FireRed's
 behaviour waits on STUBS.
@@ -33,6 +33,9 @@ FIRST_PART = re.compile(r'^(PalletTown|Route1|ViridianCity|Route22|Route2|Viridi
 # Underground Path, Route 6 (with its gate and the unused house), Vermilion (with the Centers' two floors, the Gym, the Fan Club),
 # the S.S. ANNE, Route 11 (with its gate) and Diglett's Cave: 53.
 STRETCH = re.compile(r'^(Route5|UndergroundPath|Route6|VermilionCity|SSAnne|Route11|DiglettsCave)(_|$)')
+# The Pokemon Tower (0.15.0, R-6): the decompilation's seven floors, 1F to 7F (the ghosts, the purified zone, the MAROWAK battle, the
+# three ROCKET grunts, MR. FUJI).
+TOWER = re.compile(r'^PokemonTower(_|$)')
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
@@ -458,7 +461,7 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH)):
+def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -504,8 +507,10 @@ class Coverage(unittest.TestCase):
     def test_every_script_of_the_covered_maps_runs_on_the_runner(self):
         first = [m for m in self.maps if FIRST_PART.match(m)]
         stretch = [m for m in self.maps if STRETCH.match(m)]
+        tower = [m for m in self.maps if TOWER.match(m)]
         self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
         self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
+        self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a covered map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertGreater(len(self.c['starts']), 1400, 'their scripts: the table entries, objects, signs, triggers, labels and the engine\'s')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')

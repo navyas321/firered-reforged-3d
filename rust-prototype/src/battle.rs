@@ -380,6 +380,8 @@ pub struct CatchContext {
     /// CT-6d: how many kinds the player has caught (the critical capture's chance grows with it).
     pub kinds_caught: u16,
 }
+/// The kind key of the unidentified GHOST's picture (gGhostFrontPic): the picture file is `battle/ghost_front.png`.
+pub const GHOST_KIND: &str = "Ghost";
 /// BATTLE_TYPE_GHOST and BATTLE_TYPE_GHOST_UNVEILED (include/battle.h 61-70): a Pokemon Tower battle without the SILPH SCOPE
 /// (the foe is an unidentified GHOST: the player's moves are refused, its own are "Get out", only RUN works, and no ball
 /// reaches it) and the MAROWAK battle with it (the foe unveiled, an ordinary fight in which no ball reaches it either).
@@ -2887,10 +2889,12 @@ impl Battle {
         }
     }
     /// The kind the foe's picture shows (the models and the camera ask this, not `mons[side].species`): the unidentified
-    /// GHOST has FireRed's ghost picture (gGhostFrontPic), which Setup does not import; GASTLY's model stands in for it.
+    /// GHOST has FireRed's ghost picture (gGhostFrontPic, kind key `ghost`), whatever stands behind it. (The game shows
+    /// GASTLY's own model and picture in its place where Setup has not made the ghost's picture: battle_director's
+    /// `Player::shown_species`.)
     pub fn shown_species(&self, side: usize) -> String {
         if side == 1 && self.ghost == Ghost::Unknown {
-            return "Gastly".into();
+            return GHOST_KIND.into();
         }
         self.mons[side].species.clone()
     }
@@ -3151,6 +3155,8 @@ impl Battle {
             // 124-128): any GHOST, unveiled or not; the ball is spent and the turn used.
             let id = "STRINGID_ITDODGEDBALL";
             let line = crate::engine::text_of(engine_data()?, id, &[]).ok_or_else(|| format!("The line {id} is missing from the battle data."))?;
+            // The ball flies to the GHOST, which dodges it (Special_BallThrow's BallThrowGhostDodged), before the line.
+            self.show(ShowEvent::BallDodged { ball });
             self.say(line, Some(id));
             return Ok(false);
         }

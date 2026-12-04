@@ -57,6 +57,11 @@ pub const HOOKS: &[(&str, Sound)] = &[
     // (SpriteCB_ThrowBall_InitShake / DoShake).
     ("ball.absorb", Sound::Effect("SE_BALL_TRADE")),
     ("ball.rock", Sound::Effect("SE_BALL")),
+    // The Pokemon Tower's GHOST (battle_anim_scripts.s): the SILPH SCOPE's unveiling (General_SilphScoped: SE_M_TELEPORT as it starts,
+    // SE_M_MINIMIZE 48 frames in) and the ball it dodges (BallThrowGhostDodged: SE_M_TAKE_DOWN).
+    ("ghost.teleport", Sound::Effect("SE_M_TELEPORT")),
+    ("ghost.minimize", Sound::Effect("SE_M_MINIMIZE")),
+    ("ghost.dodge", Sound::Effect("SE_M_TAKE_DOWN")),
     // The recall is the ball's opening burst (Special_SwitchOutPlayerMon: AnimTask_SwitchOutBallEffect ->
     // AnimateBallOpenParticles -> LoadBallParticleGfx: PlaySE(SE_BALL_OPEN)).
     ("recall", Sound::Effect("SE_BALL_OPEN")),

@@ -90,6 +90,9 @@ pub enum ShowEvent {
     BallRock,
     BallClick,
     BallBreakOut,
+    /// A GHOST dodges the thrown ball (Cmd_handleballthrow's BALL_GHOST_DODGE: Special_BallThrow's BallThrowGhostDodged): the
+    /// ball (its item number) flies to it, the GHOST winds back and lunges, and the ball drops. Nothing is caught.
+    BallDodged { ball: u16 },
 }
 
 impl ShowEvent {
@@ -115,7 +118,7 @@ impl ShowEvent {
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
             Self::ExpBar { .. } => return None,
-            Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut => return None,
+            Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } => return None,
         })
     }
 }

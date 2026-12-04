@@ -69,6 +69,12 @@ pub(super) enum Beat {
     Return,
     /// The ball (its item number) flies in an arc to the Pokemon, which shrinks into it, and the ball falls (W3).
     Throw(u16),
+    /// The ball (its item number) flies to a GHOST, which winds back and lunges out of its way, and the ball drops and is gone
+    /// (BallThrowGhostDodged, battle_anim_scripts.s; GhostBallDodge, battle_anim_special.c). Nothing shrinks into it.
+    Dodge(u16),
+    /// The SILPH SCOPE's unveiling (B_ANIM_SILPH_SCOPED, General_SilphScoped): the GHOST's picture is pinched away and the Pokemon it
+    /// hid stands in its place, with its own name in the box.
+    Unveil,
     /// The ball lies on the ground and rocks once.
     Rock,
     /// The ball bursts open and the Pokemon comes back out.
@@ -391,6 +397,50 @@ impl View {
 
 /// The ball's flight; then the ball's own fall clip (85 frames of 60 a second) settles it on the ground.
 const THROW_SECS: f32 = 0.7;
+/// The SILPH SCOPE's unveiling (General_SilphScoped, battle_anim_scripts.s): SE_M_TELEPORT as it starts, SE_M_MINIMIZE 48 frames in
+/// as the GHOST begins to be pinched narrow (AnimTask_TransformMon), the picture swapped at the narrowest and drawn out again.
+const UNVEIL_PINCH_AT: f32 = 48. / 60.;
+const UNVEIL_HALF_SECS: f32 = 0.4;
+const UNVEIL_SECS: f32 = UNVEIL_PINCH_AT + 2. * UNVEIL_HALF_SECS;
+/// A ball a GHOST dodges (BallThrowGhostDodged): the GHOST winds back as the ball comes, lunges at it (AnimTask_WindUpLunge, 6 frames
+/// back, 16 forward, 16 back) and the ball drops where it was (GhostBallDodge); this long after the ball reaches the GHOST all is over.
+const DODGE_LUNGE_BEFORE: f32 = 0.35;
+const DODGE_DROP_SECS: f32 = 0.75;
+/// How far a dodging GHOST steps back and then forward, in metres.
+const DODGE_BACK_M: f32 = 0.2;
+const DODGE_FORWARD_M: f32 = 0.45;
+/// The GHOST's step `t` seconds after it began to dodge (the wind-up back, the lunge forward, the return), in metres toward the
+/// other side.
+pub(super) fn dodge_lunge(t: f32) -> f32 {
+    let ease = |k: f32| {
+        let k = k.clamp(0., 1.);
+        k * k * (3. - 2. * k)
+    };
+    const BACK: f32 = 6. / 60.;
+    const FORWARD: f32 = 16. / 60.;
+    const RETURN: f32 = 16. / 60.;
+    if t <= 0. {
+        0.
+    } else if t < BACK {
+        -DODGE_BACK_M * ease(t / BACK)
+    } else if t < BACK + FORWARD {
+        -DODGE_BACK_M + (DODGE_BACK_M + DODGE_FORWARD_M) * ease((t - BACK) / FORWARD)
+    } else {
+        DODGE_FORWARD_M * (1. - ease((t - BACK - FORWARD) / RETURN))
+    }
+}
+/// How narrow the unveiled GHOST's spot is `t` seconds into the unveiling, 0 to 1 (and whether the picture is swapped by then).
+pub(super) fn unveil_squeeze(t: f32) -> (f32, bool) {
+    let k = (t - UNVEIL_PINCH_AT) / UNVEIL_HALF_SECS;
+    if k <= 0. {
+        (0., false)
+    } else if k < 1. {
+        (k * k * (3. - 2. * k), false)
+    } else {
+        let back = (k - 1.).min(1.);
+        (1. - back * back * (3. - 2. * back), true)
+    }
+}
 /// The lengths of the ball's own clips (Let's Go's capture01 clips of the Poke Ball's pack, in frames of 60 a second;
 /// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts is what its clip lasts.
 pub(super) const ABSORB_SECS: f32 = 20. / 60.;
@@ -502,6 +552,12 @@ fn trainer_opening(opening: &[String]) -> bool {
     opening.len() > 1 && !ghost_opening(opening)
 }
 
+/// Whether Setup has made FireRed's own GHOST picture (`battle/ghost_front.png`, from the player's file), found once.
+fn ghost_picture_there() -> bool {
+    static THERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *THERE.get_or_init(|| super::models::asset_root().join(battle_screen::sprite_path(firered_native_prototype::battle::GHOST_KIND, true)).is_file())
+}
+
 /// Whether opening line `i` waits for a button: FireRed's own string for it holds a page break (sText_WildPkmnAppeared,
 /// sText_Trainer1WantsToBattle end in "\\p"; the trainer's "sent out" line has a pause instead), asked of the text.
 fn opening_waits(trainer: bool, i: usize) -> bool {
@@ -538,6 +594,10 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
         beats.push(Beat::Cry(1, CryMode::Normal));
     }
     for (i, l) in opening.iter().enumerate() {
+        // The SILPH SCOPE's animation runs between the unveiling line and the one naming the Pokemon (BattleScript_SilphScopeUnveiled).
+        if ghost_opening(opening) && opening.len() == 3 && i == 2 {
+            beats.push(Beat::Unveil);
+        }
         beats.push(if trainer && i + 1 == opening.len() {
             Beat::LineOut(l.clone(), 1)
         } else if opening_waits(trainer, i) || (ghost_opening(opening) && !(opening.len() == 3 && i == 1)) {
@@ -641,6 +701,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
+            ShowEvent::BallDodged { ball } => beats.push(Beat::Dodge(*ball)),
             ShowEvent::ExpBar { side, from, to, max, level_up, stats } => {
                 beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up, stats: *stats });
             }
@@ -786,6 +847,17 @@ pub(super) struct Player {
     rocks: u8,
     /// How far each side's Pokemon is inside its ball (0 out, 1 in).
     pub inside: [f32; 2],
+    /// How far each side's Pokemon is pinched narrow (0 as it stands, 1 gone to a line): the unveiling's transform.
+    pub squeezed: [f32; 2],
+    /// How far each side's Pokemon has stepped (negative: back) toward the other side, in metres: a GHOST dodging a ball.
+    /// Apart from `body`, which a move's look owns.
+    pub lunge: [f32; 2],
+    /// The SILPH SCOPE has unveiled the GHOST of this battle: its box and its picture are the Pokemon's own.
+    pub unveiled: bool,
+    /// What the foe's box shows once the GHOST is unveiled (kept from `snap` while the box shows the GHOST).
+    veil: Option<BoxMon>,
+    /// The kind the foe really is in a ghost battle: its cry is that kind's, whatever picture stands on its spot.
+    ghost_cry: Option<String>,
     /// Each side's Pokemon has fainted and is gone from the stage.
     pub gone: [bool; 2],
     /// What the stage was last asked to do (read by the models), counting up with each ask; `acting` is the stage
@@ -947,15 +1019,37 @@ impl Player {
     pub fn kind_on(&self, side: usize, directed: bool, battle: &firered_native_prototype::battle::Battle) -> String {
         match self.box_of(side).filter(|_| directed) {
             Some(b) => b.kind_key(),
-            None => firered_native_prototype::battle::kind_key_of(&battle.shown_species(side)),
+            None => firered_native_prototype::battle::kind_key_of(&self.shown_species(battle, side)),
         }
+    }
+    /// The kind whose picture or model stands on `side`'s spot now: the battle's own (`Battle::shown_species`), the unveiled
+    /// GHOST's `Ghost` until the SILPH SCOPE's animation has run, and GASTLY in place of the GHOST where Setup has not made the
+    /// ghost's picture (FireRed's own, from the player's file).
+    pub fn shown_species(&self, battle: &firered_native_prototype::battle::Battle, side: usize) -> String {
+        self.shown_species_with(battle, side, ghost_picture_there())
+    }
+    fn shown_species_with(&self, battle: &firered_native_prototype::battle::Battle, side: usize, picture: bool) -> String {
+        let veiled = side == 1 && battle.ghost == firered_native_prototype::battle::Ghost::Unveiled && !self.unveiled;
+        let kind = if veiled { firered_native_prototype::battle::GHOST_KIND.to_owned() } else { battle.shown_species(side) };
+        if kind == firered_native_prototype::battle::GHOST_KIND && !picture { "Gastly".into() } else { kind }
     }
     /// The boxes show what the battle has now (the buttons are up, or a battle begins): the turn has been seen.
     pub fn snap(&mut self, battle: &firered_native_prototype::battle::Battle) {
+        self.snap_with(battle, ghost_picture_there());
+    }
+    fn snap_with(&mut self, battle: &firered_native_prototype::battle::Battle, picture: bool) {
+        use firered_native_prototype::battle::Ghost;
         for side in 0..2 {
             let m = &battle.mons[side];
-            self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), species: battle.shown_species(side), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
+            let veiled = side == 1 && battle.ghost == Ghost::Unveiled && !self.unveiled;
+            // Until the SILPH SCOPE has run, the foe is the GHOST in its box too (the real one waits in `veil`).
+            let name = if veiled { "GHOST".to_owned() } else { m.name.clone() };
+            self.boxes[side] = Some(BoxMon { side, name, species: self.shown_species_with(battle, side, picture), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
             self.balls[side] = m.poke_ball;
+            if side == 1 {
+                self.ghost_cry = (battle.ghost != Ghost::None).then(|| m.species.clone());
+                self.veil = veiled.then(|| BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
+            }
         }
     }
     /// How long a send-out on `side` lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
@@ -1052,7 +1146,9 @@ impl Player {
             }
             Beat::Cry(side, mode) => {
                 if let Some(b) = self.boxes[side].as_ref() {
-                    self.sounds.push(Ask::Cry { species: b.species.clone(), mode, pan: side_pan(side) });
+                    // FireRed plays the real kind's cry whatever picture the GHOST has (SpriteCB_MoveWildMonToRight, data[2]).
+                    let species = self.ghost_cry.clone().filter(|_| side == 1).unwrap_or_else(|| b.species.clone());
+                    self.sounds.push(Ask::Cry { species, mode, pan: side_pan(side) });
                 }
             }
             _ => {}
@@ -1150,7 +1246,7 @@ impl Player {
                         self.pose = false;
                     }
                 }
-                Some(Beat::Throw(_)) => {
+                Some(Beat::Throw(_) | Beat::Dodge(_)) => {
                     // A catch's throw is RED's own Throw clip: the same path as a send-out's.
                     self.throw_serial[0] = self.throw_serial[0].wrapping_add(1);
                 }
@@ -1284,6 +1380,62 @@ impl Player {
                     self.inside[1] = 1.;
                 }
                 self.t >= lead + THROW_SECS + FALL_SECS
+            }
+            Beat::Dodge(item) => {
+                // The ball is thrown as a catch's is, but the GHOST is not pulled in: it winds back and lunges as the ball comes (the
+                // ball's own sound at its release, SE_M_TAKE_DOWN at the lunge and again 48 frames on), and the ball drops at its feet.
+                let lead = self.release[0];
+                let arrive = lead + THROW_SECS;
+                let lunge = arrive - DODGE_LUNGE_BEFORE;
+                self.at(before, lead, Ask::Hook("ball.throw"));
+                self.at(before, lunge, Ask::Hook("ghost.dodge"));
+                self.at(before, lunge + 48. / 60., Ask::Hook("ghost.dodge"));
+                self.ball_side = 1;
+                self.ball_from = 0;
+                self.ball_hand = Some(0);
+                self.ball_item = *item;
+                self.rocks = 0;
+                self.throw_t[0] = (self.t < arrive).then_some(self.t);
+                let flown = self.t - lead;
+                if flown < 0. {
+                    self.ball = Some(Ball::Held);
+                    self.ball_clip = None;
+                } else if flown < THROW_SECS {
+                    self.ball = Some(Ball::Flying(flown / THROW_SECS));
+                    self.ball_clip = None;
+                } else {
+                    // GhostBallDodge: it falls where it struck, and is gone.
+                    self.ball = Some(Ball::Resting(0.));
+                    self.ball_clip = Some((BallClip::Fall, (flown - THROW_SECS).min(FALL_SECS)));
+                }
+                self.lunge[1] = dodge_lunge(self.t - lunge);
+                let done = self.t >= arrive + DODGE_DROP_SECS;
+                if done {
+                    self.ball = None;
+                    self.ball_clip = None;
+                    self.ball_hand = None;
+                    self.lunge = [0.; 2];
+                }
+                done
+            }
+            Beat::Unveil => {
+                // General_SilphScoped: SE_M_TELEPORT as it starts, SE_M_MINIMIZE 48 frames in; the transform pinches the GHOST away and
+                // draws the Pokemon in its place, and the box takes the Pokemon's name (HandleSpeciesGfxDataChange).
+                self.at(before, 0., Ask::Hook("ghost.teleport"));
+                self.at(before, UNVEIL_PINCH_AT, Ask::Hook("ghost.minimize"));
+                let (narrow, swapped) = unveil_squeeze(self.t);
+                self.squeezed[1] = narrow;
+                if swapped && !self.unveiled {
+                    self.unveiled = true;
+                    if let Some(real) = self.veil.take() {
+                        self.boxes[1] = Some(real);
+                    }
+                }
+                let done = self.t >= UNVEIL_SECS;
+                if done {
+                    self.squeezed = [0.; 2];
+                }
+                done
             }
             Beat::Rock => {
                 // SpriteCB_ThrowBall_InitShake / DoShake: SE_BALL at each shake.
@@ -2200,6 +2352,75 @@ fainted!".into(), id: None },
         p.sounds.clear();
         p.at(THROW_SECS, THROW_SECS, Ask::Hook("ball.bounce.1"));
         assert!(p.sounds.is_empty(), "asked once");
+    }
+
+    /// R-6, the Tower's ghost on the stage: its box and its picture are the GHOST's until the SILPH SCOPE's animation has run (GASTLY's
+    /// stand in where Setup has not made the ghost's picture), then the Pokemon's own, the cry the real kind's all along; and a ball
+    /// it dodges is flown to it, never pulls it in, and leaves nothing on the stage.
+    #[test]
+    fn a_tower_ghost_is_the_ghost_until_the_scope_unveils_it_and_dodges_the_ball() {
+        use firered_native_prototype::battle::{Battle, Data, Ghost, Mon};
+        let d = Data::source();
+        let mon = |name: &str, level| Mon::create_at_level(&d, d.species.iter().position(|s| s.name == name).unwrap(), level, [31; 6], [0; 6], 0).unwrap();
+        let mut b = Battle::new(&d, 1);
+        b.mons[0] = mon("Charmander", 20);
+        b.mons[1] = mon("Marowak", 30);
+        b.set_ghost(Ghost::Unveiled);
+        let mut p = Player::default();
+        p.begin(start_beats_from(&ghost_opening_lines(true), "Charmander", &[]));
+        assert!(p.queue.iter().position(|x| *x == Beat::Unveil).is_some_and(|i| matches!(&p.queue[i - 1], Beat::Line(l) if l.starts_with("SILPH SCOPE")) && matches!(&p.queue[i + 1], Beat::Page(l) if l.contains("was MAROWAK"))), "the animation runs between the unveiling line and the one naming it: {:?}", p.queue);
+        p.snap_with(&b, true);
+        let shown = |p: &Player| p.box_of(1).map(|x| (x.name.clone(), x.species.clone())).unwrap();
+        assert_eq!(shown(&p), ("GHOST".to_owned(), "Ghost".to_owned()));
+        assert_eq!(p.shown_species_with(&b, 1, false), "Gastly", "no picture made: GASTLY stands in");
+        let (mut asked, mut narrowest, mut unveiled_at) = (Vec::new(), 0f32, None);
+        for step in 0..4000 {
+            if p.choosing() {
+                break;
+            }
+            p.step(1. / 60., p.waiting_for_button(), false);
+            asked.append(&mut p.sounds);
+            narrowest = narrowest.max(p.squeezed[1]);
+            if p.unveiled && unveiled_at.is_none() {
+                unveiled_at = Some(step);
+                assert!(p.squeezed[1] > 0.9, "the picture is swapped at its narrowest: {}", p.squeezed[1]);
+                assert_eq!(shown(&p).0, b.mons[1].name, "the box takes the Pokemon's own name");
+            }
+        }
+        assert!(p.choosing() && unveiled_at.is_some() && narrowest > 0.99 && p.squeezed == [0.; 2], "the transform ran and ended: {narrowest}");
+        assert_eq!(shown(&p).1, "Marowak");
+        assert_eq!(p.shown_species_with(&b, 1, true), "Marowak");
+        assert!(asked.contains(&Ask::Hook("ghost.teleport")) && asked.contains(&Ask::Hook("ghost.minimize")), "{asked:?}");
+        assert!(asked.contains(&Ask::Cry { species: "Marowak".into(), mode: CryMode::Normal, pan: 25 }), "the real kind's cry: {asked:?}");
+        // Without the SCOPE the box is the GHOST's all through, and its cry is the kind behind it.
+        let mut u = Battle::new(&d, 1);
+        u.mons[1] = mon("Gastly", 15);
+        u.set_ghost(Ghost::Unknown);
+        let mut q = Player::default();
+        q.snap_with(&u, true);
+        assert_eq!(shown(&q), ("GHOST".to_owned(), "Ghost".to_owned()));
+        assert!(q.veil.is_none() && q.ghost_cry.as_deref() == Some("Gastly"));
+        // A ball it dodges: flown at it, it steps back then forward, nothing is pulled in, and the ball is gone at the end.
+        let mut r = Player::default();
+        r.begin(vec![Beat::Dodge(4), Beat::Choose]);
+        r.release = [0.5, 0.];
+        let (mut back, mut forward, mut flew, mut dodges, mut throws) = (0f32, 0f32, false, 0, 0);
+        for _ in 0..600 {
+            if r.choosing() {
+                break;
+            }
+            r.step(1. / 60., false, false);
+            flew |= matches!(r.ball, Some(Ball::Flying(_)));
+            assert_eq!(r.inside[1], 0., "a dodged ball takes nothing in");
+            back = back.min(r.lunge[1]);
+            forward = forward.max(r.lunge[1]);
+            dodges += r.sounds.iter().filter(|a| **a == Ask::Hook("ghost.dodge")).count();
+            throws += r.sounds.iter().filter(|a| **a == Ask::Hook("ball.throw")).count();
+            r.sounds.clear();
+        }
+        assert!(r.choosing() && flew && back < -0.1 && forward > 0.3, "{back} {forward}");
+        assert_eq!((dodges, throws, r.ball, r.lunge), (2, 1, None, [0.; 2]));
+        assert_eq!(turn_beats(&[ShowEvent::BallDodged { ball: 4 }], false, "GHOST", true)[0], Beat::Dodge(4));
     }
 
     /// Cmd_effectivenesssound: super effective, normal and not very effective each their sound; a miss and no effect
