@@ -80,6 +80,7 @@ STAGES = [
     ('import_letsgo_kit.py', True),
     ('import_letsgo_rooms.py', True),
     ('import_letsgo_battle.py', True),
+    ('import_letsgo_spawns.py', True),
     ('import_letsgo_trainers.py', False),
     ('import_letsgo_pokemon.py', False),
     ('import_letsgo_effects.py', 'effects'),

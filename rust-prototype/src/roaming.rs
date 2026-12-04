@@ -31,6 +31,8 @@ pub(super) struct Roamers {
     /// `roam::roamable` for the current map, worked out once per map.
     roamable: Option<(String, bool)>,
     marker: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
+    /// Let's Go's own spawn numbers per map (D-513), read once from the assets folder; empty where the import has none.
+    rules: roam::SpawnRules,
 }
 
 impl Roamers {
@@ -51,6 +53,10 @@ impl Roamers {
             cost_us: 0.,
             roamable: None,
             marker: None,
+            rules: {
+                let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+                roam::SpawnRules::load(&base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()))
+            },
         }
     }
 
@@ -163,6 +169,7 @@ pub(super) fn update(
             can_battle: party_slot.is_some(),
             repel_lead_level,
             rate_factor,
+            spawn: roamers.rules.get(&map_id),
             movement_of: &movement_of,
             blocked: &blocked,
             ready: &ready,
