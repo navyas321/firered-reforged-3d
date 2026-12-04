@@ -61,7 +61,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("shop_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     ("shop_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     // The Trainer Card.
-    ("trainer_card.rs", "close", &[K::Backspace, K::Enter, K::Escape, K::ShiftLeft, K::Space], Key(FIELD, b(B::East))),
+    ("trainer_card.rs", "close", &[K::Backspace, K::Escape, K::ShiftLeft], Key(FIELD, b(B::East))),
+    ("trainer_card.rs", "turn the card over", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
     // The town map (a wall map, and FLY's choice).
     ("town_map_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadDown))),
     ("town_map_screen.rs", "choose a town to FLY to", &[K::Space, K::Enter], Key(FIELD, b(B::South))),

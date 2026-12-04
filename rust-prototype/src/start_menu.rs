@@ -698,6 +698,7 @@ pub(super) fn draw(
             status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
             portrait: Some(portraits.picture(i)),
             tag: None,
+            held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
         })
         .collect();
     let time = play_clock(session.state.play_seconds);

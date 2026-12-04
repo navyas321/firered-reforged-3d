@@ -336,6 +336,7 @@ pub(super) fn draw(
                             status: if m.hp == 0 { Some("FNT") } else { super::start_menu::status_word(m.status) },
                             portrait: Some(portraits.picture(i)),
                             tag: None,
+                            held: firered_native_prototype::held_items::mark(data, m.held_item),
                         };
                         let here = screen.cursor == Place::Party(i);
                         let state = if held_at(Place::Party(i)) {

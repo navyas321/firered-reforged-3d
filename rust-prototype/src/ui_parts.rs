@@ -136,6 +136,8 @@ pub struct CardInfo {
     pub portrait: Option<Portrait>,
     /// A word in the accent after the chips: FIRST on the one that goes in first (D-40).
     pub tag: Option<&'static str>,
+    /// The held item's icon at the picture's lower right (party_menu.c UpdatePartyMonHeldItemSprite).
+    pub held: firered_native_prototype::held_items::Mark,
 }
 
 /// A status's badge colours: the fill and the edge of FireRed's icon for it (FNT for anything else).
@@ -305,6 +307,29 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
         disc.with_children(|d| {
             if let Some(picture) = &info.portrait {
                 picture_in(d, kit, picture, fainted, false);
+            }
+            // The held item's icon, small, where FireRed puts it: at the picture's lower right (an item's, or a MAIL's).
+            let held = match info.held {
+                firered_native_prototype::held_items::Mark::None => None,
+                firered_native_prototype::held_items::Mark::Item => Some(Icon::Item),
+                firered_native_prototype::held_items::Mark::Mail => Some(Icon::KeyItem),
+            };
+            if let Some(icon) = held {
+                d.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(t::HELD_ICON_INSET),
+                        bottom: px(t::HELD_ICON_INSET),
+                        width: px(t::HELD_ICON),
+                        height: px(t::HELD_ICON),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(t::PAPER),
+                    round(t::HELD_ICON / 2.),
+                ))
+                .with_child((ImageNode::new(kit.icons.get(icon)), Node { width: px(t::HELD_ICON * 0.75), height: px(t::HELD_ICON * 0.75), ..default() }));
             }
         });
         c.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
@@ -684,6 +709,11 @@ fn picture_in(d: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, faint
 /// A box slot (BL-3011): a disc with the Pokémon's picture, or a faint ring when empty; the cursor's slot
 /// in the accent, a held one lifted with a glow.
 pub fn box_slot(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, selected: bool, held: bool, accent: Accent) {
+    box_slot_tinted(p, kit, picture, selected, held, accent, t::UNTINTED);
+}
+
+/// `box_slot` with its picture multiplied by `tint` (the Trainer Card's photo, whose print has a colour cast).
+pub fn box_slot_tinted(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, selected: bool, held: bool, accent: Accent, tint: Color) {
     let mut e = p.spawn((
         Node {
             width: px(t::BOX_SLOT),
@@ -708,7 +738,7 @@ pub fn box_slot(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrai
             d.spawn(kit.text(t::LETTER_CARD, ch.to_string(), t::LETTER_INK));
         }
         Some(Portrait::Battle(img) | Portrait::Model(img) | Portrait::Item(img)) => {
-            d.spawn((ImageNode::new(img), Node { width: px(t::BOX_SLOT_PICTURE), height: px(t::BOX_SLOT_PICTURE), ..default() }));
+            d.spawn((ImageNode::new(img).with_color(tint), Node { width: px(t::BOX_SLOT_PICTURE), height: px(t::BOX_SLOT_PICTURE), ..default() }));
         }
         None => {}
     });
