@@ -249,6 +249,20 @@ pub const SELECTED_SHIFT: f32 = 18.;
 /// A picked-up card is lifted this much, with a stronger shadow.
 pub const PICKED_LIFT: f32 = 6.;
 pub const SHADOW_PICKED: Shadow = (11., 24., SHADOW_DARK);
+/// The card being moved (SWITCH) wears its own halo, not the selector's accent ring: a gold glow that breathes softly, on the card and on its
+/// portrait disc. Its alpha swings between these two over `MOVE_HALO_SECS`.
+pub const MOVE_HALO: (u8, u8, u8) = (255, 196, 40);
+/// The move halo's gold at `alpha` (0 to 1): the one place its colour is made.
+pub fn move_halo(alpha: f32) -> Color {
+    Color::srgba_u8(MOVE_HALO.0, MOVE_HALO.1, MOVE_HALO.2, (alpha.clamp(0., 1.) * 255.) as u8)
+}
+pub const MOVE_HALO_ALPHA: (f32, f32) = (0.55, 1.0);
+pub const MOVE_HALO_SECS: f32 = 1.6;
+pub const MOVE_HALO_BLUR: f32 = 34.;
+pub const MOVE_HALO_SPREAD: f32 = 9.;
+/// ... and a solid ring as thick as the selector's (OUTLINE_WIDTH), in the same gold, that does not pulse: the picked card reads at a glance,
+/// whichever card the selector ring is on.
+pub const MOVE_RING: Color = Color::srgb_u8(255, 196, 40);
 
 // Part sizes (design section 4).
 pub const CARD_W: f32 = 420.;
