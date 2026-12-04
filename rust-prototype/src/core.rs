@@ -951,6 +951,10 @@ pub struct Pokedex {
     pub national_enabled: bool,
     pub unown_personality: u32,
     pub spinda_personality: u32,
+    /// The forms' keys seen (`charizard_mega_x`): a form is a look on its kind's page, never a number of its own (MG-14, FV-8). A
+    /// save from before the forms has none.
+    #[serde(default)]
+    pub looks: Vec<String>,
 }
 impl Default for Pokedex {
     fn default() -> Self {
@@ -960,10 +964,21 @@ impl Default for Pokedex {
             national_enabled: false,
             unown_personality: 0,
             spinda_personality: 0,
+            looks: Vec::new(),
         }
     }
 }
 impl Pokedex {
+    /// A form is seen (a Mega Evolution in the player's own battle, or fought).
+    pub fn see_look(&mut self, key: &str) {
+        if !self.has_look(key) {
+            self.looks.push(key.to_string());
+        }
+    }
+    /// Whether the form `key` has been seen.
+    pub fn has_look(&self, key: &str) -> bool {
+        self.looks.iter().any(|k| k == key)
+    }
     fn flag(flags: &[u8], national: u16) -> bool {
         let index = usize::from(national.saturating_sub(1));
         flags

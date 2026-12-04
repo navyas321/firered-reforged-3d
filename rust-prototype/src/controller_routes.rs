@@ -70,6 +70,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("pokedex_screen.rs", "up and down the list", &[K::ArrowUp, K::KeyW, K::ArrowDown, K::KeyS], Key(FIELD, Source::Stick(Dir::Down))),
     ("pokedex_screen.rs", "jump a page", &[K::ArrowLeft, K::KeyA, K::ArrowRight, K::KeyD], Key(FIELD, b(B::DPadRight))),
     ("pokedex_screen.rs", "change the tab", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
+    ("pokedex_screen.rs", "turn to the next look", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
     // OPTION.
     ("option_screen.rs", "move in the group", &[K::ArrowUp, K::ArrowDown], Option(b(B::DPadDown))),
     ("option_screen.rs", "change the group", &[K::KeyQ, K::KeyE], Option(b(B::RightTrigger))),
