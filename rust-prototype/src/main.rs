@@ -1140,9 +1140,12 @@ fn main() {
                         },
                         // Test runs keep the window hidden so they never flash up or take focus
                         // on a PC someone is using (the controller smoke feeds synthetic input and
-                        // needs no focus). A test run asked to be fullscreen has to be shown.
+                        // needs no focus). A test run asked to be fullscreen has to be shown. Every run that
+                        // TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
+                        // added here (the story smoke was missing from the list below and drew on the screen).
                         visible: force_fullscreen
-                            || (capture.is_none()
+                            || (!test_run(&args)
+                                && capture.is_none()
                                 && !smoke
                                 && !battle_smoke
                                 && !field_smoke
