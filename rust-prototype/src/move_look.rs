@@ -358,6 +358,10 @@ struct DenseLive {
 #[derive(Component)]
 pub(super) struct LookDense;
 
+/// How many `dense` emitters the looks asked the library for and how many it made (the picture run reports both).
+pub(super) static DENSE_ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub(super) static DENSE_MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// What a `dense` emitter piece asks of the library: the kit's own numbers (count over its time, life, speed, spread, gravity, size,
 /// colours, picture) turned into the library's, with many small particles where the kit draws a few quads. `secs` is the look's
 /// length, `height` the metres of the Pokemon the piece is measured on.
@@ -571,7 +575,9 @@ pub(super) fn draw(
                     None => {
                         let spec = dense_spec_of(e, &ramp, height_of(e.on), secs, to - from, kit.picture(&e.picture));
                         let anchor = c.spawn((LookDense, Transform::from_translation(place), GlobalTransform::default(), Visibility::Inherited)).id();
+                        DENSE_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if let Some(emitter) = dense.spawn(&mut c, &spec, anchor) {
+                            DENSE_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             live_dense.push(DenseLive { piece: i, anchor, emitter, ended: false });
                         } else {
                             c.entity(anchor).despawn();

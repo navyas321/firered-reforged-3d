@@ -255,6 +255,8 @@ pub(super) fn drive(
             "materials_made_during_looks": sm.made_now.saturating_sub(sm.made_start),
             "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
             "frame_times_while_a_look_played_ms": frame_stats,
+            "dense_emitters_asked": move_look::DENSE_ASKED.load(std::sync::atomic::Ordering::Relaxed),
+            "dense_emitters_made": move_look::DENSE_MADE.load(std::sync::atomic::Ordering::Relaxed),
             "double_battle": sm.double,
             "worst_frame_ms_by_move": if sm.pictures { serde_json::json!(sm.worst_ms) } else { serde_json::Value::Null },
             "real_turn_look": sm.real_look,
