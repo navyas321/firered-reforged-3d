@@ -50,7 +50,7 @@ mod tests {
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // People from recipe 6 (0.10.4): recipe 7 gains Let's Go's own fossil and amber (0.10.5, BL-3184).
@@ -102,23 +102,23 @@ mod tests {
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you and the music of the scenes from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add music that repeats without a gap, FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes and the music of riding from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you and the music of the scenes from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes and the music of riding from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you and the music of the scenes from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry, the music of a catch, the music of the opening and the songs trainers play when they spot you, the music of the scenes and the music of riding from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Recipe 7 (BL-3250): the music of NEW GAME's opening.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the music of the opening and the songs trainers play when they spot you and the music of the scenes from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the music of the opening and the songs trainers play when they spot you, the music of the scenes and the music of riding from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
@@ -128,57 +128,67 @@ mod tests {
         let line = still_missing(&dir).unwrap();
         assert!(line.contains("GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon") && !line.contains("Bulbasaur"), "{line}");
         // Pokemon from recipe 5 (0.7.6): its Setup left the fine-tune table out (BL-3135), so recipe 6 gains MEOWTH's eyes.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions and flames drawn whole (Charmander's tail and the other fire Pokémon) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
-        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground; from recipe 10, nothing.
+        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground, recipe 11 signs standing on the ground, recipe 12 the ground flowers drawn as flowers; from recipe 12, nothing.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":8}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one, Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one, Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 2, doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":8}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors that work everywhere and Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Viridian City's lamp posts on the ground and level ground without striped steps from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":10}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add signs standing on the ground and flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":11}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add flowers drawn as flowers where flat green squares lay from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":12}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.

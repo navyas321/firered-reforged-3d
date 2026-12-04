@@ -1,6 +1,2083 @@
 {
  "_comment": "RC-24: the rooms the newest release shipped as built, AS THEY SHIPPED: each room's plan, and for each of its pieces the Let's Go part and the fitted size (names of parts and numbers only). For a room named here the importer takes exactly these parts and stops with a plain message if the player's Let's Go files do not hold one or the fitted size differs; no rule changes such a room (the plan is read against the game's by a test, rooms.json flags the same rooms as released, a test reads the names against each other). To pin the next rooms, name them when you import: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B python tools/letsgo/import_all.py <romfs> --only import_letsgo_rooms.py (or the importer itself) writes their entries here, from room-plans.json and that import; then flag them \"released\": true in rooms.json.",
  "rooms": {
+  "CeruleanCity_BikeShop": {
+   "plan": [
+    {
+     "cells": [
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "bicycle",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       1,
+       2
+      ],
+      [
+       2,
+       2
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       4,
+       2
+      ]
+     ],
+     "group": null,
+     "kind": "shelf",
+     "side": "south",
+     "size": [
+      3.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       2
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       8,
+       4
+      ]
+     ],
+     "group": [
+      2.9200000762939453,
+      3.9200000762939453
+     ],
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      2.9200000762939453
+     ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       4
+      ],
+      [
+       10,
+       4
+      ]
+     ],
+     "group": null,
+     "kind": "counter",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       10,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "counter",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       2,
+       3
+      ]
+     ],
+     "group": null,
+     "kind": "bicycle",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       4,
+       3
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       4,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "bicycle",
+     "side": "east",
+     "size": [
+      2.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       3
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       1,
+       4
+      ]
+     ],
+     "group": null,
+     "kind": "bicycle",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       2,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "bicycle",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "boxes",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       2,
+       7
+      ],
+      [
+       2,
+       8
+      ]
+     ],
+     "group": null,
+     "kind": "bicycle",
+     "side": "east",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       8
+      ]
+     ],
+     "group": null,
+     "kind": "boxes",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "bicycle": {
+     "source": "t004r04/t004r0401_00:bike_04",
+     "size": [
+      1.131,
+      1.03,
+      1.131
+     ]
+    },
+    "boxes": {
+     "source": "t004r04/t004r0401_00:box01_r025r02",
+     "size": [
+      0.707,
+      0.594,
+      0.804
+     ]
+    },
+    "counter": {
+     "source": "t011r04/t011r0411_00:counter01_t011r0411",
+     "size": [
+      4.181,
+      0.65,
+      2.182
+     ],
+     "whole": [
+      0.698,
+      1.0
+     ]
+    },
+    "plant": {
+     "source": "t004r04/t004r0401_00:bm_plant03_1",
+     "size": [
+      0.886,
+      1.299,
+      1.064
+     ]
+    },
+    "shelf": {
+     "source": "t004r04/t004r0401_00:bm_shelf08_1",
+     "size": [
+      1.154,
+      1.191,
+      0.524
+     ]
+    }
+   }
+  },
+  "CeruleanCity_Gym": {
+   "plan": [
+    {
+     "cells": [
+      [
+       8,
+       0
+      ]
+     ],
+     "group": null,
+     "kind": "picture",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       6,
+       17
+      ]
+     ],
+     "group": null,
+     "kind": "gym statue",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       10,
+       17
+      ]
+     ],
+     "group": null,
+     "kind": "gym statue",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "gym statue": {
+     "source": "t004gym/t004gym01_00:statue_set#lumps0",
+     "size": [
+      0.707,
+      1.822,
+      0.943
+     ],
+     "grouping": "closed"
+    },
+    "picture": {
+     "source": "t006r01/t006r0101_00:picture01_t006r0101#0",
+     "size": [
+      0.977,
+      0.596,
+      0.0
+     ]
+    }
+   }
+  },
+  "CeruleanCity_House1": {
+   "plan": [
+    {
+     "cells": [
+      [
+       5,
+       0
+      ],
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       0
+      ],
+      [
+       7,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       1
+      ],
+      [
+       9,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       4
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       5
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "table",
+     "side": "west",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "cupboard": {
+     "source": "t004r02/t004r0201_00:bm_shelf12",
+     "size": [
+      1.504,
+      1.882,
+      0.691
+     ]
+    },
+    "plant": {
+     "source": "t003r03/t003r0301_00:bm_plant05+bm_shelf04",
+     "size": [
+      1.78,
+      1.486,
+      0.823
+     ]
+    },
+    "table": {
+     "source": "t004r02/t004r0201_00:bm_table03",
+     "size": [
+      1.6,
+      0.66,
+      1.6
+     ]
+    },
+    "window": {
+     "source": "t004r02/t004r0201_00:bm_window05",
+     "size": [
+      0.998,
+      1.085,
+      0.107
+     ]
+    }
+   }
+  },
+  "CeruleanCity_House2": {
+   "plan": [
+    {
+     "cells": [
+      [
+       6,
+       0
+      ],
+      [
+       6,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ],
+      [
+       9,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "bookshelf",
+     "side": "south",
+     "size": [
+      2.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       2
+      ],
+      [
+       9,
+       2
+      ]
+     ],
+     "group": [
+      1.9199999570846558,
+      1.9199999570846558
+     ],
+     "kind": "boxes",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       3
+      ]
+     ],
+     "group": null,
+     "kind": "boxes",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       3,
+       4
+      ],
+      [
+       4,
+       4
+      ]
+     ],
+     "group": [
+      1.9199999570846558,
+      1.9199999570846558
+     ],
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       4,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       3,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       7
+      ],
+      [
+       9,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "north",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "bookshelf": {
+     "source": "t004r01/t004r0101_00:bm_shelf12#lumps2",
+     "size": [
+      1.504,
+      1.882,
+      0.894
+     ],
+     "grouping": "closed"
+    },
+    "boxes": {
+     "source": "t007r08/t007r0801_00:bm_container01_01_01#1",
+     "size": [
+      1.5,
+      0.99,
+      1.593
+     ]
+    },
+    "kitchen": {
+     "source": "t004r01/t004r0101_00:bm_kitchen01",
+     "size": [
+      2.75,
+      1.194,
+      0.917
+     ]
+    },
+    "plant": {
+     "source": "t004r01/t004r0101_00:bm_flower03_1+bm_shelf06",
+     "size": [
+      1.447,
+      1.326,
+      0.779
+     ]
+    },
+    "table": {
+     "source": "t004r01/t004r0101_00:bm_table03",
+     "size": [
+      1.731,
+      0.87,
+      1.767
+     ],
+     "whole": [
+      1.0,
+      1.0
+     ]
+    },
+    "window": {
+     "source": "t004r01/t004r0101_00:bm_window05",
+     "size": [
+      0.998,
+      1.085,
+      0.107
+     ]
+    }
+   }
+  },
+  "CeruleanCity_House3": {
+   "plan": [
+    {
+     "cells": [
+      [
+       7,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       0
+      ],
+      [
+       10,
+       0
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       10,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       10,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
+     ]
+    },
+    "cupboard": {
+     "source": "t004r03/t004r0301_00:bm_shelf12",
+     "size": [
+      1.504,
+      1.882,
+      0.691
+     ]
+    },
+    "kitchen": {
+     "source": "t004r03/t004r0301_00:bm_kitchen01",
+     "size": [
+      2.75,
+      1.194,
+      0.917
+     ]
+    },
+    "plant": {
+     "source": "t004r03/t004r0301_00:bm_plant03",
+     "size": [
+      0.872,
+      1.299,
+      1.074
+     ]
+    },
+    "table": {
+     "source": "t004r03/t004r0301_00:bm_table02",
+     "size": [
+      2.0,
+      0.65,
+      2.0
+     ]
+    },
+    "town map": {
+     "source": "t011r01/t011r0101_00:bm_picture01",
+     "size": [
+      1.515,
+      0.573,
+      0.001
+     ]
+    },
+    "window": {
+     "source": "t003r02/t003r0201_00:bm_window01",
+     "size": [
+      2.384,
+      1.485,
+      0.196
+     ]
+    }
+   }
+  },
+  "CeruleanCity_House4": {
+   "plan": [
+    {
+     "cells": [
+      [
+       7,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       0
+      ],
+      [
+       10,
+       0
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       10,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "kitchen",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "cupboard",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "TV",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "table",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       10,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "west",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "TV": {
+     "source": "t001r01/t001r0102_00:tv01,tv_control+table01_1",
+     "size": [
+      1.55,
+      1.187,
+      0.674
+     ]
+    },
+    "cupboard": {
+     "source": "t004r05/t004r0501_00:bm_shelf12",
+     "size": [
+      1.504,
+      1.882,
+      0.691
+     ]
+    },
+    "kitchen": {
+     "source": "t004r05/t004r0501_00:bm_kitchen01",
+     "size": [
+      2.75,
+      1.194,
+      0.917
+     ]
+    },
+    "plant": {
+     "source": "t004r05/t004r0501_00:bm_plant03",
+     "size": [
+      0.872,
+      1.299,
+      1.074
+     ]
+    },
+    "table": {
+     "source": "t004r05/t004r0501_00:bm_table02",
+     "size": [
+      2.0,
+      0.65,
+      2.0
+     ]
+    },
+    "town map": {
+     "source": "t011r01/t011r0101_00:bm_picture01",
+     "size": [
+      1.515,
+      0.573,
+      0.001
+     ]
+    },
+    "window": {
+     "source": "t003r02/t003r0201_00:bm_window01",
+     "size": [
+      2.384,
+      1.485,
+      0.196
+     ]
+    }
+   }
+  },
+  "CeruleanCity_House5": {
+   "plan": [
+    {
+     "cells": [
+      [
+       3,
+       0
+      ],
+      [
+       3,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "notice",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       4,
+       0
+      ],
+      [
+       5,
+       0
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       5,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "window",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      2.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       6,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "dresser",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       10,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "bookshelf",
+     "side": "south",
+     "size": [
+      3.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       8,
+       3
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       9,
+       5
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       9,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "table",
+     "side": "west",
+     "size": [
+      3.9200000762939453,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       5
+      ],
+      [
+       1,
+       5
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       7
+      ],
+      [
+       1,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "north",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "bookshelf": {
+     "source": "t004r06/t004r0601_00:bm_shelf12",
+     "size": [
+      1.504,
+      1.882,
+      0.691
+     ]
+    },
+    "dresser": {
+     "source": "t004r06/t004r0601_00:bm_shelf12#lumps0",
+     "size": [
+      0.92,
+      1.715,
+      0.691
+     ],
+     "grouping": "closed"
+    },
+    "notice": {
+     "source": "t004r06/t004r0601_00:bm_calendar01",
+     "size": [
+      0.478,
+      0.816,
+      0.045
+     ]
+    },
+    "plant": {
+     "source": "t008r01/t008r0101_00:bm_plant01_1",
+     "size": [
+      1.897,
+      1.519,
+      0.809
+     ]
+    },
+    "table": {
+     "source": "t004r06/t004r0601_00:bm_table02",
+     "size": [
+      2.0,
+      0.65,
+      2.0
+     ]
+    },
+    "window": {
+     "source": "t003r02/t003r0201_00:bm_window01",
+     "size": [
+      2.384,
+      1.485,
+      0.196
+     ]
+    }
+   }
+  },
+  "CeruleanCity_Mart": {
+   "plan": [
+    {
+     "cells": [
+      [
+       2,
+       0
+      ],
+      [
+       2,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "poster",
+     "side": "south",
+     "size": [
+      1.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       4,
+       1
+      ],
+      [
+       5,
+       1
+      ],
+      [
+       6,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "drinks fridge",
+     "side": "south",
+     "size": [
+      2.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ],
+      [
+       9,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "shelf",
+     "side": "south",
+     "size": [
+      2.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       1,
+       2
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       3,
+       2
+      ],
+      [
+       3,
+       3
+      ],
+      [
+       3,
+       4
+      ]
+     ],
+     "group": [
+      3.9200000762939453,
+      3.9200000762939453
+     ],
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      2.9200000762939453
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       4
+      ]
+     ],
+     "group": null,
+     "kind": "counter",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      2.9200000762939453
+     ]
+    },
+    {
+     "cells": [
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       7,
+       5
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "shelf",
+     "side": "west",
+     "size": [
+      2.9200000762939453,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       10,
+       4
+      ],
+      [
+       10,
+       5
+      ],
+      [
+       10,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "shelf",
+     "side": "west",
+     "size": [
+      2.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       1,
+       6
+      ],
+      [
+       2,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "display case",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    }
+   ],
+   "pieces": {
+    "counter": {
+     "source": "t004fs01/t004fs01_00:counter_set#lumps11",
+     "size": [
+      1.213,
+      1.15,
+      1.648
+     ],
+     "grouping": "closed"
+    },
+    "display case": {
+     "source": "t004fs01/t004fs01_00:showcase_set#lumps1",
+     "size": [
+      1.609,
+      0.65,
+      0.8
+     ],
+     "grouping": "closed"
+    },
+    "drinks fridge": {
+     "source": "t006r0307/t006r0307_00:icebox01_grp",
+     "size": [
+      1.959,
+      1.8,
+      0.86
+     ]
+    },
+    "plant": {
+     "source": "t004fs01/t004fs01_00:bm_plant01_1",
+     "size": [
+      0.921,
+      1.519,
+      0.794
+     ]
+    },
+    "poster": {
+     "source": "t006r01/t006r0101_00:picture01_t006r0101#0",
+     "size": [
+      0.977,
+      0.596,
+      0.0
+     ]
+    },
+    "shelf": {
+     "source": "t004fs01/t004fs01_00:objset05_a_01",
+     "size": [
+      2.0,
+      1.2,
+      0.75
+     ]
+    }
+   }
+  },
+  "CeruleanCity_PokemonCenter_1F": {
+   "plan": [
+    {
+     "cells": [
+      [
+       7,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       8,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "monitor",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       12,
+       0
+      ],
+      [
+       13,
+       0
+      ],
+      [
+       12,
+       1
+      ],
+      [
+       13,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "town map",
+     "side": "south",
+     "size": [
+      2.0,
+      0.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       1,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "plant",
+     "side": "east",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "bookshelf",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "first-aid box",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       11,
+       1
+      ]
+     ],
+     "group": null,
+     "kind": "PC",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       4,
+       2
+      ],
+      [
+       4,
+       3
+      ]
+     ],
+     "group": [
+      6.920000076293945,
+      2.9200000762939453
+     ],
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      0.9200000166893005,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       9,
+       2
+      ],
+      [
+       10,
+       2
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       10,
+       3
+      ]
+     ],
+     "group": null,
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ]
+     ],
+     "group": null,
+     "kind": "counter",
+     "side": "south",
+     "size": [
+      3.9200000762939453,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       5,
+       2
+      ],
+      [
+       6,
+       2
+      ]
+     ],
+     "group": null,
+     "kind": "healing machine",
+     "side": "south",
+     "size": [
+      1.9199999570846558,
+      0.9200000166893005
+     ]
+    },
+    {
+     "cells": [
+      [
+       0,
+       6
+      ]
+     ],
+     "group": null,
+     "kind": "escalator up",
+     "side": "east",
+     "size": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "cells": [
+      [
+       11,
+       6
+      ],
+      [
+       12,
+       6
+      ],
+      [
+       11,
+       7
+      ],
+      [
+       12,
+       7
+      ]
+     ],
+     "group": null,
+     "kind": "table",
+     "side": "west",
+     "size": [
+      1.9199999570846558,
+      1.9199999570846558
+     ]
+    }
+   ],
+   "pieces": {
+    "PC": {
+     "source": "r025r01/r025r0101_00:pc01_1+bm_desk02_1",
+     "size": [
+      1.486,
+      1.362,
+      0.929
+     ]
+    },
+    "bookshelf": {
+     "source": "t004pc01/t004pc01_00:bookshelf_set",
+     "size": [
+      1.501,
+      1.377,
+      0.524
+     ]
+    },
+    "counter": {
+     "source": "t004pc01/t004pc01_00:fb2558fe88db4a06964ca92fd6",
+     "size": [
+      6.851,
+      0.688,
+      4.201
+     ],
+     "whole": [
+      1.0,
+      0.695
+     ]
+    },
+    "escalator up": {
+     "source": "t001r01/t001r0102_00:floor_stairs_t001r0102_girl",
+     "size": [
+      1.5,
+      1.2,
+      1.5
+     ]
+    },
+    "first-aid box": {
+     "source": "t005r03/t005r0302_00:box02_00#5",
+     "size": [
+      0.9,
+      1.3,
+      0.8
+     ]
+    },
+    "healing machine": {
+     "source": "t007r06/t007r0601_00:machine#1",
+     "size": [
+      1.974,
+      1.518,
+      0.939
+     ]
+    },
+    "monitor": {
+     "source": "t009gym/t009gym01_00:monitor",
+     "size": [
+      2.277,
+      0.947,
+      0.0
+     ]
+    },
+    "plant": {
+     "source": "t004pc01/t004pc01_00:bm_plant01_1#lumps1",
+     "size": [
+      0.794,
+      1.519,
+      0.921
+     ],
+     "grouping": "closed"
+    },
+    "table": {
+     "source": "t004r03/t004r0301_00:bm_table02",
+     "size": [
+      2.0,
+      0.65,
+      2.0
+     ]
+    },
+    "town map": {
+     "source": "t004pc01/t004pc01_00:com_pc_map_01",
+     "size": [
+      1.516,
+      1.307,
+      0.073
+     ]
+    }
+   }
+  },
   "PalletTown_PlayersHouse_1F": {
    "plan": [
     {
@@ -1005,7 +3082,7 @@
      "source": "t001r03/t001r0301_00:desk#lumps0",
      "size": [
       1.943,
-      1.566,
+      0.774,
       0.738
      ],
      "grouping": "closed"

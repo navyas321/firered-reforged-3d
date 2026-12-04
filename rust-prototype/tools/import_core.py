@@ -379,11 +379,43 @@ assert [m['id'] for m in list_menu] == list(range(7)) and set(list_data) == set(
 choice_row_count = sum(len(m['rows']) for m in multichoice)
 assert len(multichoice) == 65 and choice_row_count == 210 and len(list_menu) == 7, (len(multichoice), choice_row_count, len(list_menu))
 choice_lists = dict(multichoice=multichoice, list_menu=list_menu)
+
+# The in-game trades (src/data/ingame_trades.h, trade_scene.c InGameTrade): the file holds both versions' rows (NIDORAN, NIDORINOA
+# and LICKITUNG differ), so it is read with firered_text and only FireRed's side is ever seen (BL-3254). The ids are
+# constants/trade.h's INGAME_TRADE_*.
+trade_ids = {k: int(v) for k, v in re.findall(r'#define (INGAME_TRADE_\w+)\s+(\d+)', read('include/constants/trade.h'))}
+trade_text = firered_text(read('src/data/ingame_trades.h'))
+in_game_trades = [None] * len(trade_ids)
+for const, body in re.findall(r'\[(INGAME_TRADE_\w+)\]\s*=\s*\{(.*?)\n\s*\}', trade_text, re.S):
+    def field(name, pattern=r'([^,\n]+?)'):
+        found = re.search(r'\.' + name + r'\s*=\s*' + pattern + r'\s*(?:,|$)', body, re.M)
+        assert found, (const, name)
+        return found[1].strip()
+    def text_of(name):
+        return re.search(r'\.' + name + r'\s*=\s*_\("([^"]*)"\)', body)[1]
+    def numbers(name):
+        return [int(n) for n in re.search(r'\.' + name + r'\s*=\s*\{([^}]*)\}', body)[1].split(',')]
+    in_game_trades[trade_ids[const]] = dict(
+        key=const, nickname=text_of('nickname'), species=ids[field('species')], ivs=numbers('ivs'),
+        ability_num=int(field('abilityNum')), ot_id=int(field('otId')), conditions=numbers('conditions'),
+        personality=int(field('personality'), 0), held_item=ids[field('heldItem')], mail_num=int(field('mailNum')),
+        ot_name=text_of('otName'), ot_female=field('otGender') == 'FEMALE', sheen=int(field('sheen')),
+        requested_species=ids[field('requestedSpecies')])
+assert all(in_game_trades) and len(in_game_trades) == 9, in_game_trades
+# gSpeciesNames (src/data/text/species_names.h): the names FireRed's texts say ("MR. MIME", "FARFETCH'D", "NIDORAN" with its sign).
+species_labels = {str(ids[k]): v for k, v in re.findall(r'\[(SPECIES_\w+)\]\s*=\s*_\("([^"]*)"\)', read('src/data/text/species_names.h')) if k in ids}
+assert species_labels[str(ids['SPECIES_MR_MIME'])] == 'MR. MIME' and species_labels[str(ids['SPECIES_FARFETCHD'])] == "FARFETCH'D" and species_labels[str(ids['SPECIES_NIDORAN_F'])] == 'NIDORAN\u2640'
+by_key = {t['key']: t for t in in_game_trades}
+# FireRed's side, by FireRed's own rows (the LeafGreen rows are MR. NIDO / NINO and ask a SLOWBRO).
+assert (by_key['INGAME_TRADE_NIDORAN']['nickname'], by_key['INGAME_TRADE_NIDORAN']['species'], by_key['INGAME_TRADE_NIDORAN']['requested_species']) == ('MS. NIDO', ids['SPECIES_NIDORAN_F'], ids['SPECIES_NIDORAN_M'])
+assert (by_key['INGAME_TRADE_NIDORINOA']['nickname'], by_key['INGAME_TRADE_NIDORINOA']['species']) == ('NINA', ids['SPECIES_NIDORINA'])
+assert by_key['INGAME_TRADE_LICKITUNG']['requested_species'] == ids['SPECIES_GOLDUCK']
+assert by_key['INGAME_TRADE_MR_MIME']['requested_species'] == ids['SPECIES_ABRA'] and by_key['INGAME_TRADE_MR_MIME']['personality'] == 0x9cae
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, encounter_songs=encounter_songs,
-    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets)
+    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, in_game_trades=in_game_trades, species_labels=species_labels)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
-    counts=dict(species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu))), indent=2)+'\n')
+    counts=dict(species=len(species), moves=len(moves), items=len(item_data), item_effects=len(item_effects), choice_sets=len(multichoice), choice_rows=choice_row_count, choice_list_menus=len(list_menu), in_game_trades=len(in_game_trades))), indent=2)+'\n')
 print(f'Imported {len(species)} species entries, {len(moves)} moves, {len(item_data)} items and six growth tables.')
 print(f'Imported {len(trainers)} trainers; left out {len(dropped)} with no Pokemon (Ruby and Sapphire leftovers)')

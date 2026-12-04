@@ -69,6 +69,64 @@ struct FishStats {
     pressed_at: Option<f32>,
 }
 
+/// What the DIG run saw.
+#[derive(Default)]
+struct DigStats {
+    gave: bool,
+    /// 0 walking into the cave, 1 the keys in the cave, 2 landed (waiting for the field to let him go), 3 the keys in the CENTER, 4 done.
+    phase: u8,
+    step: u8,
+    wait: u32,
+    /// The Pokemon's scene was drawn, the spin turned him to three facings, he rose, and where he landed.
+    saw_scene: bool,
+    facings: std::collections::HashSet<(i32, i32)>,
+    peak_lift: f32,
+    landed: Option<(String, Cell)>,
+    landed_at: f32,
+    free_after: Option<bool>,
+    /// In the CENTER: the card's note (FireRed's refusal) and whether he stayed where he was.
+    refusal: String,
+    stayed: bool,
+}
+
+#[derive(Default)]
+struct EscStats {
+    gave: bool,
+    /// 0 walking into the cave, 1 the rope in the cave, 2 the rope in the CENTER, 3 done.
+    phase: u8,
+    step: u8,
+    wait: u32,
+    line: String,
+    ropes_before: u16,
+    ropes_after: Option<u16>,
+    facings: std::collections::HashSet<(i32, i32)>,
+    landed: Option<(String, Cell)>,
+    refusal: String,
+    refused: bool,
+    ropes_end: Option<u16>,
+    /// When he landed (seconds), and whether the field has let him go four seconds later.
+    landed_at: f32,
+    free_after: Option<bool>,
+    /// The strip's pictures taken, the phase last seen and how long it has stood (seconds).
+    taken: usize,
+    seen: super::escape_scene::Phase,
+    since: f32,
+    /// What the lift and the arrival showed: the highest the model was, and that it came down to the ground.
+    peak_lift: f32,
+    came_down: bool,
+}
+
+const ESC_STILLS: [&str; 6] = ["line", "spin", "lift", "arrive-high", "arrive-spin", "landed"];
+/// `--roam-smoke escape <dir>`: where the strip's pictures go.
+fn esc_args() -> &'static Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        // The pictures go where the run was told, else beside the game (the smoke set's run folder).
+        a.iter().position(|x| x == "--roam-smoke").and_then(|i| a.get(i + 2)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("escape-stills"))))
+    })
+}
+
 #[derive(Default)]
 struct CountStats {
     frames: u32,
@@ -108,9 +166,16 @@ pub(super) enum Mode {
     Count,
     /// Pictures of a person talked to, through the game's own path (talk_stills.rs): its own driver and result.
     Talk,
+    /// The ESCAPE ROPE through the player's own keys (BL-3258): walks from Route 4 into Mt. Moon, opens the BAG, uses the rope
+    /// (the line, the spin, the warp to the cave's door), then tries it in the POKeMON CENTER (FireRed's refusal).
+    Escape,
     /// The strip of fishing (BL-3256): `--roam-smoke fish <dir>` casts the OLD ROD at Viridian City's pond until it has six
     /// pictures (the cast, two moments of the dots, the bite, the line, the battle); `<dir>/fish-NN-<name>.png`.
     Fish,
+    /// DIG through the player's own keys (0.13.0 T-6): walks from Route 4 into Mt. Moon, opens the START MENU, the POKeMON screen and the first
+    /// Pokemon's card, chooses DIG (the Pokemon's scene, then the spin, the lift, the warp and the arrival at the cave's door) and, in the
+    /// POKeMON CENTER, chooses it again (FireRed's "Can't use that here.").
+    Dig,
 }
 
 /// The felt-hitch walk: map and seconds on it.
@@ -132,6 +197,8 @@ impl Mode {
             Some("count") => Self::Count,
             Some("fish") => Self::Fish,
             Some("talk") => Self::Talk,
+            Some("escape") => Self::Escape,
+            Some("dig") => Self::Dig,
             _ => Self::Route1,
         }
     }
@@ -140,6 +207,7 @@ impl Mode {
             Self::Route22 => "route22",
             Self::MtMoon | Self::MtMoonBaseline => "mt_moon_1f",
             Self::Count => count_args().0.as_str(),
+            Self::Escape | Self::Dig => "route4",
             Self::Fish => "viridian",
             _ => "route1",
         }
@@ -160,7 +228,9 @@ enum Stage {
     After,
     Walk,
     Count,
+    Escape,
     Fish,
+    Dig,
 }
 
 #[derive(Resource, Default)]
@@ -209,7 +279,9 @@ pub(super) struct RoamSmoke {
     all_over: u32,
     was_battle: bool,
     count: CountStats,
+    esc: EscStats,
     fish: FishStats,
+    dig: DigStats,
 }
 
 /// Two grass tiles one above the other on the map, for walking up and down.
@@ -248,7 +320,7 @@ pub(super) fn drive(
     roamers: Res<roaming::Roamers>,
     time: Res<Time>,
     mut fishing: ResMut<super::fishing_scene::FishingScene>,
-    (bag, menu): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>),
+    (bag, menu, team): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::team_screen::Team>),
 ) {
     if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
         return;
@@ -286,6 +358,24 @@ pub(super) fn drive(
                 return;
             }
             let map = sm.mode.map();
+            if sm.mode == Mode::Dig {
+                // Route 4, one step south of the cave's mouth, facing north; the POKeMON CENTER's refusal comes last.
+                s.place("route4", Cell(19, 6), Some(Cell(0, -1)));
+                s.game.elevation = s.world.map("route4").elevation(Cell(19, 6));
+                sm.dig.wait = 40;
+                set_stage(&mut sm, Stage::Dig);
+                return;
+            }
+            if sm.mode == Mode::Escape {
+                // The POKeMON CENTER first (the refusal), then Route 4, one step south of the cave's mouth, facing north.
+                let center = "route4_center";
+                let at = s.world.map(center).spawn;
+                s.place(center, at, None);
+                sm.esc.phase = 2;
+                sm.esc.wait = 40;
+                set_stage(&mut sm, Stage::Escape);
+                return;
+            }
             if sm.mode == Mode::Fish {
                 // Stand on land where FireRed's CanFish accepts the cell in front (Viridian City's pond), facing the water.
                 let found = {
@@ -414,6 +504,251 @@ pub(super) fn drive(
             }
         }
         Stage::Count => sm.seconds += time.delta_secs(),
+        Stage::Escape => {
+            sm.seconds += time.delta_secs();
+            let now = sm.seconds;
+            let rope = session.data.ids["ITEM_ESCAPE_ROPE"];
+            if !sm.esc.gave {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.bag.add(data, &mut state.events, rope, 2);
+                sm.esc.gave = true;
+            }
+            let ropes = |session: &persistence::Session| super::bag_screen::items(session, 0).iter().find(|(id, _)| *id == rope).map_or(0, |(_, q)| *q);
+            let mut tap = |k: KeyCode| {
+                keys.release(k);
+                keys.press(k);
+            };
+            if now < 3. {
+                return;
+            }
+            if sm.esc.phase == 0 {
+                if s.game.map == "route4" {
+                    // Walking north onto the cave's mouth, as the player does.
+                    keys.release(KeyCode::ArrowUp);
+                    keys.press(KeyCode::ArrowUp);
+                } else if s.game.map == "mt_moon_1f" && !s.game.busy() {
+                    sm.esc.phase = 1;
+                    sm.esc.step = 0;
+                    sm.esc.wait = 40;
+                }
+                return;
+            }
+            if sm.esc.phase == 4 {
+                // Four seconds on: the field has let him go (the map's entry scripts are over), unless a battle has begun.
+                if now - sm.esc.landed_at > 4. {
+                    sm.esc.free_after = Some(!s.game.script_locked);
+                    sm.esc.phase = 3;
+                }
+                return;
+            }
+            if sm.esc.phase >= 3 {
+                return;
+            }
+            // The effect under way: the line, the spin, the warp.
+            if sm.esc.step >= 6 && sm.esc.phase == 1 {
+                sm.esc.facings.insert((s.game.facing.0, s.game.facing.1));
+                if let Some((_, lines, i)) = &s.game.dialogue {
+                    sm.esc.line = lines[*i].clone();
+                }
+                sm.esc.wait = sm.esc.wait.saturating_sub(1);
+                if sm.esc.step == 6 && s.game.dialogue.is_some() && sm.esc.wait == 0 {
+                    tap(KeyCode::Space);
+                    sm.esc.step = 7;
+                } else if sm.esc.step == 7 && s.game.map == "route4" {
+                    // Where the warp put him (a trainer may see him afterwards: that is FireRed's own rule).
+                    sm.esc.landed = Some((s.game.map.clone(), s.game.position));
+                    sm.esc.ropes_after = Some(ropes(&session));
+                    sm.esc.landed_at = now;
+                    sm.esc.phase = 4;
+                }
+                return;
+            }
+            sm.esc.wait = sm.esc.wait.saturating_sub(1);
+            if sm.esc.wait > 0 {
+                return;
+            }
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.esc.step {
+                0 => {
+                    tap(KeyCode::Enter);
+                    sm.esc.step = 1;
+                    sm.esc.wait = 20;
+                }
+                1 => {
+                    if !menu.open {
+                        sm.esc.step = 0;
+                    } else if menu.current(true, has_dex) == Some(super::start_menu::Entry::Bag) {
+                        tap(KeyCode::Space);
+                        sm.esc.step = 2;
+                        sm.esc.wait = 20;
+                    } else {
+                        tap(KeyCode::ArrowDown);
+                        sm.esc.wait = 8;
+                    }
+                }
+                2 => {
+                    if bag.open && bag.pocket != 0 {
+                        tap(KeyCode::KeyQ);
+                        sm.esc.wait = 8;
+                    } else if bag.open {
+                        sm.esc.step = 3;
+                    }
+                }
+                3 => {
+                    let want = super::bag_screen::items(&session, 0).iter().position(|(id, _)| *id == rope).unwrap_or(0);
+                    let at = bag.cursors[0];
+                    if at < want {
+                        tap(KeyCode::ArrowDown);
+                        sm.esc.wait = 6;
+                    } else if at > want {
+                        tap(KeyCode::ArrowUp);
+                        sm.esc.wait = 6;
+                    } else {
+                        tap(KeyCode::Space);
+                        sm.esc.step = 4;
+                        sm.esc.wait = 10;
+                    }
+                }
+                4 => {
+                    // USE.
+                    tap(KeyCode::Space);
+                    sm.esc.step = 5;
+                    sm.esc.wait = 15;
+                }
+                5 => {
+                    if let super::bag_screen::Mode::Message(m) = &bag.mode {
+                        // In the CENTER: FireRed's refusal, nothing used up; then out of the menus and on to Route 4.
+                        sm.esc.refused = m.contains("isn't the time to use that");
+                        sm.esc.refusal = m.clone();
+                        sm.esc.ropes_end = Some(ropes(&session));
+                        sm.esc.ropes_before = ropes(&session);
+                        sm.esc.step = 8;
+                        sm.esc.wait = 10;
+                    } else if !bag.open && sm.esc.phase == 1 {
+                        sm.esc.step = 6;
+                        sm.esc.wait = 40;
+                    }
+                }
+                8 => {
+                    if bag.open || menu.open {
+                        tap(KeyCode::ShiftLeft);
+                        sm.esc.wait = 12;
+                    } else {
+                        s.place("route4", Cell(19, 6), Some(Cell(0, -1)));
+                        s.game.elevation = s.world.map("route4").elevation(Cell(19, 6));
+                        sm.esc.phase = 0;
+                        sm.esc.step = 0;
+                        sm.esc.wait = 40;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Stage::Dig => {
+            // DIG through the player's own keys: the START MENU, POKeMON, the first Pokemon's card, the entry after SUMMARY (its field move).
+            sm.seconds += time.delta_secs();
+            let now = sm.seconds;
+            if !sm.dig.gave {
+                let dig = session.data.ids["MOVE_DIG"];
+                if let Some(m) = session.state.party.get_mut(0) {
+                    m.moves[3] = dig;
+                    sm.dig.gave = true;
+                }
+                return;
+            }
+            let mut tap = |k: KeyCode| {
+                keys.release(k);
+                keys.press(k);
+            };
+            if now < 3. {
+                return;
+            }
+            match sm.dig.phase {
+                0 => {
+                    // Walking north onto the cave's mouth, as the player does.
+                    if s.game.map == "route4" {
+                        keys.release(KeyCode::ArrowUp);
+                        keys.press(KeyCode::ArrowUp);
+                    } else if s.game.map == "mt_moon_1f" && !s.game.busy() {
+                        sm.dig.phase = 1;
+                        sm.dig.step = 0;
+                        sm.dig.wait = 40;
+                    }
+                    return;
+                }
+                2 => {
+                    // Four seconds after landing: the field has let him go (the map's entry scripts are over).
+                    if now - sm.dig.landed_at > 4. {
+                        sm.dig.free_after = Some(!s.game.script_locked);
+                        let center = "route4_center";
+                        let at = s.world.map(center).spawn;
+                        s.place(center, at, None);
+                        sm.dig.phase = 3;
+                        sm.dig.step = 0;
+                        sm.dig.wait = 60;
+                    }
+                    return;
+                }
+                4 => return,
+                _ => {}
+            }
+            // Phases 1 (in the cave) and 3 (in the CENTER) press the same keys.
+            sm.dig.wait = sm.dig.wait.saturating_sub(1);
+            if sm.dig.wait > 0 {
+                return;
+            }
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.dig.step {
+                0 => {
+                    tap(KeyCode::Enter);
+                    sm.dig.step = 1;
+                    sm.dig.wait = 20;
+                }
+                1 => {
+                    if !menu.open {
+                        sm.dig.step = 0;
+                    } else if menu.current(true, has_dex) == Some(super::start_menu::Entry::Pokemon) {
+                        tap(KeyCode::Space);
+                        sm.dig.step = 2;
+                        sm.dig.wait = 40;
+                    } else {
+                        tap(KeyCode::ArrowDown);
+                        sm.dig.wait = 8;
+                    }
+                }
+                2 => {
+                    // A on the first Pokemon: its card.
+                    tap(KeyCode::Space);
+                    sm.dig.step = 3;
+                    sm.dig.wait = 25;
+                }
+                3 => {
+                    // One to the right of SUMMARY: DIG, the field move after it (field_move.rs).
+                    tap(KeyCode::ArrowRight);
+                    sm.dig.step = 4;
+                    sm.dig.wait = 15;
+                }
+                4 => {
+                    tap(KeyCode::Space);
+                    sm.dig.step = 5;
+                    sm.dig.wait = 20;
+                }
+                _ => {
+                    if sm.dig.phase == 1 {
+                        if s.game.map == "route4" {
+                            sm.dig.landed = Some((s.game.map.clone(), s.game.position));
+                            sm.dig.landed_at = now;
+                            sm.dig.phase = 2;
+                        }
+                    } else {
+                        // In the CENTER the card stays open with FireRed's refusal, and he stays where he is.
+                        sm.dig.refusal = team.note.clone().unwrap_or_default();
+                        sm.dig.stayed = s.game.map == "route4_center" && team.open;
+                        sm.dig.phase = 4;
+                    }
+                }
+            }
+        }
         Stage::Fish => {
             // The strip goes through the player's own keys: the START MENU, the BAG's KEY ITEMS, the OLD ROD, USE. First
             // facing land (FireRed's refusal), then facing the water (the cast), again after a cast that did not bite.
@@ -546,6 +881,7 @@ pub(super) fn check(
     warmer: Res<super::models::Warmer>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
+    escape: Res<super::escape_scene::EscapeScene>,
     (fishing, field): (Res<super::fishing_scene::FishingScene>, Res<super::field_screen::Field>),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -675,6 +1011,80 @@ pub(super) fn check(
         Mode::Baseline | Mode::MtMoonBaseline => {
             if sm.stage == Stage::Touch {
                 finish = Some(roamers.state.roamers.is_empty() && error.is_none());
+            }
+        }
+        Mode::Escape => {
+            // The pictures of the effect, in order, each at its moment.
+            use super::escape_scene::Phase;
+            let dt = time.delta_secs();
+            if escape.phase == sm.esc.seen {
+                sm.esc.since += dt;
+            } else {
+                sm.esc.seen = escape.phase;
+                sm.esc.since = 0.;
+            }
+            let (phase, since, lift) = (escape.phase, sm.esc.since, escape.lift);
+            sm.esc.peak_lift = sm.esc.peak_lift.max(lift);
+            sm.esc.came_down |= phase == Phase::Land && lift == 0.;
+            let due = match sm.esc.taken {
+                0 => phase == Phase::Line && since > 0.3,
+                1 => phase == Phase::Spin && since > 0.45,
+                2 => phase == Phase::Lift && lift > 3.5,
+                3 => phase == Phase::Land && lift > 3.0,
+                4 => phase == Phase::Land && lift == 0. && since > 0.1,
+                5 => phase == Phase::Idle && sm.esc.came_down && since > 0.8,
+                _ => false,
+            };
+            if due {
+                if let Some(dir) = esc_args().clone() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let file = format!("escape-{:02}-{}.png", sm.esc.taken + 1, ESC_STILLS[sm.esc.taken]);
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
+                }
+                sm.esc.taken += 1;
+            }
+            if sm.esc.phase == 3 || sm.frame > 40_000 || error.is_some() {
+                let e = &sm.esc;
+                let ok = e.line.contains("used the ESCAPE ROPE")
+                    && e.ropes_after == Some(e.ropes_before - 1)
+                    && e.landed == Some(("route4".to_string(), Cell(19, 6)))
+                    && e.facings.len() >= 3
+                    && e.refused
+                    && e.free_after == Some(true)
+                    && e.peak_lift > 5.
+                    && e.came_down
+                    && e.ropes_end == Some(e.ropes_before);
+                let note = format!(
+                    "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; free four seconds after landing {:?}; end state map {} at {:?}, locked {}, battle {}",
+                    e.refusal, e.refused, e.ropes_end, e.line, e.ropes_before, e.ropes_after, e.facings.len(), e.landed, e.free_after, s.game.map, s.game.position, s.game.script_locked, battle.active
+                );
+                sm.notes.push(note);
+                finish = Some(error.is_none() && ok);
+            }
+        }
+        Mode::Dig => {
+            use super::escape_scene::Phase;
+            let d = &mut sm.dig;
+            d.saw_scene |= field.fx.is_some();
+            if matches!(escape.phase, Phase::Spin | Phase::Lift) {
+                d.facings.insert((s.game.facing.0, s.game.facing.1));
+            }
+            d.peak_lift = d.peak_lift.max(escape.lift);
+            if d.phase >= 4 || sm.frame > 40_000 || error.is_some() {
+                let d = &sm.dig;
+                let ok = d.saw_scene
+                    && d.facings.len() >= 3
+                    && d.peak_lift > 5.
+                    && d.landed == Some(("route4".to_string(), Cell(19, 6)))
+                    && d.free_after == Some(true)
+                    && d.refusal.contains("Can't use that here")
+                    && d.stayed;
+                let note = format!(
+                    "dig: the Pokemon's scene {}; {} facings in the spin; peak lift {:.1}; landed {:?}; free four seconds after landing {:?}; in the CENTER the card said {:?}, stayed {}; end state map {} at {:?}, locked {}, battle {}",
+                    d.saw_scene, d.facings.len(), d.peak_lift, d.landed, d.free_after, d.refusal, d.stayed, s.game.map, s.game.position, s.game.script_locked, battle.active
+                );
+                sm.notes.push(note);
+                finish = Some(error.is_none() && ok);
             }
         }
         Mode::Fish => {

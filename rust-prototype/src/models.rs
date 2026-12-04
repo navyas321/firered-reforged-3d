@@ -12,6 +12,8 @@ use std::time::Duration;
 #[derive(Clone, Copy)]
 pub(super) enum Role {
     Player,
+    /// The Pokemon of a field move's scene (field_move.rs): out of its ball beside RED, its attack towards the target, back.
+    FieldMove,
     Npc(u16),
     Battle(usize),
     /// A wild Pokémon roaming the grass (roaming.rs).
@@ -29,6 +31,9 @@ pub(super) enum Role {
     Shown,
     /// A team member drawn once into a card portrait (portraits.rs), on its own render layer.
     Portrait(usize),
+    /// The Pokemon the player rides (R6): follows the player's model (ride_mount), drawn at the native size its rider motions
+    /// were made for.
+    Mount,
 }
 /// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
 /// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
@@ -42,10 +47,29 @@ fn grow(root: &mut Character, now: f32) -> f32 {
     let t = ((now - from) / 0.3).clamp(0., 1.);
     (t * t * (3. - 2. * t)).max(0.01)
 }
+/// Where a model is: its picture is not drawn until it is `Ready`; a person's stand-in block is drawn only if the model
+/// is `Failed` (or there is none), never while it is `Pending`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Load {
+    Pending,
+    Ready,
+    Failed,
+}
+/// Marks a model whose scene or any file under it failed to load (the asset server says so), so nothing waits for it.
+pub(super) fn watch_loads(server: Res<AssetServer>, mut roots: Query<(&mut Character, &SceneRoot)>) {
+    for (mut root, scene) in &mut roots {
+        if !root.ready && !root.failed && matches!(server.recursive_dependency_load_state(scene.0.id()), bevy::asset::RecursiveDependencyLoadState::Failed(_)) {
+            eprintln!("[slice-model] FAILED to load {}", root.key);
+            root.failed = true;
+        }
+    }
+}
 #[derive(Component)]
 pub(super) struct Character {
     pub key: String,
     pub ready: bool,
+    /// Its scene (or a file it needs) failed to load: it will never be ready (`watch_loads`).
+    pub failed: bool,
     role: Role,
     previous: Option<Vec3>,
     /// The clip a movement plays and its rate, chosen once for the movement (gait.rs); `motion` is the clip asked for.
@@ -66,13 +90,19 @@ pub(super) struct Character {
     /// A trainer: the director's send-out count last seen (its Throw clip plays once for each), and its defeat was shown.
     throw_seen: u32,
     beaten_shown: bool,
+    /// A field move's Pokemon has played its attack.
+    attacked: bool,
     /// A person: the bows its script movement has made it take that were played (the Bow clip, once each).
     bows_seen: u32,
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
+    /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
+    ride_rate: f32,
+    /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
+    rider_lift: f32,
 }
-struct Model {
+pub(super) struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
     /// few hundred MB in memory if all were loaded at start), and dropped when nothing shows it.
     path: String,
@@ -117,6 +147,12 @@ struct Model {
     /// of it, the rider at 1), and the length in seconds of its RideIdle and RideWalk.
     ride_scale: f32,
     ride_s: [f32; 2],
+    /// RD-1: the files make the kind a water rider (the importer's `ride_medium`): not ridden on land. And the ride-walk speed,
+    /// metres a second at the size drawn.
+    ride_water: bool,
+    ride_speed: f32,
+    /// The highest point of the ride pose at the size drawn, metres (the importer's `ride_top_m`; 0 when it says none).
+    ride_top: f32,
     /// How high the importer raised the model to stand it on the floor, metres (0 where it says none).
     lift_m: f32,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
@@ -246,6 +282,13 @@ impl Catalog {
     /// RD-1: the kind can be ridden (the importer read it from the made files; nothing is listed here).
     pub(super) fn rideable(&self, key: &str) -> bool {
         self.0.get(key).is_some_and(|m| m.rideable)
+    }
+    /// RD-1: the Pokemon of Pokedex number `dex` as a mount for the land, if its made model carries the riding motions and the
+    /// files do not make it a water rider (the manifest's `rideable` and `ride_medium`): the model's key, the Mount (its speed from the
+    /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
+    /// ride-walk speed in metres a second at that size.
+    pub(super) fn land_mount(&self, dex: u16) -> Option<LandMount> {
+        land_mount_in(&self.0, dex)
     }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
@@ -547,6 +590,9 @@ pub(super) struct Scenery {
     /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
     /// kit draws no door of its own there.
     pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
+    /// BL-3264: the FireRed sign cells each map's Let's Go signs were moved onto (the import's `fit.signs`); the game
+    /// stands its signpost on every other signpost.
+    pub signs: HashMap<String, Vec<firered_native_prototype::Cell>>,
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
@@ -953,6 +999,10 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         if !doors.is_empty() {
             out.doors.insert(map.clone(), doors);
         }
+        let signs = entry["fit"]["signs"].as_array().into_iter().flatten()
+            .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))
+            .collect();
+        out.signs.insert(map.clone(), signs);
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         if let Some(h) = heights {
@@ -1087,7 +1137,7 @@ pub(super) struct Thing {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, ride: None, bows_seen: 0 },
+        Character::new(key, role),
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -1162,9 +1212,28 @@ pub(super) fn setup(
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
 }
+/// A kind the made files let carry RED on land (RD-1): its model's key, the ride-walk speed (metres a second at the size it is
+/// made), the factor the mount is drawn at, how high the rider's origin goes, and how high the mount's ride pose reaches at that size.
+pub(super) struct LandMount {
+    pub key: String,
+    pub speed: f32,
+    pub scale: f32,
+    pub lift: f32,
+    pub top: f32,
+}
+/// land_mount over the catalog's models.
+pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
+    let (key, m) = models.iter().find(|(_, m)| m.dex == dex && dex != 0)?;
+    if !m.rideable || m.ride_water {
+        return None;
+    }
+    let red = models.get("red")?;
+    let mount = 1. / m.ride_scale;
+    Some(LandMount { key: key.clone(), speed: m.ride_speed / m.ride_scale, scale: mount, lift: mount * m.lift_m - red.lift_m, top: m.ride_top * mount })
+}
 /// A manifest entry of assets/models/slice-models.json as the catalog holds it: everything the importers wrote, with the
 /// defaults of an import from before it.
-fn model_from_entry(entry: &serde_json::Value) -> Model {
+pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
     let mut speeds = [0.; 3];
     for (i, v) in entry["clip_speed"].as_array().into_iter().flatten().take(3).enumerate() {
         speeds[i] = v.as_f64().unwrap_or(0.) as f32;
@@ -1191,6 +1260,9 @@ fn model_from_entry(entry: &serde_json::Value) -> Model {
         rideable: entry["rideable"].as_bool().unwrap_or(false),
         ride_scale: entry["ride_scale"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(1.) as f32,
         ride_s: [seconds("RideIdle"), seconds("RideWalk")],
+        ride_water: entry["ride_medium"].as_str() == Some("water"),
+        ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
+        ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
     }
 }
@@ -1371,7 +1443,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>),
+    (roamers, mut director, team, close, replay, lift): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -1416,13 +1488,35 @@ pub(super) fn update(
             Role::Player => {
                 let yaw = if s.free_active && !s.game.script_locked { s.free.yaw }
                     else { (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32) };
-                transform.translation = s.displayed + Vec3::Y * 0.025;
+                // Lifted off the ground while the ESCAPE ROPE's effect has him up (escape_scene.rs); the camera stays where he was.
+                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0);
                 // Turn towards the heading over a few frames instead of snapping.
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
                 p.red_model && !close.0
+            }
+            Role::FieldMove => {
+                let Some(fx) = field.fx.as_ref() else {
+                    c.entity(entity).despawn();
+                    continue;
+                };
+                let pose = firered_native_prototype::field_move::pose(fx.frames);
+                // Beside RED, to the left of the way he faces, a step ahead; turned to the cell it works on.
+                let face = Vec3::new(s.game.facing.0 as f32, 0., s.game.facing.1 as f32);
+                let side = Vec3::new(face.z, 0., -face.x);
+                let at = s.displayed + side * 0.9 + face * 0.4;
+                let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
+                transform.translation = at + Vec3::Y * 0.025;
+                transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                if pose.attack && !root.attacked && root.ready {
+                    root.attacked = true;
+                    root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                    root.acting = true;
+                }
+                p.pokemon_models && !battle.active
             }
             Role::Npc(id) => {
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
@@ -1442,11 +1536,19 @@ pub(super) fn update(
                         continue;
                     }
                 }
-                match thing {
+                let mut shown = match thing {
                     Some(t) if t.pokemon => p.pokemon_models,
                     Some(_) => true,
                     None => p.trainer_models,
+                };
+                // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
+                if let Some(f) = field.actors.cut_frames(id) {
+                    let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
+                    let base = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                    transform.scale = Vec3::new(base * (1. - 0.4 * split), base * (1. - 0.6 * split), base * (1. - 0.4 * split));
+                    shown &= f < firered_native_prototype::actors::CUT_TREE_ANIMATION || f % 2 == 0;
                 }
+                shown
             }
             Role::Wild(id) => {
                 let Some((at, r)) = roamers.drawn(id) else {
@@ -1524,7 +1626,7 @@ pub(super) fn update(
                 battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting)
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
-            Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => true,
+            Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => true,
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
                 // opening to its end (a wild battle has none: no key).
@@ -1594,6 +1696,7 @@ pub(super) fn update(
                 }
             }
             Role::Npc(id) => (walking, field.actors.pace(id)),
+            Role::FieldMove => (false, None),
             Role::Wild(id) => match roamers.state.get(id) {
                 Some(r) if r.moving() => match r.movement {
                     firered_native_prototype::roam::Movement::Walk(v) => (true, Some(v)),
@@ -1601,7 +1704,7 @@ pub(super) fn update(
                 },
                 _ => (false, None),
             },
-            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => (false, None),
+            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !battle.active;
         let stride = catalog.0.get(&root.key).map_or([0.; 3], |m| m.stride);
@@ -1610,6 +1713,23 @@ pub(super) fn update(
         root.motion = mover.clip;
         root.rate = mover.rate;
         root.mover = mover;
+        // Riding (R6): RED plays his rider motion for the mount, raised to sit on it (the mount follows him, ride_mount).
+        if matches!(root.role, Role::Player) {
+            match s.game.mount.filter(|_| firered_native_prototype::riding::rider_shown(true, battle.active)).and_then(|m| catalog.land_mount(m.species).map(|r| (m, r))) {
+                Some((mount, r)) => {
+                    let (lift, native) = (r.lift, r.speed);
+                    let walking = root.motion != 0;
+                    root.ride = Some((format!("Ride{:04}{}", mount.species, if walking { "Walk" } else { "Idle" }), None));
+                    root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
+                    root.rider_lift = lift;
+                    transform.translation.y += lift;
+                }
+                None => {
+                    root.ride = None;
+                    root.rider_lift = 0.;
+                }
+            }
+        }
         // A person standing while their line prints plays their talking move (a pack with none stands, attach_clips).
         // (Only a person: a thing or a Pokemon placed as an object never gestures, whatever clips its model has.)
         if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
@@ -1631,6 +1751,14 @@ pub(super) fn update(
         }
         if matches!(root.role, Role::Player) && p.character_animation && !p.menu {
             if let Some(motion) = preview.0 { root.motion = motion; }
+        }
+    }
+    // A field move's scene (field_move.rs): its Pokemon's model comes in when the scene starts and goes when it is over.
+    if let Some(fx) = field.fx.as_ref().filter(|_| p.pokemon_models && !battle.active) {
+        if !roots.iter().any(|(_, r, _, _, _)| matches!(r.role, Role::FieldMove)) {
+            if let Some(key) = catalog.pokemon_keys().into_iter().find(|k| catalog.dex(k) == fx.species) {
+                spawn(&mut c, &catalog, &key, Role::FieldMove, s.displayed);
+            }
         }
     }
     if let Some(key) = own_trainer.filter(|k| battle.active && stage && !trainers[0] && catalog.0.contains_key(*k)) {
@@ -1665,7 +1793,13 @@ pub(super) fn update(
                     if let Some(active) = player.animation_mut(node) { active.seek_to(t); }
                     player.pause_all();
                 } else {
-                    player.resume_all();
+                    // Riding in the field: at the pace of the move, and still where the world stands still.
+                    if let Some(active) = player.animation_mut(node) { active.set_speed(root.ride_rate); }
+                    if !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_))) {
+                        player.pause_all();
+                    } else {
+                        player.resume_all();
+                    }
                 }
             }
             continue;
@@ -1741,7 +1875,59 @@ pub(super) fn update(
         }
     }
 }
+/// Riding (R6): the Pokemon the player rides stands under RED, at the size its rider motions were made for, turned as he is and
+/// playing the ride motion that matches his (RideIdle, RideWalk at his pace); gone when he is not riding, drawn in the field only
+/// (a battle starts with the mount away; FireRed's avatar flags, so the mount is still set after it, riding.rs).
+pub(super) fn ride_mount(
+    mut c: Commands,
+    s: Res<Simulation>,
+    catalog: Res<Catalog>,
+    battle: Res<battle_screen::Screen>,
+    mut roots: Query<(Entity, &mut Character, &mut Transform, &mut Visibility)>,
+) {
+    let wanted = s.game.mount.and_then(|m| catalog.land_mount(m.species));
+    let mut player = None;
+    for (_, root, transform, visibility) in &roots {
+        if matches!(root.role, Role::Player) {
+            player = Some((*transform, *visibility, root.ride.as_ref().map(|(n, _)| n.ends_with("Walk")), root.ride_rate, root.rider_lift));
+        }
+    }
+    let mut found = false;
+    for (entity, mut root, mut transform, mut visibility) in &mut roots {
+        if !matches!(root.role, Role::Mount) {
+            continue;
+        }
+        match (&wanted, &player) {
+            (Some(r), Some((at, shown, walking, rate, lift))) if r.key == root.key && !found => {
+                let scale = &r.scale;
+                found = true;
+                transform.translation = at.translation - Vec3::Y * *lift;
+                transform.rotation = at.rotation;
+                transform.scale = Vec3::splat(*scale);
+                *visibility = if !firered_native_prototype::riding::rider_shown(true, battle.active) || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited };
+                root.ride = Some((if walking.unwrap_or(false) { "RideWalk" } else { "RideIdle" }.to_owned(), None));
+                root.ride_rate = *rate;
+            }
+            _ => c.entity(entity).despawn(),
+        }
+    }
+    if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
+        let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
+        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+    }
+}
 impl Character {
+    fn new(key: &str, role: Role) -> Self {
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0 }
+    }
+    /// How the model stands: loaded, still loading, or never to load.
+    pub(super) fn load(&self) -> Load {
+        if self.ready { Load::Ready } else if self.failed { Load::Failed } else { Load::Pending }
+    }
+    /// A person whose model is still loading: the arrival fade waits for it (fade.rs).
+    pub(super) fn person_pending(&self) -> bool {
+        matches!(self.role, Role::Npc(_)) && self.load() == Load::Pending
+    }
     /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
@@ -1893,6 +2079,45 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::bow_clip_frame;
+
+    /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
+    /// read draws no block and the arrival fade holds for it (and lifts at its own longest hold); once the asset server says the load
+    /// FAILED (`watch_loads`), the block is drawn and nothing waits.
+    #[test]
+    fn a_loading_person_draws_no_block_and_holds_the_fade_and_a_failed_one_draws_the_block() {
+        use super::{watch_loads, Character, Load, Role};
+        use crate::{fade, presentation::block_shown};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Scene>();
+        app.add_systems(Update, watch_loads);
+        let handle: Handle<Scene> = app.world().resource::<AssetServer>().load("no-such-person.glb#Scene0");
+        let person = app.world_mut().spawn((Character::new("no-such-person", Role::Npc(1)), SceneRoot(handle))).id();
+        let state = |app: &App| app.world().get::<Character>(person).unwrap().load();
+        let waiting = |app: &mut App| { let w = app.world_mut(); w.query::<&Character>().iter(&*w).filter(|c| c.person_pending()).count() };
+        // Loading: no block, and the fade is held for it until its own longest hold.
+        assert_eq!(state(&app), Load::Pending);
+        assert!(!block_shown(true, Some(state(&app))), "no block while the model loads");
+        let n = waiting(&mut app);
+        assert_eq!(n, 1);
+        assert!(!fade::lifts(2, 0.1, n), "the dark waits for the person");
+        assert!(fade::lifts(2, fade::MODELS_HOLD_MAX, n), "but never past its own longest hold");
+        assert!(fade::lifts(2, 0.1, 0), "a room with nobody loading is not slowed");
+        // Failed: the file is not there, so the load fails and the block stands in.
+        for _ in 0..400 {
+            app.update();
+            if state(&app) == Load::Failed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(state(&app), Load::Failed, "the asset server reports the missing model");
+        assert!(block_shown(true, Some(state(&app))), "a failed load draws the block");
+        assert_eq!(waiting(&mut app), 0, "nothing waits for it");
+        assert!(block_shown(true, None) && block_shown(false, Some(Load::Ready)), "no model, or models off: the block as today");
+        assert!(!block_shown(true, Some(Load::Ready)), "a loaded model hides it");
+    }
 
     /// FireRed's bow is 8 frames down, 32 held, 8 up: the clip is at its start at 0, at its deepest pose from 8 to 40, and at its
     /// end at 48, never going back on its way.

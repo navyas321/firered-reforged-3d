@@ -21,16 +21,35 @@ pub(super) enum Action {
     Summary,
     Switch,
     Nickname,
+    /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
+    Ride,
+    GetOff,
     Cancel,
+    /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
+    Field(usize),
 }
 pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
+/// The same with RIDE, for a Pokemon that may carry RED here (ride_field::may_ride), and with GET OFF while he rides it.
+pub(super) const ACTIONS_RIDE: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::Ride, Action::Cancel];
+pub(super) const ACTIONS_GET_OFF: [Action; 5] = [Action::Summary, Action::Switch, Action::Nickname, Action::GetOff, Action::Cancel];
+/// The actions of the highlighted Pokemon's panel.
+pub(super) fn actions(entry: super::ride_field::Entry) -> &'static [Action] {
+    match entry {
+        super::ride_field::Entry::None => &ACTIONS,
+        super::ride_field::Entry::Ride => &ACTIONS_RIDE,
+        super::ride_field::Entry::GetOff => &ACTIONS_GET_OFF,
+    }
+}
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Summary => "SUMMARY",
             Action::Switch => "SWITCH",
             Action::Nickname => "NICKNAME",
+            Action::Ride => "RIDE",
+            Action::GetOff => "GET OFF",
             Action::Cancel => "CANCEL",
+            Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
         }
     }
 }
@@ -85,6 +104,9 @@ pub(super) struct Team {
     /// SWITCH (or party order): the card picked up.
     pub picked: Option<usize>,
     pub mode: Mode,
+    /// The choices of the highlighted Pokemon's card, set each frame by `controls` (SUMMARY, its field moves, SWITCH, NICKNAME,
+    /// CANCEL); empty until then, which reads as `ACTIONS`.
+    pub actions: Vec<Action>,
     /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
     pub move_cursor: usize,
     /// Opened straight into party order (X / T, D-40): A on a card picks it up.
@@ -108,6 +130,8 @@ pub(super) struct Team {
     /// A script's `special ChangePokemonNickname` opened the screen on the name entry of one Pokemon (FireRed's
     /// naming screen over the field): finishing or leaving closes the screen and the script goes on.
     pub script_name: bool,
+    /// The highlighted Pokemon's riding entry (R6): none, RIDE or GET OFF. Set by the controls before each press.
+    pub ride_entry: super::ride_field::Entry,
 }
 
 /// One press on the open screen.
@@ -184,10 +208,14 @@ pub(super) enum Effect {
     Swap(usize, usize),
     /// A new nickname for the slot: None gives the kind's own name back.
     Rename(usize, Option<String>),
+    /// A field move chosen in the card (its number in FIELD_MOVES): `controls` says what the world answers.
+    FieldMove(usize),
     /// The script's chooser: A on this card (the screen has closed).
     Chosen(usize),
     /// The script's chooser: B or Esc (the screen has closed).
     Cancelled,
+    /// RIDE on this card (the screen has closed).
+    Ride(usize),
 }
 
 /// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
@@ -268,6 +296,7 @@ impl Team {
             self.close();
             return Effect::None;
         }
+        let actions = self.list();
         let shape = self.mode.shape();
         match (&mut self.mode, press) {
             (Mode::Name(_), _) => {}
@@ -285,15 +314,16 @@ impl Team {
                 }
             }
             (Mode::List, Press::Left | Press::Right) => {}
-            // SUMMARY, SWITCH, NICKNAME and CANCEL are drawn side by side: left and right move them (BL-3244).
+            // SUMMARY, SWITCH, NICKNAME (RIDE) and CANCEL are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let (Some(d), Some(shape)) = (press.dir(), shape) {
-                    *i = shape.step(*i, ACTIONS.len(), d, Wrap::Stops);
+                    *i = shape.step(*i, actions.len(), d, Wrap::Stops);
                 }
             }
             (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
-            (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
+            (Mode::Actions(i), Press::Confirm) => match actions.get(*i).copied().unwrap_or(Action::Cancel) {
+                Action::Field(k) => return Effect::FieldMove(k),
                 Action::Summary => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
@@ -303,6 +333,11 @@ impl Team {
                     self.mode = Mode::List;
                 }
                 Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
+                Action::Ride | Action::GetOff => {
+                    let slot = self.cursor;
+                    self.close();
+                    return Effect::Ride(slot);
+                }
                 Action::Cancel => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
@@ -330,6 +365,10 @@ impl Team {
         }
         Effect::None
     }
+    /// The choices of the card: the highlighted Pokemon's own, or the plain four before `controls` has set them.
+    pub fn list(&self) -> Vec<Action> {
+        if self.actions.is_empty() { actions(self.ride_entry).to_vec() } else { self.actions.clone() }
+    }
     /// Up or down on the MOVES page: the highlighted move among the `known` moves, wrapping.
     pub fn step_move(&mut self, known: usize, back: bool) {
         let n = known.max(1);
@@ -341,12 +380,12 @@ impl Team {
         match entry.press(press) {
             name_entry::Outcome::Open => Effect::None,
             name_entry::Outcome::Cancelled => {
-                self.mode = Mode::Actions(2);
+                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
                 self.end_script_name();
                 Effect::None
             }
             name_entry::Outcome::Done(name) => {
-                self.mode = Mode::Actions(2);
+                self.mode = Mode::Actions(self.list().iter().position(|a| *a == Action::Nickname).unwrap_or(0));
                 self.end_script_name();
                 Effect::Rename(self.cursor, name)
             }
@@ -378,12 +417,10 @@ pub(super) fn rename(data: &firered_native_prototype::core::Data, state: &mut fi
     }
 }
 
-/// A species' name from the core data ids ("SPECIES_BULBASAUR" -> "BULBASAUR").
+/// A species' name as FireRed's texts say it (gSpeciesNames: "MR. MIME", "NIDORAN" with its sign): the one imported table
+/// (`Data::species_label`), read by every screen that shows a kind's name.
 pub(super) fn species_name(data: &firered_native_prototype::core::Data, species: u16) -> String {
-    data.ids
-        .iter()
-        .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
-        .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
+    data.species_label(species)
 }
 
 /// Where the screen may open (D-40): where you can walk. Not in a battle, its fade back, the settings,
@@ -456,18 +493,20 @@ pub(super) fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut typed: MessageReader<KeyboardInput>,
     p: Res<Preferences>,
-    s: Res<Simulation>,
+    mut s: ResMut<Simulation>,
     battle: Res<battle_screen::Screen>,
-    field: Res<field_screen::Field>,
+    mut field: ResMut<field_screen::Field>,
     mut session: ResMut<persistence::Session>,
     director: Res<super::battle_director::Director>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
+    (catalog, mut ride): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>),
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
+    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() {
         return;
@@ -506,7 +545,7 @@ pub(super) fn controls(
                     bag.hidden = false;
                     hand.by_key();
                     let name = super::battle_screen::party_name_of(data, &state.party[slot]);
-                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.) });
+                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.), trade: None });
                 }
             }
             break;
@@ -541,7 +580,7 @@ pub(super) fn controls(
             continue;
         }
         // A line that replaces the help line (what was forgotten, or why not) goes at the next key; A or B only dismiss it.
-        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_)) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+        if matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Actions(_)) && team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
             break;
         }
         // MOVE MEMORY (the rule, BL-2989 G1; SU-3, SU-5): A on the MOVES page opens its menu only with the rule on; with it
@@ -568,9 +607,24 @@ pub(super) fn controls(
             break;
         }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
+        // NICKNAME of a Pokemon that is not the player's: FireRed's Name Rater refuses (LavenderTown_House2_EventScript_CheckCanRateMon:
+        // IsMonOTIDNotPlayers, IsMonOTNameNotPlayers -> ..._CantNicknameTradeMon) and says the first two lines of
+        // LavenderTown_House2_Text_TrulyImpeccableName, in its words; the third ("Take good care of X!") is left out.
+        if press == Press::Confirm
+            && matches!(team.mode, Mode::Actions(i) if ACTIONS[i] == Action::Nickname)
+            && session.state.party.get(team.cursor).is_some_and(|m| session.state.is_other_trainer(m))
+        {
+            super::sound_device::ask("menu.refuse");
+            team.note = Some(format!("{name}, is it?\nThat is a truly impeccable name!"));
+            break;
+        }
+        // RIDE is in the list of a Pokemon the made files let carry RED on land (R6).
+        team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
         match team.press(press, len, &name) {
             Effect::Swap(a, b) => session.state.party.swap(a, b),
+            Effect::Ride(slot) => ride.0 = Some(super::ride_field::Ask::Slot(slot)),
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
+            Effect::FieldMove(k) => use_field_move(&mut team, &mut field, &mut s, &session, k),
             _ => {}
         }
         // One press a frame: a key that opened the name entry must not also type in it.
@@ -581,6 +635,66 @@ pub(super) fn controls(
         hand.by_key();
     }
     team.cursor = team.cursor.min(len.saturating_sub(1));
+    // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY; RIDE or GET OFF before CANCEL).
+    team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
+    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry)).unwrap_or_default();
+    if team.actions != listed {
+        team.actions = listed;
+    }
+}
+
+/// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
+/// moves it knows, SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
+pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry) -> Vec<Action> {
+    let mut list = vec![Action::Summary];
+    list.extend(firered_native_prototype::field_move::listed(data, m).into_iter().map(Action::Field));
+    list.extend([Action::Switch, Action::Nickname]);
+    match ride {
+        super::ride_field::Entry::None => {}
+        super::ride_field::Entry::Ride => list.push(Action::Ride),
+        super::ride_field::Entry::GetOff => list.push(Action::GetOff),
+    }
+    list.push(Action::Cancel);
+    list
+}
+
+/// A field move chosen in the card (CursorCB_FieldMove, party_menu.c): the badge, then what the world allows. CUT in front of a
+/// tree closes the screen and runs the tree's own script from its field-effect entry (EventScript_FldEffCut) with this Pokemon's
+/// slot; facing nothing, FireRed's "There's nothing to CUT."; a field move not built yet answers one line of ours.
+fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
+    use firered_native_prototype::field_move as fm;
+    let line = |text: &str| Some(text.replace("\n", " "));
+    team.note = if fm::badge_missing(&session.state, k) {
+        line(fm::CANT_USE_UNTIL_NEW_BADGE)
+    } else if k == fm::CUT {
+        let ahead = s.game.position.offset(s.game.facing);
+        match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
+            Some(tree) => {
+                field.field_move = Some((tree.object.local_id, team.cursor));
+                s.game.pending_script = Some(("EventScript_FldEffCut".into(), String::new()));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            None => line(fm::NOTHING_TO_CUT),
+        }
+    } else if k == fm::DIG {
+        // SetUpFieldMove_Dig (fldeff_dig.c): where the map allows escaping and there is an escape warp to go to, the card closes and
+        // the Pokemon's scene plays; its release starts the escape effect (escape_scene.rs). Else FireRed's "Can't use that here."
+        match (firered_native_prototype::escape::dig(&s.world, &s.game, &session.state), session.state.party.get(team.cursor)) {
+            (Ok(dest), Some(m)) => {
+                let target = s.game.position.offset(s.game.facing);
+                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.dig = Some(dest);
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
+    } else {
+        line(fm::NOT_BUILT)
+    };
 }
 
 /// The keys of an item's chooser: A, B, the arrows and LB / RB.
@@ -779,6 +893,29 @@ mod tests {
         }
         assert_eq!(t.mode, Mode::Actions(ACTIONS.len() - 1), "the end of the row does not wrap");
         assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(ACTIONS.len() - 1));
+    }
+
+    /// The card's entry for a field move (T-3): a Pokemon that knows CUT lists it after SUMMARY and before SWITCH, as
+    /// FireRed's party menu does; A on it is the effect that runs the tree's script; the end of the row is still CANCEL.
+    #[test]
+    fn a_pokemon_that_knows_cut_lists_it_after_summary_and_a_on_it_is_the_field_move() {
+        use firered_native_prototype::{core, field_move};
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
+        let list = card_actions(&d, &m, super::super::ride_field::Entry::None);
+        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Cancel]);
+        assert_eq!(list[1].label(), "CUT");
+        m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Cancel]);
+        let mut t = Team::default();
+        t.open_at(false);
+        t.actions = list;
+        t.press(Press::Confirm, 1, "SKY");
+        assert_eq!(t.mode, Mode::Actions(0));
+        t.press(Press::Right, 1, "SKY");
+        assert_eq!(t.press(Press::Confirm, 1, "SKY"), Effect::FieldMove(field_move::CUT));
     }
 
     #[test]

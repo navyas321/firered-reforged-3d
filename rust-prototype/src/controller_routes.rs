@@ -104,6 +104,10 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "Forget which move?: a move's own button", &[K::F21, K::F22, K::F23, K::F24], Key(Ctx::BattleLearn, b(B::West))),
     // The field: scripts, the start question, walking, the camera.
     ("field_screen.rs", "continue the text", &[K::Enter, K::Space], Key(Ctx::Dialogue, b(B::South))),
+    // The player's PC's item storage asks how many (and YES / NO): the list context's keys.
+    ("field_screen.rs", "item storage: how many; YES or NO", &MOVE, Key(Ctx::List { back: true, direct: false }, b(B::DPadUp))),
+    ("field_screen.rs", "item storage: choose", &[K::Space, K::Enter], Key(Ctx::List { back: true, direct: false }, b(B::South))),
+    ("field_screen.rs", "item storage: back", &[K::Escape, K::Backspace, K::ShiftLeft], Key(Ctx::List { back: true, direct: false }, b(B::East))),
     // The lists a script asks (choice_screen.rs, LP-6): the cursor, A chooses, B backs out where the list lets B answer, and a
     // two-row list keeps its direct keys (key 2 is X; key 1 is the cursor's own first row, A).
     ("choice_screen.rs", "move the cursor", &MOVE, Key(Ctx::List { back: true, direct: false }, b(B::DPadUp))),
@@ -118,6 +122,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "the practice battle (hidden runs only: battle_slice is off in a player's game)", &[K::KeyB], Key(FIELD, b(B::North))),
     ("main.rs", "save", &[K::F5], Via("SAVE in the start menu")),
     ("main.rs", "reset the camera", &[K::KeyR], Key(FIELD, b(B::RightThumb))),
+    ("ride_field.rs", "use the item on SELECT", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
     ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     ("main.rs", "talk, interact", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
     ("main.rs", "walk", &MOVE, Key(FIELD, Source::Stick(Dir::Left))),
@@ -150,6 +155,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("bag_draw.rs", include_str!("bag_draw.rs")),
     ("shop_screen.rs", include_str!("shop_screen.rs")),
     ("shop_draw.rs", include_str!("shop_draw.rs")),
+    ("ride_field.rs", include_str!("ride_field.rs")),
 ];
 
 /// The keys a source reads: every `KeyCode::X` outside its tests, except where the game presses, releases

@@ -295,6 +295,8 @@ pub const CUE_BOTTOM: f32 = TEXT_BOX_H * 0.1;
 /// How far the cue travels and how long a cycle takes (seconds).
 pub const CUE_BOB: f32 = 4.;
 pub const CUE_BOB_SECS: f32 = 0.6;
+/// The room a box that grows with its text keeps under it for the cue (BL-3292): the cue's top, with its bob.
+pub const CUE_ROOM: f32 = CUE_BOTTOM + CUE_H + CUE_BOB;
 /// Space inside capsules: left (beside the disc), right.
 pub const PAD_DISC: f32 = 8.;
 pub const PAD_END: f32 = 22.;
@@ -819,7 +821,7 @@ mod tests {
         }
         // The evolution's three lines, a nickname at ten of the widest letter.
         for phase in [crate::evolution_screen::Phase::Hold(0.), crate::evolution_screen::Phase::Done, crate::evolution_screen::Phase::Stopped] {
-            let run = crate::evolution_screen::Run { slot: 0, name: "W".repeat(10), into: 1, phase };
+            let run = crate::evolution_screen::Run { slot: 0, name: "W".repeat(10), into: 1, phase, trade: None };
             check("the evolution", &crate::evolution_screen::line(&run, &"W".repeat(10)));
         }
         assert!(shown > 4000, "pages checked: {shown}");
