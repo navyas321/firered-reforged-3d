@@ -42,6 +42,12 @@ pub(super) struct NpcPart {
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
 }
+impl Art {
+    /// Whether this material is the one a ledge's lip is drawn with (a battle on the world hides the lips near its lens).
+    pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
+        self.kit_lip == *material
+    }
+}
 #[derive(Resource)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
@@ -2583,6 +2589,15 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     distance
 }
 
+/// A person's head (1.15 above the feet) at map position `at`, on the DRAWN ground there: Let's Go's terrain stands above or below
+/// FireRed's flat height (Route 3's ledges and slopes), and a point at a flat 1.15 would be under it.
+pub(super) fn head_of(scenery: &models::Scenery, letsgo: bool, map: &str, at: [f32; 2]) -> Vec3 {
+    Vec3::new(at[0], scenery.ground(letsgo, map, at[0], at[1]) + 1.15, at[1])
+}
+/// Where the camera looks while a trainer shows itself: between RED's head and the trainer's, so both stay in the picture.
+pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
+    red.lerp(trainer, 0.5)
+}
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -3136,19 +3151,22 @@ pub(super) fn animate(
         let focus = field.sighting_focus();
         match focus {
             Some((id, _)) if look.0 != Some(id) => {
-                let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, Vec3::new(at[0], 1.15, at[1])));
+                let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)));
                 *look = (Some(id), out);
             }
             None => *look = (None, false),
             _ => {}
         }
         let trainer = match (focus, *look) {
-            (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| Vec3::new(at[0], 1.15, at[1])),
+            (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)),
             _ => None,
         };
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
-        let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
-        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * frame_height);
+        let scripted = field.actors.camera_at().map(|at| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let red = s.displayed + Vec3::Y * frame_height;
+        // A sighting shows the trainer WITH RED: the camera aims between them (a point on the drawn ground's own height, never on
+        // FireRed's flat one); a script's camera object is looked at alone.
+        let goal = scripted.unwrap_or_else(|| trainer.map_or(red, |t| sighting_goal(red, t)));
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
         let rate = if look.1 { 4. } else { 14. };
@@ -3365,5 +3383,33 @@ mod tests {
         // His eye is over his head, always.
         let eye = eye_of(target, direction, MIN_BOOM, |_, _| 5.);
         assert!(eye.y >= target.y + EYE_ABOVE_HEAD, "{eye:?}");
+    }
+
+    /// A trainer's sighting on ground that stands above FireRed's flat height (Route 3 is lifted by Let's Go's terrain) and on a flat map:
+    /// at every step of the trainer's walk to RED the camera (the sighting's goal, clear_view, eye_of: the walking camera's own path)
+    /// stays above the drawn ground under it, and both heads are in the picture.
+    #[test]
+    fn a_sighting_keeps_the_camera_above_the_ground_with_red_and_the_trainer_in_view() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (map, level) in [("route3", 4.5_f32), ("route1", 0.)] {
+            let m = world.map(map);
+            let mut scenery = models::Scenery::default();
+            scenery.bases.insert(map.to_string(), level);
+            let ground = |x: f32, z: f32| scenery.ground(true, map, x, z);
+            let red_at = (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).find(|c| m.terrain_walkable(*c) && m.terrain_walkable(Cell(c.0, c.1 - 4)) && c.1 > 6).unwrap();
+            let red_feet = Vec3::new(red_at.0 as f32, ground(red_at.0 as f32, red_at.1 as f32), red_at.1 as f32);
+            let red = red_feet + Vec3::Y * 1.15;
+            for step in 0..=8 {
+                let trainer_at = [red_at.0 as f32, red_at.1 as f32 - 4. + step as f32 * 0.5];
+                let trainer = head_of(&scenery, true, map, trainer_at);
+                assert!(trainer.y >= ground(trainer_at[0], trainer_at[1]) + 1.1, "{map}: the trainer's head aims into the ground");
+                let goal = sighting_goal(red, trainer);
+                let (lifted, boom) = clear_view(&world, map, &scenery, true, goal, 0., 0.42, 4.6);
+                let eye = eye_of(goal, boom_direction(0., lifted), boom, ground);
+                assert!(eye.y >= ground(eye.x, eye.z) + 0.6 - 1e-3, "{map} step {step}: the eye {eye:?} is under the ground");
+                let camera = Transform::from_translation(eye).looking_at(goal, Vec3::Y);
+                assert!(in_picture(&camera, red) && in_picture(&camera, trainer), "{map} step {step}: RED or the trainer is out of the picture (eye {eye:?}, goal {goal:?})");
+            }
+        }
     }
 }

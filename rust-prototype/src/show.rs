@@ -98,6 +98,8 @@ pub enum ShowEvent {
     /// A GHOST dodges the thrown ball (Cmd_handleballthrow's BALL_GHOST_DODGE: Special_BallThrow's BallThrowGhostDodged): the
     /// ball (its item number) flies to it, the GHOST winds back and lunges, and the ball drops. Nothing is caught.
     BallDodged { ball: u16 },
+    /// The engine's own state: the side is away from the stage (semi-invulnerable: FLY, DIG, DIVE, BOUNCE) or back.
+    AwayChanged { side: u8, away: bool },
     /// A Mega Evolution (MG-10, G2): the scene between its two lines. `key` is the form (`charizard_mega_x`), whose model the
     /// Pokemon on `side` has from here on (`shiny`: its shiny model, the form's own shiny textures).
     MegaEvolve { side: u8, key: String, shiny: bool },
@@ -125,7 +127,7 @@ impl ShowEvent {
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
-            Self::ExpBar { .. } | Self::LevelUpStats { .. } => return None,
+            Self::ExpBar { .. } | Self::AwayChanged { .. } | Self::LevelUpStats { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } | Self::MegaEvolve { .. } => return None,
         })
     }
