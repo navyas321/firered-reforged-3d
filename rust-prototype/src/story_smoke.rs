@@ -814,6 +814,15 @@ pub(super) fn drive(
             sm.note("the TOWN MAP is open (story-town-map.png)".into());
         }
     }
+    // Act::Sprint writes down the ticks of each step taken where the map lets the player run (an indoor map never does: its steps say nothing).
+    if matches!(beat.acts.get(sm.act), Some(Act::Sprint(..))) {
+        if let Some(m) = &s.game.motion {
+            if sm.sprint_from != Some(m.from) && s.world.map(&s.game.map).allow_running {
+                sm.sprint_from = Some(m.from);
+                sm.sprint.push(m.duration);
+            }
+        }
+    }
     let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot, sprint: &sm.sprint };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
@@ -1016,12 +1025,6 @@ pub(super) fn drive(
             }
         }
         Act::Sprint(map, cell) => {
-            if let Some(m) = &s.game.motion {
-                if sm.sprint_from != Some(m.from) {
-                    sm.sprint_from = Some(m.from);
-                    sm.sprint.push(m.duration);
-                }
-            }
             if sm.sprint.len() >= SPRINT_STEPS {
                 let line = format!(
                     "B held for {} steps on {}: ticks per step {:?}; the movement gate {}, the player's flag {}",
