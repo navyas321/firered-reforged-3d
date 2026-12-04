@@ -11,6 +11,10 @@
 //! - `wait`: optional, seconds before the picture of a shot on the same map as the one before (people walking:
 //!   pictures about a second apart, 0.9.0 C-3); otherwise the camera's settling time.
 //!
+//! - `window`: optional, true takes the whole window (the field's HUD and the darkness of a dark map, darkness.rs, which are
+//!   not part of the scene's own picture) instead of the scene's picture;
+//! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
+//!
 //! `--sky-probe` (with `--shots`): wherever nothing of the world is drawn the picture is pure magenta (the clear
 //! colour; the sky dome hidden; no fog, bloom or edge smoothing to blend it), so tools/sky_probe.py can count the
 //! pixels below the horizon one sees through the world, telling them from water and light things exactly.
@@ -37,6 +41,8 @@ pub(super) struct Shot {
     pub pitch: f32,
     pub boom: Option<f32>,
     pub wait: Option<f32>,
+    pub window: bool,
+    pub lit: Option<bool>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -80,6 +86,8 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 pitch: num("pitch")?,
                 boom: s["boom"].as_f64().map(|v| v as f32),
                 wait: s["wait"].as_f64().map(|v| v as f32),
+                window: s["window"].as_bool().unwrap_or(false),
+                lit: s["lit"].as_bool(),
             })
         })
         .collect()
@@ -118,6 +126,7 @@ pub(super) fn drive(
     mut w: ResMut<WorldShots>,
     mut s: ResMut<Simulation>,
     mut p: ResMut<Preferences>,
+    mut session: ResMut<super::persistence::Session>,
     mut view: ResMut<ViewOverride>,
     target: Res<display::SceneTarget>,
     time: Res<Time<Real>>,
@@ -151,6 +160,11 @@ pub(super) fn drive(
         // The player faces the way the camera looks, as when walking away from it.
         s.free.yaw = p.angle + std::f32::consts::PI;
         view.boom = shot.boom;
+        match shot.lit {
+            Some(true) => firered_native_prototype::flash::light(&mut session.state),
+            Some(false) => firered_native_prototype::flash::reset(&mut session.state),
+            None => {}
+        }
         w.wait = if w.first { FIRST } else if new_map { NEW_MAP } else { shot.wait.unwrap_or(SAME_MAP) };
         w.first = false;
         w.placed = true;
@@ -162,7 +176,12 @@ pub(super) fn drive(
     p.angle = camera_angle(shot.look);
     p.pitch = shot.pitch;
     if !w.taken && w.since >= w.wait {
-        c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(format!("{}.png", shot.name))));
+        let file = dir.join(format!("{}.png", shot.name));
+        if shot.window {
+            c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+        } else {
+            c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(file));
+        }
         w.taken = true;
         w.since = 0.;
     } else if w.taken && w.since >= AFTER {
@@ -184,6 +203,8 @@ mod tests {
         assert_eq!(shots[1].boom, None);
         assert_eq!(shots[1].wait, None);
         assert_eq!(parse(r#"[{"name": "c", "map": "pallet", "x": 1, "z": 2, "look": 0, "pitch": 1, "wait": 0.4}]"#).unwrap()[0].wait, Some(0.4));
+        let lit = parse(r#"[{"name": "d", "map": "rock_tunnel_1f", "x": 1, "z": 2, "look": 0, "pitch": 1, "window": true, "lit": false}]"#).unwrap();
+        assert!(lit[0].window && lit[0].lit == Some(false) && !shots[0].window && shots[0].lit.is_none());
         assert!(parse(r#"[{"name": "a"}]"#).is_err());
         // Looking north the eye is south of the player (+z), looking east it is west (-x).
         let eye = |look: f32| {
