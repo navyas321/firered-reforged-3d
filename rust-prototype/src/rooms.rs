@@ -47,6 +47,8 @@ pub struct KindInfo {
     pub class: Class,
     /// FA-8: one stands on it where FireRed lets one walk (a bed's head and middle).
     pub stand: bool,
+    /// RC-19 (i): a kind that repeats: whole pieces side by side fill its cells.
+    pub repeat: bool,
     /// The words of Let's Go's piece and part names that are this kind, best first.
     pub letsgo: Vec<String>,
 }
@@ -88,7 +90,7 @@ fn parse_kinds(text: &str) -> Kinds {
                 _ => Class::Unclear,
             };
             let letsgo = i["letsgo"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect();
-            (k.clone(), KindInfo { class, stand: i["stand"].as_bool().unwrap_or(false), letsgo })
+            (k.clone(), KindInfo { class, stand: i["stand"].as_bool().unwrap_or(false), repeat: i["repeat"].as_bool().unwrap_or(false), letsgo })
         })
         .collect();
     Kinds { tilesets, by_metatile, kinds }
@@ -116,6 +118,8 @@ pub struct Room {
     /// A released room shipped before RC-11n keeps its plan without the long-piece turn; one that shipped after it (0.10.5's
     /// Gym and two Marts) shipped WITH the turn, so its plan keeps it. Only read for a released room.
     pub turned: bool,
+    /// RC-27: ways through that carry no doormat (a hole in a broken wall: Cerulean's burgled house).
+    pub bare: Vec<Cell>,
 }
 
 #[derive(Clone, Debug)]
@@ -141,7 +145,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -306,6 +310,8 @@ pub struct Plan {
     /// Floor cells whose behaviour the player must see (spin arrows, stop pads, warp pads): drawn with FireRed's own
     /// picture of the cell until Let's Go has a part for them.
     pub marked: Vec<Cell>,
+    /// RC-27: the cells of a pool (Misty's gym): water below the walkways, no floor on them.
+    pub water: Vec<Cell>,
     /// Fixture cells whose metatile has no row in the kind table (FA-5).
     pub missing: Vec<(Cell, u16)>,
     /// Cells of a kind not named yet (FA-11).
@@ -379,6 +385,24 @@ pub fn thing_lift(rest: f32) -> f32 {
 /// The piece of furniture standing on cell `c` (a table, a counter, a machine), if any: what a thing placed there rests on.
 pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
     plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
+}
+/// BL-3291: whether `piece`, though its room was imported with one piece for all its cells (a released room, RC-24), is laid
+/// as whole pieces over them after all: its kind repeats, and one piece at its own width and depth (`size`, as made facing
+/// south), drawn at the middle of the cells and never stretched, does not reach under every thing FireRed lays on them (the
+/// outer two of OAK's three balls beside one small round table).
+pub fn laid_whole(map: &Map, piece: &Piece, size: [f32; 2]) -> bool {
+    if !kinds().kinds.get(&piece.kind).is_some_and(|k| k.repeat) {
+        return false;
+    }
+    let people = crate::people_models::table();
+    let turned = matches!(piece.front, Side::East | Side::West);
+    let [w, d] = piece.rect.size();
+    let [cx, cz] = piece.rect.centre();
+    let (along_x, along_z) = if turned { (size[1], size[0]) } else { (size[0], size[1]) };
+    map.npcs
+        .iter()
+        .filter(|n| !n.invisible && piece.cells.contains(&n.at) && !people.is_person(&n.graphics))
+        .any(|n| (n.at.0 as f32 - cx).abs() > along_x.min(w) / 2. || (n.at.1 as f32 - cz).abs() > along_z.min(d) / 2.)
 }
 /// Whether a piece of `kind` covers cell `c` or a cell beside it (above, below, left or right).
 pub fn has_beside(plan: &Plan, kind: &str, c: Cell) -> bool {
@@ -609,7 +633,8 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
-    out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c)).collect();
+    out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
+    out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     out
 }
@@ -846,13 +871,22 @@ mod tests {
         let mut built: Vec<&str> = built_maps(&w).iter().map(|m| m.source.as_str()).collect();
         built.sort_unstable();
         // RC-24: the rooms the newest release (0.10.11) ships as built are built whatever a later rule says.
-        // The flag is on exactly these eighteen and on no other room, so it cannot be put on one to dodge the bound; the set grows
+        // The flag is on exactly these twenty-eight and on no other room, so it cannot be put on one to dodge the bound; the set grows
         // with every release.
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         flagged.sort_unstable();
         assert_eq!(
             flagged,
             [
+                "CeruleanCity_BikeShop",
+                "CeruleanCity_Gym",
+                "CeruleanCity_House1",
+                "CeruleanCity_House2",
+                "CeruleanCity_House3",
+                "CeruleanCity_House4",
+                "CeruleanCity_House5",
+                "CeruleanCity_Mart",
+                "CeruleanCity_PokemonCenter_1F",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_ProfessorOaksLab",
@@ -864,6 +898,7 @@ mod tests {
                 "PewterCity_Museum_1F",
                 "PewterCity_PokemonCenter_1F",
                 "Route22_NorthEntrance",
+                "Route25_SeaCottage",
                 "Route2_House",
                 "Route4_PokemonCenter_1F",
                 "ViridianCity_Gym",
@@ -879,6 +914,15 @@ mod tests {
         assert_eq!(
             built,
             [
+                "CeruleanCity_BikeShop",
+                "CeruleanCity_Gym",
+                "CeruleanCity_House1",
+                "CeruleanCity_House2",
+                "CeruleanCity_House3",
+                "CeruleanCity_House4",
+                "CeruleanCity_House5",
+                "CeruleanCity_Mart",
+                "CeruleanCity_PokemonCenter_1F",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_ProfessorOaksLab",
@@ -892,6 +936,7 @@ mod tests {
                 "PewterCity_PokemonCenter_1F",
                 "PewterCity_PokemonCenter_2F",
                 "Route22_NorthEntrance",
+                "Route25_SeaCottage",
                 "Route2_EastBuilding",
                 "Route2_House",
                 "Route2_ViridianForest_NorthEntrance",
@@ -943,6 +988,7 @@ mod tests {
                     }
                     let placed = p.pieces.iter().any(|q| q.cells.contains(&c))
                         || p.openings.contains(&c)
+                        || p.water.contains(&c)
                         || wall.iter().any(|r| r.covers(c) > 0.)
                         || (m.terrain_walkable(c) && p.floor.contains(&c));
                     assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
@@ -977,7 +1023,7 @@ mod tests {
                     let c = Cell(x, z);
                     let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
-                    let free = p.floor.contains(&c) && on <= 0.5;
+                    let free = (p.floor.contains(&c) || p.water.contains(&c)) && on <= 0.5;
                     if m.terrain_walkable(c) {
                         assert!(on <= 0.5, "{} {:?}: open, covered {on}", m.source, c);
                         assert!(free, "{} {:?}: open but not floor", m.source, c);
@@ -1004,7 +1050,7 @@ mod tests {
                     }
                     let covered: f32 = p.pieces.iter().filter(|q| q.class != Class::Wall).map(|q| q.rect.covers(c)).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>()
-                        + if p.openings.contains(&c) { 1. } else { 0. };
+                        + if p.openings.contains(&c) || p.water.contains(&c) { 1. } else { 0. };
                     assert!(covered >= 0.5 - 1e-4, "{} {:?} ({:?}) covered {covered}", m.source, c, cell_kind(m, c));
                 }
             }
@@ -1085,6 +1131,42 @@ mod tests {
         for m in released {
             assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
+    }
+
+    /// RC-27: Misty's pool is water, not floor: the water cells of Cerulean's gym (one may surf on them, as FireRed's) are in the
+    /// plan's water and have no floor, and every other cell one can walk on there is floor.
+    #[test]
+    fn cerulean_gyms_pool_is_water_and_its_walkways_are_floor() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "CeruleanCity_Gym").unwrap();
+        let p = plan(m);
+        assert!(p.water.len() > 60, "the pool's cells: {}", p.water.len());
+        for c in &p.water {
+            assert!(m.water(*c) && !p.floor.contains(c), "{c:?}: water has no floor");
+        }
+        for z in 0..m.height() as i32 {
+            for x in 0..m.width() as i32 {
+                let c = Cell(x, z);
+                if m.terrain_walkable(c) && !m.water(c) {
+                    assert!(p.floor.contains(&c) && !p.water.contains(&c), "{c:?}: a walkway is floor");
+                }
+            }
+        }
+    }
+
+    /// RC-27: the burgled house's hole in the wall carries no doormat (a bare way through), and the ransacked bookcase's cells
+    /// beyond the three along the wall are things on the floor, never more bookcases.
+    #[test]
+    fn the_burgled_houses_hole_is_bare_and_its_bookcases_fit_the_wall() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "CeruleanCity_House2").unwrap();
+        let bare = &room(m).unwrap().bare;
+        assert_eq!(bare, &[Cell(4, 1)]);
+        assert!(m.warps.iter().any(|x| x.at == Cell(4, 1)), "the bare cell is a way through");
+        let p = plan(m);
+        let shelves: usize = p.pieces.iter().filter(|q| q.kind == "bookshelf").map(|q| q.cells.len()).sum();
+        assert_eq!(shelves, 3, "the bookcases are the three cells along the wall");
+        assert!(p.pieces.iter().any(|q| q.kind == "boxes"), "the rest of the heap is boxes");
     }
 
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
@@ -1186,6 +1268,32 @@ mod tests {
         let piece = lab_plan.pieces.iter().find(|q| q.class == Class::Piece).unwrap();
         let (cell, far) = (piece.cells[0], Cell(piece.cells[0].0 + 40, piece.cells[0].1));
         assert!(has_beside(&lab_plan, &piece.kind, cell) && !has_beside(&lab_plan, &piece.kind, far) && surface_at(&lab_plan, cell).is_some());
+    }
+
+    /// BL-3291: a repeating piece too small to be under everything FireRed lays on its cells is laid as whole pieces: OAK's
+    /// small round table under three balls on three cells. A piece that reaches, and a kind that does not repeat, stay one.
+    #[test]
+    fn a_piece_too_small_for_what_lies_on_its_cells_is_laid_whole() {
+        // The world's data holds no objects: the game puts them on the map from FireRed's own object list (Actors::sync).
+        let mut w = world();
+        let (data, core) = (crate::actors::Data::source(), crate::core::Data::source());
+        let state = crate::core::State::new(&core, 42, 1234);
+        for id in w.maps.iter().filter(|m| ["PalletTown_ProfessorOaksLab", "PalletTown_RivalsHouse"].contains(&m.source.as_str())).map(|m| m.id.clone()).collect::<Vec<_>>() {
+            let mut actors = crate::actors::Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.sync(&mut w, &state);
+        }
+        let on = |source: &str, cell: Cell, size: [f32; 2]| {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            let p = plan(m);
+            let piece = surface_at(&p, cell).unwrap();
+            (piece.kind.clone(), laid_whole(m, piece, size))
+        };
+        let lab = "PalletTown_ProfessorOaksLab";
+        assert_eq!(on(lab, Cell(8, 4), [0.991, 0.991]), ("table".into(), true));
+        assert_eq!(on(lab, Cell(8, 4), [2.9, 0.9]), ("table".into(), false));
+        assert_eq!(on(lab, Cell(4, 1), [0.5, 0.5]), ("desk".into(), false));
+        assert_eq!(on("PalletTown_RivalsHouse", Cell(6, 4), [1.6, 1.6]), ("table".into(), false));
     }
 
     /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).
