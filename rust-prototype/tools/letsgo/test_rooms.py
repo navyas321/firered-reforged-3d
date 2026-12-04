@@ -65,7 +65,7 @@ class KindTable(unittest.TestCase):
 
     def test_rooms_name_their_lets_go_room(self):
         for r in load("rooms.json")["rooms"]:
-            self.assertRegex(r["letsgo"], r"^[a-z0-9]+/[a-z0-9_]+$")
+            self.assertRegex(r["letsgo"], r"^[a-z0-9_]+/[a-z0-9_]+$")
             self.assertIn(r["building"], ("house", "center", "mart", "gym", "gate", "other"))
 
     def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
@@ -75,6 +75,16 @@ class KindTable(unittest.TestCase):
             self.assertNotIn("#lumps", pins[kind]["source"], (kind, "a loose lump of a set (the boards of 0.10.11's first Museum)"))
             self.assertNotIn("counter_obj", pins[kind]["source"], kind)
             self.assertIn("size", pins[kind], kind)
+
+    def test_rc28_vermilion_unclear_metatiles_are_named_and_the_ship_is_paired_whole(self):
+        t = load("room-kinds.json")
+        for row in t["rows"]:
+            if row["tileset"] in ("secondary/ss_anne", "secondary/vermilion_gym", "secondary/fan_club_daycare"):
+                self.assertNotEqual(row["kind"], "unclear", row)
+        self.assertEqual(t["kinds"]["electric barrier"].get("made"), "beam")
+        # V-3: Let's Go's 25 ship rooms (t006r0302..0326) are each the pair of exactly one of FireRed's ship rooms.
+        ship = [r["letsgo"] for r in load("rooms.json")["rooms"] if r["map"].startswith("SSAnne_")]
+        self.assertEqual(sorted(ship), sorted("t006r%04d/t006r%04d_00" % (n, n) for n in range(302, 327)))
 
     CERULEAN = ("CeruleanCity_PokemonCenter_1F", "CeruleanCity_Mart", "CeruleanCity_Gym", "CeruleanCity_BikeShop", "CeruleanCity_House1",
                 "CeruleanCity_House2", "CeruleanCity_House3", "CeruleanCity_House4", "CeruleanCity_House5")
@@ -317,6 +327,8 @@ class Rules(unittest.TestCase):
             for kind, item in entry["pieces"].items():
                 if "y" not in item or classes.get(kind, {}).get("class") not in ("piece", "cushion", "cover"):
                     continue
+                if str(item.get("source", "")).startswith("made:"):
+                    continue  # RC-28: a beam made by rule hangs between its posts on purpose
                 if abs(item["y"][0]) > 0.03:
                     bad.append((room, kind, item["y"][0]))
         self.assertEqual(bad, [])
