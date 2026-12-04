@@ -1137,7 +1137,11 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
 /// neighbour at their shared edge and blends it out over the three rows nearest it (WR-7's three rows).
 pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &models::Scenery, id: &str) -> impl Fn(f32, f32) -> [f32; 3] + use<> {
     const ROWS: f32 = 3.;
+    /// The kit's soil (orange) against Let's Go's cave floor (a dusty tan), as linear colour factors: the ground the game fills in a cave
+    /// is soil (ground_kind) wearing this, so it meets the model's own floor (measured on Diglett's Cave's floor against the soil picture).
+    const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
     let m = world.map(id);
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
     let (w, h) = (m.width() as f32, m.height() as f32);
     // (direction of this map's edge, tint, fade over ROWS or not)
     let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
@@ -1158,7 +1162,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => [1., 1., 1.],
+            None => if cave { CAVE_FLOOR_TINT } else { [1., 1., 1.] },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
@@ -1166,6 +1170,12 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             }
         }
     }
+}
+/// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
+/// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
+/// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
+pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
+    if face { 2 } else if cave { 1 } else { 0 }
 }
 /// The ground of FireRed's cells as `spawn_own_ground` draws it, only on the samples `only` names (all when None),
 /// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
@@ -1177,6 +1187,8 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
     let (w, h) = (m.width() as f32, m.height() as f32);
     // Past the map's edge the border fill takes over (spawn_border_fill, S2).
     const BEYOND: f32 = 0.;
+    // Underground (FireRed's map type, or a caller that says so) the floor is never grass: see ground_kind.
+    let cave = rock || m.map_type == "MAP_TYPE_UNDERGROUND";
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
     // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
@@ -1214,7 +1226,7 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            let k = if rock || (rise > STEEP && !walked) { 2 } else { 0 };
+            let k = ground_kind(rise > STEEP && !walked, cave);
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1331,6 +1343,10 @@ const OUTER_TO: f32 = 56.5;
 /// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
 /// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
 fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String]) {
+    // Underground there is no lawn past the edge (a cave has no border fill either: world_fill::has_border_fill).
+    if m.map_type == "MAP_TYPE_UNDERGROUND" {
+        return;
+    }
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
@@ -3144,6 +3160,15 @@ pub(super) fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
+    #[test]
+    fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
+        assert_eq!(ground_kind(false, true), 1);
+        assert_eq!(ground_kind(true, true), 2);
+        assert_eq!(ground_kind(false, false), 0);
+        assert_eq!(ground_kind(true, false), 2);
+    }
 
     /// MC-7: a cave is lit as a room is (no distance haze, a white sun); a field keeps its haze and its warm sun.
     #[test]
