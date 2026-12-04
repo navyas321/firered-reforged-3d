@@ -82,13 +82,6 @@ NOT_YET_GROUPS = {
     },
     "Bill's teleporter": {
     },
-    'berry powder': {
-        'DisplayBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
-        'PrintPlayerBerryPowderAmount': "Cerulean's berry powder vendor (House 5)",
-        'RemoveBerryPowderVendorMenu': "Cerulean's berry powder vendor (House 5)",
-        'Script_HasEnoughBerryPowder': "Cerulean's berry powder vendor (House 5)",
-        'Script_TakeBerryPowder': "Cerulean's berry powder vendor (House 5)",
-    },
     'the S.S. ANNE (0.13.0 R3)': {
     },
     'the Day Care (0.13.0)': {
