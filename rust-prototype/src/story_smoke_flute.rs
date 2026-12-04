@@ -65,11 +65,18 @@ pub(super) const BEATS: &[Beat] = &[
     into!("The Underground Path under Route 8 and Route 7", "underground_path_east_west_tunnel"),
     into!("Celadon City", "celadon"),
     Beat { name: "Healed at Celadon's Center", reached: |w| w.s.game.map == "celadon_center" && healthy(w.session), acts: &[Act::Go("celadon_center", None), Act::Heal("celadon_center")] },
+    // A second Pokemon (EEVEE from the Condominiums' roof room, level 25), so that a trainer pair such as the TWINS on Route 8 fights as a double
+    // battle (FireRed asks for two usable Pokemon); the nickname question is answered NO.
+    Beat {
+        name: "A second Pokemon: EEVEE from the roof room",
+        reached: |w| w.session.state.party.len() >= 2,
+        acts: &[Act::Answer(false), Act::Go("celadon_condo_roof_room", None), Act::Take("EeveeBall")],
+    },
     // ---- The Rocket Hideout: the Game Corner's Rocket, the poster's switch, four floors, GIOVANNI, the SILPH SCOPE.
     Beat {
         name: "The Game Corner's Rocket",
         reached: |w| w.fought.iter().any(|m| m.as_str() == "celadon_game_corner"),
-        acts: &[Act::Go("celadon_game_corner", None), Act::Spar],
+        acts: &[Act::Answer(true), Act::Go("celadon_game_corner", None), Act::Spar],
     },
     Beat { name: "The switch behind the poster", reached: |w| said(w, "switch behind the poster"), acts: &[Act::Read("celadon_game_corner", "Poster")] },
     Beat {
