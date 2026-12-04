@@ -35,6 +35,7 @@ Checks per kind (a kind passes when every check passes; "note" lines never fail 
   nearly as dark (Mega Gengar: dark by Let's Go's own texture; the gap between the two is 40 points or less);
 - effects: materials drawn with a special Let's Go shader (fire, ...) are listed, and a character
   material without a texture fails;
+Failing a kind (the colour pop): the lit side of a coloured kind is at least 2 percent more saturated than its colour texture (check 'pop').
 Measured, never failing a kind (D-48: the owner kept the classic look, whose shaded side this flags):
 - look (BL-2946, D-46; pictures `<key>_look*.png`, the same held pose drawn three ways): the side facing
   the light (0.5 + 0.5 N.L of at least 0.8) is drawn at its colour texture's lightness (CIELAB L*, within
@@ -96,6 +97,9 @@ COLOURS = ['red', 'blue', 'yellow', 'green', 'black', 'brown', 'purple', 'gray',
 
 LOOK_LIGHTNESS = 8.0
 LOOK_SATURATION = (0.85, 1.25)
+# The colour pop (the Pokemon colour rule): the side facing the light is at least 2 percent more saturated than Let's Go's colour
+# texture, as the game draws it under the neutral look light; a Pokemon drawn paler than its texture fails the 'pop' check.
+POP_MIN = 1.02
 LOOK_DARKER = 5.0
 LOOK_GREY = 0.08
 LOOK_MIN_PX = 150
@@ -149,7 +153,7 @@ def look_check(pics, key, pal):
             fails.append('shaded side less saturated than the lit side')
     else:
         notes.append('look: only %d shaded pixels' % shade.sum())
-    return not fails, '; '.join(fails + parts), notes
+    return not fails, '; '.join(fails + parts), notes, ratio_lit
 
 
 def near_black(px):
@@ -308,6 +312,8 @@ def main(pics, models):
             if look is not None:
                 r['look'] = dict(within=bool(look[0]), detail=look[1])
                 r['notes'].extend(look[2])
+                if look[3] is not None:
+                    ok('pop', look[3] >= POP_MIN, 'lit side saturation x%.2f of its colour texture (at least x%.2f)' % (look[3], POP_MIN))
         fpath = os.path.join(pics, '%s_field.png' % key)
         if os.path.exists(fpath):
             fimg = load(fpath)
