@@ -65,6 +65,7 @@ mod tests {
         assert_eq!(crate::item_use::field_use(&data, id), crate::item_use::FieldUse::Party);
         let firered_ids = data.ids.iter().filter(|(k, v)| k.starts_with("ITEM_") && **v == id).count();
         assert_eq!(firered_ids, 1, "no other item has the number");
-        assert!(data.items.keys().filter(|k| **k != id).all(|k| *k < id), "above every item FireRed has");
+        // The KEY STONE and the Mega Stones (mega.rs) are numbered above this one, from 400.
+        assert!(data.items.keys().filter(|k| **k != id && **k < crate::mega::KEY_STONE_ITEM).all(|k| *k < id), "above every item FireRed has");
     }
 }

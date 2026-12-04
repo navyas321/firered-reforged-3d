@@ -89,7 +89,7 @@ The areas that are not done can still be walked: every place in the table is rea
 
 - **A real world:** more rooms built with Let's Go's furniture, and the north and west of Kanto fitted with its scenery.
 - **The story goes on** after the RAINBOWBADGE and the POKé FLUTE, with the Cycling Road and Saffron City.
-- **Battles worth watching:** Mega Evolution and Alolan forms.
+- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas, and battles drawn in the place where you stand.
 
 ## Install
 
@@ -145,6 +145,7 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Change which ball you throw | Left / Right arrows | D-pad left / right |
 | Switch Pokémon | 6 | RT |
 | Open the BAG in battle | 7 | LT |
+| Mega Evolve (when your POKéMON can; then choose a move) | M | D-pad up |
 
 On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, X and Y, L1 and R1 for LB and RB, Create for View and Options for Menu. The game shows the right names for the controller you use.
 

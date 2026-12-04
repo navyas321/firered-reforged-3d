@@ -51,58 +51,61 @@ mod tests {
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // People from recipe 7: recipe 8 gains RED riding Let's Go's own bicycle (0.13.0 R7).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 6 (0.10.4): recipe 7 gains Let's Go's own fossil and amber (0.10.5, BL-3184).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 5 (0.10.3): recipe 6 gains the talking move (0.10.4).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":5},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":5},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 4: recipe 5 gains the trainers that throw their balls in battle (BL-3231, BL-3189).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 3 (0.10.0): recipe 4 gains the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) (0.11.0 W-2).
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older people. Recipe 2 (the hotfix, 0.7.5: the eyes, MR-8) gains Let's Go's model of everyone FireRed
         // places (recipe 3, BL-3109) and the ball; recipe 1 (0.7.4) gains all three.
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
             Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions and RED riding Let's Go's own bicycle from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         // Pokémon from recipe 6 (0.10.2): recipe 7 gains the walk with the feet on the ground (BL-3183).
+        // Pokémon from recipe 9 (0.15.0): recipe 10 gains the 15 Mega Evolutions and the 18 Alolan forms (0.16.0).
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        assert_eq!(still_missing(&dir).as_deref(), Some("This version can add the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions and flames drawn whole (Charmander's tail and the other fire Pokémon) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon) and the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         // Older music: recipe 4 gains the repeat without a gap (BL-3051), recipe 5 FireRed's sounds and cries (W-3),
         // recipe 6 the music of a catch (BL-3203).
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
@@ -138,11 +141,11 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions and flames drawn whole (Charmander's tail and the other fire Pokémon) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon) and the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
         // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Route 22 and Route 4, recipe 5 Viridian Forest and Route 3, recipe 6 Viridian City, recipe 7 Pewter City, recipe 8 Route 2, recipe 9 Route 2's gates and the Museum, recipe 10 Viridian City's lamp posts and level ground, recipe 11 signs standing on the ground, recipe 12 the ground's flowers in their own shapes, recipe 13 Mt. Moon's first two floors, recipe 14 Cerulean City, recipe 16 Route 24 and Route 25 (15 is Mt. Moon's B2F, in 0.13.0), recipe 17 Diglett's Cave, recipe 19 Mt. Moon's deepest floor (B2F), recipe 20 Vermilion City with Routes 5, 6 and 11; from recipe 20, nothing.
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":9}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":10}]"#).unwrap();
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
