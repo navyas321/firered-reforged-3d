@@ -274,7 +274,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let above = smoothstep(head.y - 1.2, head.y - 0.6, in.world_position.y);
         let near = 1.0 - smoothstep(0.6 * fade_data.b.w, fade_data.b.w, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
-        let amount = fade_data.a.w * above * near * between * 0.85;
+        var amount = fade_data.a.w * above * near * between * 0.85;
+        // Foliage the camera stands in or right in front of (a bush drawn over the lens, the camera inside a crown) is cleared whole,
+        // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
+        if (lg.kind == KIND_TREE) {
+            let from_eye = length(in.world_position.xyz - eye);
+            amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
+        }
         let noise = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
         if (noise < amount) {
             discard;
