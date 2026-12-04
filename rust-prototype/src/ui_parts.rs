@@ -36,6 +36,34 @@ fn round(r: f32) -> BorderRadius {
     BorderRadius::all(px(r))
 }
 
+/// A shadow list with the move halo as its last entry (`pulse_move_halos` keeps that entry the one it moves).
+fn with_halo(mut base: BoxShadow, alpha: f32) -> BoxShadow {
+    base.0.push(ShadowStyle { color: t::move_halo(alpha), x_offset: px(0.), y_offset: px(0.), spread_radius: px(t::MOVE_HALO_SPREAD), blur_radius: px(t::MOVE_HALO_BLUR) });
+    base
+}
+
+/// The picked-up card and its portrait disc: what `pulse_move_halos` breathes.
+#[derive(Component)]
+pub struct MoveHalo;
+
+/// The halo's alpha at `secs`: a soft sine between the two ends, never off.
+pub fn halo_alpha(secs: f32) -> f32 {
+    let (low, high) = t::MOVE_HALO_ALPHA;
+    low + (high - low) * (0.5 + 0.5 * (secs / t::MOVE_HALO_SECS * std::f32::consts::TAU).sin())
+}
+
+/// The halo's soft pulse: only its colour's alpha changes (the layout never moves).
+pub fn pulse_move_halos(time: Res<Time<Real>>, mut halos: Query<&mut BoxShadow, With<MoveHalo>>) {
+    let want = t::move_halo(halo_alpha(time.elapsed_secs()));
+    for mut s in &mut halos {
+        if let Some(last) = s.0.last_mut() {
+            if last.color != want {
+                last.color = want;
+            }
+        }
+    }
+}
+
 fn shadow((y, blur, colour): t::Shadow) -> BoxShadow {
     BoxShadow(vec![ShadowStyle { color: colour, x_offset: px(0.), y_offset: px(y), spread_radius: px(0.), blur_radius: px(blur) }])
 }
@@ -136,6 +164,8 @@ pub struct CardInfo {
     pub portrait: Option<Portrait>,
     /// A word in the accent after the chips: FIRST on the one that goes in first (D-40).
     pub tag: Option<&'static str>,
+    /// The held item's icon at the picture's lower right (party_menu.c UpdatePartyMonHeldItemSprite).
+    pub held: firered_native_prototype::held_items::Mark,
 }
 
 /// A status's badge colours: the fill and the edge of FireRed's icon for it (FNT for anything else).
@@ -248,6 +278,16 @@ pub fn gender_chip(p: &mut ChildSpawnerCommands, kit: &Kit, g: Gender) {
     .with_child(icon_image(kit, icon, t::SMALL_CHIP_H - t::SMALL_CHIP_PAD, t::ON_ACCENT));
 }
 
+/// FV-11: the word of a form beside the name ("ALOLAN"), in the type chips' shape.
+pub fn form_chip(p: &mut ChildSpawnerCommands, kit: &Kit, word: &str) {
+    p.spawn((
+        Node { height: px(t::TYPE_CHIP_H), padding: UiRect::horizontal(px(t::TYPE_CHIP_PAD)), align_items: AlignItems::Center, ..default() },
+        BackgroundColor(t::INK_SOFT),
+        round(t::TYPE_CHIP_H / 2.),
+    ))
+    .with_child(kit.text(t::TYPE_CHIP, word, t::on_colour(t::INK_SOFT)));
+}
+
 /// A type chip (FireRed's type index).
 pub fn type_chip(p: &mut ChildSpawnerCommands, kit: &Kit, ty: usize) {
     let colour = t::TYPE_COLOURS[ty.min(18)];
@@ -278,7 +318,12 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
         round(t::CARD_H / 2.),
         shadow(if state == CardState::PickedUp { t::SHADOW_PICKED } else { t::SHADOW_ON_GAME }),
     ));
+    if state == CardState::PickedUp {
+        // The card being moved: its own glow over the lifted shadow, not the selector's ring (the outline stays on the card under the cursor).
+        e.insert((MoveHalo, with_halo(shadow(t::SHADOW_PICKED), 1.), Outline::new(px(t::OUTLINE_WIDTH), px(t::OUTLINE_OFFSET), t::MOVE_RING)));
+    }
     if matches!(state, CardState::Selected | CardState::FaintedSelected) {
+        // (the picked card has its own gold ring, below; the accent ring is the selector's alone)
         e.insert(Outline::new(px(t::OUTLINE_WIDTH), px(t::OUTLINE_OFFSET), accent.main()));
     }
     if state == CardState::PickedUp {
@@ -287,6 +332,9 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
     e.with_children(|c| {
         // The portrait disc, the model slightly overflowing it (a letter disc is plain).
         let mut disc = c.spawn((Node { width: px(t::CARD_DISC), height: px(t::CARD_DISC), flex_shrink: 0., ..default() }, round(t::CARD_DISC / 2.)));
+        if state == CardState::PickedUp {
+            disc.insert((MoveHalo, with_halo(BoxShadow(Vec::new()), 1.)));
+        }
         if matches!(info.portrait, Some(Portrait::Letter(_))) {
             disc.insert(BackgroundColor(if fainted { t::FAINTED_DISC } else { t::LETTER_DISC }));
         } else {
@@ -295,6 +343,29 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
         disc.with_children(|d| {
             if let Some(picture) = &info.portrait {
                 picture_in(d, kit, picture, fainted, false);
+            }
+            // The held item's icon, small, where FireRed puts it: at the picture's lower right (an item's, or a MAIL's).
+            let held = match info.held {
+                firered_native_prototype::held_items::Mark::None => None,
+                firered_native_prototype::held_items::Mark::Item => Some(Icon::Item),
+                firered_native_prototype::held_items::Mark::Mail => Some(Icon::KeyItem),
+            };
+            if let Some(icon) = held {
+                d.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(t::HELD_ICON_INSET),
+                        bottom: px(t::HELD_ICON_INSET),
+                        width: px(t::HELD_ICON),
+                        height: px(t::HELD_ICON),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(t::PAPER),
+                    round(t::HELD_ICON / 2.),
+                ))
+                .with_child((ImageNode::new(kit.icons.get(icon)), Node { width: px(t::HELD_ICON * 0.75), height: px(t::HELD_ICON * 0.75), ..default() }));
             }
         });
         c.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
@@ -674,6 +745,11 @@ fn picture_in(d: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, faint
 /// A box slot (BL-3011): a disc with the Pokémon's picture, or a faint ring when empty; the cursor's slot
 /// in the accent, a held one lifted with a glow.
 pub fn box_slot(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, selected: bool, held: bool, accent: Accent) {
+    box_slot_tinted(p, kit, picture, selected, held, accent, t::UNTINTED);
+}
+
+/// `box_slot` with its picture multiplied by `tint` (the Trainer Card's photo, whose print has a colour cast).
+pub fn box_slot_tinted(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, selected: bool, held: bool, accent: Accent, tint: Color) {
     let mut e = p.spawn((
         Node {
             width: px(t::BOX_SLOT),
@@ -698,7 +774,7 @@ pub fn box_slot(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrai
             d.spawn(kit.text(t::LETTER_CARD, ch.to_string(), t::LETTER_INK));
         }
         Some(Portrait::Battle(img) | Portrait::Model(img) | Portrait::Item(img)) => {
-            d.spawn((ImageNode::new(img), Node { width: px(t::BOX_SLOT_PICTURE), height: px(t::BOX_SLOT_PICTURE), ..default() }));
+            d.spawn((ImageNode::new(img).with_color(tint), Node { width: px(t::BOX_SLOT_PICTURE), height: px(t::BOX_SLOT_PICTURE), ..default() }));
         }
         None => {}
     });
@@ -1025,6 +1101,23 @@ pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, entry: &super::name_e
 mod tests {
     use super::*;
     use bevy::ecs::world::CommandQueue;
+
+    /// The card being moved wears its own halo (on the card and its disc), the others none; the pulse never turns it off.
+    #[test]
+    fn the_picked_up_card_carries_the_move_halo() {
+        let (fonts, icons) = (Fonts { bold: Handle::default(), medium: Handle::default() }, crate::ui_icons::Icons::default());
+        let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+        let info = CardInfo { name: "SKY".into(), level: 5, hp: 10, max_hp: 20, gender: None, status: None, portrait: Some(Portrait::Letter('S')), tag: None, held: firered_native_prototype::held_items::Mark::None };
+        for (state, halos) in [(CardState::PickedUp, 2), (CardState::Selected, 0), (CardState::Normal, 0)] {
+            let mut world = World::new();
+            world.commands().spawn(Node::default()).with_children(|b| card(b, &kit, &info, state, Accent::Flame));
+            world.flush();
+            assert_eq!(world.query_filtered::<&BoxShadow, With<MoveHalo>>().iter(&world).count(), halos, "{state:?}");
+            let rings: Vec<Color> = world.query_filtered::<&Outline, With<MoveHalo>>().iter(&world).map(|r| r.color).collect();
+            assert_eq!(rings, if halos > 0 { vec![t::MOVE_RING] } else { vec![] }, "{state:?}: a solid gold ring on the picked card only");
+        }
+        assert!((0..32).all(|i| halo_alpha(i as f32 * 0.1) >= t::MOVE_HALO_ALPHA.0 - 0.001));
+    }
 
     /// Every status1 the game can hold, through the one labeller the cards and the battle boxes both use, drawn by the one
     /// badge part: each status gets its own fill, bad poison is the PSN badge (FireRed shows no other), and every badge

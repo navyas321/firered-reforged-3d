@@ -36,9 +36,12 @@ pub(super) struct PokemonScreen {
 
 /// FireRed's type indexes of a kind ("{12, 3}" in the core data).
 pub(super) fn types(data: &Data, species: u16) -> Vec<usize> {
+    types_of(data, species, 0)
+}
+/// `types` for a kind's form (FV-4: the form's own, FIRERED's without FAIRY when the rules say so).
+pub(super) fn types_of(data: &Data, species: u16, form: u8) -> Vec<usize> {
     let mut v: Vec<usize> = data
-        .species
-        .get(&species)
+        .kind_row(species, form)
         .and_then(|s| s.fields.get("types"))
         .map(|raw| raw.trim_matches(|c: char| c == '{' || c == '}' || c.is_whitespace()).split(',').filter_map(|x| x.trim().parse().ok()).collect())
         .unwrap_or_default();
@@ -67,6 +70,50 @@ fn move_type(data: &Data, id: u16) -> usize {
     data.moves.get(&id).and_then(|mv| mv.fields.get("type")).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
 }
 
+/// One card of "Forget which move?" (FireRed's summary in its move-select mode, pokemon_summary_screen.c: the four known moves
+/// and the move being learned as a fifth row, moveIds[4] at line 1053, printed with its name, type icon and PP at 2519-2526 and
+/// 2926; A on that fifth row backs out, 3578-3589). One function builds them for every place the choice comes up: the level-up in a
+/// battle or after an evolution, a TM or HM, a tutor, the Move Reminder, the team screen and the battle screen alike.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ForgetCard {
+    /// The move being learned (the fifth card): marked NEW, in its own colour, and its button is "do not learn".
+    pub new: bool,
+    pub name: String,
+    /// The type and the PP: "FLYING  PP 35/35" (the new move shows its full PP).
+    pub count: String,
+    /// The move's POWER, ACCURACY and FireRed's description line, shown for the focused card and the NEW one.
+    pub detail: String,
+}
+impl ForgetCard {
+    /// The card's words on one line.
+    pub fn words(&self) -> String {
+        format!("{}  {}", self.name, self.count)
+    }
+}
+fn move_detail(data: &Data, id: u16) -> String {
+    let (power, accuracy) = power_accuracy(data, id);
+    format!("{}: POWER {power}  ACCURACY {accuracy}  {}", move_name(data, id), data.text.move_description(id).unwrap_or_default())
+}
+fn move_type_word(data: &Data, id: u16) -> &'static str {
+    t::TYPE_NAMES[move_type(data, id).min(18)]
+}
+/// The five cards of "Forget which move?" for `m` (four moves known) and the move `new_id` it is learning.
+pub(super) fn forget_cards(data: &Data, m: &Pokemon, new_id: u16) -> Vec<ForgetCard> {
+    let mut cards: Vec<ForgetCard> = (0..4)
+        .map(|slot| {
+            let id = m.moves[slot];
+            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), m.pp[slot], max_pp(data, m, slot)), detail: move_detail(data, id) }
+        })
+        .collect();
+    cards.push(ForgetCard {
+        new: true,
+        name: format!("NEW  {}", move_name(data, new_id)),
+        count: format!("{}  PP {}", move_type_word(data, new_id), data.moves.get(&new_id).map_or(0, |x| x.pp)),
+        detail: format!("NEW {}", move_detail(data, new_id)),
+    });
+    cards
+}
+
 /// Experience into this level as a share of the level, and what the next level needs.
 fn experience(data: &Data, m: &Pokemon) -> (f32, u32) {
     let Some(info) = data.species.get(&m.species) else { return (0., 0) };
@@ -84,13 +131,14 @@ fn nature(data: &Data, m: &Pokemon) -> String {
     data.text.nature_names.get((m.personality % 25) as usize).cloned().unwrap_or_default()
 }
 
-/// INFO's facts as label and value (BL-3025 point 1): number, kind, trainer, ID and nature.
+/// INFO's facts as label and value (BL-3025 point 1): kind with its number, ball, trainer, ID, nature and item (six, so the rows stay even).
 /// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today).
 fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
-    let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
+    let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
     vec![
-        ("No.".into(), format!("{dex:03}")),
-        ("KIND".into(), team_screen::species_name(data, m.species)),
+        ("KIND".into(), format!("No.{dex:03} {}", firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form))),
+        // The ball it was caught in (MON_DATA_POKEBALL, which the summary page shows as the ball's own picture; here as its name).
+        ("BALL".into(), firered_native_prototype::held_items::item_name(data, m.poke_ball)),
         ("OT".into(), m.ot_name_or(player).into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
@@ -178,7 +226,7 @@ fn highlighted(team: &Team, known: usize) -> usize {
 
 /// The ability the Pokémon has (its kind's first or second, by its ability bit) and FireRed's line for it.
 fn ability(data: &Data, m: &Pokemon) -> (String, String) {
-    let Some(info) = data.species.get(&m.species) else { return Default::default() };
+    let Some(info) = data.kind_row(m.species, m.form) else { return Default::default() };
     let id = usize::from(if m.ability_num == 1 && info.abilities[1] != 0 { info.abilities[1] } else { info.abilities[0] });
     (data.text.ability_names.get(id).cloned().unwrap_or_default(), data.text.ability_descriptions.get(id).cloned().unwrap_or_default())
 }
@@ -219,8 +267,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
-        Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
-        Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
+        Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
         Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
         Mode::List => vec![p(a, "OK"), p(b, "BACK")],
     }
@@ -274,8 +321,8 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
-            let kind = team_screen::species_name(data, m.species);
-            let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
+            let kind = firered_native_prototype::forms::full_name(&team_screen::species_name(data, m.species), m.form);
+            let dex = data.kind_row(m.species, m.form).map_or(0, |s| s.dex);
             out.push(format!("No. {dex:03} {kind}"));
             // The original trainer: the player for every Pokemon caught, given or bought; the other trainer's name for one from an in-game trade.
             out.push(format!("OT {}  IDNo. {:05}", m.ot_name_or(player), m.ot_id & 0xFFFF));
@@ -310,6 +357,13 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
                 let (power, accuracy) = power_accuracy(data, id);
                 out.push(format!("{}  PP {}  POWER {power}  ACCURACY {accuracy}", move_name(data, id), data.moves.get(&id).map_or(0, |x| x.pp)));
             }
+        }
+        // "Forget which move?" for a move being learned: the five cards, then the focused one's details and the NEW one's.
+        Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
+            let cards = forget_cards(data, m, *new_id);
+            let cursor = *cursor;
+            out.extend(cards.iter().map(ForgetCard::words));
+            out.extend(cards.iter().enumerate().filter(|(i, c)| *i == cursor || c.new).map(|(_, c)| c.detail.clone()));
         }
         _ => {
             for slot in (0..4).filter(|s| m.moves[*s] != 0) {
@@ -408,6 +462,7 @@ pub(super) fn draw(
                     Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
                     None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
                 },
+                held: firered_native_prototype::held_items::mark(data, p.held_item),
             };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp
@@ -468,6 +523,10 @@ pub(super) fn draw(
                                     if let Some(g) = start_menu::gender(data, m) {
                                         parts::gender_chip(n, &kit, g);
                                     }
+                                    // FV-11: the form's word beside the name.
+                                    if let Some(word) = firered_native_prototype::forms::chip(m.form) {
+                                        parts::form_chip(n, &kit, word);
+                                    }
                                     // FireRed's summary shows the status icon beside the name (shorter than the name's line: no move).
                                     if let Some(word) = if m.hp == 0 { Some("FNT") } else { start_menu::status_word(m.status) } {
                                         parts::status_badge(n, kit.fonts, word, t::CARD_BADGE_H);
@@ -475,7 +534,7 @@ pub(super) fn draw(
                                     n.spawn(kit.text(t::DETAIL_NUMBER, format!("Lv{}", m.level), t::INK_SOFT));
                                 });
                                 id.spawn(Node { column_gap: px(t::CHIP_GAP), ..default() }).with_children(|ty| {
-                                    for x in types(data, m.species) {
+                                    for x in types_of(data, m.species, m.form) {
                                         parts::type_chip(ty, &kit, x);
                                     }
                                 });
@@ -566,7 +625,20 @@ pub(super) fn draw(
                                         low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));
                                     }
                                 }
-                                Mode::UseMove(cursor) | Mode::Teach(_, cursor) | Mode::RememberForget(_, cursor) => {
+                                Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
+                                    let cards = forget_cards(data, m, new_id);
+                                    for (k, card) in cards.iter().enumerate() {
+                                        // The NEW card keeps its own colour (gold); "do not learn" is B, or A on it.
+                                        let count = if card.new && k == cursor { "DO NOT LEARN".to_string() } else { card.count.clone() };
+                                        parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &card.name, &count, card.new || k == cursor, if card.new { Accent::Gold } else { accent }, t::REMEMBER_ROW_W);
+                                    }
+                                    for (k, card) in cards.iter().enumerate() {
+                                        if k == cursor || card.new {
+                                            low.spawn(kit.text(t::BODY_SMALL, card.detail.clone(), t::INK_SOFT));
+                                        }
+                                    }
+                                }
+                                Mode::UseMove(cursor) => {
                                     for slot in 0..4 {
                                         let id = m.moves[slot];
                                         if id != 0 {

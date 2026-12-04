@@ -68,7 +68,7 @@ pub(super) const MOVES_MENU: [&str; 3] = ["REMEMBER A MOVE", "FORGET A MOVE", "C
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) enum Mode {
-    /// The cards: A opens the actions (or, in party order, picks up).
+    /// The cards: A opens the actions (FireRed's order: SUMMARY, SWITCH, NICKNAME, ... CANCEL), also when opened by X / T.
     #[default]
     List,
     /// The panel's actions, with the highlighted one.
@@ -119,7 +119,7 @@ pub(super) struct Team {
     pub actions: Vec<Action>,
     /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
     pub move_cursor: usize,
-    /// Opened straight into party order (X / T, D-40): A on a card picks it up.
+    /// Opened by X / T (D-40). A on a card opens its actions as everywhere (the owner, 2026-12-04); only the BOXES key reads it.
     pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
     pub just_closed: bool,
@@ -343,7 +343,6 @@ impl Team {
             (Mode::List, Press::Confirm) => match self.picked.take() {
                 Some(from) if from != self.cursor => return Effect::Swap(from, self.cursor),
                 Some(_) => {}
-                None if self.order => self.picked = Some(self.cursor),
                 None => self.mode = Mode::Actions(0),
             },
             (Mode::List, Press::Back) => {
@@ -719,17 +718,20 @@ pub(super) fn controls(
     team.cursor = team.cursor.min(len.saturating_sub(1));
     // The choices of the card the cursor is on (the field moves its Pokemon knows, after SUMMARY; RIDE or GET OFF before CANCEL).
     team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
-    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry)).unwrap_or_default();
+    let listed = session.state.party.get(team.cursor).map(|m| card_actions(&session.data, m, team.ride_entry, &firered_native_prototype::field_move::on_card(&session.data, &session.state))).unwrap_or_default();
     if team.actions != listed {
         team.actions = listed;
     }
 }
 
 /// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
-/// moves it knows, SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
-pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry) -> Vec<Action> {
+/// moves it knows (and the techniques the player has that are chosen here, field_move.rs), SWITCH, NICKNAME, RIDE or GET OFF when the files let him, CANCEL.
+pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Pokemon, ride: super::ride_field::Entry, techniques: &[usize]) -> Vec<Action> {
     let mut list = vec![Action::Summary];
-    list.extend(firered_native_prototype::field_move::listed(data, m).into_iter().map(Action::Field));
+    let own = firered_native_prototype::field_move::listed(data, m);
+    // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
+    let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
+    list.extend(own.into_iter().chain(extra).map(Action::Field));
     list.extend([Action::Switch, Action::Nickname, Action::Item]);
     match ride {
         super::ride_field::Entry::None => {}
@@ -746,13 +748,25 @@ pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Poke
 fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
     use firered_native_prototype::field_move as fm;
     let line = |text: &str| Some(text.replace("\n", " "));
+    // Who does it (FH-17): the Pokemon of this card when it knows the move, else the first team Pokemon on FireRed's learner list,
+    // else the technique's own default, lent for the moment (FH-18). A move that is no technique: the card's own Pokemon.
+    let who = fm::doer_from_card(&session.data, &session.state, k, team.cursor);
+    let (slot, species) = match who {
+        Some(d) => (d.slot(), d.species(&session.state.party)),
+        None => (team.cursor, session.state.party.get(team.cursor).map(|m| m.species)),
+    };
+    let lent = who.and_then(|d| match d {
+        fm::Doer::Lent(species) => Some(species),
+        fm::Doer::Team(_) => None,
+    });
     team.note = if fm::badge_missing(&session.state, k) {
         line(fm::CANT_USE_UNTIL_NEW_BADGE)
     } else if k == fm::CUT {
         let ahead = s.game.position.offset(s.game.facing);
         match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
             Some(tree) => {
-                field.field_move = Some((tree.object.local_id, team.cursor));
+                field.field_move = Some((tree.object.local_id, slot));
+                field.field_lent = lent;
                 s.game.pending_script = Some(("EventScript_FldEffCut".into(), String::new()));
                 s.game.script_locked = true;
                 team.close();
@@ -790,10 +804,10 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
     } else if k == fm::FLASH {
         // SetUpFieldMove_Flash (fldeff_flash.c): only in a cave, and not while it is lit. Else FireRed's line (DisplayCantUseFlashMessage).
         // Otherwise the card closes and the Pokemon's scene plays; its release lights the cave (field_screen.rs, FldEff_UseFlash).
-        match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), session.state.party.get(team.cursor)) {
-            (Ok(()), Some(m)) => {
+        match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), species) {
+            (Ok(()), Some(species)) => {
                 let target = s.game.position.offset(s.game.facing);
-                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.fx = Some(field_screen::FieldMoveFx::new(slot, species, fm::move_id(&session.data, k), target));
                 field.flash_use = true;
                 s.game.script_locked = true;
                 team.close();
@@ -938,8 +952,10 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
                 team.mode = Mode::RememberForget(mv, 0);
             }
         }
-        (Mode::RememberForget(mv, c), Press::Up) => team.mode = Mode::RememberForget(mv, step(c, 4, true)),
-        (Mode::RememberForget(mv, c), Press::Down) => team.mode = Mode::RememberForget(mv, step(c, 4, false)),
+        (Mode::RememberForget(mv, c), Press::Up) => team.mode = Mode::RememberForget(mv, step(c, 5, true)),
+        (Mode::RememberForget(mv, c), Press::Down) => team.mode = Mode::RememberForget(mv, step(c, 5, false)),
+        // The NEW card (the fifth) is "do not learn".
+        (Mode::RememberForget(_, 4), Press::Confirm) => team.mode = Mode::Remember(0),
         (Mode::RememberForget(..), Press::Back) => team.mode = Mode::Remember(0),
         (Mode::RememberForget(mv, c), Press::Confirm) => {
             if let Ok(Some(old)) = firered_native_prototype::learn::remember(data, m, mv, Some(c)) {
@@ -957,17 +973,25 @@ mod tests {
 
     #[test]
     fn party_order_picks_up_swaps_puts_back_and_closes() {
-        // X / T (D-40): A picks up at once.
+        // X / T (D-40) and the start menu alike: A opens the card's actions with SUMMARY focused, never SWAP at once; SWITCH then a second A
+        // picks the card up ("Move to where?"), and A on another card moves it.
         let mut t = Team::default();
         t.open_at(true);
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::None);
-        assert_eq!(t.picked, Some(0));
+        assert_eq!((t.mode.clone(), t.picked, t.list()[0]), (Mode::Actions(0), None, Action::Summary), "A on a card focuses SUMMARY");
+        t.press(Press::Right, 3, "A");
+        assert_eq!(t.list()[1], Action::Switch);
+        t.press(Press::Confirm, 3, "A");
+        assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(0)), "SWITCH picks it up");
         t.press(Press::Down, 3, "A");
         t.press(Press::Down, 3, "A");
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::Swap(0, 2));
         assert_eq!(t.picked, None);
         // B with a slot picked up puts it back and keeps the screen open; B again closes.
         t.press(Press::Confirm, 3, "A");
+        t.press(Press::Right, 3, "A");
+        t.press(Press::Confirm, 3, "A");
+        assert!(t.picked.is_some());
         t.press(Press::Back, 3, "A");
         assert!(t.open && t.picked.is_none());
         t.press(Press::Back, 3, "A");
@@ -977,6 +1001,9 @@ mod tests {
         t.press(Press::Up, 6, "A");
         assert_eq!(t.cursor, 5);
         t.press(Press::Confirm, 6, "A");
+        t.press(Press::Right, 6, "A");
+        t.press(Press::Confirm, 6, "A");
+        assert_eq!(t.picked, Some(5));
         t.press(Press::Close, 6, "A");
         assert!(!t.open && t.picked.is_none());
     }
@@ -1018,11 +1045,15 @@ mod tests {
         let mut rng = core::Rng { state: 3, calls: 0 };
         let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
-        let list = card_actions(&d, &m, super::super::ride_field::Entry::None);
+        let list = card_actions(&d, &m, super::super::ride_field::Entry::None, &[]);
         assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
         assert_eq!(list[1].label(), "CUT");
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[]), vec![Action::Summary, Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        // A technique the player has that is chosen from a card (FLY) is listed after the Pokemon's own field moves, once.
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY]), vec![Action::Summary, Action::Field(field_move::FLY), Action::Switch, Action::Nickname, Action::Item, Action::Cancel]);
+        m.moves = [d.ids["MOVE_FLY"], 0, 0, 0];
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY]).iter().filter(|a| **a == Action::Field(field_move::FLY)).count(), 1);
         let mut t = Team::default();
         t.open_at(false);
         t.actions = list;

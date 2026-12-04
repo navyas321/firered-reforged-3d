@@ -361,6 +361,8 @@ pub(super) struct Trade {
     pub ot_name: String,
     pub new_name: String,
     pub balls: [u16; 2],
+    /// The form of the Pokémon that comes (FV-3: an Alolan trader's).
+    pub into_form: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -666,6 +668,7 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
                 if let Err(e) = state.pokedex.set_caught(got.species, got.personality) {
                     *error = e;
                 }
+                state.pokedex.set_form_seen(got.species, got.form);
                 if let Some(place) = state.party.get_mut(run.slot) {
                     *place = got;
                 }
@@ -845,7 +848,10 @@ pub(super) fn stage(
     let dt = time.delta_secs();
     if st.parts.is_none() {
         let from = session.state.party.get(run.slot).map_or(run.into, |m| m.species);
-        let (from_key, into_key) = (models::species_key(&session.data, from), models::species_key(&session.data, run.into));
+        // FV-7, FV-10: the form is drawn: an evolved Pokémon keeps it where the next kind has it; a trade's is the one that comes.
+        let from_form = session.state.party.get(run.slot).map_or(0, |m| m.form);
+        let into_form = run.trade.as_ref().map_or_else(|| if session.data.forms.has(run.into, from_form) { from_form } else { 0 }, |t| t.into_form);
+        let (from_key, into_key) = (models::species_form_key(&session.data, from, from_form), models::species_form_key(&session.data, run.into, into_form));
         let aspect = window.single().map_or(16. / 9., |w| (w.width() / w.height().max(1.)).clamp(1., 3.));
         let (h_px, w_px) = (720u32, ((720. * aspect).round() as u32).clamp(720, 2160));
         let image = images.add(Image::new_target_texture(w_px, h_px, TextureFormat::Rgba8UnormSrgb));

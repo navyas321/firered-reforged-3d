@@ -249,11 +249,28 @@ pub const SELECTED_SHIFT: f32 = 18.;
 /// A picked-up card is lifted this much, with a stronger shadow.
 pub const PICKED_LIFT: f32 = 6.;
 pub const SHADOW_PICKED: Shadow = (11., 24., SHADOW_DARK);
+/// The card being moved (SWITCH) wears its own halo, not the selector's accent ring: a gold glow that breathes softly, on the card and on its
+/// portrait disc. Its alpha swings between these two over `MOVE_HALO_SECS`.
+pub const MOVE_HALO: (u8, u8, u8) = (255, 196, 40);
+/// The move halo's gold at `alpha` (0 to 1): the one place its colour is made.
+pub fn move_halo(alpha: f32) -> Color {
+    Color::srgba_u8(MOVE_HALO.0, MOVE_HALO.1, MOVE_HALO.2, (alpha.clamp(0., 1.) * 255.) as u8)
+}
+pub const MOVE_HALO_ALPHA: (f32, f32) = (0.55, 1.0);
+pub const MOVE_HALO_SECS: f32 = 1.6;
+pub const MOVE_HALO_BLUR: f32 = 34.;
+pub const MOVE_HALO_SPREAD: f32 = 9.;
+/// ... and a solid ring as thick as the selector's (OUTLINE_WIDTH), in the same gold, that does not pulse: the picked card reads at a glance,
+/// whichever card the selector ring is on.
+pub const MOVE_RING: Color = Color::srgb_u8(255, 196, 40);
 
 // Part sizes (design section 4).
 pub const CARD_W: f32 = 420.;
 pub const CARD_H: f32 = 78.;
 pub const CARD_DISC: f32 = 62.;
+/// The held item's icon on a card: a small disc at the picture's lower right, and how far in from the disc's edge it sits.
+pub const HELD_ICON: f32 = 22.;
+pub const HELD_ICON_INSET: f32 = -2.;
 pub const MENU_W: f32 = 340.;
 pub const MENU_H: f32 = 62.;
 pub const MENU_ICON: f32 = 44.;
@@ -591,6 +608,10 @@ pub const BATTLE_GLASS: f32 = 0.78;
 pub const BATTLE_BUTTON: Color = Color::srgb_u8(48, 76, 91);
 pub const BATTLE_BUTTON_PICKED: Color = Color::srgb_u8(67, 104, 119);
 pub const BATTLE_INK: Color = Color::WHITE;
+/// The card of the move being learned ("Forget which move?"): a warm brown beside the blue-grey cards of the known four, and its
+/// highlighted look.
+pub const BATTLE_BUTTON_NEW: Color = Color::srgb_u8(110, 74, 38);
+pub const BATTLE_BUTTON_NEW_PICKED: Color = Color::srgb_u8(148, 100, 48);
 pub const BATTLE_INK_SOFT: Color = Color::srgb_u8(168, 191, 209);
 /// The battle text: the old warm white.
 pub const BATTLE_INK_LOG: Color = Color::srgb_u8(255, 244, 211);
@@ -627,6 +648,8 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
         ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),
         ("a battle button".into(), BATTLE_INK, BATTLE_BUTTON, PANEL_BUTTON),
+        ("the NEW move's card".into(), BATTLE_INK, BATTLE_BUTTON_NEW, PANEL_BUTTON),
+        ("the NEW move's card, highlighted".into(), BATTLE_INK, BATTLE_BUTTON_NEW_PICKED, PANEL_BUTTON),
         ("a battle card".into(), BATTLE_CARD_INK, BATTLE_CARD_FILL.with_alpha(1.), BODY),
         ("the battle text".into(), BATTLE_INK_LOG, BATTLE_INFO_FILL, BODY),
         ("the flat battle screen's small text".into(), BATTLE_INK_SOFT, BATTLE_GROUND, BODY),

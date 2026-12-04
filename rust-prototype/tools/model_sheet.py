@@ -31,9 +31,11 @@ Checks per kind (a kind passes when every check passes; "note" lines never fail 
   note); an airborne kind bobs while flying, so only sinking counts. A kind that roams on its idle
   (moves "hop") is still checked and named;
 - colour: a kind whose body colour (the game data's) is not black must not be mostly near-black
-  (Muk was drawn almost black when its slime layer covered the body);
+  (Muk was drawn almost black when its slime layer covered the body), unless its colour texture alone is
+  nearly as dark (Mega Gengar: dark by Let's Go's own texture; the gap between the two is 40 points or less);
 - effects: materials drawn with a special Let's Go shader (fire, ...) are listed, and a character
   material without a texture fails;
+Failing a kind (the colour pop): the lit side of a coloured kind is at least 2 percent more saturated than its colour texture (check 'pop').
 Measured, never failing a kind (D-48: the owner kept the classic look, whose shaded side this flags):
 - look (BL-2946, D-46; pictures `<key>_look*.png`, the same held pose drawn three ways): the side facing
   the light (0.5 + 0.5 N.L of at least 0.8) is drawn at its colour texture's lightness (CIELAB L*, within
@@ -95,6 +97,9 @@ COLOURS = ['red', 'blue', 'yellow', 'green', 'black', 'brown', 'purple', 'gray',
 
 LOOK_LIGHTNESS = 8.0
 LOOK_SATURATION = (0.85, 1.25)
+# The colour pop (the Pokemon colour rule): the side facing the light is at least 2 percent more saturated than Let's Go's colour
+# texture, as the game draws it under the neutral look light; a Pokemon drawn paler than its texture fails the 'pop' check.
+POP_MIN = 1.02
 LOOK_DARKER = 5.0
 LOOK_GREY = 0.08
 LOOK_MIN_PX = 150
@@ -148,7 +153,7 @@ def look_check(pics, key, pal):
             fails.append('shaded side less saturated than the lit side')
     else:
         notes.append('look: only %d shaded pixels' % shade.sum())
-    return not fails, '; '.join(fails + parts), notes
+    return not fails, '; '.join(fails + parts), notes, ratio_lit
 
 
 def near_black(px):
@@ -231,6 +236,7 @@ def main(pics, models):
         e = manifest[key]
         r = dict(dex=dex, key=key, expected_m=e.get('height'), checks={}, notes=[])
         ok = lambda name, passed, text: r['checks'].__setitem__(name, dict(passed=bool(passed), detail=text))
+        dark_tex = 0.0   # the share of near-black pixels with the colour texture alone (set where the colour is checked)
         loaded = os.path.exists(os.path.join(pics, '%s_front_a.png' % key))
         ok('loaded', loaded, log.get(key, 'no pictures'))
         if loaded:
@@ -271,7 +277,17 @@ def main(pics, models):
             if body is not None and str(body).isdigit() and int(body) < len(COLOURS):
                 colour = COLOURS[int(body)]
                 dark = near_black(front[fm].astype(np.int32))
-                ok('colour', colour == 'black' or dark <= 0.5, 'body colour %s; %.0f%% of its pixels near black' % (colour, 100 * dark))
+                # Dark by its own texture (Mega Gengar) is not the fault the check hunts (shading or a layer blackening a
+                # lighter body): the same picture drawn with the colour texture alone must be much lighter.
+                alb = os.path.join(pics, '%s_look_albedo.png' % key)
+                if os.path.exists(alb):
+                    ai = load(alb)
+                    am = mask(ai, pal)
+                    dark_tex = near_black(ai[am].astype(np.int32))
+                else:
+                    dark_tex = 0.0
+                ok('colour', colour == 'black' or dark <= 0.5 or dark - dark_tex <= 0.40,
+                   'body colour %s; %.0f%% of its pixels near black%s' % (colour, 100 * dark, ('; its colour texture alone %.0f%%' % (100 * dark_tex)) if dark > 0.5 else ''))
             px = (front[fm] // 8)
             if px.size:
                 keys_, counts = np.unique(px, axis=0, return_counts=True)
@@ -296,6 +312,8 @@ def main(pics, models):
             if look is not None:
                 r['look'] = dict(within=bool(look[0]), detail=look[1])
                 r['notes'].extend(look[2])
+                if look[3] is not None:
+                    ok('pop', look[3] >= POP_MIN, 'lit side saturation x%.2f of its colour texture (at least x%.2f)' % (look[3], POP_MIN))
         fpath = os.path.join(pics, '%s_field.png' % key)
         if os.path.exists(fpath):
             fimg = load(fpath)
@@ -307,6 +325,7 @@ def main(pics, models):
             fbody = species.get(str(dex), {}).get('fields', {}).get('bodyColor')
             fdark = near_black(fpx.astype(np.int32))
             fcolour_ok = fbody is None or not str(fbody).isdigit() or int(fbody) >= len(COLOURS) or COLOURS[int(fbody)] == 'black' or fdark <= 0.5
+            fcolour_ok = fcolour_ok or fdark - dark_tex <= 0.40
             ok('field', 0.015 <= fcover <= 0.60 and fflat < 0.40 and len(fkeys) >= 40 and fcolour_ok,
                'field idle picture: %.1f%% of the picture, %d colours, %.0f%% near black' % (100 * fcover, len(fkeys), 100 * fdark))
         if e.get('unraised_m'):

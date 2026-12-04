@@ -229,7 +229,10 @@ pub(super) fn drive(
                 return;
             }
             session.state.respawn = 1;
-            s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
+            // `--service-smoke-map <map>` stands the run at another Center's counter (the nurse is at (7, 2) in Viridian's and Pewter's).
+            let args: Vec<String> = std::env::args().collect();
+            let center = args.iter().position(|a| a == "--service-smoke-map").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "viridian_center".into());
+            s.place(&center, Cell(7, 4), Some(Cell(0, -1)));
             // A team of three, each caught in another ball: POKe BALL, GREAT BALL, ULTRA BALL (item numbers 4, 3, 2).
             let first = session.state.party[0].clone();
             session.state.party.truncate(1);
@@ -612,10 +615,15 @@ pub(super) fn drive(
                     if sm.t < 10 {
                         return;
                     }
+                    // No HMs (FIELD-no-hms.md FH-15 to FH-18): the badge and the HM, and nobody in the team on CUT's learner list, so the
+                    // technique's own default Pokemon, FARFETCH'D, comes out to cut the tree.
                     session.state.events.flag_set(0x821);
-                    let cut = session.data.ids["MOVE_CUT"];
-                    if let Some(m) = session.state.party.get_mut(0) {
-                        m.moves[3] = cut;
+                    let hm = session.data.ids["ITEM_HM01"];
+                    let st = &mut *session;
+                    st.state.bag.add(&st.data, &mut st.state.events, hm, 1);
+                    let cannot = session.data.tmhm_learnsets.keys().copied().filter(|s| !session.data.can_learn_tmhm(*s, 50)).min();
+                    if let (Some(m), Some(species)) = (session.state.party.get_mut(0), cannot) {
+                        m.species = species;
                     }
                     s.place("vermilion", Cell(19, 25), Some(Cell(0, -1)));
                     sm.cut = 1;
@@ -660,7 +668,7 @@ pub(super) fn drive(
                     let gone = !field.actors.actors.iter().any(|a| a.at == Cell(19, 24) && a.object.script == "EventScript_CutTree" && a.present);
                     if sm.cut_seen && gone && field.fx.is_none() && !talking {
                         let lines = sm.lines.join(" | ");
-                        sm.check("A on the tree asks, YES runs the scene, and the tree is gone", sm.cut_shots == 0b111111 && lines.contains("Would you like to CUT it?") && lines.contains(" used CUT!"), format!("{lines}; pictures {:#b}", sm.cut_shots));
+                        sm.check("A on the tree asks, one press runs the scene with the lent FARFETCH'D, no question, and the tree is gone", sm.cut_shots == 0b111111 && !lines.contains("Would you like to CUT it?"), format!("{lines}; pictures {:#b}", sm.cut_shots));
                         // Out of the map and back in: the tree is there again (FLAG_TEMP_12 is a temporary flag).
                         s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
                         sm.cut = 3;

@@ -408,6 +408,12 @@ pub fn white_herb(mon: &mut Mon, held: &Held, end2: bool) -> Option<Used> {
     Some(Used::script(if end2 { "BattleScript_WhiteHerbEnd2" } else { "BattleScript_WhiteHerbRet" }))
 }
 
+/// GLUTTONY (an added ability, data/abilities.ts gluttony): a berry that waits for a quarter of the most HP is eaten at a half
+/// instead (the divisor 2 for a parameter of 4); every other holder and every other parameter, as the item's own.
+fn pinch(mon: &Mon, param: u8) -> u16 {
+    if mon.ability == 82 && param == 4 { 2 } else { u16::from(param) }
+}
+
 /// ItemBattleEffects(ITEMEFFECT_NORMAL, battler, moveTurn) for part 1's hold effects (battle_util.c 2552-2843).
 /// Nothing happens for a fainted holder. `max_pp(slot)` is CalculatePPWithBonus for the move in that slot;
 /// `permanent(slot)` is MOVE_IS_PERMANENT (not a TRANSFORM or MIMIC copy), which decides whether the battle's PP
@@ -453,12 +459,12 @@ pub fn normal(mon: &mut Mon, held: &Held, move_turn: bool, max_pp: impl Fn(usize
         }
         // TRY_EAT_STAT_UP_BERRY (2471-2482) and ATTACK_UP's case: at HP max / param or below, not on a move's turn,
         // below +6: +1 (its script raises it).
-        e if stat_up_stage(e).is_some() && held.param != 0 && mon.hp <= max_hp / u16::from(held.param) && !move_turn => {
+        e if stat_up_stage(e).is_some() && held.param != 0 && mon.hp <= max_hp / pinch(mon, held.param) && !move_turn => {
             let stage = stat_up_stage(e)?;
             (mon.stages[stage] < 12).then(|| Used { raise: Some((stage, 1)), ..Used::script("BattleScript_BerryStatRaiseEnd2") })
         }
         // CRITICAL_UP (LANSAT; 2661-2669): FOCUS ENERGY's status, if not set already.
-        "HOLD_EFFECT_CRITICAL_UP" if held.param != 0 && mon.hp <= max_hp / u16::from(held.param) && !move_turn && mon.status2 & STATUS2_FOCUS_ENERGY == 0 => {
+        "HOLD_EFFECT_CRITICAL_UP" if held.param != 0 && mon.hp <= max_hp / pinch(mon, held.param) && !move_turn && mon.status2 & STATUS2_FOCUS_ENERGY == 0 => {
             mon.status2 |= STATUS2_FOCUS_ENERGY;
             Some(Used::script("BattleScript_BerryFocusEnergyEnd2"))
         }

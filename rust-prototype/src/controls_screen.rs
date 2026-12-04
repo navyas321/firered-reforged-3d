@@ -88,13 +88,15 @@ fn shape(root: &mut ChildSpawnerCommands, kit: &Kit, (x, y, w, h): (f32, f32, f3
 
 /// The keyboard's drawing: each keycap's key(s) and where it stands. Its label is the key's name and it is lit when a binding of
 /// the page has that key; the test checks the caps against the bindings both ways.
-const CAPS: [(&[KeyCode], (f32, f32, f32, f32)); 29] = [
+const CAPS: [(&[KeyCode], (f32, f32, f32, f32)); 31] = [
     (&[KeyCode::KeyQ], (10., 8., 44., 38.)),
+    (&[KeyCode::KeyM], (170., 8., 44., 38.)),
     (&[KeyCode::KeyW], (60., 8., 44., 38.)),
     (&[KeyCode::KeyE], (110., 8., 44., 38.)),
     (&[KeyCode::KeyA], (10., 52., 44., 38.)),
     (&[KeyCode::KeyS], (60., 52., 44., 38.)),
     (&[KeyCode::KeyD], (110., 52., 44., 38.)),
+    (&[KeyCode::KeyX], (176., 8., 44., 38.)),
     (&[KeyCode::ArrowUp], (230., 8., 44., 38.)),
     (&[KeyCode::ArrowLeft], (184., 52., 44., 38.)),
     (&[KeyCode::ArrowDown], (230., 52., 44., 38.)),
@@ -121,7 +123,7 @@ const CAPS: [(&[KeyCode], (f32, f32, f32, f32)); 29] = [
 ];
 
 /// The controller's buttons as drawn: where each stands and its roundness. The label is the button's name on the device.
-const PAD_SHAPES: [(Gb, (f32, f32, f32, f32), f32); 12] = [
+const PAD_SHAPES: [(Gb, (f32, f32, f32, f32), f32); 13] = [
     (Gb::LeftTrigger, (24., 12., 92., 24.), 10.),
     (Gb::RightTrigger, (224., 12., 92., 24.), 10.),
     (Gb::LeftTrigger2, (124., 8., 44., 24.), 10.),
@@ -134,6 +136,7 @@ const PAD_SHAPES: [(Gb, (f32, f32, f32, f32), f32); 12] = [
     (Gb::South, (248., 114., 32., 32.), 16.),
     (Gb::Start, (196., 72., 30., 14.), 7.),
     (Gb::Select, (112., 72., 30., 14.), 7.),
+    (Gb::DPadUp, (116., 112., 30., 24.), 6.),
 ];
 
 /// The roles of `lit` whose binding has this key; with no key (the mouse) the roles that have none.

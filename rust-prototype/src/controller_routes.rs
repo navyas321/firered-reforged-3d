@@ -44,6 +44,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("team_screen.rs", "change the tab; step through the team", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
     ("team_screen.rs", "open the team; party order", &[K::KeyT], Key(FIELD, b(B::West))),
     ("team_screen.rs", "open the boxes", &[K::KeyX], Key(FIELD, b(B::North))),
+    ("pokedex_screen.rs", "show the kind's next form (FV-8)", &[K::KeyX], Key(FIELD, b(B::North))),
     // The boxes.
     ("boxes_screen.rs", "move the cursor; the action buttons", &MOVE, Key(FIELD, b(B::DPadLeft))),
     ("boxes_screen.rs", "choose; put down", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
@@ -60,7 +61,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("shop_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     ("shop_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     // The Trainer Card.
-    ("trainer_card.rs", "close", &[K::Backspace, K::Enter, K::Escape, K::ShiftLeft, K::Space], Key(FIELD, b(B::East))),
+    ("trainer_card.rs", "close", &[K::Backspace, K::Escape, K::ShiftLeft], Key(FIELD, b(B::East))),
+    ("trainer_card.rs", "turn the card over", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
     // The town map (a wall map, and FLY's choice).
     ("town_map_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadDown))),
     ("town_map_screen.rs", "choose a town to FLY to", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
@@ -95,6 +97,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(super::BATTLE_RUN_BUTTON))),
     ("battle_screen.rs", "the team chooser", &[K::Digit6], Key(FIGHT, b(B::RightTrigger2))),
     ("battle_screen.rs", "the BAG", &[K::Digit7], Key(FIGHT, b(B::LeftTrigger2))),
+    ("battle_screen.rs", "MEGA EVOLUTION", &[K::KeyM], Key(FIGHT, b(super::BATTLE_MEGA_BUTTON))),
     ("battle_screen.rs", "throw the selected ball", &[K::KeyC], Key(FIGHT, b(super::BATTLE_BALL_BUTTON))),
     ("battle_screen.rs", "step the selected ball", &[K::ArrowLeft, K::ArrowRight], Key(FIGHT, b(B::DPadLeft))),
     ("battle_screen.rs", "restart the practice battle (hidden runs only)", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),
@@ -104,6 +107,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "chooser and Forget which move?: choose", &[K::Enter, K::Space], Key(Ctx::BattleTeam, b(B::South))),
     ("battle_screen.rs", "chooser and Forget which move?: back", &[K::Escape, K::ShiftLeft], Key(Ctx::BattleTeam, b(B::East))),
     ("battle_screen.rs", "chooser: send in a Pokémon by its own button", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6], Key(Ctx::BattleTeam, b(B::RightTrigger2))),
+    ("battle_screen.rs", "chooser: the Pokémon that can be sent in, by the nth direct button", &[K::F15, K::F16, K::F17, K::F18, K::F19], Key(Ctx::BattleSend, b(B::West))),
     ("battle_screen.rs", "chooser: a Pokémon's stats, LT held with its button", &[K::KeyI], Key(Ctx::BattleTeam, b(B::LeftTrigger2))),
     ("battle_screen.rs", "Forget which move?: a move's own button", &[K::F21, K::F22, K::F23, K::F24], Key(Ctx::BattleLearn, b(B::West))),
     // The field: scripts, the start question, walking, the camera.
@@ -127,6 +131,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "save", &[K::F5], Via("SAVE in the start menu")),
     ("main.rs", "reset the camera", &[K::KeyR], Key(FIELD, b(B::RightThumb))),
     ("ride_field.rs", "use the item on SELECT", &[K::KeyN], Key(FIELD, b(B::LeftTrigger2))),
+    ("ride_field.rs", "ride; hold for the bicycle", &[K::KeyX], Key(FIELD, b(B::North))),
     ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     ("main.rs", "talk, interact", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
     ("main.rs", "walk", &MOVE, Key(FIELD, Source::Stick(Dir::Left))),
@@ -268,6 +273,7 @@ fn every_player_facing_binding_is_on_the_guide() {
         ("battle_screen.rs", "chooser and Forget which move?: choose"),
         ("battle_screen.rs", "chooser and Forget which move?: back"),
         ("battle_screen.rs", "chooser: send in a Pok\u{e9}mon by its own button"),
+        ("battle_screen.rs", "chooser: the Pok\u{e9}mon that can be sent in, by the nth direct button"),
         ("battle_screen.rs", "chooser: a Pok\u{e9}mon's stats, LT held with its button"),
         ("battle_screen.rs", "Forget which move?: a move's own button"),
     ];

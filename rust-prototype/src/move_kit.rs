@@ -4,8 +4,9 @@
 //! and gone the moment it ends), the projectile mover (straight, an arc, or homing: it closes on a joint that is read every frame),
 //! and the colour of a type along its ramp. move_look.rs puts the pieces on the stage.
 //!
-//! THE SEAM for step L7's particle library: [`dense_or_own`]. An emitter marked `dense` in a row is asked of it; today it always
-//! answers the kit's own emitter, and L7 changes that one function's body. Nothing else of the library is here.
+//! THE SEAM for step L7's particle library: [`dense_or_own`]. An emitter marked `dense` in a row is asked of it: with DENSE PARTICLES
+//! on (and a GPU that can run the library) the library's emitter (dense.rs, wired in move_look.rs) draws it and the kit makes no
+//! entities for it; with the row off the kit's own emitter draws it, as before. Nothing else of the library is here.
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -22,14 +23,14 @@ pub(super) enum Emitting {
     Dense,
 }
 
-/// L7's seam, the ONE function: who draws this emitter. A row's `dense` flag asks for the library's; today the answer is always the
-/// kit's own.
-pub(super) fn dense_or_own(_e: &Emitter) -> Emitting {
-    Emitting::Own
+/// L7's seam, the ONE function: who draws this emitter. A row's `dense` flag asks for the library's; the answer is the library's
+/// only when the player has the row on and the GPU can run it (`dense_on`), else the kit's own.
+pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
+    if e.dense && dense_on { Emitting::Dense } else { Emitting::Own }
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
-pub(super) const PICTURES: [(&str, u32); 8] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1)];
+pub(super) const PICTURES: [(&str, u32); 10] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1)];
 const N: usize = 64;
 
 /// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
@@ -69,7 +70,7 @@ pub(super) struct Materials {
     cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
-    /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it).
+    /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it; it is also logged beside a slow frame).
     pub made: u32,
 }
 
@@ -208,6 +209,12 @@ fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
         }
         // A diamond.
         "shard" => (1. - (u.abs() * 1.5 + v.abs() * 0.8)).max(0.).powf(0.6),
+        // Two stacked chevrons, the stat change's arrow (pointing up; the other one is the same turned over).
+        "arrow_up" | "arrow_down" => {
+            let v = if name == "arrow_up" { v } else { -v };
+            let chevron = |shift: f32| (1. - (v - (-0.75 + u.abs() * 1.0 + shift)).abs() / 0.26).max(0.);
+            ((chevron(0.) + chevron(0.7) * 0.7) * (1. - u.abs() * 1.05).max(0.)).min(1.)
+        }
         // A leaf: a pointed ellipse.
         "leaf" => (1. - (u * u * 4. + v * v * 0.9)).max(0.).powf(0.6),
         _ => (1. - d).max(0.).powi(2),
@@ -299,6 +306,7 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
         Aim::Path => Vec3::Y,
         Aim::Up => Vec3::Y * if e.rises { s.dir.signum() } else { 1. },
         Aim::Out => Vec3::Y,
+        Aim::Down => -Vec3::Y,
     };
     let spread = if e.aim == Aim::Out { 180f32 } else { e.spread }.to_radians();
     let cos = 1. - a1 * (1. - spread.cos());
@@ -310,8 +318,16 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
     let secs = (u - born) * s.secs;
     let prog = if e.t1 > e.t0 { ((born - e.t0) / (e.t1 - e.t0)).clamp(0., 1.) } else { 0. };
     let start = (s.origin)(prog);
+    // Light gathering in (`inward`) is the way out run backwards in time: it ends on the point.
+    let secs = if e.inward { e.life * s.secs - secs } else { secs };
+    let around = if e.area > 0. {
+        let (r, a) = (dice(s.serial, s.piece * 64 + k, 4).sqrt() * e.area * s.height, dice(s.serial, s.piece * 64 + k, 5) * std::f32::consts::TAU);
+        Vec3::new(a.cos() * r, 0., a.sin() * r)
+    } else {
+        Vec3::ZERO
+    };
     let throw = dir * e.speed * s.height * (0.6 + 0.8 * a3);
-    let pos = start + throw * secs - Vec3::Y * 0.5 * e.gravity * s.height * secs * secs;
+    let pos = start + around + throw * secs - Vec3::Y * 0.5 * e.gravity * s.height * secs * secs;
     let step = age_step(age);
     Some(Particle {
         pos,
@@ -347,12 +363,15 @@ mod tests {
             trail: false,
             white: 0.,
             rises: false,
+            inward: false,
+            area: 0.,
             path: PathKind::Straight,
             bend: 0.,
             dense: false,
             dense_kind: String::new(),
             blend: "add".into(),
             ramp: None,
+            min_screen: 0.02,
         }
     }
     fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {

@@ -1137,7 +1137,11 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
 /// neighbour at their shared edge and blends it out over the three rows nearest it (WR-7's three rows).
 pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &models::Scenery, id: &str) -> impl Fn(f32, f32) -> [f32; 3] + use<> {
     const ROWS: f32 = 3.;
+    /// The kit's soil (orange) against Let's Go's cave floor (a dusty tan), as linear colour factors: the ground the game fills in a cave
+    /// is soil (ground_kind) wearing this, so it meets the model's own floor (measured on Diglett's Cave's floor against the soil picture).
+    const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
     let m = world.map(id);
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
     let (w, h) = (m.width() as f32, m.height() as f32);
     // (direction of this map's edge, tint, fade over ROWS or not)
     let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
@@ -1158,7 +1162,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => [1., 1., 1.],
+            None => if cave { CAVE_FLOOR_TINT } else { [1., 1., 1.] },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
@@ -1166,6 +1170,12 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             }
         }
     }
+}
+/// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
+/// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
+/// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
+pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
+    if face { 2 } else if cave { 1 } else { 0 }
 }
 /// The ground of FireRed's cells as `spawn_own_ground` draws it, only on the samples `only` names (all when None),
 /// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
@@ -1177,6 +1187,8 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
     let (w, h) = (m.width() as f32, m.height() as f32);
     // Past the map's edge the border fill takes over (spawn_border_fill, S2).
     const BEYOND: f32 = 0.;
+    // Underground (FireRed's map type, or a caller that says so) the floor is never grass: see ground_kind.
+    let cave = rock || m.map_type == "MAP_TYPE_UNDERGROUND";
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
     // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
@@ -1214,7 +1226,7 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            let k = if rock || (rise > STEEP && !walked) { 2 } else { 0 };
+            let k = ground_kind(rise > STEEP && !walked, cave);
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1331,6 +1343,10 @@ const OUTER_TO: f32 = 56.5;
 /// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
 /// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
 fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String]) {
+    // Underground there is no lawn past the edge (a cave has no border fill either: world_fill::has_border_fill).
+    if m.map_type == "MAP_TYPE_UNDERGROUND" {
+        return;
+    }
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
@@ -1475,7 +1491,7 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
     // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
-    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass);
+    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass, 1 + a.kit_trees_more.len());
     // BL-3264: and the game's signpost on every FireRed signpost nothing else draws (the cells are drawn where kit_pass).
     let posts = super::world_fill::bare_signposts(m, model_signs, kit_pass, &filled);
     for (cell, kind) in filled.into_iter().chain(posts.into_iter().map(|c| (c, Filler::Sign))) {
@@ -1485,12 +1501,16 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
             Filler::Bush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
-                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes);
+                let cave = super::world_fill::is_cave(m);
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
                 let at = Vec3::new(bx, ground(bx, bz), bz);
-                match &a.kit_bush {
-                    // Let's Go's small tree at 0.6: about 1.3 tiles across and 1.2 high, so neighbours join.
-                    Some(bush) => piece(c, bush, at, seed, 0.6 * size, 0.01),
-                    None => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
+                match (cave, &a.kit_bush) {
+                    // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE).
+                    (true, Some(bush)) => piece(c, bush, at, seed, super::world_fill::CAVE_BUSH_SCALE * size, 0.01),
+                    (true, None) => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
+                    // Let's Go's small tree at 0.48: about a tile across, so neighbours meet and none leaves its cell.
+                    (false, Some(bush)) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE * size, 0.01),
+                    (false, None) => piece(c, &a.kit_tree, at, seed, 0.3 * size, 0.01),
                 }
             }
             Filler::Fence { along_x } => {
@@ -1816,7 +1836,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             if inside {
                 if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
-                    let height = if z == 0 { 2.8 } else { 0.55 };
+                    let height = if z == 0 { 2.8 } else { firered_native_prototype::rooms::BLOCK_HIGH };
                     block(
                         c,
                         &a,
@@ -2563,6 +2583,15 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     distance
 }
 
+/// A person's head (1.15 above the feet) at map position `at`, on the DRAWN ground there: Let's Go's terrain stands above or below
+/// FireRed's flat height (Route 3's ledges and slopes), and a point at a flat 1.15 would be under it.
+pub(super) fn head_of(scenery: &models::Scenery, letsgo: bool, map: &str, at: [f32; 2]) -> Vec3 {
+    Vec3::new(at[0], scenery.ground(letsgo, map, at[0], at[1]) + 1.15, at[1])
+}
+/// Where the camera looks while a trainer shows itself: between RED's head and the trainer's, so both stay in the picture.
+pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
+    red.lerp(trainer, 0.5)
+}
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -3061,19 +3090,22 @@ pub(super) fn animate(
         let focus = field.sighting_focus();
         match focus {
             Some((id, _)) if look.0 != Some(id) => {
-                let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, Vec3::new(at[0], 1.15, at[1])));
+                let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)));
                 *look = (Some(id), out);
             }
             None => *look = (None, false),
             _ => {}
         }
         let trainer = match (focus, *look) {
-            (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| Vec3::new(at[0], 1.15, at[1])),
+            (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)),
             _ => None,
         };
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
-        let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
-        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * frame_height);
+        let scripted = field.actors.camera_at().map(|at| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let red = s.displayed + Vec3::Y * frame_height;
+        // A sighting shows the trainer WITH RED: the camera aims between them (a point on the drawn ground's own height, never on
+        // FireRed's flat one); a script's camera object is looked at alone.
+        let goal = scripted.unwrap_or_else(|| trainer.map_or(red, |t| sighting_goal(red, t)));
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
         let rate = if look.1 { 4. } else { 14. };
@@ -3144,6 +3176,15 @@ pub(super) fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
+    #[test]
+    fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
+        assert_eq!(ground_kind(false, true), 1);
+        assert_eq!(ground_kind(true, true), 2);
+        assert_eq!(ground_kind(false, false), 0);
+        assert_eq!(ground_kind(true, false), 2);
+    }
 
     /// MC-7: a cave is lit as a room is (no distance haze, a white sun); a field keeps its haze and its warm sun.
     #[test]
@@ -3281,5 +3322,33 @@ mod tests {
         // His eye is over his head, always.
         let eye = eye_of(target, direction, MIN_BOOM, |_, _| 5.);
         assert!(eye.y >= target.y + EYE_ABOVE_HEAD, "{eye:?}");
+    }
+
+    /// A trainer's sighting on ground that stands above FireRed's flat height (Route 3 is lifted by Let's Go's terrain) and on a flat map:
+    /// at every step of the trainer's walk to RED the camera (the sighting's goal, clear_view, eye_of: the walking camera's own path)
+    /// stays above the drawn ground under it, and both heads are in the picture.
+    #[test]
+    fn a_sighting_keeps_the_camera_above_the_ground_with_red_and_the_trainer_in_view() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (map, level) in [("route3", 4.5_f32), ("route1", 0.)] {
+            let m = world.map(map);
+            let mut scenery = models::Scenery::default();
+            scenery.bases.insert(map.to_string(), level);
+            let ground = |x: f32, z: f32| scenery.ground(true, map, x, z);
+            let red_at = (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).find(|c| m.terrain_walkable(*c) && m.terrain_walkable(Cell(c.0, c.1 - 4)) && c.1 > 6).unwrap();
+            let red_feet = Vec3::new(red_at.0 as f32, ground(red_at.0 as f32, red_at.1 as f32), red_at.1 as f32);
+            let red = red_feet + Vec3::Y * 1.15;
+            for step in 0..=8 {
+                let trainer_at = [red_at.0 as f32, red_at.1 as f32 - 4. + step as f32 * 0.5];
+                let trainer = head_of(&scenery, true, map, trainer_at);
+                assert!(trainer.y >= ground(trainer_at[0], trainer_at[1]) + 1.1, "{map}: the trainer's head aims into the ground");
+                let goal = sighting_goal(red, trainer);
+                let (lifted, boom) = clear_view(&world, map, &scenery, true, goal, 0., 0.42, 4.6);
+                let eye = eye_of(goal, boom_direction(0., lifted), boom, ground);
+                assert!(eye.y >= ground(eye.x, eye.z) + 0.6 - 1e-3, "{map} step {step}: the eye {eye:?} is under the ground");
+                let camera = Transform::from_translation(eye).looking_at(goal, Vec3::Y);
+                assert!(in_picture(&camera, red) && in_picture(&camera, trainer), "{map} step {step}: RED or the trainer is out of the picture (eye {eye:?}, goal {goal:?})");
+            }
+        }
     }
 }

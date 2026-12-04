@@ -506,8 +506,10 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
                 say(team, pages);
             }
         }
-        (Mode::Teach(mv, c), Press::Up) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 4, true)),
-        (Mode::Teach(mv, c), Press::Down) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 4, false)),
+        (Mode::Teach(mv, c), Press::Up) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 5, true)),
+        (Mode::Teach(mv, c), Press::Down) if team.teaching.is_some() => team.mode = Mode::Teach(mv, step(c, 5, false)),
+        // The NEW card (the fifth) is "do not learn": A on it is B.
+        (Mode::Teach(_, 4), Press::Confirm) if team.teaching.is_some() => team.mode = Mode::TeachStop(true),
         (Mode::Teach(_, c), Press::Confirm) if team.teaching.is_some() => {
             let Some((slot, _, _)) = team.teaching else { return Then::Stay };
             let Some(old) = state.party.get(slot).map(|m| m.moves[c]).filter(|m| *m != 0) else { return Then::Stay };
@@ -522,8 +524,9 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
             }
         }
         (Mode::Teach(..), Press::Back | Press::Close) if team.teaching.is_some() => team.mode = Mode::TeachStop(true),
-        (Mode::Teach(mv, c), Press::Up) => team.mode = Mode::Teach(mv, step(c, 4, true)),
-        (Mode::Teach(mv, c), Press::Down) => team.mode = Mode::Teach(mv, step(c, 4, false)),
+        (Mode::Teach(mv, c), Press::Up) => team.mode = Mode::Teach(mv, step(c, 5, true)),
+        (Mode::Teach(mv, c), Press::Down) => team.mode = Mode::Teach(mv, step(c, 5, false)),
+        (Mode::Teach(_, 4), Press::Confirm) => forget(team, state, data, runnable, None),
         (Mode::Teach(..), Press::Confirm) => {
             let Mode::Teach(_, c) = team.mode else { return Then::Stay };
             forget(team, state, data, runnable, Some(c));
@@ -989,5 +992,67 @@ mod tests {
         press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert_eq!(lines(&team), vec!["CHANSEY already knows SOFTBOILED.".to_string()]);
         assert_eq!(state.events.var_get(0x800d).unwrap(), 0);
+    }
+
+    /// A Pokemon of `kind` in `form`, as a trade or an egg-less gift makes it (FV-1), at `level`.
+    fn form_mon(data: &Data, kind: &str, form: u8, level: u8) -> Pokemon {
+        let mut rng = firered_native_prototype::core::Rng { state: 11, calls: 0 };
+        let mut m = Pokemon::create_form(data, &mut rng, data.ids[kind], form, level, 15, Some(0x2222), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        m.hp = m.stats[0];
+        m
+    }
+    /// What the evolution scene does when it ends (evolution_screen.rs): the Pokemon evolves in the party and the POKeDEX sees it.
+    fn evolve_as_the_scene_does(data: &Data, state: &mut State, slot: usize, into: u16) {
+        let mut mon = state.party[slot].clone();
+        mon.evolve(data, into, &mut state.pokedex, |k| format!("K{k}")).unwrap();
+        state.party[slot] = mon;
+    }
+
+    /// FV-7, V2 (real paths: the level rule the game checks after a level, a stone and the LINKING CORD through the BAG): a form
+    /// is kept by each evolution. An Alolan RATTATA at level 20 becomes an Alolan RATICATE; an Alolan VULPIX with a FIRE STONE (FireRed has
+    /// no ICE STONE: the Kanto form's method) an Alolan NINETALES; a Kanto PIKACHU with a THUNDER STONE a Kanto RAICHU (never an Alolan
+    /// one); an Alolan GEODUDE at 25 an Alolan GRAVELER and, with the LINKING CORD, an Alolan GOLEM.
+    #[test]
+    fn an_evolution_keeps_the_form_and_a_kanto_kind_never_becomes_alolan() {
+        use firered_native_prototype::forms::{ALOLAN, KANTO};
+        let (data, mut state, run) = setup();
+        let id = |n: &str| data.ids[n];
+        // The level rule: RATTATA at 20.
+        state.party = vec![form_mon(&data, "SPECIES_RATTATA", ALOLAN, 20)];
+        assert_eq!(data.evolution_target(&state.party[0]), Some(id("SPECIES_RATICATE")));
+        evolve_as_the_scene_does(&data, &mut state, 0, id("SPECIES_RATICATE"));
+        assert_eq!((state.party[0].species, state.party[0].form), (id("SPECIES_RATICATE"), ALOLAN));
+        assert_eq!(state.pokedex.forms_seen(id("SPECIES_RATICATE")), vec![ALOLAN]);
+        assert!(state.party[0].stats[1] > 0 && data.kind_row(state.party[0].species, state.party[0].form).is_some());
+        // A stone: VULPIX.
+        let stone = give(&mut state, &data, "ITEM_FIRE_STONE", 1);
+        state.party = vec![form_mon(&data, "SPECIES_VULPIX", ALOLAN, 20)];
+        let mut team = Team::default();
+        begin(&mut team, &mut state, &data, stone);
+        let then = press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(then, Then::Evolve(0, id("SPECIES_NINETALES")));
+        evolve_as_the_scene_does(&data, &mut state, 0, id("SPECIES_NINETALES"));
+        assert_eq!((state.party[0].species, state.party[0].form), (id("SPECIES_NINETALES"), ALOLAN));
+        // A Kanto PIKACHU: RAICHU, Kanto.
+        let thunder = give(&mut state, &data, "ITEM_THUNDER_STONE", 1);
+        state.party = vec![form_mon(&data, "SPECIES_PIKACHU", KANTO, 20)];
+        let mut team = Team::default();
+        begin(&mut team, &mut state, &data, thunder);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(0, id("SPECIES_RAICHU")));
+        evolve_as_the_scene_does(&data, &mut state, 0, id("SPECIES_RAICHU"));
+        assert_eq!((state.party[0].species, state.party[0].form), (id("SPECIES_RAICHU"), KANTO));
+        assert!(state.pokedex.forms_seen(id("SPECIES_RAICHU")).is_empty(), "no Alolan form seen");
+        // GEODUDE at 25, then the LINKING CORD.
+        state.party = vec![form_mon(&data, "SPECIES_GEODUDE", ALOLAN, 25)];
+        assert_eq!(data.evolution_target(&state.party[0]), Some(id("SPECIES_GRAVELER")));
+        evolve_as_the_scene_does(&data, &mut state, 0, id("SPECIES_GRAVELER"));
+        assert_eq!((state.party[0].species, state.party[0].form), (id("SPECIES_GRAVELER"), ALOLAN));
+        let cord = give(&mut state, &data, "ITEM_LINKING_CORD", 1);
+        let mut team = Team::default();
+        begin(&mut team, &mut state, &data, cord);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Evolve(0, id("SPECIES_GOLEM")));
+        evolve_as_the_scene_does(&data, &mut state, 0, id("SPECIES_GOLEM"));
+        assert_eq!((state.party[0].species, state.party[0].form), (id("SPECIES_GOLEM"), ALOLAN));
+        assert_eq!(state.pokedex.forms_seen(id("SPECIES_GOLEM")), vec![ALOLAN]);
     }
 }

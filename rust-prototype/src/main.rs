@@ -33,6 +33,7 @@ mod item_flow;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
+mod move_screen;
 mod move_kit;
 mod looks_smoke;
 mod display;
@@ -58,6 +59,8 @@ mod launcher;
 mod launcher_smoke;
 mod story_smoke;
 mod story_smoke_cascade;
+mod story_smoke_flute;
+mod story_smoke_thunder;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -85,6 +88,8 @@ mod talk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
+mod dense;
+mod dense_smoke;
 mod walk_check;
 mod world_shots;
 mod world_fill;
@@ -107,6 +112,7 @@ mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
+mod level_up_panel;
 mod town_map_screen;
 mod trainer_card;
 mod report;
@@ -212,6 +218,9 @@ struct Preferences {
     gpu_preprocessing: bool,
     /// The value config.ini held when the game started: OPTION says the change waits for the next start.
     gpu_preprocessing_at_start: bool,
+    /// DENSE PARTICLES (0.11.0 L7, ML-9): fire, smoke, spray and sparks as GPU particles (dense.rs), `dense_particles=` in
+    /// config.ini; a missing line is dense::DENSE_DEFAULT (decided by the frame-time counts, dense_smoke.rs).
+    dense_particles: bool,
     pub(crate) path: PathBuf,
 }
 /// Whether this run uses GPU preprocessing (BL-3098, D-255): the player's setting, unless the hidden
@@ -322,6 +331,7 @@ impl Preferences {
             saved_fullscreen: ini.contains("fullscreen=1"),
             gpu_preprocessing: !ini.contains("gpu_preprocessing=0"),
             gpu_preprocessing_at_start: !ini.contains("gpu_preprocessing=0"),
+            dense_particles: dense::from_ini(&ini),
             path,
         }
     }
@@ -356,7 +366,7 @@ impl Preferences {
             if self.battle_set { "set" } else { "shift" },
             u8::from(self.autosave)
         );
-        let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume);
+        let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\ndense_particles={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume, u8::from(self.dense_particles));
         let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
 ", self.import_line) };
         if let Err(e) = std::fs::write(&self.path, text) {
@@ -477,11 +487,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 29] = [
+const TEST_FLAGS: [&str; 30] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -653,6 +663,8 @@ fn main() {
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Before/after pictures of the character shading, see look_sheet (BL-2946).
     let look_sheet = args.iter().position(|a| a == "--look-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    // Frame-time counts and stills of the dense particles on the battle stage (0.11.0 L7), see dense_smoke.
+    let dense_smoke = args.iter().position(|a| a == "--dense-smoke").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Pictures of the menu parts and the start menu (BL-2976, menu look step L1), see style_sheet.
     let style_sheet = args.iter().position(|a| a == "--style-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
@@ -794,7 +806,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -885,6 +897,10 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+        // `--battle-looks-dense on|off`: the row DENSE PARTICLES for this run (the player's own saved choice is left alone).
+        if battle_looks {
+            prefs.dense_particles = args.iter().position(|a| a == "--battle-looks-dense").and_then(|i| args.get(i + 1)).is_some_and(|v| v == "on");
+        }
     }
     if style_sheet.is_some() {
         // The player's own camera on Route 1 behind the start menu; nothing moving.
@@ -896,6 +912,22 @@ fn main() {
         prefs.wild_encounters = false;
         prefs.roaming = false;
         prefs.pokemon_models = true;
+    }
+    if dense_smoke.is_some() {
+        // The battle stage with two models, the player's own settings left alone: the smoke sets the row itself.
+        prefs.path = base.join("dense-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.free_move = true;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.pokemon_models = true;
+        prefs.character_animation = true;
+        prefs.battle_3d = true;
+        // On from the start, as a player who turned it on has it: the battle's start draws the warm-up; the smoke itself
+        // turns it off for the plain run.
+        prefs.dense_particles = true;
     }
     if look_sheet.is_some() {
         // The player's own camera (behind him, free movement), every model drawn, nothing else moving.
@@ -1137,9 +1169,12 @@ fn main() {
                         },
                         // Test runs keep the window hidden so they never flash up or take focus
                         // on a PC someone is using (the controller smoke feeds synthetic input and
-                        // needs no focus). A test run asked to be fullscreen has to be shown.
+                        // needs no focus). A test run asked to be fullscreen has to be shown. Every run that
+                        // TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
+                        // added here (the story smoke was missing from the list below and drew on the screen).
                         visible: force_fullscreen
-                            || (capture.is_none()
+                            || (!test_run(&args)
+                                && capture.is_none()
                                 && !smoke
                                 && !battle_smoke
                                 && !field_smoke
@@ -1150,6 +1185,7 @@ fn main() {
                                 && model_sheet.is_none()
                                 && model_probe.is_none()
                                 && look_sheet.is_none()
+                                && dense_smoke.is_none()
                                 && style_sheet.is_none()
                                 && !roam_smoke
                                 && !battle_flow
@@ -1228,6 +1264,11 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
+        // The particle library and the OPTION row's setting (after DefaultPlugins: it reads the render device in finish).
+        .add_plugins(dense::DensePlugin)
+        .add_systems(Update, dense::follow_option)
+        .insert_resource(dense_smoke::DenseSmoke::new(dense_smoke.clone(), base.join("dense-smoke-result.json")))
+        .add_systems(PreUpdate, dense_smoke::drive.after(gamepad::translate))
         .init_resource::<letsgo_material::LgImages>()
         .init_resource::<letsgo_material::GlbTextures>()
         .init_resource::<letsgo_material::FadeBuffer>()
@@ -1256,13 +1297,14 @@ fn main() {
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .add_systems(Update, after_catch::draw)
+        .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
-        .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
+        .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
         .add_systems(Update, script_music::draw.after(field_screen::update))
@@ -1312,6 +1354,7 @@ fn main() {
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
+        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
@@ -1417,7 +1460,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -1723,6 +1766,12 @@ fn input(
             r.nickname_catch = Some(!r.nickname_after_catch());
             session.state.rules = Some(r);
         }
+        // REGIONAL FORMS (FV-2): the Alolan forms and their traders, or FireRed's Kanto kinds alone.
+        if pick == Some(KeyCode::F32) {
+            let mut r = session.state.rules();
+            r.regional_forms = Some(!r.regional_forms());
+            session.state.rules = Some(r);
+        }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();
@@ -1730,19 +1779,25 @@ fn input(
             session.state.rules = Some(r);
         }
         // The Modern rows: TMs not used up, no bag limit, a REPEL asked for again.
-        if pick == Some(KeyCode::F32) {
+        if pick == Some(KeyCode::F35) {
             let mut r = session.state.rules();
             r.tms_kept = Some(!r.tms_kept());
             session.state.rules = Some(r);
         }
-        if pick == Some(KeyCode::F33) {
+        if pick == Some(KeyCode::Lang1) {
             let mut r = session.state.rules();
             r.bag_unlimited = Some(!r.bag_unlimited());
             session.state.rules = Some(r);
         }
-        if pick == Some(KeyCode::F34) {
+        if pick == Some(KeyCode::Lang2) {
             let mut r = session.state.rules();
             r.repel_again = Some(!r.repel_again());
+            session.state.rules = Some(r);
+        }
+        // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
+        if pick == Some(KeyCode::F33) {
+            let mut r = session.state.rules();
+            r.mega = Some(!r.mega_evolution());
             session.state.rules = Some(r);
         }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
@@ -1797,6 +1852,11 @@ fn input(
         // GPU PREPROCESSING (BL-3098): saved now, used from the next start; the running game is unchanged.
         if pick == Some(KeyCode::F20) {
             p.gpu_preprocessing = !p.gpu_preprocessing;
+            p.save();
+        }
+        // DENSE PARTICLES (L7): takes effect at once for the effects started after it (dense::follow_option).
+        if pick == Some(KeyCode::F34) {
+            p.dense_particles = !p.dense_particles;
             p.save();
         }
         // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
@@ -1999,6 +2059,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyH => p.letsgo_shading,
         KeyCode::KeyF => p.fullscreen,
         KeyCode::F20 => p.gpu_preprocessing,
+        KeyCode::F34 => p.dense_particles,
         _ => false,
     }
 }
@@ -2562,4 +2623,10 @@ mod play_tests {
         assert!(before.contains("actor_scenes=0"));
         let _ = std::fs::remove_file(&path);
     }
+}
+
+/// GetCurrentRegionMapSectionId: the map section the player stands in, kept where the core rules read it (the place a Pokemon is met,
+/// and the extra friendship when it grows fond there).
+fn keep_region_section(s: Res<Simulation>) {
+    firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
 }

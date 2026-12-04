@@ -41,7 +41,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge, door_rule  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule  # noqa: E402
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -70,6 +70,7 @@ MAPS = {
     'mt_moon_b1f': dict(),
     'digletts_cave_north_entrance': dict(),
     'digletts_cave_b1f': dict(),
+    'digletts_cave_south_entrance': dict(),
     'mt_moon_b2f': dict(terraced=True),      # MC-10: Let's Go's floor there has three levels; it is kept as it is, never levelled
 }
 
@@ -1497,8 +1498,11 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
+            # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
+            # and soil, never grass (presentation::ground_kind); it is the ladder's rim, not a floor that should have been Let's Go's.
+            rim = {(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)}
             hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
-                                 and area_rules.walkable(fm, i // res, j // res)})
+                                 and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in rim})
             heights['hole_cells'] = [list(c) for c in hole_cells]
             log(f'{mid}: walkable cells whose floor comes from the hole fill of the game (MC-2, must be 0): {len(hole_cells)}'
                 + (f' (first {hole_cells[:12]})' if hole_cells else ''))
@@ -1515,6 +1519,19 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         heights['cover'][z][x] = 1.0
     for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, heights['buildings']):
         heights['cover'][z][x] = 1.0
+    # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
+    # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
+    # sign, building, bridge rail: cover 1.0 above) count whole.
+    ground_cover = lambda x, z, g=heights: terrain.sample(g['res'], g['grid'], x, z)
+    whole = {(x, z) for z, row in enumerate(heights['cover']) for x, v in enumerate(row) if v >= 1.0}
+    lowered = {}
+    # A cave (MAP_TYPE_UNDERGROUND) keeps its released look in this release: its bare sides are for the look release of its own boulders.
+    for x, z in () if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' else wall_faces.bare_cells(fm, wall_faces.whole_cells(wall_faces.drawn_samples(
+            [(p, t) for p, t in node_tris if not world_fit.walk_through(p)], ground_cover), whole)):
+        if heights['cover'][z][x] >= 0.5:
+            lowered[(x, z)] = heights['cover'][z][x]
+            heights['cover'][z][x] = 0.49
+    log(f'{mid}: blocked cells with a side nothing shows (D-260): {len(lowered)} more get a thing of the area own')
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list}
     mine = {md['row']['model'] for md in md_list}
@@ -1588,6 +1605,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     for f in heights['fill']:
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
+    # D-260: a cell lowered above that no thing could be drawn on keeps its cover; the game's filler stands there from <map>_walls.json (write_walls).
+    for (x, z), v in lowered.items():
+        if heights['cover'][z][x] < 0.5:
+            heights['cover'][z][x] = v
     # Measured from what was made: every blocked cell is covered (a Let's Go thing or fill, cover 0.5 or more) or left to the
     # game's own filler (the game stands one on each cell the file leaves under half covered); a cell that is neither is bare.
     blocked = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X'}
@@ -1699,6 +1720,25 @@ def make_ship(mid, rows, models, out, work):
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
+def write_walls(out, mids=None, log=print):
+    """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
+    show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
+    fillers). A file of its own, so the files of a released map stay byte for byte what they were."""
+    maps = world()
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    for mid in mids or list(manifest):
+        if mid not in manifest or not os.path.exists(os.path.join(out, mid + '_height.json')):
+            continue
+        hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+        fm = maps[mid]
+        if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+            continue                                              # caves keep their released look (see main: lowered)
+        if manifest[mid].get('cave'):
+            fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
+        cells = wall_faces.write_walls(out, mid, manifest[mid], fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)
+        log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -1718,7 +1758,9 @@ def main(romfs, out, work, only=None, log=print):
         cut = order.index('route25') + 1 if 'route25' in order else len(order)
         for part in (order[:cut], order[cut:]):
             if part:
-                subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True)
+                subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True,
+                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1'))
+        write_walls(out, log=log)
         return
     maps = world()
     models = Models(romfs, work)
@@ -1753,6 +1795,8 @@ def main(romfs, out, work, only=None, log=print):
         gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
+    if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
+        write_walls(out, [k for k in order if not want or k in want], log=log)
 
 
 if __name__ == '__main__':
