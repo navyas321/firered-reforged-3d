@@ -298,6 +298,15 @@ impl Launcher {
         self.question = Some((Ask::Quit, true));
         self.just_changed = true;
     }
+    /// QUIT THE GAME from EXIT, by one rule: FireRed's save question when `ask`, else the game closes as NO answers it
+    /// (the game was saved a minute ago, or nothing has changed since: `Session::quit_question_needed`).
+    pub fn quit(&mut self, ask: bool) {
+        if ask {
+            self.ask_quit();
+        } else {
+            self.pending = Some(Act::Leave { save: false });
+        }
+    }
     /// The highlighted card in the picker (the smoke walks to a card by it).
     pub fn card_cursor(&self) -> usize {
         self.card_cursor
