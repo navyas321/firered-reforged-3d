@@ -1460,7 +1460,7 @@ pub(super) fn begin_script_for_smoke(label: &str, field: &mut Field, simulation:
 /// switches without costing a turn, B keeps the one in battle; then the next one comes in.
 fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session, shift: bool) {
     if field.shift_pending {
-        if battle.team.is_none() && battle.switch_to.is_none() {
+        if battle.team.is_none() && battle.switch_to.is_none() && battle.use_next.is_none() {
             field.shift_pending = false;
             bring_next_foe(field, battle, session);
         }
@@ -1481,7 +1481,9 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         b.say(format!("Will {} change POKéMON?", session.state.player_name()), Some("STRINGID_ENEMYABOUTTOSWITCHPKMN"));
         b.winner = None;
         field.shift_pending = true;
-        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
+        // The party screen is not opened yet: the fainted line waits for its button, the two lines follow, then the YES/NO box
+        // (Cmd_yesnobox); YES opens the party screen (team_in_battle), NO lets the foe's next Pokémon come in.
+        battle.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: false, shift: true });
         return;
     }
     bring_next_foe(field, battle, session);
@@ -1713,6 +1715,15 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         }
     }
     let current = field.wild_party_slot;
+    // "Will X change POKéMON?" (BattleScript_FaintedMonTryChoose): waits for its answer; YES opens the party screen, which may be left
+    // again (PARTY_SCREEN_OPTIONAL), NO goes on to the foe's next Pokémon (next_foe, once nothing is open).
+    if let Some(ask) = screen.use_next.clone().filter(|u| u.shift) {
+        let Some(yes) = ask.answer else { return };
+        screen.use_next = None;
+        if yes {
+            screen.team = Some(super::battle_screen::TeamPick { forced: false, cursor: ask.first, note: None, baton: None, item: None });
+        }
+    }
     // "Use next POKéMON?" (BattleScript_HandleFaintedMon): waits for its answer; YES goes on to the party screen, NO tries to run
     // (Cmd_jumpifplayerran): away, the battle ends; not, "Can't escape!" and the party screen follows.
     if let Some(ask) = screen.use_next.clone() {
@@ -1749,7 +1760,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A wild battle asks first, whether one or several are left (the question is FireRed's; a trainer's never is).
             if b.is_wild && !b.double && screen.integrated {
                 b.say(super::battle_screen::USE_NEXT_LINE, Some("STRINGID_USENEXTPKMN"));
-                screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: healthy.len() == 1 });
+                screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: healthy.len() == 1, shift: false });
                 return;
             }
             if healthy.len() == 1 {
@@ -6151,10 +6162,13 @@ mod trainer_battle_tests {
         assert!(shared < grew, "{log:?}");
     }
 
-    /// BATTLE STYLE SHIFT (N-7): with another healthy Pokémon, FireRed's question and the chooser come
-    /// first and the trainer's next one waits; B (no pick) brings it in. With one Pokémon, no question.
+    /// BATTLE STYLE SHIFT (N-7): with another healthy Pokémon, FireRed's order (BattleScript_FaintedMonTryChoose): the foe's fainted
+    /// line, then "X is about to use Y." and "Will RED change POKéMON?", then a YES/NO box (Cmd_yesnobox); the party screen opens only
+    /// on YES (and may be left again), NO lets the trainer's next one in with the battler kept. With one Pokémon, no question; under
+    /// BATTLE STYLE SET (`shift` false) none either. The question is the player's option, the same under every preset.
     #[test]
     fn shift_asks_before_the_trainer_s_next_pokemon() {
+        use super::super::battle_screen::Action;
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route1");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
@@ -6164,23 +6178,56 @@ mod trainer_battle_tests {
         }
         let mut field = Field::new(0);
         let mut screen = super::super::battle_screen::Screen::new(false);
+        screen.integrated = true;
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        screen.battle.winner = Some(0);
+        screen.battle.say("Foe WEEDLE
+fainted!", None);
+        next_foe(&mut field, &mut screen, &mut session, true);
+        // The lines come after the fainted line, in FireRed's order, and nothing is open yet: the party screen waits for YES.
+        let log = screen.battle.log.clone();
+        let fainted = log.iter().position(|l| l.contains("fainted!")).expect("the fainted line");
+        let about = log.iter().position(|l| l == "BUG CATCHER RICK is about to use CATERPIE.").unwrap_or_else(|| panic!("{log:?}"));
+        let will = log.iter().position(|l| l.starts_with("Will ") && l.ends_with("change POKéMON?")).unwrap_or_else(|| panic!("{log:?}"));
+        assert!(fainted < about && about < will, "{log:?}");
+        assert!(screen.team.is_none() && field.trainer_bench.len() == 1, "no party screen before the answer");
+        assert!(screen.use_next.as_ref().is_some_and(|u| u.shift && u.answer.is_none()), "{:?}", screen.use_next);
+        // Unanswered, the foe's next one does not come in.
+        team_in_battle(&mut field, &mut screen, &mut session);
+        next_foe(&mut field, &mut screen, &mut session, true);
+        assert!(field.trainer_bench.len() == 1 && screen.team.is_none(), "it waits for the answer");
+        // NO: the battler stays, the trainer's next one is sent in.
+        let slot = field.wild_party_slot;
+        screen.act(Action::UseNext(false), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        next_foe(&mut field, &mut screen, &mut session, true);
+        assert!(screen.team.is_none() && screen.use_next.is_none() && field.trainer_bench.is_empty());
+        assert_eq!(field.wild_party_slot, slot, "NO keeps the battler");
+        assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK sent out CATERPIE!"));
+        // YES: the party screen opens, not forced; leaving it with no pick lets the next one in too.
+        let mut field = Field::new(0);
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, true);
-        assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK is about to use CATERPIE."), "{:?}", screen.battle.log);
-        assert!(screen.team.as_ref().is_some_and(|t| !t.forced) && field.trainer_bench.len() == 1);
-        // B: the chooser closes with no pick; the next one comes in.
+        screen.act(Action::UseNext(true), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| !t.forced) && field.trainer_bench.len() == 1);
         screen.team = None;
         next_foe(&mut field, &mut screen, &mut session, true);
         assert!(field.trainer_bench.is_empty());
-        assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK sent out CATERPIE!"));
+        // BATTLE STYLE SET: no question; the next one comes in at once.
+        let mut field = Field::new(0);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        screen.battle.winner = Some(0);
+        next_foe(&mut field, &mut screen, &mut session, false);
+        assert!(screen.use_next.is_none() && screen.team.is_none() && field.trainer_bench.is_empty());
         // With only one Pokémon there is nothing to change to: no question.
         session.state.party.truncate(1);
         let mut field = Field::new(0);
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, true);
-        assert!(screen.team.is_none() && field.trainer_bench.is_empty());
+        assert!(screen.use_next.is_none() && screen.team.is_none() && field.trainer_bench.is_empty());
     }
 
     /// CT-6a, CH-9, CH-11 (f): the CATCH FORMULA row sets the battle's formula (MODERN in the Modern preset, FIRERED in
