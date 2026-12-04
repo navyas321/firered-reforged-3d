@@ -377,6 +377,12 @@ pub(super) fn drive(
             sm.wait = 20;
         }
         5 => {
+            // The pictures of the new team are drawn first (the cards show a letter until they are): the pictures below show models.
+            sm.step_frames += 1;
+            if !pictures.done && sm.step_frames < 900 {
+                return;
+            }
+            sm.step_frames = 0;
             sm.check(
                 "six-Pokemon team: six cards, the nickname, the PC count",
                 team.open && shown.cards.len() == 6 && names.iter().any(|n| n == "SKY") && shown.pc.as_deref() == Some("1 in the PC"),

@@ -322,9 +322,10 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
     ));
     if state == CardState::PickedUp {
         // The card being moved: its own glow over the lifted shadow, not the selector's ring (the outline stays on the card under the cursor).
-        e.insert((MoveHalo, with_halo(shadow(t::SHADOW_PICKED), 1.)));
+        e.insert((MoveHalo, with_halo(shadow(t::SHADOW_PICKED), 1.), Outline::new(px(t::OUTLINE_WIDTH), px(t::OUTLINE_OFFSET), t::MOVE_RING)));
     }
     if matches!(state, CardState::Selected | CardState::FaintedSelected) {
+        // (the picked card has its own gold ring, below; the accent ring is the selector's alone)
         e.insert(Outline::new(px(t::OUTLINE_WIDTH), px(t::OUTLINE_OFFSET), accent.main()));
     }
     if state == CardState::PickedUp {
@@ -1114,6 +1115,8 @@ mod tests {
             world.commands().spawn(Node::default()).with_children(|b| card(b, &kit, &info, state, Accent::Flame));
             world.flush();
             assert_eq!(world.query_filtered::<&BoxShadow, With<MoveHalo>>().iter(&world).count(), halos, "{state:?}");
+            let rings: Vec<Color> = world.query_filtered::<&Outline, With<MoveHalo>>().iter(&world).map(|r| r.color).collect();
+            assert_eq!(rings, if halos > 0 { vec![t::MOVE_RING] } else { vec![] }, "{state:?}: a solid gold ring on the picked card only");
         }
         assert!((0..32).all(|i| halo_alpha(i as f32 * 0.1) >= t::MOVE_HALO_ALPHA.0 - 0.001));
     }
