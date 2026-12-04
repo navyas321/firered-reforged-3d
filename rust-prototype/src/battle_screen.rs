@@ -366,6 +366,23 @@ impl Screen {
                 }
                 return;
             }
+            // BattleUseFunc_PokeFlute (item_use.c 749-753): the BAG closes and the use is the turn; the flute is a key item and
+            // stays in the BAG. The foe's turn follows.
+            iu::BattleBag::Flute => {
+                let name = super::bag_screen::item_name(&session.data, item);
+                let player = session.state.player_name().to_string();
+                self.bag = None;
+                self.error.clear();
+                match self.battle.use_poke_flute(&player, &name) {
+                    Ok(()) => {
+                        if let Err(e) = self.battle.enemy_turn(&self.data) {
+                            self.error = e;
+                        }
+                    }
+                    Err(e) => self.error = e,
+                }
+                return;
+            }
             // A battle use FireRed has and the engine does not carry out yet: FireRed's "not the time" line (item_use.c
             // PrintNotTheTimeToUseThat); nothing is used.
             iu::BattleBag::NotBuilt => super::bag_screen::cant_use_line(session.state.player_name()),
@@ -1324,8 +1341,10 @@ pub(super) fn caught_mark(
     icons: Option<Res<super::ui_icons::Icons>>,
     mut marks: Query<(&mut Node, &mut ImageNode), With<CaughtMark>>,
 ) {
-    let name = director.player.box_of(1).filter(|_| director.directing()).map_or_else(|| screen.battle.mons[1].species.clone(), |b| b.species.clone());
-    let caught = super::battle_director::cry_species(&session.data, &name).is_ok_and(|id| session.state.pokedex.caught(id));
+    let name = director.player.box_of(1).filter(|_| director.directing()).map_or_else(|| director.player.shown_species(&screen.battle, 1), |b| b.species.clone());
+    // A GHOST the SILPH SCOPE has not unveiled has no kind the POKeDEX knows (its stand-in's is not its own).
+    let veiled = screen.battle.ghost == firered_native_prototype::battle::Ghost::Unknown || (screen.battle.ghost == firered_native_prototype::battle::Ghost::Unveiled && !director.player.unveiled);
+    let caught = !veiled && super::battle_director::cry_species(&session.data, &name).is_ok_and(|id| session.state.pokedex.caught(id));
     let want = if caught_mark_shown(screen.battle.is_wild, screen.demo.is_some(), caught) { Display::Flex } else { Display::None };
     for (mut node, mut image) in &mut marks {
         if node.display != want {
@@ -1465,7 +1484,9 @@ pub(super) fn draw(
     // when ready while retaining stable text shaping between actions.
     if screen.active {
         for (img, mut node) in &mut images {
-            let name = &screen.battle.mons[img.0].species;
+            // What stands on the spot: the GHOST's picture until it is unveiled, never the kind behind it.
+            let kind = director.player.shown_species(&screen.battle, img.0);
+            let name = &kind;
             let image = if p.pokemon_models && super::models::preview_ready(&models, img.0, name) {
                 previews.images[img.0].clone()
             } else { server.load(sprite_path(name, img.0 == 1)) };
@@ -2442,6 +2463,61 @@ mod tests {
     }
     fn held(s: &Sess, name: &str) -> u16 {
         firered_native_prototype::shops::in_bag(&s.data, &s.state, s.data.ids[name])
+    }
+
+    /// R-6 (battle_util.c 1451-1462, battle_main.c 4252-4255, battle_script_commands.c 9473-9477): against an unidentified Pokemon
+    /// Tower GHOST the player's move is refused ("is too scared to move!") and the GHOST's own is "Get out", nothing is spent
+    /// or hurt, a ball is dodged (and spent), and RUN always gets away; with the SILPH SCOPE it is an ordinary fight in which
+    /// the ball is still dodged.
+    #[test]
+    fn a_tower_ghost_cannot_be_fought_or_caught_and_running_always_works() {
+        use firered_native_prototype::battle::{Battle, Ghost, Mon};
+        let make = |s: &Sess, ghost: Ghost| {
+            let mut screen = super::Screen::new(true);
+            screen.integrated = true;
+            let player = Mon::from_pokemon(&screen.data, &s.data, &s.state.party[0]).unwrap();
+            let kind = screen.data.species.iter().position(|k| k.name == "Gastly").unwrap();
+            let foe = Mon::create_at_level(&screen.data, kind, 15, [31; 6], [0; 6], 0).unwrap();
+            screen.battle = Battle::wild(&screen.data, player, foe, 190, 5);
+            screen.battle.set_ghost(ghost);
+            screen.battle.begin().unwrap();
+            screen
+        };
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POKE_BALL", 5)]);
+        let mut screen = make(&s, Ghost::Unknown);
+        assert_eq!(screen.battle.mons[1].name, "GHOST");
+        let (hp, foe_hp, pp) = (screen.battle.mons[0].hp, screen.battle.mons[1].hp, screen.battle.mons[0].pp.clone());
+        // A move: refused for the player, "Get out" for the GHOST; no damage, no PP, the battle goes on.
+        screen.act(Action::Move(0), &mut s);
+        let said = screen.battle.log.join(" | ");
+        assert!(said.contains("is too scared to move!"), "{said}");
+        assert!(said.contains("GHOST: Get out"), "{said}");
+        assert!(!said.contains(" used "), "no move is used: {said}");
+        assert_eq!((screen.battle.mons[0].hp, screen.battle.mons[1].hp, screen.battle.mons[0].pp.clone(), screen.battle.winner), (hp, foe_hp, pp, None));
+        // A ball: dodged and spent, the turn used; the GHOST says "Get out" again.
+        screen.act(Action::Bag, &mut s);
+        screen.bag.as_mut().unwrap().pocket = 2;
+        screen.act(Action::BagItem(0), &mut s);
+        let said = screen.battle.log.join(" | ");
+        assert!(said.contains("dodged the thrown BALL!") && said.contains("can't be caught!"), "{said}");
+        assert_eq!(held(&s, "ITEM_POKE_BALL"), 4, "the ball is spent");
+        assert!(!screen.battle.caught && screen.battle.winner.is_none());
+        // RUN: always away, with FireRed's line.
+        screen.act(Action::Run, &mut s);
+        assert!(screen.battle.fled && screen.battle.winner == Some(2));
+        assert_eq!(screen.battle.log.last().map(String::as_str), Some("Got away safely!"));
+
+        // With the SCOPE: its moves are used, and the ball is dodged all the same.
+        let mut screen = make(&s, Ghost::Unveiled);
+        screen.act(Action::Move(0), &mut s);
+        let said = screen.battle.log.join(" | ");
+        assert!(said.contains(" used ") && !said.contains("too scared") && !said.contains("Get out"), "{said}");
+        screen.act(Action::Bag, &mut s);
+        screen.bag.as_mut().unwrap().pocket = 2;
+        screen.act(Action::BagItem(0), &mut s);
+        assert!(screen.battle.log.join(" | ").contains("dodged the thrown BALL!"), "{:?}", screen.battle.log);
+        assert!(!screen.battle.caught);
     }
 
     /// A wild battle in the world against a level 20 foe of kind 3: `certain` makes the catch certain (1 HP, asleep, the

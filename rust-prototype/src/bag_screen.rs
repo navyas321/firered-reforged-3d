@@ -219,7 +219,7 @@ fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, 
     match firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) {
         Ok(dest) => {
             let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
-            escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
+            escape.begin(super::escape_scene::Begin { dest, line: Some(line), fly: false });
             true
         }
         Err(_) => false,
@@ -232,6 +232,17 @@ pub(super) fn repel_line(used: firered_native_prototype::item_use::RepelUse, pla
     match used {
         firered_native_prototype::item_use::RepelUse::Used { .. } => format!("{player} used the\n{item}.\nWild POK\u{e9}MON will be repelled."),
         firered_native_prototype::item_use::RepelUse::Lingered => "But the effects of a REPEL\nlingered from earlier.".to_string(),
+    }
+}
+
+/// What the BAG says after the POKe FLUTE (item_use.c 359-405): "Played the POKe FLUTE." and, after the fanfare, "The POKe FLUTE
+/// awakened sleeping POKeMON." when somebody was woken; else "Played the POKe FLUTE. Now, that's a catchy tune!".
+pub(super) fn poke_flute_line(data: &Data, woke: bool) -> String {
+    use firered_native_prototype::item_use as iu;
+    if woke {
+        format!("{} {}", iu::expand(iu::word(data, "gText_PlayedPokeFlute"), "", ""), iu::expand(iu::word(data, "gText_PokeFluteAwakenedMon"), "", ""))
+    } else {
+        iu::expand(iu::word(data, "gText_PlayedPokeFluteCatchy"), "", "")
     }
 }
 
@@ -421,6 +432,23 @@ pub(super) fn controls(
                     bag.mode = Mode::Message(repel_line(used, &player, &name));
                     if matches!(used, firered_native_prototype::item_use::RepelUse::Used { .. }) {
                         super::sound_device::ask("item.repel");
+                    }
+                    break;
+                }
+            }
+        }
+        // The POKe FLUTE (FieldUseFunc_PokeFlute, item_use.c 359-385): everyone on the team who sleeps wakes, said in the BAG, which stays
+        // open; the flute is a key item and is never used up.
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
+            if let Some((id, _)) = current {
+                if firered_native_prototype::item_use::is_poke_flute(&session.data, id) {
+                    let woke = {
+                        let persistence::Session { data, state, .. } = &mut *session;
+                        firered_native_prototype::item_use::use_poke_flute(data, &mut state.party)
+                    };
+                    bag.mode = Mode::Message(poke_flute_line(&session.data, woke));
+                    if woke {
+                        super::sound_device::ask("item.flute");
                     }
                     break;
                 }

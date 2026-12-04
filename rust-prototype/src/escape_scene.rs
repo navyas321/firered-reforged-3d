@@ -21,6 +21,8 @@ pub(super) struct PlayerLift(pub f32);
 /// What starts the effect.
 pub(super) struct Begin {
     pub dest: Destination,
+    /// FLY: the Pokemon takes him up and away, and brings him down at the destination (field_effect.c FLY_OUT and FLY_IN).
+    pub fly: bool,
     /// The line said first, waiting for a press: the ESCAPE ROPE's (DIG's own is the party card's).
     pub line: Option<String>,
 }
@@ -35,12 +37,19 @@ pub(super) enum Phase {
     Lift,
     /// The warp has been taken; the player comes down and spins.
     Land,
+    /// FLY: RED rides the Pokemon up and away.
+    FlyUp,
+    /// FLY: the warp is taken; the Pokemon brings him down.
+    FlyDown,
+    /// FLY: he steps off and the Pokemon goes up and away.
+    FlyLeave,
     /// He has landed (the field's entry scripts may still hold him).
     Done,
 }
 
 struct Active {
     dest: Destination,
+    fly: bool,
     acc: f32,
     frames: u32,
     turns: u32,
@@ -69,6 +78,18 @@ impl EscapeScene {
     pub fn busy(&self) -> bool {
         self.start.is_some() || self.active.is_some()
     }
+}
+
+/// FLY: the climb ends this high (sixteenths of a tile, above the screen), RED rides this far above the Pokemon (tiles), steps off in
+/// this many frames and the Pokemon leaves in as many again.
+const FLY_TOP_PX: f32 = 320.;
+const FLY_RIDE_HEIGHT: f32 = 0.6;
+const FLY_STEP_OFF_FRAMES: u32 = 8;
+const FLY_LEAVE_FRAMES: u32 = 24;
+
+/// A FLY scene's Pokemon (still out) goes with the scene's end.
+fn a_fly_done(field: &field_screen::Field) -> bool {
+    field.fx.as_ref().is_some_and(|fx| fx.flying)
 }
 
 /// The keys that dismiss FireRed's text (A or B).
@@ -109,11 +130,14 @@ fn dig_ready(field: &mut field_screen::Field, scene: &mut EscapeScene, s: &mut S
         s.game.script_locked = false;
         return;
     }
-    if field.fx.as_ref().is_some_and(|fx| !firered_native_prototype::field_move::released(fx.frames)) {
+    // DIG goes on when the Pokemon's scene is released; FLY when the Pokemon is out and the bird sets off with RED.
+    let flying = field.fx.as_ref().is_some_and(|fx| fx.flying);
+    let waiting = field.fx.as_ref().is_some_and(|fx| if fx.flying { fx.frames < firered_native_prototype::field_move::FLY_OUT_FRAMES } else { !firered_native_prototype::field_move::released(fx.frames) });
+    if waiting {
         return;
     }
     if let Some(dest) = field.dig.take() {
-        scene.begin(Begin { dest, line: None });
+        scene.begin(Begin { dest, line: None, fly: flying });
     }
 }
 
@@ -134,13 +158,15 @@ pub(super) fn drive(
     if let Some(b) = scene.start.take() {
         if scene.active.is_none() && !battle.active {
             s.game.script_locked = true;
-            scene.phase = if let Some(line) = b.line {
+            scene.phase = if b.fly {
+                Phase::FlyUp
+            } else if let Some(line) = b.line {
                 s.game.dialogue = Some((String::new(), vec![line], 0));
                 Phase::Line
             } else {
                 Phase::Spin
             };
-            scene.active = Some(Active { dest: b.dest, acc: 0., frames: 0, turns: 0, delay: 0, lift_px: 0., timer: 0, spin_ended: false });
+            scene.active = Some(Active { dest: b.dest, fly: b.fly, acc: 0., frames: 0, turns: 0, delay: 0, lift_px: 0., timer: 0, spin_ended: false });
             // The press that used the rope is not the press that dismisses its line.
             keys.clear();
             return;
@@ -214,6 +240,51 @@ pub(super) fn drive(
                     super::sound_device::ask("escape.arrive");
                 }
             }
+            // FLY (field_effect.c Task_FlyOut: the bird takes RED up and off the screen, then the warp; Task_FlyIn: it brings him down at
+            // the heal spot and goes). The rise speeds up as a bird's climb does; a 'lift_px' is sixteenths of a tile as the rope's is.
+            Phase::FlyUp => {
+                a.frames += 1;
+                if a.frames == 1 {
+                    super::sound_device::ask("escape.spin");
+                }
+                a.lift_px += 2. + 0.2 * a.frames as f32;
+                if a.lift_px >= FLY_TOP_PX {
+                    firered_native_prototype::escape::reset_avatar(&mut s.game);
+                    let dest = a.dest.clone();
+                    if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
+                        session.error = format!("The FLY warp failed: {e}");
+                        eprintln!("{}", session.error);
+                        s.game.script_locked = false;
+                        field.fx = None;
+                        scene.active = None;
+                        scene.phase = Phase::Idle;
+                        lift.0 = 0.;
+                        return;
+                    }
+                    scene.phase = Phase::FlyDown;
+                    a.lift_px = FLY_TOP_PX;
+                    a.frames = 0;
+                    super::sound_device::ask("escape.arrive");
+                }
+            }
+            Phase::FlyDown => {
+                s.game.script_locked = true;
+                a.frames += 1;
+                a.lift_px = (a.lift_px - (2. + a.lift_px * 0.08)).max(0.);
+                if a.lift_px <= 0. {
+                    scene.phase = Phase::FlyLeave;
+                    a.frames = 0;
+                    super::sound_device::ask("escape.land");
+                }
+            }
+            Phase::FlyLeave => {
+                s.game.script_locked = true;
+                a.frames += 1;
+                a.timer = a.frames;
+                if a.frames >= FLY_STEP_OFF_FRAMES + FLY_LEAVE_FRAMES {
+                    scene.phase = Phase::Done;
+                }
+            }
             Phase::Land => {
                 // Held until he has landed and the map's own entry scripts are over.
                 s.game.script_locked = true;
@@ -243,9 +314,30 @@ pub(super) fn drive(
             break;
         }
     }
-    lift.0 = a.lift_px / 16.;
-    scene.lift = lift.0;
+    if a.fly {
+        // RED sits on the Pokemon (RIDE_HEIGHT above it): on the ground he steps off and the Pokemon goes up and away.
+        let (bird, rider) = match scene.phase {
+            Phase::FlyLeave => {
+                let t = a.frames as f32;
+                let up = (t - FLY_STEP_OFF_FRAMES as f32).max(0.);
+                (up * (2. + 0.4 * up) / 16., FLY_RIDE_HEIGHT * (1. - (t / FLY_STEP_OFF_FRAMES as f32).min(1.)))
+            }
+            Phase::Done => (0., 0.),
+            _ => (a.lift_px / 16., FLY_RIDE_HEIGHT),
+        };
+        if let Some(fx) = field.fx.as_mut() {
+            fx.bird = Some(bird);
+        }
+        lift.0 = bird + rider;
+        scene.lift = lift.0;
+    } else {
+        lift.0 = a.lift_px / 16.;
+        scene.lift = lift.0;
+    }
     if scene.phase == Phase::Done {
+        if a_fly_done(&field) {
+            field.fx = None;
+        }
         scene.active = None;
         lift.0 = 0.;
         scene.lift = 0.;

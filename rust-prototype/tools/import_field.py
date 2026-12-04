@@ -83,7 +83,9 @@ with tempfile.TemporaryDirectory(dir=ROOT/'tools',prefix='field-import-') as tem
     # GAS accepts .2byte/.4byte with identical little-endian data widths.
     asm = temp/'field.s'; obj = temp/'field.o'; binary = temp/'field.bin'
     asm.write_text(pre,encoding='utf-8')
-    subprocess.run(['C:/msys64/mingw64/bin/as.exe','--32',str(asm),'-o',str(obj)],env=env,check=True)
+    # -L keeps the symbols that start with a capital L: on this (COFF) host GAS treats "L" as the local-label prefix and
+    # drops them from the object, so every Lavender Town label (and LilycoveCity_ ones) vanished from the data without a word.
+    subprocess.run(['C:/msys64/mingw64/bin/as.exe','--32','-L',str(asm),'-o',str(obj)],env=env,check=True)
     subprocess.run(['C:/msys64/mingw64/bin/objcopy.exe','-O','binary','-j','.data',str(obj),str(binary)],env=env,check=True)
     nm = subprocess.check_output(['C:/msys64/mingw64/bin/nm.exe','--defined-only',str(obj)],text=True,env=env)
     labels = {name:int(address,16) for address,kind,name in re.findall(r'^(\w+) ([dD]) (\w+)$',nm,re.M)}

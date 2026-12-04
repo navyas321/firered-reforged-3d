@@ -1418,8 +1418,7 @@ fn imprisoned(b: &Battle, side: usize, move_id: &str) -> bool {
 
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
 /// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
-/// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
-/// a Pokémon Tower GHOST.
+/// attackcanceler (BattleScriptPushCursor) and the next step.
 fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
     const END: u8 = 15;
     let a = r.actor;
@@ -1554,6 +1553,12 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             10 if mon.status & (1 << 6) != 0 && b.rng.told("onBeforeMove:1/4", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % 4 == 0 => {
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsParalyzed"));
+            }
+            // CANCELLER_GHOST (battle_util.c 1451-1462): against an unidentified Tower GHOST the player's move stops ("is too
+            // scared to move!") and so does the GHOST's own ("GHOST: Get out...").
+            11 if b.ghost == battle::Ghost::Unknown => {
+                r.chooser = 0;
+                return Some(Then::Goto(if a == 0 { "BattleScript_TooScaredToMove" } else { "BattleScript_GhostGetOutGetOut" }));
             }
             // CANCELLER_IN_LOVE (battle_util.c 1463-1482): "is in love with X!", then half the time "immobilized by
             // love!" and the move ends (a locked move with it); else the move goes on.
@@ -6614,6 +6619,10 @@ fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(),
 
 /// ABILITYEFFECT_ON_SWITCHIN (battle_util.c 1775-1781): INTIMIDATE marks its holder.
 fn on_switch_in(b: &mut Battle, side: usize) {
+    // battle_util.c 1698-1700: no INTIMIDATE or TRACE in a Tower battle against an unidentified GHOST.
+    if b.ghost == battle::Ghost::Unknown {
+        return;
+    }
     if b.mons[side].ability == 22 {
         b.mons[side].status3 |= STATUS3_INTIMIDATE_POKES;
     }

@@ -1559,6 +1559,13 @@ pub(super) fn update(
                 let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
                 transform.translation = at + Vec3::Y * 0.025;
                 transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                // FLY: under RED as the bird that carries him, up and away and back down at the landing; the Pokemon's own walking
+                // clip plays while it rises (the imported motions hold no flying clip), so its model is what rises.
+                if let Some(h) = fx.bird {
+                    transform.translation = s.displayed + Vec3::Y * (0.025 + h);
+                    transform.rotation = Quat::from_rotation_y(face.x.atan2(face.z));
+                    root.action = Some((1, now + 1.));
+                }
                 transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
                 if pose.attack && !root.attacked && root.ready {
                     root.attacked = true;
@@ -1659,12 +1666,14 @@ pub(super) fn update(
                 acting |= root.acting && i < 2;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO };
+                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] + Vec3::Z * director.player.lunge[i] } else { Vec3::ZERO };
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001));
+                    // Pinched narrow while the SILPH SCOPE's transform runs (battle_director Beat::Unveil).
+                    let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::new(width, 1., 1.);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
