@@ -74,7 +74,8 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Mt. Moon | Partly done | TEAM ROCKET and the fossils | In part | No buildings | Yes |
 | Route 4 | Done | Yes | Yes | All 2 | Yes |
 | Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 9 | No wild Pokémon |
-| The rest of Kanto | Partly done | Not yet | Not yet | 38 of 109 | In part |
+| Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
+| The rest of Kanto | Partly done | Not yet | Not yet | 37 of 108 | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 

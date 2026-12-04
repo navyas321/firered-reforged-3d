@@ -138,7 +138,7 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 14  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+SCENERY_RECIPE = 16  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
 
 
 def import_recipe(letsgo_dir):
