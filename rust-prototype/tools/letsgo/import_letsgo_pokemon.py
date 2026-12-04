@@ -85,6 +85,14 @@ WALK_FLOOR = {
 }
 
 
+# A kind raised onto the floor by more than the usual 10 cm (char2glb.convert, max_raise_m), with the reason. Mega Gengar's
+# own animation sinks its whole lower body 48 cm into the plane its floor shadow pool (the pack's "Yuka" material, left out of
+# the model: char2glb.is_floor_pool) lies on; with the pool gone it is raised to stand on the floor like every kind (D-318).
+MAX_RAISE_M = {
+    'gengar_mega': 0.60,
+}
+
+
 def field_idle_choice(info):
     """True: roam with Let's Go's field idle; False: with the battle idle (see the manifest entry)."""
     walk, field, battle = info['walk_low_m'], info['field_low_m'], info['float_m'] or 0.0
@@ -202,7 +210,7 @@ def main(romfs, only=None):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + '.new'
             info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
-                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0])
+                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10))
             height = info['height']
             if 'Idle' not in info['clips']:
                 os.remove(tmp)
@@ -242,7 +250,8 @@ def main(romfs, only=None):
                 entry.update(mega_of=k['mega_of'], stone=k['stone'], mega_base=k['mega_base'], mega_types=k['mega_types'])
                 sdst = os.path.join(models, key, key + '_shiny.glb')
                 stmp = sdst + '.new'
-                char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True)
+                char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
+                              max_raise_m=MAX_RAISE_M.get(key, 0.10))
                 os.replace(stmp, sdst)
                 entry.update(shiny_file='models/%s/%s_shiny.glb' % (key, key),
                              shiny_sha256=hashlib.sha256(open(sdst, 'rb').read()).hexdigest())

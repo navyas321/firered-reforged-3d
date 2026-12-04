@@ -13,11 +13,19 @@ from gf2glb import GLB, quat_xyz, decode_vertices, tex_name
 
 KIND_CHAR, KIND_FIRE = 8, 9
 
+def is_floor_pool(mat):
+    """Mega Gengar's pack holds a ground shadow pool beside its body: a material named Yuka (floor) on the default shader,
+    in no other of the 209 Pokemon packs. It is a part of the stage, never drawn with the Pokemon or measured with it."""
+    return (mat.get('name') or '') == 'Yuka' and (mat.get('shader') or '').startswith('PokeDefault')
+
+
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
     if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
         return None   # stencil-only pass
+    if is_floor_pool(mat):
+        return None   # the floor's shadow pool (Mega Gengar's "Yuka"), not part of the Pokemon (look report: it sat 1.6 m under it)
     if shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']):
         # Gastly, Koffing and Weezing draw gas with the fire shader through a smoke stencil; baked
         # like a flame it became a large yellow blob (look report). Left out until gas is drawn properly.
@@ -43,6 +51,8 @@ def char_extras_drawn(mat, m):
     """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
     shader = mat['shader'] or ''
     if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
+        return False
+    if is_floor_pool(mat):
         return False
     return not (shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']))
 
@@ -914,7 +924,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None, shiny=False):
+            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -923,7 +933,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     size_rule: optional function from the native height (metres at `scale`, first Idle frame, whole
     body) to the height to draw; overrides target_height (decision D-33).
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
-    for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking)."""
+    for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking).
+    max_raise_m: the most a kind that usually stands below the floor is raised onto it (10 cm; a kind on the importer's list more)."""
     global CURRENT_PACK
     CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
@@ -1092,7 +1103,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         idle = clips.get('Idle')
         def drawn(mat):
             sh = mat['shader'] or ''
-            if sh.startswith('PokeFireMask') or sh.startswith('PokeSmokeMask'):
+            if sh.startswith('PokeFireMask') or sh.startswith('PokeSmokeMask') or is_floor_pool(mat):
                 return False
             gas = sh.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials'])
             return not gas
@@ -1102,7 +1113,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 continue
             mesh = m['meshes'][grp['mesh']]
             mats = [m['materials'][q['material']] for q in mesh['polys']]
-            body = any((x['shader'] or '').startswith('PokeDefault') for x in mats)
+            # Mega Gengar's body has its own shader (PokeMegaGangarShader); its floor pool does not count as a body.
+            body = any((x['shader'] or '').startswith(('PokeDefault', 'PokeMegaGangar')) and not is_floor_pool(x) for x in mats)
             shown = any(drawn(x) for x in mats)
             if not (body or shown):
                 continue
@@ -1143,7 +1155,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         usual = float(np.median(lows))
         unraised = 0.0
         if usual < 0:
-            if -usual * scale <= 0.10:
+            if -usual * scale <= max_raise_m:
                 lift = -usual * scale
             else:
                 unraised = round(-usual * scale, 3)
