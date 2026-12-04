@@ -67,6 +67,9 @@ pub(super) enum Act {
     /// Teach the lead CUT with the HM from the TM CASE, by the keys: START, BAG, the KEY ITEMS pocket, the TM CASE, USE, the first card,
     /// and A through the questions (a full set of moves forgets the first), then every menu closed with B.
     Teach,
+    /// The TOWN MAP opened from the BAG (0.16.0, LEFT-OUT row 56), as a player does it: START, BAG, the KEY ITEMS pocket, the TOWN MAP,
+    /// USE; the map is pictured once it has stood on screen, then closed with B and every menu shut.
+    TownMap,
 }
 
 /// What a training stop trains for: ONE rule, read from the game's own trainer data (0.12.0 G-2).
@@ -94,6 +97,8 @@ pub(super) struct Seen<'a> {
     pub said: &'a [String],
     /// The map of every trainer battle so far, in order (not the wild ones).
     pub fought: &'a [String],
+    /// The TOWN MAP has been open and pictured (Act::TownMap).
+    pub town_map_seen: bool,
 }
 
 pub(super) struct Beat {
@@ -113,6 +118,9 @@ const BEATS: &[Beat] = &[
     Beat { name: "Route 1 to Viridian City", reached: |w| w.s.game.map == "viridian", acts: &[Act::Go("viridian", None)] },
     Beat { name: "OAK's PARCEL at Viridian's mart", reached: |w| has_item(w.session, "ITEM_OAKS_PARCEL") || pokedex(w.session), acts: &[Act::Go("viridian_mart", None)] },
     Beat { name: "Oak's POKéDEX", reached: |w| pokedex(w.session), acts: &[Act::Talk("lab", "ProfOak")] },
+    // 0.16.0 (LEFT-OUT row 56): the POKéDEX sets the scene in the rival's house: DAISY gives the TOWN MAP, which opens from the BAG.
+    Beat { name: "DAISY's TOWN MAP", reached: |w| has_item(w.session, "ITEM_TOWN_MAP"), acts: &[Act::Talk("rival_home", "Daisy")] },
+    Beat { name: "The TOWN MAP opened from the BAG", reached: |w| w.town_map_seen, acts: &[Act::TownMap] },
     // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end.
     Beat { name: "Route 22's rival", reached: |w| w.battles_on_route22 > 0, // a trainer battle there (not a wild one)
         acts: &[Act::Go("route22", Some((33, 5)))] },
@@ -337,6 +345,9 @@ pub(super) struct StorySmoke {
     /// The trash cans read so far (Act::Cans) and where the keys for CUT's teaching (Act::Teach) stand.
     cans: Cans,
     teach: Teach,
+    /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
+    tm_frames: u32,
+    tm_shot: bool,
 }
 
 #[derive(Default)]
@@ -370,6 +381,10 @@ impl StorySmoke {
             beats.truncate(BEATS.len());
         } else if second_only {
             beats.truncate(BEATS.len() + story_smoke_cascade::BEATS.len());
+        }
+        // FR3D_STORY_STOP_AFTER names a beat the run ends after (a check of one stretch: the TOWN MAP from a new game).
+        if let Some(stop) = std::env::var("FR3D_STORY_STOP_AFTER").ok().and_then(|n| beats.iter().position(|b| b.name == n)) {
+            beats.truncate(stop + 1);
         }
         if from.is_some() {
             // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
@@ -564,7 +579,7 @@ pub(super) fn drive(
     (field, battle, welcome, roamers, fade, team, evo): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
-    (menu, bag, bag_shown): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>),
+    (menu, bag, bag_shown, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -745,7 +760,16 @@ pub(super) fn drive(
     }
     sm.prev = Some((s.game.map.clone(), s.game.position));
     let beat = sm.beats[sm.beat];
-    let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought };
+    if town.open && !sm.tm_shot {
+        sm.tm_frames += 1;
+        if sm.tm_frames >= 10 {
+            sm.tm_shot = true;
+            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-town-map.png")));
+            sm.shots.push("story-town-map.png".into());
+            sm.note("the TOWN MAP is open (story-town-map.png)".into());
+        }
+    }
+    let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
     let menus = menu.open || bag.open || team.open;
@@ -849,7 +873,7 @@ pub(super) fn drive(
         return;
     }
     if busy {
-        if sm.frames % 14 == 0 && (s.game.dialogue.is_some() || field.active()) {
+        if sm.frames % 14 == 0 && (s.game.dialogue.is_some() || field.active()) && (!town.open || sm.tm_shot) {
             keys.press(KeyCode::Space);
         }
         return;
@@ -936,6 +960,11 @@ pub(super) fn drive(
         }
         Act::Teach => {
             if teach(sm, &session, &menu, &bag, &bag_shown, &team, &mut keys) {
+                next(sm);
+            }
+        }
+        Act::TownMap => {
+            if town_map(sm, &session, &menu, &bag, &bag_shown, &town, &mut keys) {
                 next(sm);
             }
         }
@@ -1211,6 +1240,81 @@ fn teach(
                 }
                 Some(_) => {
                     // A on the TM CASE opens its choices, A on USE opens its list.
+                    keys.press(KeyCode::Space);
+                    sm.teach.wait = 14;
+                }
+            }
+        }
+    } else if menu.open {
+        let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+        if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::Bag) {
+            keys.press(KeyCode::Space);
+            sm.teach.wait = 20;
+        } else {
+            keys.press(KeyCode::ArrowDown);
+            sm.teach.wait = 8;
+        }
+    } else {
+        keys.press(KeyCode::Enter);
+        sm.teach.wait = 20;
+    }
+    false
+}
+
+/// The TOWN MAP used from the BAG by the keys (Act::TownMap): the way `teach` finds the TM CASE, to the TOWN MAP and USE; true when the map
+/// has been open and pictured and every menu is shut again.
+fn town_map(
+    sm: &mut StorySmoke,
+    session: &persistence::Session,
+    menu: &super::start_menu::StartMenu,
+    bag: &super::bag_screen::BagScreen,
+    _shown: &super::bag_draw::BagDraw,
+    town: &super::town_map_screen::TownMapScreen,
+    keys: &mut ButtonInput<KeyCode>,
+) -> bool {
+    if sm.teach.wait > 0 {
+        sm.teach.wait -= 1;
+        return false;
+    }
+    if town.open || town.just_closed {
+        if sm.tm_shot {
+            keys.press(KeyCode::Escape);
+            sm.teach.wait = 14;
+        }
+        return false;
+    }
+    if sm.tm_shot {
+        if !menu.open && !bag.open {
+            return true;
+        }
+        keys.press(KeyCode::Escape);
+        sm.teach.wait = 14;
+        return false;
+    }
+    if bag.open {
+        if bag.pocket != 1 {
+            keys.press(KeyCode::KeyE);
+            sm.teach.wait = 8;
+        } else {
+            let id = session.data.ids.get("ITEM_TOWN_MAP").copied();
+            match super::bag_screen::items(session, 1).iter().position(|(i, _)| Some(*i) == id) {
+                None => {
+                    if !sm.teach.no_case {
+                        sm.teach.no_case = true;
+                        sm.note("the TOWN MAP: none in the KEY ITEMS pocket".to_string());
+                    }
+                    keys.press(KeyCode::Escape);
+                    sm.teach.wait = 14;
+                }
+                Some(w) if bag.cursors[1] < w => {
+                    keys.press(KeyCode::ArrowDown);
+                    sm.teach.wait = 6;
+                }
+                Some(w) if bag.cursors[1] > w => {
+                    keys.press(KeyCode::ArrowUp);
+                    sm.teach.wait = 6;
+                }
+                Some(_) => {
                     keys.press(KeyCode::Space);
                     sm.teach.wait = 14;
                 }
