@@ -1145,6 +1145,7 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
     let Session { data, state, .. } = &mut *session;
     let engine = firered_native_prototype::engine::active().is_some();
     let team_share = state.rules().exp_share();
+    let state_rules = state.rules();
     let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
     let mut taught = false;
     let mut grown: Vec<(usize, bool)> = Vec::new();
@@ -1199,10 +1200,10 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
             let m = &mut state.party[slot];
             m.experience += gain;
             if engine {
-                m.evs = engine_items::gain_evs(m.evs.map(u16::from), ev_yield, held.as_ref()).map(|v| v.min(255) as u8);
+                m.evs = engine_items::gain_evs(m.evs.map(u16::from), ev_yield, held.as_ref(), m.pokerus, engine_items::ev_stat_limit(state_rules.split)).map(|v| v.min(255) as u8);
             } else {
                 for i in 0..6 {
-                    m.evs[i] = m.evs[i].saturating_add(ev_yield[i].min(255) as u8);
+                    m.evs[i] = m.evs[i].saturating_add((ev_yield[i] * firered_native_prototype::pokerus::ev_multiplier(m.pokerus)).min(255) as u8);
                 }
             }
             if by_team {
@@ -1765,6 +1766,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         let (share, share_exp, items) = (screen.battle.exp_share, screen.battle.exp_share_holder, screen.battle.exp_items);
         let trainer = !screen.battle.is_wild;
         let team_share = state.rules().exp_share();
+        let state_rules = state.rules();
         let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
         let mut shared = false;
         for slot in 0..state.party.len() {
@@ -1800,11 +1802,12 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             let foe = screen.battle.mons[1].species.clone();
             if let Some(kind) = screen.data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&foe)) {
                 if items {
-                    let evs = firered_native_prototype::engine_items::gain_evs(m.evs.map(u16::from), kind.ev_yield, held.as_ref());
+                    let limit = firered_native_prototype::engine_items::ev_stat_limit(state_rules.split);
+                    let evs = firered_native_prototype::engine_items::gain_evs(m.evs.map(u16::from), kind.ev_yield, held.as_ref(), m.pokerus, limit);
                     m.evs = evs.map(|e| e.min(255) as u8);
                 } else {
                     for i in 0..6 {
-                        m.evs[i] = m.evs[i].saturating_add(kind.ev_yield[i].min(255) as u8);
+                        m.evs[i] = m.evs[i].saturating_add((kind.ev_yield[i] * firered_native_prototype::pokerus::ev_multiplier(m.pokerus)).min(255) as u8);
                     }
                 }
             }
@@ -2841,6 +2844,10 @@ pub(super) fn update(
                     battle.battle.mons[0].sync_to_pokemon(pmon);
                 }
             }
+            // ReturnFromBattleToOverworld (battle_main.c 3915-3921): POKeRUS, after the battle (JE-5: Modern's; FireRed's own is a stub).
+            if state.rules().modern_extras() {
+                firered_native_prototype::pokerus::after_battle(&mut state.party, &mut state.rng);
+            }
         }
         field.waiting = None;
         field.wild_mon = None;
@@ -3131,6 +3138,11 @@ pub(super) fn update(
                                 .get_mut(field.trainer_party_slot)
                                 .ok_or("Trainer battle party slot disappeared")?;
                             battle.battle.mons[0].sync_to_pokemon(pmon);
+                        }
+                        // ReturnFromBattleToOverworld: POKeRUS after the battle (JE-5, Modern).
+                        if session.state.rules().modern_extras() {
+                            let st = &mut session.state;
+                            firered_native_prototype::pokerus::after_battle(&mut st.party, &mut st.rng);
                         }
                         if winner == 0 {
                             let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
