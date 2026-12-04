@@ -594,6 +594,10 @@ pub const BATTLE_GLASS: f32 = 0.78;
 pub const BATTLE_BUTTON: Color = Color::srgb_u8(48, 76, 91);
 pub const BATTLE_BUTTON_PICKED: Color = Color::srgb_u8(67, 104, 119);
 pub const BATTLE_INK: Color = Color::WHITE;
+/// The card of the move being learned ("Forget which move?"): a warm brown beside the blue-grey cards of the known four, and its
+/// highlighted look.
+pub const BATTLE_BUTTON_NEW: Color = Color::srgb_u8(110, 74, 38);
+pub const BATTLE_BUTTON_NEW_PICKED: Color = Color::srgb_u8(148, 100, 48);
 pub const BATTLE_INK_SOFT: Color = Color::srgb_u8(168, 191, 209);
 /// The battle text: the old warm white.
 pub const BATTLE_INK_LOG: Color = Color::srgb_u8(255, 244, 211);
@@ -630,6 +634,8 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
         ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),
         ("a battle button".into(), BATTLE_INK, BATTLE_BUTTON, PANEL_BUTTON),
+        ("the NEW move's card".into(), BATTLE_INK, BATTLE_BUTTON_NEW, PANEL_BUTTON),
+        ("the NEW move's card, highlighted".into(), BATTLE_INK, BATTLE_BUTTON_NEW_PICKED, PANEL_BUTTON),
         ("a battle card".into(), BATTLE_CARD_INK, BATTLE_CARD_FILL.with_alpha(1.), BODY),
         ("the battle text".into(), BATTLE_INK_LOG, BATTLE_INFO_FILL, BODY),
         ("the flat battle screen's small text".into(), BATTLE_INK_SOFT, BATTLE_GROUND, BODY),

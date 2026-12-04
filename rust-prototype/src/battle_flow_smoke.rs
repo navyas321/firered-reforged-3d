@@ -776,6 +776,15 @@ pub(super) fn drive(
                             if let Some(m) = state.party.get_mut(1) {
                                 m.status = 1 << 3;
                             }
+                            // A full team of six (the switch screen's six equal cards, the buttons for the ones that can be sent in).
+                            while state.party.len() < 6 {
+                                match firered_native_prototype::encounter::create_land_mon(data, state, "RATTATA", 3) {
+                                    Ok(m) => {
+                                        let _ = state.give_mon(data, m);
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
                         }
                     }
                     if case == Case::LoseAfterSwitch {

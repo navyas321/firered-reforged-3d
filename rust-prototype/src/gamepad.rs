@@ -52,6 +52,16 @@ pub(super) const CHOICE_BUTTONS: [GamepadButton; 6] = [
     GamepadButton::LeftTrigger2,
     GamepadButton::RightTrigger2,
 ];
+/// The team chooser's direct buttons: the first to the fifth Pokemon that can be sent in, in list order (X, Y, LB, RB, RT; LT is
+/// the stats button). Not keys of a keyboard: each stands for "the nth button's Pokemon", whichever slot that is.
+pub(super) const SEND_BUTTONS: [GamepadButton; 5] = [
+    GamepadButton::West,
+    GamepadButton::North,
+    GamepadButton::LeftTrigger,
+    GamepadButton::RightTrigger,
+    GamepadButton::RightTrigger2,
+];
+pub(super) const SEND_JUMP: [KeyCode; 5] = [KeyCode::F15, KeyCode::F16, KeyCode::F17, KeyCode::F18, KeyCode::F19];
 /// "Forget which move?": the keys the first four direct buttons stand for. Not keys of a keyboard: they
 /// move the highlight to that move, and a second press forgets it (CB-4: forgetting cannot be undone).
 pub(super) const FORGET_JUMP: [KeyCode; 4] = [KeyCode::F21, KeyCode::F22, KeyCode::F23, KeyCode::F24];
@@ -155,6 +165,9 @@ pub(super) enum Ctx {
     /// The battle's team chooser (D-42): D-pad and A pick, B goes back; X, Y, LB, RB, LT, RT send in the
     /// first to the sixth Pokémon (CB-3).
     BattleTeam,
+    /// The team chooser of the battle (a switch, or an item's target): the same keys, but X, Y, LB, RB, RT are the first to the fifth
+    /// Pokemon the chooser has a button for (`SEND_BUTTONS`), whichever slots those are.
+    BattleSend,
     /// "Forget which move?": D-pad and A pick, B highlights "Do not learn"; X, Y, LB, RB highlight a move,
     /// and the same button again forgets it (CB-4).
     BattleLearn,
@@ -392,6 +405,12 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::RightTrigger2 => vec![KeyCode::Digit6],
             _ => vec![],
         },
+        Ctx::BattleSend => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::ShiftLeft],
+            B::LeftTrigger2 => vec![KeyCode::KeyI],
+            b => SEND_BUTTONS.iter().position(|s| *s == b).map(|i| vec![SEND_JUMP[i]]).unwrap_or_default(),
+        },
         Ctx::BattleLearn => match button {
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
@@ -553,7 +572,9 @@ pub(super) fn context(
         Ctx::Boxes
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
-    } else if battle.active && (battle.team.is_some() || battle.bag.is_some() || battle.item_move.is_some()) {
+    } else if battle.active && battle.item_move.is_none() && battle.team.is_some() {
+        Ctx::BattleSend
+    } else if battle.active && (battle.bag.is_some() || battle.item_move.is_some()) {
         Ctx::BattleTeam
     } else if battle.active && page_waits {
         Ctx::BattlePage
@@ -767,7 +788,7 @@ pub(super) fn translate(
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
-    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleLearn);
+    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattlePage | Ctx::BattleTeam | Ctx::BattleSend | Ctx::BattleLearn);
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
@@ -2030,6 +2051,10 @@ mod tests {
         // LT is the stats button, held with a Pokemon's button (BL-3266): it is I, not the fifth Pokemon's digit.
         assert_eq!(direct, [[K::Digit1], [K::Digit2], [K::Digit3], [K::Digit4], [K::KeyI], [K::Digit6]]);
         assert_eq!(STATS_BUTTON, B::LeftTrigger2);
+        // The chooser of a switch (or an item's target): X, Y, LB, RB, RT are the first to the fifth button's Pokemon; LT is stats.
+        let send: Vec<Vec<K>> = SEND_BUTTONS.iter().map(|b| map(Ctx::BattleSend, *b)).collect();
+        assert_eq!(send, SEND_JUMP.map(|k| vec![k]));
+        assert_eq!(map(Ctx::BattleSend, STATS_BUTTON), [K::KeyI]);
         let jump: Vec<Vec<K>> = CHOICE_BUTTONS[..4].iter().map(|b| map(Ctx::BattleLearn, *b)).collect();
         assert_eq!(jump, FORGET_JUMP.map(|k| vec![k]));
         assert_eq!(map(Ctx::BattleLearn, B::South), [K::Space]);

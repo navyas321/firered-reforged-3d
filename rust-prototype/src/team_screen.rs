@@ -953,8 +953,10 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
                 team.mode = Mode::RememberForget(mv, 0);
             }
         }
-        (Mode::RememberForget(mv, c), Press::Up) => team.mode = Mode::RememberForget(mv, step(c, 4, true)),
-        (Mode::RememberForget(mv, c), Press::Down) => team.mode = Mode::RememberForget(mv, step(c, 4, false)),
+        (Mode::RememberForget(mv, c), Press::Up) => team.mode = Mode::RememberForget(mv, step(c, 5, true)),
+        (Mode::RememberForget(mv, c), Press::Down) => team.mode = Mode::RememberForget(mv, step(c, 5, false)),
+        // The NEW card (the fifth) is "do not learn".
+        (Mode::RememberForget(_, 4), Press::Confirm) => team.mode = Mode::Remember(0),
         (Mode::RememberForget(..), Press::Back) => team.mode = Mode::Remember(0),
         (Mode::RememberForget(mv, c), Press::Confirm) => {
             if let Ok(Some(old)) = firered_native_prototype::learn::remember(data, m, mv, Some(c)) {
