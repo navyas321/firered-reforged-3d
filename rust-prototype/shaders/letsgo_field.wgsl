@@ -275,9 +275,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let near = 1.0 - smoothstep(0.6 * fade_data.b.w, fade_data.b.w, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
         var amount = fade_data.a.w * above * near * between * 0.85;
-        // Foliage the camera stands in or right in front of (a bush drawn over the lens, the camera inside a crown) is cleared whole,
+        // Scenery level with or above the camera that stands in it or right in front of it (a bush drawn over the lens, the camera inside a crown) is cleared whole,
         // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
-        if (lg.kind == KIND_TREE) {
+        if (in.world_position.y > eye.y - 0.5) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
         }
