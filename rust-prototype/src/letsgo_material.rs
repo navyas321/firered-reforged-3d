@@ -540,7 +540,19 @@ pub(super) fn fade(
     mut buffers: ResMut<Assets<bevy::render::storage::ShaderStorageBuffer>>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    mut rebind: Local<u8>,
 ) {
+    // A storage buffer written again is a new buffer on the GPU, and a material's bind group keeps the one it was made with until the
+    // material itself changes: after the battle's clearing volume is written (it holds for the whole battle), every field material is
+    // touched once, a few frames on (the buffer is ready by then), so they bind it. (The fade's own line changes every frame and is not
+    // touched: it follows the camera as it can.)
+    if *rebind > 0 {
+        *rebind -= 1;
+        if *rebind == 1 {
+            for (_, _) in field.iter_mut() {}
+        }
+    }
     // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
     let in_battle = battle.active && !super::battle_stage::world_battle();
     let outdoors = p.letsgo_scenery && p.third_person && !in_battle && !s.world.map(&s.game.map).indoor;
@@ -563,13 +575,20 @@ pub(super) fn fade(
     let (c, d) = if clearing {
         let layout = super::battle_stage::Layout::of(&battle);
         let (red, foe) = (layout.person(0), layout.person(1));
-        (Vec3::new(eye.x, red.y, eye.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
+        {
+            // (The main view's own eye, which holds for the battle: the clearing volume is written once.)
+            let lens = layout.eye();
+            (Vec3::new(lens.x, red.y, lens.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
+        }
     } else {
         (Vec4::ZERO, Vec4::ZERO)
     };
     let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
+    }
+    if last.is_none_or(|l| l.c != want.c || l.d != want.d) {
+        *rebind = 4;
     }
     *last = Some(want);
     if let Some(buf) = buffers.get_mut(&buffer.0) {
