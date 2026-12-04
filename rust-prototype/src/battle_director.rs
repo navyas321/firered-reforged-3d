@@ -522,7 +522,7 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
         });
     }
     beats.push(Beat::View(View::Main));
-    beats.push(Beat::LineOut(format!("Go! {}!", own.to_uppercase()), 0));
+    beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
     beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
     beats.push(Beat::Choose);
     beats
@@ -711,6 +711,19 @@ pub(super) enum Cue {
     LeaveBattle,
 }
 
+/// What one ball on the stage is doing: where it is in its life, whose Pokemon it holds (`side`, the battler), who threw it (`hand`: the
+/// person, 0 RED, 1 the person the battle is with, 2 a double's second foe person; None for a catch's ball), its item number and
+/// the clip it plays with how many seconds in. The stage draws up to two (a double's send-out of two).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct BallView {
+    pub ball: Option<Ball>,
+    pub side: usize,
+    pub from: usize,
+    pub hand: Option<usize>,
+    pub item: u16,
+    pub clip: Option<(BallClip, f32)>,
+}
+
 /// The queue and the beat being played. Pure: `step` is driven by the Bevy system and by the tests.
 #[derive(Default)]
 pub(super) struct Player {
@@ -736,15 +749,21 @@ pub(super) struct Player {
     pub ball_hand: Option<usize>,
     pub ball_item: u16,
     pub ball_clip: Option<(BallClip, f32)>,
-    /// The ball each side's Pokemon came out of.
-    pub balls: [u16; 2],
-    /// Seconds into a side's Throw clip at which its trainer's hand lets the ball go, from the trainer's model (the game
+    /// The ball each battler's Pokemon came out of (FireRed's numbers: a single battle's 0 and 1, a double's four).
+    pub balls: [u16; 4],
+    /// This is a double battle (R-2 D-9): a send-out is of two, the stage has four spots and three people.
+    pub double: bool,
+    /// A double battle's second foe person is on the stage: the foe's right battler's ball is thrown by it, else by the first.
+    pub second_person: bool,
+    /// The second ball on the stage (a double's send-out of two puts the left battler's in the slot above, the right's here).
+    pub second: BallView,
+    /// Seconds into a person's Throw clip (0 RED, 1 the person the battle is with, 2 a double's second foe person) at which its hand lets the ball go, from the trainer's model (the game
     /// sets it every frame; a model without a Throw clip takes RED's, and none at all lets go at once).
-    pub release: [f32; 2],
+    pub release: [f32; 3],
     /// Counts up each time a side's trainer starts a send-out (its Throw clip plays once), and the seconds into that
     /// send-out while it plays (the stage poses the clip at them, so the hand and the ball agree).
-    pub throw_serial: [u32; 2],
-    pub throw_t: [Option<f32>; 2],
+    pub throw_serial: [u32; 3],
+    pub throw_t: [Option<f32>; 3],
     /// The last step's input time and the speed factor the beat took (for the hidden runs' beat log): always 1 for the factor.
     pub last_step: (f32, f32),
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
@@ -760,9 +779,9 @@ pub(super) struct Player {
     /// Shakes of the ball seen in this catch.
     rocks: u8,
     /// How far each side's Pokemon is inside its ball (0 out, 1 in).
-    pub inside: [f32; 2],
+    pub inside: [f32; 4],
     /// Each side's Pokemon has fainted and is gone from the stage.
-    pub gone: [bool; 2],
+    pub gone: [bool; 4],
     /// What the stage was last asked to do (read by the models), counting up with each ask; `acting` is the stage
     /// saying it is still playing it, `taken` the ask it has seen.
     pub act: Option<Act>,
@@ -776,7 +795,7 @@ pub(super) struct Player {
     pub look_cues: usize,
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
-    pub body: [Vec3; 2],
+    pub body: [Vec3; 4],
     /// The view the battle had when the look began: one rule gives it back whatever ends the look (its end, a cut, the battle's end).
     look_view: Option<Option<View>>,
     pub taken: u32,
@@ -866,13 +885,42 @@ impl Player {
     /// The shot of a staged send-out `t` seconds in: the close one while the hand winds up, the mid one as the ball
     /// leaves it, the main view as the Pokemon lands (Let's Go: 1:26.5, 1:28, 1:30).
     fn send_out_view(&self, side: usize, t: f32) -> View {
-        let release = self.release[side];
+        let release = self.release[self.person_of(side)];
         if t < release {
             View::Close
         } else if t < release + FLIGHT_SECS {
             View::Mid
         } else {
             View::Main
+        }
+    }
+    /// The ball the stage draws in a slot: the first is the one every battle has (`ball` and its fellows), the second a double's.
+    pub fn ball_view(&self, slot: usize) -> BallView {
+        if slot == 0 {
+            BallView { ball: self.ball, side: self.ball_side, from: self.ball_from, hand: self.ball_hand, item: self.ball_item, clip: self.ball_clip }
+        } else {
+            self.second
+        }
+    }
+    /// The person who throws a battler's ball: RED for the player's two, the person the battle is with for the foe's left, and for the
+    /// foe's right the second person when there is one.
+    pub fn person_of(&self, battler: usize) -> usize {
+        if battler & 1 == 0 {
+            0
+        } else if battler >= 2 && self.second_person {
+            2
+        } else {
+            1
+        }
+    }
+    /// The battlers that come out together with a line: a double's pair of the side (FireRed sends both flanks out at once,
+    /// Task_StartSendOutAnim, battle_controller_opponent.c 1653-1671, and the player's the same), else the one.
+    fn out_with(&self, side: usize) -> &'static [usize] {
+        match (self.double, side) {
+            (true, 0) => &[0, 2],
+            (true, _) => &[1, 3],
+            (false, 0) => &[0],
+            (false, _) => &[1],
         }
     }
     /// Waiting for the player's choice (the buttons are up).
@@ -943,55 +991,57 @@ impl Player {
         for side in battle.battlers() {
             let m = &battle.mons[side];
             self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
-            // The stage's ball and spots are for two battlers (the second pair's are R-2 D-9's).
             if let Some(ball) = self.balls.get_mut(side) {
                 *ball = m.poke_ball;
             }
         }
     }
-    /// How long a send-out on `side` lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
-    /// moment the trainer's hand lets the ball go, the ball's flight, and the opening of its lid.
+    /// How long a send-out of a battler lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
+    /// moment its person's hand lets the ball go, the ball's flight, and the opening of its lid.
     pub fn send_out_secs(&self, side: usize) -> f32 {
-        self.release[side] + FLIGHT_SECS + OPEN_SECS
+        self.release[self.person_of(side)] + FLIGHT_SECS + OPEN_SECS
     }
-    /// How a Pokemon comes out of its ball `t` seconds into its send-out: the ball is in the trainer's hand until the
-    /// release, flies from there, then opens on the Pokemon's spot.
-    fn come_out(&mut self, side: usize, t: f32) {
-        let release = self.release[side];
-        let opens = release + FLIGHT_SECS;
-        self.ball_side = side;
-        self.ball_from = side;
-        self.ball_hand = Some(side);
-        self.ball_item = self.balls[side];
-        self.throw_t[side] = Some(t);
-        if t < release {
-            self.ball = Some(Ball::Held);
-            self.ball_clip = None;
-            self.inside[side] = 1.;
-        } else if t < opens {
-            self.ball = Some(Ball::Flying((t - release) / FLIGHT_SECS));
-            self.ball_clip = None;
-            self.inside[side] = 1.;
-        } else {
-            let o = ((t - opens) / OPEN_SECS).min(1.);
-            self.ball = Some(Ball::Opening(o));
-            self.ball_clip = Some((BallClip::Open, o * OPEN_SECS));
-            self.inside[side] = 1. - o;
-        }
-        if t >= self.send_out_secs(side) {
-            self.ball = None;
-            self.ball_clip = None;
-            self.ball_hand = None;
-            self.inside[side] = 0.;
-            self.throw_t[side] = None;
+    /// How Pokemon come out of their balls `t` seconds into their send-out (one, or a double's two together): each ball is in its
+    /// person's hand until the release, flies from there, then opens on the Pokemon's spot.
+    fn come_out(&mut self, battlers: &[usize], t: f32) {
+        for (slot, &side) in battlers.iter().enumerate() {
+            let person = self.person_of(side);
+            let release = self.release[person];
+            let opens = release + FLIGHT_SECS;
+            let mut view = BallView { side, from: side, hand: Some(person), item: self.balls[side], ..Default::default() };
+            self.throw_t[person] = Some(t);
+            if t < release {
+                view.ball = Some(Ball::Held);
+                self.inside[side] = 1.;
+            } else if t < opens {
+                view.ball = Some(Ball::Flying((t - release) / FLIGHT_SECS));
+                self.inside[side] = 1.;
+            } else {
+                let o = ((t - opens) / OPEN_SECS).min(1.);
+                view.ball = Some(Ball::Opening(o));
+                view.clip = Some((BallClip::Open, o * OPEN_SECS));
+                self.inside[side] = 1. - o;
+            }
+            if t >= self.send_out_secs(side) {
+                view = BallView { side, from: side, item: self.balls[side], ..Default::default() };
+                self.inside[side] = 0.;
+                self.throw_t[person] = None;
+            }
+            if slot == 0 {
+                (self.ball, self.ball_side, self.ball_from, self.ball_hand, self.ball_item, self.ball_clip) = (view.ball, view.side, view.from, view.hand, view.item, view.clip);
+            } else {
+                self.second = view;
+            }
         }
     }
-    /// A send-out that ends: the ball's sound and the cry still come, and the Pokemon stands.
-    fn finish_send_out(&mut self, side: usize) {
-        let total = self.send_out_secs(side);
+    /// A send-out that ends: the ball's sound and the cry still come, and the Pokemon stand.
+    fn finish_send_out(&mut self, battlers: &[usize]) {
+        let total = battlers.iter().map(|b| self.send_out_secs(*b)).fold(0., f32::max);
         if self.t < total {
-            self.send_out_sounds(side, self.t, total);
-            self.come_out(side, total);
+            for b in battlers {
+                self.send_out_sounds(*b, self.t, total);
+            }
+            self.come_out(battlers, total);
         }
     }
     fn apply(&mut self, beat: Beat) {
@@ -1087,7 +1137,7 @@ impl Player {
     /// ShouldPlayNormalMonCry), as it comes out. No throw: SE_BALL_THROW is the ball thrown at a wild Pokemon
     /// (battle_anim_special.c 794) and an unused branch (pokeball.c 435), never a send-out.
     fn send_out_sounds(&mut self, side: usize, before: f32, t: f32) {
-        let opens = self.release[side] + FLIGHT_SECS;
+        let opens = self.release[self.person_of(side)] + FLIGHT_SECS;
         if before < opens && t >= opens {
             self.sounds.push(Ask::Hook("ball.open"));
             if let Some(b) = self.boxes[side].as_ref() {
@@ -1135,7 +1185,10 @@ impl Player {
                 }
                 // A trainer's send-out is a throw: its trainer's Throw clip plays once, from here.
                 Some(Beat::LineOut(_, side)) => {
-                    self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
+                    for b in self.out_with(side) {
+                        let person = self.person_of(*b);
+                        self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
+                    }
                     // The foe's trainer lets go of its pose to throw.
                     if side == 1 {
                         self.pose = false;
@@ -1147,7 +1200,8 @@ impl Player {
                 }
                 Some(Beat::SendOut(b, ball)) => {
                     let side = b.side;
-                    self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
+                    let person = self.person_of(side);
+                    self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
                     self.gone[side] = false;
@@ -1208,8 +1262,10 @@ impl Player {
                 // The line a Pokemon comes out with stays until the throw is done and the Pokemon stands.
                 let stay = if let Beat::LineOut(_, side) = &beat { stay.max(self.send_out_secs(*side)) } else { stay };
                 if let Beat::LineOut(_, side) = &beat {
-                    self.send_out_sounds(*side, before, self.t);
-                    self.come_out(*side, self.t);
+                    for b in self.out_with(*side) {
+                        self.send_out_sounds(*b, before, self.t);
+                    }
+                    self.come_out(self.out_with(*side), self.t);
                     if *side == 1 && self.staged {
                         self.view = Some(self.send_out_view(1, self.t));
                     }
@@ -1403,7 +1459,7 @@ impl Player {
                 let absorbed = (self.t / RECALL_ABSORB_SECS).min(1.);
                 self.ball_side = *side;
                 self.ball_from = *side;
-                self.ball_hand = Some(*side);
+                self.ball_hand = Some(self.person_of(*side));
                 self.ball_item = *ball;
                 self.balls[*side] = *ball;
                 // The lid takes the Pokemon in, then the ball goes back to its trainer's hand (where its line ends).
@@ -1424,7 +1480,7 @@ impl Player {
             }
             Beat::SendOut(b, _) => {
                 self.send_out_sounds(b.side, before, self.t);
-                self.come_out(b.side, self.t);
+                self.come_out(&[b.side], self.t);
                 self.t >= self.send_out_secs(b.side)
             }
             Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. } => true,
@@ -1457,12 +1513,12 @@ impl Player {
         if done {
             match &beat {
                 Beat::LineOut(_, side) => {
-                    self.finish_send_out(*side);
+                    self.finish_send_out(self.out_with(*side));
                     if *side == 1 && self.staged {
                         self.view = Some(View::Main);
                     }
                 }
-                Beat::SendOut(b, _) => self.finish_send_out(b.side),
+                Beat::SendOut(b, _) => self.finish_send_out(&[b.side]),
                 // The catch is over (the ball clicked shut or broke open): the wide view again for the next line.
                 Beat::Click | Beat::BreakOut => self.view = Some(View::Main),
                 _ => {}
@@ -1587,7 +1643,8 @@ pub(super) fn run(
         d.seen = screen.battle.show_len();
         d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
-        let own = screen.battle.mons[0].name.clone();
+        // A double's "Go!" line names both (sText_GoTwoPkmn, battle_message.c 400: Go! {1} and, a line break, {2}!); the foe's line is the field's own.
+        let own = if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
         let after: Vec<String> = if screen.battle.first_battle {
@@ -1602,13 +1659,16 @@ pub(super) fn run(
         }
         let lesson = screen.demo.as_ref();
         let man = lesson.and_then(|l| l.man);
-        let on = trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs(), lesson.map(|_| man));
+        let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.map(|_| man));
         d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { start_beats_staged(&opening, &own, &after, on[0] && on[1]) });
-        d.player.release = release_times(&catalog, &screen.foe_specs(), on, man);
+        d.player.double = screen.battle.double;
+        d.player.second_person = screen.second_person() && on[2];
+        d.player.release = release_times(&catalog, &screen, on, man);
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
-        d.player.inside = [1., if trainer { 1. } else { 0. }];
+        let foes_in = if trainer { 1. } else { 0. };
+        d.player.inside = [1., foes_in, 1., foes_in];
         // The lesson has no Pokemon of the player's on the stage (the old man stands there) and takes no choice.
         if lesson.is_some() {
             d.player.demo = true;
@@ -1623,11 +1683,7 @@ pub(super) fn run(
         // A choice made this frame: its events, then the buttons again or the ending.
         let changed = screen.active && d.player.choosing() && (screen.battle.log_starts != d.starts_seen || screen.battle.show_len() > d.seen);
         let added = if changed { new_since(&screen.battle.show_events(), screen.battle.log_starts, d.seen, d.starts_seen) } else { None };
-        if let Some(mut new) = added {
-            // A double battle's second pair has no place on this stage yet (R-2 D-9): what is shown of it is left out, its lines stay.
-            // Its cards' numbers are the exception (R-2 D-8): a bar, an HP number, a status icon and an experience fill only change a
-            // battle box, which the HUD draws for all four.
-            new.retain(|e| !e.is_beyond_two_battlers() || e.only_changes_a_box());
+        if let Some(new) = added {
             d.seen = screen.battle.show_len();
             d.starts_seen = screen.battle.log_starts;
             // A move waiting to be learned keeps the battle open for its question (BL-2967).
@@ -1656,7 +1712,9 @@ pub(super) fn run(
         }
         d.player.speed = f32::from(p.game_speed.max(1));
         let lesson = screen.demo.as_ref().map(|l| l.man);
-        d.player.release = release_times(&catalog, &screen.foe_specs(), trainers_on_stage(&p, &stages, &catalog, &screen.foe_specs(), lesson), lesson.flatten());
+        let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
+        d.player.release = release_times(&catalog, &screen, on, lesson.flatten());
+        d.player.second_person = screen.second_person() && on[2];
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
@@ -1687,22 +1745,26 @@ pub(super) fn run(
 /// the battle is with for the foe's); a model with no Throw clip, or none at all, takes RED's, and with none of that the
 /// ball leaves at once.
 /// A side whose trainer is not on the stage with a model (`on`) has no hand to wait for: its ball leaves at once.
-pub(super) fn release_times(catalog: &super::models::Catalog, foe_spec: &[&str], on: [bool; 2], own: Option<&str>) -> [f32; 2] {
+pub(super) fn release_times(catalog: &super::models::Catalog, screen: &battle_screen::Screen, on: [bool; 3], own: Option<&str>) -> [f32; 3] {
     let red = catalog.throw_release(own.unwrap_or("red"));
-    let foe = super::models::foe_trainer_key(catalog, foe_spec).and_then(|k| catalog.throw_release(k));
-    [if on[0] { red.unwrap_or(0.) } else { 0. }, if on[1] { foe.or(red).unwrap_or(0.) } else { 0. }]
+    let foe = super::models::foe_trainer_key(catalog, &screen.foe_specs()).and_then(|k| catalog.throw_release(k));
+    // A double's second foe person throws with its own model's release, else the first's.
+    let second = super::models::foe_trainer_key(catalog, &screen.foe2_specs()).and_then(|k| catalog.throw_release(k));
+    let foe_release = if on[1] { foe.or(red).unwrap_or(0.) } else { 0. };
+    [if on[0] { red.unwrap_or(0.) } else { 0. }, foe_release, if on[2] { second.or(foe).or(red).unwrap_or(0.) } else { foe_release }]
 }
 /// Which trainers are drawn on the stage now: RED when his model is there, the foe's when the person (or the picture) of the
-/// battle has a model, both only on the 3D stage.
+/// battle has a model, both only on the 3D stage; a double battle's second foe person when its model is there.
 /// The lesson (`lesson`: Some, with the old man's model key if he has one) puts the old man where RED stands.
-fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, foe_spec: &[&str], lesson: Option<Option<&str>>) -> [bool; 2] {
+fn trainers_on_stage(p: &Preferences, stages: &super::battle_stage::Stages, catalog: &super::models::Catalog, screen: &battle_screen::Screen, lesson: Option<Option<&str>>) -> [bool; 3] {
     let stage = super::battle_stage::enabled(p, stages);
     let own = match lesson {
         // FireRed draws the old man's back picture whatever the people's models setting says: so does this.
         Some(man) => man.is_some_and(|k| catalog.has(k)),
         None => p.red_model && catalog.has("red"),
     };
-    [stage && own, stage && p.trainer_models && super::models::foe_trainer_key(catalog, foe_spec).is_some()]
+    let foe = stage && p.trainer_models && super::models::foe_trainer_key(catalog, &screen.foe_specs()).is_some();
+    [stage && own, foe, foe && screen.second_person() && super::models::foe_trainer_key(catalog, &screen.foe2_specs()).is_some()]
 }
 
 /// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.
@@ -2393,8 +2455,8 @@ fainted!".into(), id: None },
         let dt = 1. / 60.;
         let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
-        p.release = [red, foe];
-        p.inside = [1., 1.];
+        p.release = [red, foe, foe];
+        p.inside = [1., 1., 1., 1.];
         let (mut now, mut began, mut opened, mut next) = (0_f32, None, None, None);
         // The opening's "would like to battle!" waits for the button (BL-3226): pressed as it shows.
         for _ in 0..2000 {
@@ -2435,8 +2497,8 @@ fainted!".into(), id: None },
         // A wild battle: only the player's own send-out is a throw.
         let mut w = Player::default();
         w.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &[]));
-        w.release = [red, foe];
-        w.inside = [1., 0.];
+        w.release = [red, foe, foe];
+        w.inside = [1., 0., 1., 0.];
         let (mut foe_ball, mut own_held) = (false, false);
         for _ in 0..2000 {
             w.step(dt, w.waiting_for_button(), false);
@@ -2446,8 +2508,54 @@ fainted!".into(), id: None },
                 break;
             }
         }
-        assert_eq!(w.throw_serial, [1, 0]);
+        assert_eq!(w.throw_serial, [1, 0, 0]);
         assert!(own_held && !foe_ball);
+    }
+
+    /// R-2 D-9: a double's opening sends both Pokemon of a side out together (FireRed's Task_StartSendOutAnim sends both flanks, battle_controller_opponent.c
+    /// 1653-1671), through the real path (the opening's beats, the director's steps): the foe's pair, then the player's. Two balls fly at
+    /// once from the person's hands (the second foe person throws the right one, else the first), the two Pokemon stand at the same
+    /// moment, each is out of the way of the other's slot, and the line names both.
+    #[test]
+    fn a_doubles_opening_brings_both_pokemon_of_a_side_out_together() {
+        let dt = 1. / 60.;
+        for second_person in [true, false] {
+            let opening = vec!["TWINS ELI & ANNE\nwould like to battle!".to_string(), "TWINS ELI & ANNE sent\nout CLEFAIRY and JIGGLYPUFF!".to_string()];
+            let mut p = Player::default();
+            p.begin(start_beats_staged(&opening, "PIDGEY and\nPIKACHU", &[], false));
+            p.double = true;
+            p.second_person = second_person;
+            p.release = [1.27, 1.0, 1.0];
+            p.inside = [1., 1., 1., 1.];
+            let (mut both_flying, mut stood, mut hands) = (false, [[None::<u32>; 4]; 1], Vec::new());
+            let mut n = 0_u32;
+            while !p.choosing() && n < 4000 {
+                p.step(dt, p.waiting_for_button(), false);
+                n += 1;
+                if let (Some(Ball::Flying(_)), Some(Ball::Flying(_))) = (p.ball, p.second.ball) {
+                    both_flying = true;
+                    hands.push((p.ball_side, p.ball_hand, p.second.side, p.second.hand));
+                }
+                for b in 0..4 {
+                    if p.inside[b] == 0. && stood[0][b].is_none() && p.shown.len() > 1 {
+                        stood[0][b] = Some(n);
+                    }
+                }
+            }
+            assert!(p.choosing());
+            assert!(both_flying, "two balls in the air at once (second person {second_person})");
+            let hand_of_right = if second_person { Some(2) } else { Some(1) };
+            assert!(hands.contains(&(1, Some(1), 3, hand_of_right)), "the foe's left ball from the first person, its right from {hand_of_right:?}: {:?}", hands.iter().take(3).collect::<Vec<_>>());
+            assert!(hands.contains(&(0, Some(0), 2, Some(0))), "the player's two balls from RED");
+            let stood = stood[0];
+            assert!(stood.iter().all(Option::is_some), "all four stand: {stood:?}");
+            assert_eq!(stood[1], stood[3], "the foe's two come out at the same moment");
+            assert_eq!(stood[0], stood[2], "the player's two come out at the same moment");
+            assert!(p.shown.iter().any(|l| l == "Go! PIDGEY and\nPIKACHU!"), "{:?}", p.shown);
+            // Each person's throw began once for its Pokemon: the second foe person throws only when there is one.
+            assert_eq!(p.throw_serial[2] > 0, second_person);
+            assert_eq!(p.second.ball, None);
+        }
     }
 
     /// A press during a send-out's line (its throw) does not shorten it, and a timed wait is not passed by a press (D-462).
@@ -2456,8 +2564,8 @@ fainted!".into(), id: None },
         let secs = |beats: Vec<Beat>, press_at: u32| {
             let mut p = Player::default();
             p.begin(beats);
-            p.release = [1.27, 1.27];
-            p.inside = [1., 1.];
+            p.release = [1.27, 1.27, 1.27];
+            p.inside = [1., 1., 1., 1.];
             let mut n = 0;
             while !p.idle() && n < 10_000 {
                 p.step(1. / 60., n == press_at, false);
@@ -2484,7 +2592,7 @@ fainted!".into(), id: None },
         let steps = |held: bool, press: bool| {
             let mut p = Player::default();
             p.begin(vec![Beat::SendOut(mon.clone(), 4)]);
-            p.release = [1.27, 1.27];
+            p.release = [1.27, 1.27, 1.27];
             let mut n = 0;
             while !p.idle() && n < 10_000 {
                 p.step(1. / 60., press && n == 30, held);
@@ -2527,7 +2635,7 @@ fainted!".into(), id: None },
     fn a_catch_throw_leaves_the_hand_at_the_release_frame() {
         let mut p = Player::default();
         p.begin(vec![Beat::Throw(4), Beat::Choose]);
-        p.release = [1.27, 1.0];
+        p.release = [1.27, 1.0, 1.0];
         let (mut held_until, mut flying_from) = (None, None);
         for n in 0..300 {
             p.step(1. / 60., false, false);
@@ -2588,8 +2696,8 @@ fainted!".into(), id: None },
         let rick = opening_lines(Some("BUG CATCHER RICK"), "Weedle");
         let mut p = Player::default();
         p.begin(start_beats_from(&rick, "Charmander", &[]));
-        p.release = [1.27, 1.0];
-        p.inside = [1., 1.];
+        p.release = [1.27, 1.0, 1.0];
+        p.inside = [1., 1., 1., 1.];
         while p.view != Some(View::Versus) {
             p.step(dt, false, false);
         }
@@ -2625,8 +2733,8 @@ fainted!".into(), id: None },
         let run = |opening: Vec<String>, held: bool| {
             let mut p = Player::default();
             p.begin(start_beats_from(&opening, "Charmander", &[]));
-            p.release = release;
-            p.inside = [1., 1.];
+            p.release = [release[0], release[1], release[1]];
+            p.inside = [1., 1., 1., 1.];
             let (mut fx, mut views, mut secs, mut first_line) = (Vec::<Fx>::new(), Vec::<(View, Option<String>, f32)>::new(), 0., None);
             let (mut field_until_white, mut stage_camera_early, mut posed_with_wipe) = (true, false, false);
             while !p.choosing() && secs < 20. {
@@ -2954,7 +3062,7 @@ fainted!".into(), id: None },
         let views = |beats: Vec<Beat>| {
             let mut p = Player::default();
             p.begin(beats);
-            p.release = [0.5, 0.5];
+            p.release = [0.5, 0.5, 0.5];
             let (mut seen, mut flying_close) = (Vec::new(), false);
             for _ in 0..4000 {
                 p.step(1. / 60., p.waiting_for_button(), false);
@@ -2982,8 +3090,8 @@ fainted!".into(), id: None },
             beats.extend(std::iter::repeat_n(Beat::Rock, rocks));
             beats.extend([Beat::BreakOut, Beat::Line("Aargh!".into()), Beat::Choose]);
             p.begin(beats);
-            p.release = [0.5, 0.5];
-            p.inside = [1., 0.];
+            p.release = [0.5, 0.5, 0.5];
+            p.inside = [1., 0., 1., 0.];
             let (mut out_in_close, mut came_out) = (false, false);
             for _ in 0..4000 {
                 p.step(1. / 60., p.waiting_for_button(), false);

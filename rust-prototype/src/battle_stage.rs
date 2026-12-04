@@ -9,41 +9,97 @@ use std::collections::HashMap;
 pub(super) const STAGE: Vec3 = Vec3::new(4000., 0., 4000.);
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
-/// Player side, foe side, the player's trainer, the foe's trainer (stage-local). A trainer stands behind its Pokemon and a
+/// A single battle's places (stage-local metres): the player's Pokemon and the foe's. A person stands behind its Pokemon and a
 /// little to its side as Let's Go places it: RED 2.3 behind his and 0.3 to the side, the foe's trainer the same behind the
 /// foe's, on the far side (to the right as the player sees it), facing the player's side.
-pub(super) const SPOTS: [Vec3; 4] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2), Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
+const SINGLE_SPOTS: [Vec3; 2] = [Vec3::new(0., 0., 1.6), Vec3::new(0., 0., -2.2)];
+const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -4.5)];
+/// A double battle's four, by FireRed's battler number (0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's
+/// right; R-2 section 4): 2.0 m between partners, the right one of the player's 0.4 m nearer the camera and the foe's right 0.4 m
+/// farther (FireRed draws them lower and higher, sBattlerCoords, battle_anim_mons.c 39-45). The foe's left stands at the screen's
+/// right: the foes face the player, so their left is his right.
+const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -2.2), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -2.6)];
+/// A double's people: RED 2.3 m behind his row and 1.2 m left of the eye line; each foe person 2.3 m behind its own Pokemon and 0.3 m
+/// outward (the single rule, twice): the one talked to behind the foe's left, the other behind its right.
+const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-1.2, 0., 3.9), Vec3::new(1.3, 0., -4.5), Vec3::new(-1.3, 0., -4.9)];
+/// A double whose trainer has no second person on the map draws the trainer's picture once, behind the middle of the foe's pair.
+const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -4.7);
 
+/// Where a battle's Pokemon and people stand and where its camera looks from: a single battle's two and two, or a double's four and
+/// three. `pair`: the foe's two people are both on the stage (a double with a second person on the map).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Layout {
+    pub double: bool,
+    pub pair: bool,
+}
+impl Layout {
+    pub(super) const SINGLE: Layout = Layout { double: false, pair: false };
+    /// The layout of the battle on screen.
+    pub(super) fn of(screen: &battle_screen::Screen) -> Self {
+        Layout { double: screen.battle.double, pair: screen.second_person() }
+    }
+    /// How many battlers stand (FireRed's gBattlersCount).
+    pub(super) fn count(self) -> usize {
+        if self.double { 4 } else { 2 }
+    }
+    /// A battler's spot, by FireRed's number (a single battle has 0 and 1).
+    pub(super) fn battler(self, b: usize) -> Vec3 {
+        STAGE + if self.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] }
+    }
+    /// A person's spot: 0 RED, 1 the person the battle is with (behind the foe's left battler), 2 the second foe person (behind the
+    /// foe's right one).
+    pub(super) fn person(self, i: usize) -> Vec3 {
+        STAGE
+            + match (self.double, i) {
+                (false, i) => SINGLE_PEOPLE[i.min(1)],
+                (true, 1) if !self.pair => DOUBLE_LONE_PERSON,
+                (true, i) => DOUBLE_PEOPLE[i],
+            }
+    }
+    /// The point the foe's people stand around: the middle of the two, or the one.
+    pub(super) fn foe_people(self) -> Vec3 {
+        if self.pair { (self.person(1) + self.person(2)) / 2. } else { self.person(1) }
+    }
+    /// The main view's eye: a single battle's 0.9 m to the side puts its one Pokemon beside the foe; a double's pair frames the foes.
+    pub(super) fn eye(self) -> Vec3 {
+        STAGE + if self.double { Vec3::new(0., 1.5, 5.6) } else { MAIN_EYE }
+    }
+    /// What the main view looks at.
+    pub(super) fn aim(self) -> Vec3 {
+        STAGE + if self.double { Vec3::new(0., 0.45, -1.0) } else { Vec3::new(-0.1, 0.45, -1.0) }
+    }
+}
+
+/// A single battle's spot of battler `i` (0 the player's, 1 the foe's).
 pub(super) fn spot(i: usize) -> Vec3 {
-    STAGE + SPOTS[i]
+    Layout::SINGLE.battler(i)
 }
 pub(super) fn facing(i: usize) -> Quat {
-    // models face +Z; the player's side (and its trainer) looks towards the foe (-Z), the foe's towards the player
-    if i == 1 || i == 3 { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) }
+    // models face +Z; the player's side (and its trainer) looks towards the foe (-Z), the foe's towards the player: the battler's
+    // side is its number's low bit (FireRed's)
+    if i & 1 == 1 { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) }
 }
-/// The spot of the trainer that stands behind the Pokemon of `side`.
-pub(super) fn trainer_spot(side: usize) -> usize {
-    if side == 0 { 2 } else { 3 }
+/// Which way a person faces: RED (0) towards the foes, the foe's people (1, 2) towards the player.
+pub(super) fn person_facing(i: usize) -> Quat {
+    facing(usize::from(i != 0))
 }
 
-/// Where each side's trainer holds the ball, in the world: the model's own hand (the locator its ball sits at, read from
-/// the model by `models::hands` every frame); None while the trainer is not on the stage.
+/// Where each person on the stage holds the ball, in the world (0 RED, 1 the person the battle is with, 2 a double's second foe
+/// person): the model's own hand (the locator its ball sits at, read from the model by `models::hands` every frame); None while
+/// the person is not on the stage.
 #[derive(Resource, Default)]
-pub(super) struct Hands(pub [Option<Vec3>; 2]);
+pub(super) struct Hands(pub [Option<Vec3>; 3]);
 
 /// The hand's place; with no trainer model to read it from, a point at shoulder height and an arm's reach in front of its
 /// spot, towards its Pokemon.
-fn hand_or_reach(hands: &Hands, side: usize) -> Vec3 {
-    hands.0[side].unwrap_or_else(|| {
-        let at = trainer_spot(side);
-        spot(at) + facing(at) * Vec3::new(0., 1.2, 0.45)
-    })
+fn hand_or_reach(hands: &Hands, layout: Layout, person: usize) -> Vec3 {
+    hands.0[person].unwrap_or_else(|| layout.person(person) + person_facing(person) * Vec3::new(0., 1.2, 0.45))
 }
 
-/// How high each side's trainer stands on the stage (its Head bone's height above its feet), read from the model by
+/// How high each person on the stage stands on the stage (its Head bone's height above its feet), read from the model by
 /// `models::hands` every frame; None while the trainer is not on the stage. The trainer shots frame by it.
 #[derive(Resource, Default)]
-pub(super) struct Heads(pub [Option<f32>; 2]);
+pub(super) struct Heads(pub [Option<f32>; 3]);
 
 /// The head's top is a little above its bone (the bone is where the neck meets it).
 const HEAD_TOP: f32 = 0.14;
@@ -70,9 +126,11 @@ pub(super) struct StageState {
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
     shake_seen: u32,
-    /// The camera's blend towards the side view (0 the main view, 1 the attacker's side), and the side.
+    /// The camera's blend towards the side view (0 the main view, 1 the attacker's side), the attacker's battler, and the battler its
+    /// view looks towards.
     side_k: f32,
     side: usize,
+    side_target: usize,
 }
 
 impl StageState {
@@ -113,6 +171,16 @@ pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
 /// The versus shot's backdrop: speed lines in FireRed's fire colours where the place's scenery would be (BL-3233).
 #[derive(Component)]
 pub(super) struct SpeedLines;
+
+/// The target marker (R-2 D-9): a gold ring on the ground under the Pokemon a move is being aimed at in a double battle (the card it
+/// belongs to is outlined in the same gold, `Screen::marked`).
+#[derive(Component)]
+pub(super) struct TargetMarker;
+
+/// The ring's own radius, in metres, for a Pokemon of this height: a little wider than the Pokemon, never smaller than a small one's.
+fn marker_radius(height: f32) -> f32 {
+    (0.5 * height).clamp(0.45, 1.4)
+}
 
 /// The speed lines' picture, drawn here (no picture file): rows across the picture's height, a deep red band at its middle
 /// (behind the trainers' heads, so a trainer in red does not vanish into it), fire red and orange streaks with warm-light
@@ -181,11 +249,11 @@ fn speed_lines_image() -> Image {
 
 /// The ball a catch throws (W3; design B-8: drawn by the game, no asset): a red top, a white band.
 #[derive(Component)]
-pub(super) struct BallPart;
+pub(super) struct BallPart(pub usize);
 
-/// The drawn ball's own parts (hidden while a model of the ball is on the stage).
+/// The drawn ball's own parts (hidden while a model of the ball is on the stage), of the ball in this slot.
 #[derive(Component)]
-pub(super) struct DrawnBall;
+pub(super) struct DrawnBall(pub usize);
 
 /// The model that draws a ball item (0.11.0 W-2): Let's Go's own model for the five balls that have a pack (MASTER,
 /// ULTRA, GREAT, POKE, PREMIER), the POKE BALL's for every other ball. FireRed's item numbers
@@ -289,6 +357,8 @@ fn ball_log(line: &str) {
 #[derive(Component)]
 pub(super) struct BallModel {
     key: &'static str,
+    /// Which of the stage's balls it stands in (a double battle's send-out of two has a second).
+    slot: usize,
     /// Its animation player has the clips (they load after the scene).
     ready: bool,
     /// The model file's own handle, held for as long as the model stands: a `Gltf` asset nobody holds is unloaded as soon
@@ -319,6 +389,7 @@ impl BallModel {
 #[derive(Component)]
 pub(super) struct BallClips {
     key: &'static str,
+    slot: usize,
     nodes: [AnimationNodeIndex; 9],
     current: Option<usize>,
     /// Every part of the model as it came in (the bind pose): a clip that does not turn a part leaves it as the clip before
@@ -336,10 +407,10 @@ pub(super) fn ball_model(
     catalog: Res<models::Catalog>,
     gltfs: Res<Assets<bevy::gltf::Gltf>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut parent: Query<(Entity, &mut Transform), With<BallPart>>,
+    mut parent: Query<(Entity, &mut Transform, &BallPart)>,
     mut models: Query<(Entity, &mut BallModel, &mut Visibility), Without<DrawnBall>>,
-    mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
-    drawn_seen: Query<&InheritedVisibility, With<DrawnBall>>,
+    mut drawn: Query<(&DrawnBall, &mut Visibility), Without<BallModel>>,
+    drawn_seen: Query<(&DrawnBall, &InheritedVisibility)>,
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
     mut bones: Query<(&Name, &mut Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
@@ -352,24 +423,26 @@ pub(super) fn ball_model(
             }
         }
     }
-    let on = director.player.ball.is_some() && state.spawned;
-    let key = ball_key(director.player.ball_item);
+    for slot in 0..2usize {
+    let view = director.player.ball_view(slot);
+    let on = view.ball.is_some() && state.spawned;
+    let key = ball_key(view.item);
     let has = catalog.has(key);
-    if on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
+    if slot == 0 && on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
         use std::sync::atomic::{AtomicU32, Ordering};
         static LOGGED: AtomicU32 = AtomicU32::new(0);
         if LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
             ball_log(&format!("ball_model: key {key} has {has} models {} spawned {}", models.iter().count(), models.iter().map(|(_, m, _)| format!("{}:{}", m.key, m.ready)).collect::<Vec<_>>().join(",")));
         }
     }
-    let Ok((parent, mut parent_at)) = parent.single_mut() else { return };
+    let Some((parent, mut parent_at)) = parent.iter_mut().find(|(_, _, p)| p.0 == slot).map(|(e, t, _)| (e, t)) else { continue };
     // The model is brought in as the battle's stage is up, hidden, so its scene is loaded and its clips are in by the time the
     // first ball is shown (a ball first asked for at its opening showed the drawn stand-in, which has no lid to open).
-    if state.spawned && has && !models.iter().any(|(_, m, _)| m.key == key) {
+    if state.spawned && has && !models.iter().any(|(_, m, _)| m.key == key && m.slot == slot) {
         let scene = catalog.scene(key);
         c.entity(parent).with_children(|p| {
             p.spawn((
-                BallModel { key, ready: false, gltf: catalog.gltf(key), lid_closed: None, lid_open_at_rest: false, stand_in_drawn: false },
+                BallModel { key, slot, ready: false, gltf: catalog.gltf(key), lid_closed: None, lid_open_at_rest: false, stand_in_drawn: false },
                 SceneRoot(scene),
                 // The model's own clips (the closed pose, the fall, the rocks, the opening) all stand the ball one radius above its
                 // bind pose (the file's lowest point is 0.0423 m above the model's origin in every clip, 0 in the bind pose), so the
@@ -379,10 +452,10 @@ pub(super) fn ball_model(
                 Visibility::Hidden,
             ));
         });
-        return;
+        continue;
     }
     let mut shown = false;
-    for (entity, mut model, mut visibility) in &mut models {
+    for (entity, mut model, mut visibility) in models.iter_mut().filter(|(_, m, _)| m.slot == slot) {
         if !model.ready {
             // Its clips: the glTF's named animations, once the file and its scene are both there.
             let Some(gltf) = gltfs.get(&model.gltf) else {
@@ -402,7 +475,7 @@ pub(super) fn ball_model(
             model.lid_closed = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None, bind: bind.clone() }));
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), current: None, bind: bind.clone() }));
                     model.ready = true;
                     ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
@@ -413,38 +486,38 @@ pub(super) fn ball_model(
         *visibility = if this { Visibility::Inherited } else { Visibility::Hidden };
         shown |= this;
         // While the ball falls or rocks its lid is shut: the proof of the reset below.
-        if this && matches!(director.player.ball_clip, Some((super::battle_director::BallClip::Fall | super::battle_director::BallClip::Rock(_), t)) if t > 0.05) {
+        if this && matches!(view.clip, Some((super::battle_director::BallClip::Fall | super::battle_director::BallClip::Rock(_), t)) if t > 0.05) {
             let lid = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             if let (Some(lid), Some(closed)) = (lid, model.lid_closed) {
                 model.lid_open_at_rest |= lid.angle_between(closed) > 0.1;
             }
-            model.stand_in_drawn |= drawn_seen.iter().any(|v| v.get());
+            model.stand_in_drawn |= drawn_seen.iter().any(|(d, v)| d.0 == slot && v.get());
         }
     }
-    if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+    if slot == 0 && std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(view.ball, Some(super::battle_director::Ball::Opening(_))) {
         ball_log(&format!("opening: on {on} has {has} shown {shown}"));
     }
     // A model's own clips rock and open it: the drawn ball's tilt and burst are not added to them.
     if on && shown {
-        if matches!(director.player.ball, Some(super::battle_director::Ball::Resting(_) | super::battle_director::Ball::Opening(_))) {
+        if matches!(view.ball, Some(super::battle_director::Ball::Resting(_) | super::battle_director::Ball::Opening(_))) {
             parent_at.rotation = Quat::IDENTITY;
         }
-        if matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+        if matches!(view.ball, Some(super::battle_director::Ball::Opening(_))) {
             parent_at.scale = Vec3::ONE;
         }
     }
     // The drawn ball shows only where no model is.
-    for mut v in &mut drawn {
+    for (_, mut v) in drawn.iter_mut().filter(|(d, _)| d.0 == slot) {
         *v = if on && !shown { Visibility::Inherited } else { Visibility::Hidden };
     }
     // The clip the director asks for, posed at its moment (paused, set each frame); none: the ball as it stands.
     for (_, mut player, clips) in &mut players {
         let Some(mut clips) = clips else { continue };
-        if clips.key != key || !on {
+        if clips.key != key || clips.slot != slot || !on {
             continue;
         }
         use super::battle_director::BallClip;
-        let want = director.player.ball_clip.map(|(clip, t)| {
+        let want = view.clip.map(|(clip, t)| {
             let i = match clip {
                 BallClip::Absorb => 0,
                 BallClip::Open => 1,
@@ -484,73 +557,80 @@ pub(super) fn ball_model(
             }
         }
     }
+    }
 }
 
-/// Places the ball the director describes: in an arc from the player's side to the Pokemon, then on the
-/// ground in front of it, tilting as it rocks; gone when no catch plays.
+/// Places the balls the director describes: in an arc from the player's side to the Pokemon, then on the
+/// ground in front of it, tilting as it rocks; gone when no catch plays. A double battle's send-out of two has a second.
 pub(super) fn ball(
     director: Res<super::battle_director::Director>,
     state: Res<StageState>,
+    screen: Res<battle_screen::Screen>,
     hands: Res<Hands>,
-    mut origin: Local<Option<Vec3>>,
-    mut balls: Query<(&mut Transform, &mut Visibility), With<BallPart>>,
+    mut origin: Local<[Option<Vec3>; 2]>,
+    mut balls: Query<(&BallPart, &mut Transform, &mut Visibility)>,
 ) {
     use super::battle_director::Ball;
-    let Ok((mut t, mut v)) = balls.single_mut() else { return };
-    let Some(b) = director.player.ball.filter(|_| state.spawned) else {
-        *v = Visibility::Hidden;
-        *origin = None;
-        return;
-    };
-    if !matches!(b, Ball::Flying(_)) {
-        *origin = None;
-    }
-    *v = Visibility::Inherited;
-    // The ball is thrown from the side that owns it and lands in front of the Pokemon it holds (a catch: the player's
-    // ball, the foe's Pokemon; a send-out: the trainer's ball, its own Pokemon).
-    let from = match director.player.ball_from {
-        0 => spot(0) + Vec3::new(0.3, 1.1, 0.),
-        _ => spot(1) + Vec3::new(0.3, 1.4, -1.6),
-    };
-    let side = director.player.ball_side.min(1);
-    // The ball lies on the ground: its centre is one radius above it.
-    let rest = spot(side) + Vec3::new(0., BALL_RADIUS, if side == 1 { 0.35 } else { -0.35 });
-    match b {
-        // A trainer's ball: in its hand until the throw lets it go, from the hand's place at that moment to the Pokemon's
-        // spot, and back to the hand when the Pokemon is recalled.
-        Ball::Held => {
-            // The hand that holds it: the thrower's (a catch's ball leaves the player's hand while the Pokemon it is thrown
-            // at is on the other side).
-            t.translation = hand_or_reach(&hands, director.player.ball_hand.unwrap_or(side));
-            t.rotation = Quat::IDENTITY;
-            t.scale = Vec3::ONE;
+    let layout = Layout::of(&screen);
+    for (part, mut t, mut v) in &mut balls {
+        let slot = part.0.min(1);
+        let view = director.player.ball_view(slot);
+        let Some(b) = view.ball.filter(|_| state.spawned) else {
+            *v = Visibility::Hidden;
+            origin[slot] = None;
+            continue;
+        };
+        if !matches!(b, Ball::Flying(_)) {
+            origin[slot] = None;
         }
-        Ball::Returning(k) => {
-            let arc = (k * std::f32::consts::PI).sin() * 0.4;
-            t.translation = rest.lerp(hand_or_reach(&hands, side), k) + Vec3::Y * arc;
-            t.rotation = Quat::from_rotation_x(k * 9.);
-            t.scale = Vec3::ONE;
-        }
-        Ball::Flying(k) => {
-            let from = match director.player.ball_hand {
-                Some(thrower) => *origin.get_or_insert_with(|| hand_or_reach(&hands, thrower)),
-                None => from,
-            };
-            let arc = (k * std::f32::consts::PI).sin() * 1.2;
-            t.translation = from.lerp(rest, k) + Vec3::Y * arc;
-            t.rotation = Quat::from_rotation_x(k * 9.);
-            t.scale = Vec3::ONE;
-        }
-        Ball::Resting(tilt) => {
-            t.translation = rest;
-            t.rotation = Quat::from_rotation_z(tilt);
-            t.scale = Vec3::ONE;
-        }
-        Ball::Opening(_) => {
-            t.translation = rest;
-            t.rotation = Quat::IDENTITY;
-            // Nothing scales a ball up "to be seen": the lid's own clip opens it.
-            t.scale = Vec3::ONE;
+        *v = Visibility::Inherited;
+        // The ball is thrown from the side that owns it and lands in front of the Pokemon it holds (a catch: the player's
+        // ball, the foe's Pokemon; a send-out: the trainer's ball, its own Pokemon).
+        let from = match view.from {
+            0 => spot(0) + Vec3::new(0.3, 1.1, 0.),
+            _ => spot(1) + Vec3::new(0.3, 1.4, -1.6),
+        };
+        // (A single battle's ball side is 0 or 1; a double's is the battler, 0 to 3.)
+        let side = view.side.min(layout.count() - 1);
+        // The ball lies on the ground: its centre is one radius above it.
+        let rest = layout.battler(side) + Vec3::new(0., BALL_RADIUS, if side & 1 == 1 { 0.35 } else { -0.35 });
+        match b {
+            // A trainer's ball: in its hand until the throw lets it go, from the hand's place at that moment to the Pokemon's
+            // spot, and back to the hand when the Pokemon is recalled.
+            Ball::Held => {
+                // The hand that holds it: the thrower's (a catch's ball leaves the player's hand while the Pokemon it is thrown
+                // at is on the other side).
+                t.translation = hand_or_reach(&hands, layout, view.hand.unwrap_or(side & 1));
+                t.rotation = Quat::IDENTITY;
+                t.scale = Vec3::ONE;
+            }
+            Ball::Returning(k) => {
+                let arc = (k * std::f32::consts::PI).sin() * 0.4;
+                t.translation = rest.lerp(hand_or_reach(&hands, layout, view.hand.unwrap_or(side & 1)), k) + Vec3::Y * arc;
+                t.rotation = Quat::from_rotation_x(k * 9.);
+                t.scale = Vec3::ONE;
+            }
+            Ball::Flying(k) => {
+                let from = match view.hand {
+                    Some(thrower) => *origin[slot].get_or_insert_with(|| hand_or_reach(&hands, layout, thrower)),
+                    None => from,
+                };
+                let arc = (k * std::f32::consts::PI).sin() * 1.2;
+                t.translation = from.lerp(rest, k) + Vec3::Y * arc;
+                t.rotation = Quat::from_rotation_x(k * 9.);
+                t.scale = Vec3::ONE;
+            }
+            Ball::Resting(tilt) => {
+                t.translation = rest;
+                t.rotation = Quat::from_rotation_z(tilt);
+                t.scale = Vec3::ONE;
+            }
+            Ball::Opening(_) => {
+                t.translation = rest;
+                t.rotation = Quat::IDENTITY;
+                // Nothing scales a ball up "to be seen": the lid's own clip opens it.
+                t.scale = Vec3::ONE;
+            }
         }
     }
 }
@@ -569,8 +649,10 @@ pub(super) fn update(
     mut materials: ResMut<Assets<StandardMaterial>>,
     balls: Query<Entity, With<BallPart>>,
     director: Res<super::battle_director::Director>,
+    catalog: Res<models::Catalog>,
+    mut marker: Query<(&mut Transform, &mut Visibility), (With<TargetMarker>, Without<SpeedLines>)>,
     mut images: ResMut<Assets<Image>>,
-    mut lines: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<SpeedLines>>,
+    mut lines: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<SpeedLines>, Without<TargetMarker>)>,
 ) {
     // The speed lines stand behind the foe's trainer, once; the versus shot shows them (and only it).
     if lines.is_empty() {
@@ -595,22 +677,44 @@ pub(super) fn update(
             }
         }
     }
-    // The ball exists once, hidden until a catch plays.
+    // The balls exist once each (a single battle's one, and a double's second), hidden until a catch or a send-out plays.
     if balls.is_empty() {
         let red = materials.add(StandardMaterial { base_color: Color::srgb_u8(214, 40, 40), perceptual_roughness: 0.5, ..default() });
         let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
         let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
         // The drawn fallback ball, every part in the ball's own size: one scale (BALL_RADIUS) for all of them.
         let k = BALL_RADIUS / 0.12;
-        c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
-            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red)));
-            // The white lower half: a slightly larger flattened sphere below the middle.
-            // Every part of the stand-in is marked: a model of the ball hides them all (the white half, the band and the button stayed
-            // drawn under the model's own ball, which looked like a second ball stacked below it, BL-3242).
-            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
-            b.spawn((DrawnBall, Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
-            b.spawn((DrawnBall, Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
-        });
+        for slot in 0..2usize {
+            c.spawn((BallPart(slot), Transform::default(), Visibility::Hidden)).with_children(|b| {
+                b.spawn((DrawnBall(slot), Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red.clone())));
+                // The white lower half: a slightly larger flattened sphere below the middle.
+                // Every part of the stand-in is marked: a model of the ball hides them all (the white half, the band and the button stayed
+                // drawn under the model's own ball, which looked like a second ball stacked below it, BL-3242).
+                b.spawn((DrawnBall(slot), Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white.clone()), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
+                b.spawn((DrawnBall(slot), Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
+                b.spawn((DrawnBall(slot), Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark.clone()), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+            });
+        }
+    }
+    // The marker under the Pokemon being aimed at (a double battle's target pick): one ring, moved to it.
+    if marker.is_empty() {
+        let material = materials.add(StandardMaterial { base_color: super::ui_tokens::GOLD, unlit: true, fog_enabled: false, cull_mode: None, double_sided: true, ..default() });
+        c.spawn((TargetMarker, Mesh3d(meshes.add(Annulus::new(0.84, 1.0))), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+    }
+    let aimed = screen.marked().filter(|b| screen.active && state.spawned && *b < screen.battle.mons.len());
+    for (mut at, mut visibility) in &mut marker {
+        let want = if aimed.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        if *visibility != want {
+            *visibility = want;
+        }
+        if let Some(b) = aimed {
+            let key = director.player.kind_on(b, director.directing(), &screen.battle);
+            let height = if catalog.has(&key) { catalog.height(&key) } else { 0.7 };
+            let pulse = 1. + 0.05 * (time.elapsed_secs() * 6.).sin();
+            at.translation = Layout::of(&screen).battler(b) + director.player.body[b] + Vec3::Y * 0.04;
+            at.rotation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+            at.scale = Vec3::splat(marker_radius(height) * pulse);
+        }
     }
     let want = screen.active && enabled(&p, &stages);
     if want && !state.spawned {
@@ -660,10 +764,44 @@ pub(super) fn safe_bottom() -> f32 {
         bits => f32::from_bits(bits),
     }
 }
-/// Follows the window's height each frame.
+/// The window's size now (bits of two f32s; 0 until the first frame, which is a 1280x720 window's).
+static WINDOW_BITS: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+pub(super) fn window_size() -> (f32, f32) {
+    let load = |i: usize, default: f32| match WINDOW_BITS[i].load(std::sync::atomic::Ordering::Relaxed) {
+        0 => default,
+        bits => f32::from_bits(bits),
+    };
+    (load(0, 1280.), load(1, 720.))
+}
+/// Follows the window's size each frame.
 pub(super) fn track_safe_bottom(window: Query<&Window, With<bevy::window::PrimaryWindow>>) {
     if let Ok(w) = window.single() {
         SAFE_BOTTOM_BITS.store(safe_bottom_for(w.height()).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        WINDOW_BITS[0].store(w.width().to_bits(), std::sync::atomic::Ordering::Relaxed);
+        WINDOW_BITS[1].store(w.height().to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Where a double battle's cards stand over the stage, as fractions of the window (R-2 D-9): the player's stack in the left column,
+/// the foe's in the right, each `card_geometry`'s 360 px wide at the panel's 20 px padding, as tall as `stage_stack_heights` says.
+/// A single battle's two cards are one tall, which `SAFE_TOP` already is; a double's player stack reaches about 0.33 of a 720 px
+/// window, so a Pokemon standing under a column must keep below the stack, not below `SAFE_TOP`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CardColumns {
+    /// (left edge, right edge, bottom edge): the player's column, then the foe's.
+    pub columns: [(f32, f32, f32); 2],
+}
+pub(super) fn card_columns_for(width: f32, height: f32) -> CardColumns {
+    let pad = 20.;
+    let card = 360.;
+    let [own, foe] = battle_screen::stage_stack_heights();
+    CardColumns { columns: [(pad / width, (pad + card) / width, (pad + own) / height), (1. - (pad + card) / width, 1. - pad / width, (pad + foe) / height)] }
+}
+impl CardColumns {
+    /// The top of the free part of the screen for something across `x0..x1` of the width: `SAFE_TOP`, or the bottom of a column of
+    /// cards it stands under.
+    fn top_for(&self, x0: f32, x1: f32) -> f32 {
+        self.columns.iter().filter(|(l, r, _)| x0 < *r && x1 > *l).fold(SAFE_TOP, |top, (_, _, bottom)| top.max(*bottom))
     }
 }
 
@@ -682,9 +820,43 @@ pub(super) fn screen_span(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Opt
     Some((at(feet + Vec3::Y * height)?, at(feet)?))
 }
 
-/// Does every subject (feet, height) stay whole inside the part of the screen above the text box?
-fn fits(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> bool {
-    subjects.iter().all(|(feet, h)| screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= SAFE_TOP && bottom <= safe_bottom()))
+/// A standing Pokemon is about this wide for its height, half of it on each side of its feet: the rule that says how far across the
+/// screen it reaches (no model's width is known here), never more than 1.2 m a side.
+fn half_width(height: f32) -> f32 {
+    (0.4 * height).clamp(0.15, 1.2)
+}
+
+/// Where a standing Pokemon's left and right edges fall across the screen (0 the left edge, 1 the right) seen from `eye` towards `look`,
+/// in a window of the shape the game is in.
+fn screen_across(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Option<(f32, f32)> {
+    let forward = (look - eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
+    let (w, h) = window_size();
+    let reach = half_width(height);
+    let mut span = (f32::MAX, f32::MIN);
+    for p in [feet - right * reach, feet + right * reach, feet + Vec3::Y * height - right * reach, feet + Vec3::Y * height + right * reach] {
+        let v = p - eye;
+        let z = v.dot(forward);
+        if z <= 0.05 {
+            return None;
+        }
+        let x = 0.5 + v.dot(right) / z / (2. * half * (w / h));
+        span = (span.0.min(x), span.1.max(x));
+    }
+    Some(span)
+}
+
+/// Does every subject (feet, height) stay whole inside the part of the screen above the text box, and, with a double battle's `cards`,
+/// below the stack of cards it stands under?
+fn fits(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> bool {
+    subjects.iter().all(|(feet, h)| {
+        let top_line = match (cards, screen_across(eye, look, *feet, *h)) {
+            (Some(cards), Some((x0, x1))) => cards.top_for(x0, x1),
+            _ => SAFE_TOP,
+        };
+        screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= top_line && bottom <= safe_bottom())
+    })
 }
 
 /// Tilts the view so the subjects, together, sit in the middle of the safe part of the screen.
@@ -717,7 +889,7 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
         let aim = feet.lerp(toward, 0.25) + Vec3::Y * 0.5 * height;
         let look = centre(eye, aim, &[(feet, height)]);
         best = (eye, look);
-        if fits(eye, look, &[(feet, height)]) {
+        if fits(eye, look, &[(feet, height)], None) {
             break;
         }
         d *= 1.1;
@@ -727,14 +899,14 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
 
 /// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
 /// line (and tilted) until all of them fit.
-pub(super) fn main_view(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> (Vec3, Vec3) {
+pub(super) fn main_view(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
     let mut k = 1.;
     let mut best = (eye, look);
     for _ in 0..24 {
         let e = look + (eye - look) * k;
         let l = centre(e, look, subjects);
         best = (e, l);
-        if fits(e, l, subjects) {
+        if fits(e, l, subjects, cards) {
             break;
         }
         k *= 1.07;
@@ -759,38 +931,48 @@ const VERSUS_FOE_AT: f32 = 0.74;
 /// How far behind the player's trainer the versus camera stands, in metres.
 const VERSUS_BEHIND: f32 = 1.6;
 
-/// The shots of a trainer's opening (BL-3233), placed from the stage's own spots and the trainers' heights, never from
-/// numbers for one trainer: `player_h` and `foe_h` are the two trainers' heights. A cut view only; others return the main view.
-pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, foe_h: f32) -> Shot {
+/// The shots of a trainer's opening (BL-3233), placed from the stage's own spots and the people's heights, never from
+/// numbers for one trainer: `heights` are the people's (RED, the foe's, a double's second foe person). A cut view only; others return the
+/// main view. A double's shots show both foe people where one would stand: the pose centres the two, the versus shot looks at the
+/// middle of the two (R-2 section 4); the close and mid shots are of the one the battle is with.
+pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3], layout: Layout) -> Shot {
     use super::battle_director::View;
     let default_fov = FOV_Y_DEGREES.to_radians();
     let aspect = 16. / 9.;
-    let foe = spot(3);
+    let (player_h, foe_h) = (heights[0], heights[1]);
+    let foe = layout.person(1);
+    // The people the foe's side is drawn with: its one or two.
+    let foes: Vec<(Vec3, f32)> = if layout.pair { vec![(layout.person(1), heights[1]), (layout.person(2), heights[2])] } else { vec![(foe, foe_h)] };
+    let middle = layout.foe_people();
+    let tallest = foes.iter().fold(0_f32, |a, (_, h)| a.max(*h));
     match view {
-        // The foe's trainer alone, whole, at the left of the picture, seen from in front of him.
+        // The foe's trainer alone, whole, at the left of the picture, seen from in front of him (two people: both, in the middle).
         View::Pose => {
-            let h = foe_h;
-            let aim = foe + Vec3::Y * 0.5 * h;
-            let (mut eye, mut look) = (foe + Vec3::new(0., 0.5 * h, 2.4 * h), aim);
+            let h = tallest;
+            let aim = middle + Vec3::Y * 0.5 * h;
+            let (mut eye, mut look) = (middle + Vec3::new(0., 0.5 * h, 2.4 * h), aim);
             let mut d = 2.4 * h;
             for _ in 0..16 {
-                eye = foe + Vec3::new(0., 0.5 * h, d);
-                look = centre(eye, aim, &[(foe, h)]);
-                if fits(eye, look, &[(foe, h)]) {
+                eye = middle + Vec3::new(0., 0.5 * h, d);
+                look = centre(eye, aim, &foes);
+                if fits(eye, look, &foes, None) {
                     break;
                 }
                 d *= 1.1;
             }
-            // Looking to his right puts him at the left: a fifth of the picture's width.
+            // Looking to his right puts him at the left: a fifth of the picture's width (a pair stays in the middle).
             let width = 2. * d * (default_fov / 2.).tan() * aspect;
-            look.x += 0.22 * width;
+            if !layout.pair {
+                look.x += 0.22 * width;
+            }
             Shot { eye, look, fov: default_fov }
         }
-        // Behind the player's trainer, his back and cap near at the left, the foe's trainer across from him at the right.
+        // Behind the player's trainer, his back and cap near at the left, the foe's trainer (the middle of two) across from him at the right.
         View::Versus => {
             let fov = VERSUS_FOV_DEGREES.to_radians();
             let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
-            let me = spot(2);
+            let me = layout.person(0);
+            let foe = middle;
             let (ez, ey) = (me.z + VERSUS_BEHIND, me.y + 0.93 * player_h);
             let (dz1, dz2) = (ez - me.z, ez - foe.z);
             // The eye's sideways place and the view's sideways slope that put the two at their places across the picture:
@@ -799,7 +981,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, fo
             let ex = (me.x / dz1 - foe.x / dz2 - (a - b)) / (1. / dz1 - 1. / dz2);
             let slope = (foe.x - ex) / dz2 - b;
             // Its upward slope puts the foe's head a little above the middle of the picture.
-            let up = (0.9 * foe_h - ey) / dz2 - (0.5 - 0.40) * 2. * th;
+            let up = (0.9 * tallest - ey) / dz2 - (0.5 - 0.40) * 2. * th;
             let l = 10.;
             Shot { eye: Vec3::new(ex, ey, ez), look: Vec3::new(ex + slope * l, ey + up * l, ez - l), fov }
         }
@@ -813,7 +995,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, fo
             for _ in 0..16 {
                 eye = foe + Vec3::new(0.12 * h, 0.75 * h, d);
                 look = centre(eye, aim, &[(part_feet, part_h)]);
-                if fits(eye, look, &[(part_feet, part_h)]) {
+                if fits(eye, look, &[(part_feet, part_h)], None) {
                     break;
                 }
                 d *= 1.1;
@@ -830,7 +1012,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, fo
             for _ in 0..16 {
                 eye = aim + away * d;
                 look = centre(eye, aim, &[(foe, h)]);
-                if fits(eye, look, &[(foe, h)]) {
+                if fits(eye, look, &[(foe, h)], None) {
                     break;
                 }
                 d *= 1.1;
@@ -838,7 +1020,9 @@ pub(super) fn trainer_shot(view: super::battle_director::View, player_h: f32, fo
             Shot { eye, look, fov: default_fov }
         }
         View::Main | View::Side(_) | View::Ball => {
-            let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), 0.7), (spot(1), 0.7)]);
+            let subjects: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), 0.7)).collect();
+            let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
+            let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
             Shot { eye, look, fov: default_fov }
         }
     }
@@ -853,14 +1037,14 @@ pub(super) fn camera(
     director: Res<super::battle_director::Director>,
     catalog: Res<models::Catalog>,
     heads: Res<Heads>,
-    mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 2])>,
+    mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 3])>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
-    ball: Query<&Transform, (With<BallPart>, Without<SceneCamera>)>,
+    ball: Query<(&BallPart, &Transform), Without<SceneCamera>>,
 ) {
     // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
-        if let Ok(b) = ball.single() {
+        if let Some((_, b)) = ball.iter().find(|(p, _)| p.0 == 0) {
             // From above and a little in front: the Pokemon beside the ball does not stand between it and the camera.
             let eye = b.translation + Vec3::new(0.15, 0.85, 0.45) * (BALL_RADIUS / 0.127);
             *camera.0 = Transform::from_translation(eye).looking_at(b.translation, Vec3::Y);
@@ -868,6 +1052,7 @@ pub(super) fn camera(
             return;
         }
     }
+    let layout = Layout::of(&screen);
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on stage.
@@ -885,7 +1070,7 @@ pub(super) fn camera(
     // A catch cuts to a close shot of the ball on the ground, from its landing through the rocks and the click or the break-out
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
-        if let Ok(b) = ball.single() {
+        if let Some((_, b)) = ball.iter().find(|(p, _)| p.0 == 0) {
             let (eye, aim) = catch_view(b.translation, STAGE + MAIN_EYE, safe_bottom());
             *camera.0 = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
@@ -897,14 +1082,14 @@ pub(super) fn camera(
         // The heads are read once when a view begins (as soon as the model shows its head) and kept for that view: the camera
         // does not drift with the pose's own motion.
         if latched.0 != Some(view) {
-            *latched = (Some(view), [None; 2]);
+            *latched = (Some(view), [None; 3]);
         }
-        for side in 0..2 {
-            if latched.1[side].is_none() {
-                latched.1[side] = heads.0[side];
+        for person in 0..3 {
+            if latched.1[person].is_none() {
+                latched.1[person] = heads.0[person];
             }
         }
-        let shot = trainer_shot(view, trainer_height(latched.1[0]), trainer_height(latched.1[1]));
+        let shot = trainer_shot(view, latched.1.map(trainer_height), layout);
         *camera.0 = Transform::from_translation(shot.eye).looking_at(shot.look, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
         return;
@@ -918,10 +1103,12 @@ pub(super) fn camera(
         let key = director.player.kind_on(i, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { 0.7 }
     };
-    let (h0, h1) = (height(0), height(1));
-    // Main view: over the trainer's shoulder towards the foe, like Let's Go, backed away as far as the biggest of the
-    // two needs.
-    let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), h0), (spot(1), h1)]);
+    let heights: Vec<f32> = (0..layout.count()).map(height).collect();
+    let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+    // Main view: over the trainer's shoulder towards the foe, like Let's Go (a double's from the middle, its pair framing the foes),
+    // backed away as far as the biggest of them needs; in a double also so that a Pokemon under a column of cards stays below its stack.
+    let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
+    let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
     let (mut eye, mut look) = (eye, look);
     // The three views (WS-4): the main one, the attacker's side while its clip plays, and back for the hit. The camera
     // moves only as the director's events change the view, and eases there.
@@ -929,11 +1116,18 @@ pub(super) fn camera(
         Some(super::battle_director::View::Side(s)) => (1., s),
         _ => (0., state.side),
     };
-    state.side = side;
+    // The side view looks from behind the attacker towards what it aims at: the look's own target while one plays, else the foe
+    // facing it (FireRed's `opposite`); kept while the camera eases back.
+    if want_side > 0. {
+        let aimed = director.player.look.as_ref().filter(|l| l.side == side && !l.at_self && l.target != side && l.target < layout.count()).map(|l| l.target);
+        state.side_target = aimed.unwrap_or(side ^ 1);
+    }
+    state.side = side.min(layout.count() - 1);
+    let (side, target) = (state.side, state.side_target.min(layout.count() - 1));
     let rate = 1. - (-time.delta_secs() * 7.).exp();
     state.side_k += (want_side - state.side_k) * rate;
     if state.side_k > 0.001 {
-        let (side_eye, side_look) = close_view(spot(side), spot(1 - side), if side == 0 { h0 } else { h1 });
+        let (side_eye, side_look) = close_view(layout.battler(side), layout.battler(target), heights[side]);
         eye = eye.lerp(side_eye, state.side_k);
         look = look.lerp(side_look, state.side_k);
     }
@@ -1117,7 +1311,9 @@ mod tests {
     }
 
     /// In every battle view the Pokemon the view is of stays whole inside the part of the screen above the text box, by
-    /// its own height: a small kind and a large one, from each side, and the main view with both on the stage.
+    /// its own height: a small kind and a large one, from each side, and the main view with both on the stage; and a double
+    /// battle's four (R-2 D-9), the widest pair among them, stay whole between the cards and the text box in the main view and in
+    /// the side view of each battler towards each other one.
     #[test]
     fn every_view_keeps_its_subject_whole_above_the_text_box() {
         let mine = spot(0);
@@ -1130,11 +1326,61 @@ mod tests {
             }
         }
         for (a, b) in [(0.25_f32, 0.25_f32), (0.25, 4.5), (4.5, 0.25), (1.0, 1.0), (4.5, 4.5)] {
-            let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(mine, a), (foe, b)]);
+            let (eye, look) = main_view(Layout::SINGLE.eye(), Layout::SINGLE.aim(), &[(mine, a), (foe, b)], None);
             for (feet, h) in [(mine, a), (foe, b)] {
                 let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
                 assert!(top >= SAFE_TOP - 0.001 && bottom <= safe_bottom() + 0.001, "main view of {a} m and {b} m: a {h} m one at {top:.2} to {bottom:.2}");
             }
         }
+        // A double: four subjects, whole between the cards (a Pokemon under a column of them stays below its stack) and the text box.
+        let layout = Layout { double: true, pair: true };
+        let (w, h) = window_size();
+        let cards = card_columns_for(w, h);
+        let four = |heights: [f32; 4]| -> Vec<(Vec3, f32)> { (0..4).map(|b| (layout.battler(b), heights[b])).collect() };
+        // (ONIX beside SNORLAX, the widest pair, among the sets: the kinds' own sizes are the import's; these are the extremes.)
+        for heights in [[0.25; 4], [4.5; 4], [4.5, 0.25, 2.1, 0.25], [2.1, 0.5, 4.5, 1.0], [0.25, 4.5, 0.25, 4.5], [1.0; 4], [8.8, 1.0, 2.1, 1.0]] {
+            let subjects = four(heights);
+            let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, Some(&cards));
+            for (b, (feet, ht)) in subjects.iter().enumerate() {
+                let (top, bottom) = screen_span(eye, look, *feet, *ht).expect("in front of the camera");
+                let (x0, x1) = screen_across(eye, look, *feet, *ht).expect("in front of the camera");
+                let under = cards.top_for(x0, x1);
+                assert!(top >= under - 0.001 && bottom <= safe_bottom() + 0.001, "double main view of {heights:?}: battler {b} at {top:.2} to {bottom:.2} across {x0:.2} to {x1:.2}, free from {under:.2} to {:.2}", safe_bottom());
+            }
+            // The side view of each battler towards each of the other three.
+            for from in 0..4 {
+                for to in (0..4).filter(|t| *t != from) {
+                    let (eye, look) = close_view(layout.battler(from), layout.battler(to), heights[from]);
+                    let (top, bottom) = screen_span(eye, look, layout.battler(from), heights[from]).expect("in front of the camera");
+                    assert!(top >= SAFE_TOP - 0.001 && bottom <= safe_bottom() + 0.001, "side view of {from} towards {to}, {} m: {top:.2} to {bottom:.2}", heights[from]);
+                }
+            }
+        }
+    }
+
+    /// The double's places are the design's: partners 2.0 m apart, the player's right one 0.4 m nearer the camera and the foe's right
+    /// 0.4 m farther, each foe person 2.3 m behind its Pokemon and 0.3 m outward, RED 2.3 m behind his row; and from the double's eye
+    /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.18, +0.19 of the half-width at 16:9).
+    #[test]
+    fn a_doubles_places_are_the_designs_and_no_pokemon_covers_another() {
+        let layout = Layout { double: true, pair: true };
+        let at = |b: usize| layout.battler(b) - STAGE;
+        assert_eq!(at(0).x - at(2).x, -2.0);
+        assert_eq!(at(1).x - at(3).x, 2.0);
+        assert!((at(2).z - at(0).z - 0.4).abs() < 2e-3 && (at(3).z - at(1).z + 0.4).abs() < 2e-3);
+        assert!((at(0).z - SINGLE_SPOTS[0].z).abs() < 2e-3 && (at(1).z - SINGLE_SPOTS[1].z).abs() < 2e-3, "the left ones stand on a single battle's row");
+        for (person, battler, out) in [(1, 1, 0.3), (2, 3, -0.3)] {
+            let (p, m) = (layout.person(person) - STAGE, at(battler));
+            assert!((m.z - p.z - 2.3).abs() < 2e-3 && (p.x - m.x - out).abs() < 2e-3, "person {person} behind battler {battler}");
+        }
+        assert!((layout.person(0) - STAGE).z - at(0).z - 2.3 < 2e-3);
+        let eye = layout.eye();
+        let across: Vec<f32> = (0..4).map(|b| (layout.battler(b).x - eye.x) / ((eye.z - layout.battler(b).z) * 0.683)).collect();
+        assert!((across[0] + 0.37).abs() < 0.01 && (across[2] - 0.41).abs() < 0.01 && (across[1] - 0.19).abs() < 0.01 && (across[3] + 0.18).abs() < 0.01, "{across:?}");
+        // Left to right on the screen: 0, 3, 1, 2 (the player's left, the foe's right, the foe's left, the player's right), no two
+        // of them closer than 0.05 of the half-width.
+        let mut sorted = across.clone();
+        sorted.sort_by(f32::total_cmp);
+        assert!(sorted.windows(2).all(|p| p[1] - p[0] > 0.05), "{sorted:?}");
     }
 }

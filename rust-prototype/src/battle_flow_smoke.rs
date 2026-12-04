@@ -101,9 +101,36 @@ enum Case {
     /// the player's, the left foe on 1 HP. Four pictures: the first command (four cards, the battler choosing outlined, "What will X do?"),
     /// the target marker on a foe, the marker on the partner, and the next command with the left foe's place left empty.
     Twins,
+    /// R-2 D-9's pictures (only by name: `--battle-flow-cases dstage --battle-flow-dstage r8|r12|r16|wide`): a double battle on a route's
+    /// stage with its two foe people, the player's pair level 80 (the `wide` run: ONIX beside SNORLAX). Pictures: the opening's pose and
+    /// versus shots with both people, the two balls in the air, the main view and the side view of each of the four battlers.
+    Dstage,
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
-const NAMED_ONLY: [Case; 3] = [Case::Film, Case::Oak, Case::Twins];
+const NAMED_ONLY: [Case; 4] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage];
+
+/// One of the D-9 picture runs (`--battle-flow-dstage`): the route whose stage it is on, where the player stands there, the double
+/// trainer and the pictures of the two people the field would draw (the map's own: GFX names), and the player's pair (species numbers).
+struct DoubleStage {
+    name: &'static str,
+    map: &'static str,
+    at: (i32, i32),
+    trainer: u16,
+    people: (&'static str, &'static str),
+    mine: [u16; 2],
+}
+fn double_stage() -> DoubleStage {
+    let arg = std::env::args().skip_while(|a| a != "--battle-flow-dstage").nth(1).unwrap_or_default();
+    let (girl, beauty, man) = ("OBJ_EVENT_GFX_LITTLE_GIRL", "OBJ_EVENT_GFX_BEAUTY", "OBJ_EVENT_GFX_MAN");
+    match arg.as_str() {
+        // The Young Couple GIA and JES (Route 12), LEA and JED (Route 16): the people standing at those places on the map.
+        "r12" => DoubleStage { name: "r12", map: "route12", at: (18, 64), trainer: 486, people: (beauty, man), mine: [4, 4] },
+        "r16" => DoubleStage { name: "r16", map: "route16", at: (30, 6), trainer: 489, people: (beauty, man), mine: [4, 4] },
+        // The widest pair: the player's ONIX (95) beside SNORLAX (143), against the Twins on Route 8.
+        "wide" => DoubleStage { name: "wide", map: "route8", at: (40, 4), trainer: 484, people: (girl, girl), mine: [95, 143] },
+        _ => DoubleStage { name: "r8", map: "route8", at: (40, 4), trainer: 484, people: (girl, girl), mine: [4, 4] },
+    }
+}
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
 const CASES: [Case; 26] = [
@@ -321,7 +348,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    director: Res<battle_director::Director>,
+    mut director: ResMut<battle_director::Director>,
     music: Res<music::Music>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
@@ -854,14 +881,17 @@ pub(super) fn drive(
                     session.state.party.push(lead.clone());
                 }
             }
-            if case == Case::Twins {
+            if matches!(case, Case::Twins | Case::Dstage) {
+                // D-9's pictures stand on a route's stage with the pair the run names; D-8's are the Twins' on Route 1's.
+                let stage = (case == Case::Dstage).then(double_stage);
                 {
                     use firered_native_prototype::core::{OtId, Pokemon};
                     let persistence::Session { data, state, .. } = &mut *session;
                     let tackle = data.ids["MOVE_TACKLE"];
                     let team: Result<Vec<Pokemon>, String> = (0..2)
-                        .map(|_| {
-                            let mut m = Pokemon::create(data, &mut state.rng, 4, 80, 31, Some(0), OtId::Player, state.trainer_id)?;
+                        .map(|i| {
+                            let kind = stage.as_ref().map_or(4, |st| st.mine[i]);
+                            let mut m = Pokemon::create(data, &mut state.rng, kind, 80, 31, Some(0), OtId::Player, state.trainer_id)?;
                             m.moves = [tackle, 0, 0, 0];
                             m.pp = [35, 0, 0, 0];
                             Ok(m)
@@ -877,10 +907,19 @@ pub(super) fn drive(
                     }
                 }
                 sm.twins_wait = 0;
-                if let Err(e) = field_screen::begin_double_battle_for_smoke(484, &mut field, &mut s, &mut session, &mut battle) {
+                // The stage's backdrop is the map the player stands on when the battle begins.
+                if let Some(st) = &stage {
+                    s.place(st.map, Cell(st.at.0, st.at.1), None);
+                }
+                if let Err(e) = field_screen::begin_double_battle_for_smoke(stage.as_ref().map_or(484, |st| st.trainer), &mut field, &mut s, &mut session, &mut battle) {
                     sm.failures.push(format!("{tag}: the double battle did not start: {e}"));
                     sm.case += 1;
                     return;
+                }
+                // The two people the field would draw (the smoke has no map's people): the pictures of the pair's two.
+                if let Some(st) = &stage {
+                    battle.trainer_graphics = Some(st.people.0.to_string());
+                    battle.trainer_graphics2 = Some(st.people.1.to_string());
                 }
                 sm.set(Stage::Fight);
                 return;
@@ -921,7 +960,7 @@ pub(super) fn drive(
             match case {
                 Case::Win | Case::TeamShare => b.mons[1].hp = 1,
                 // Set up above (it returns before this).
-                Case::Trainer | Case::Oak | Case::TeamShareTrainer | Case::Twins => {}
+                Case::Trainer | Case::Oak | Case::TeamShareTrainer | Case::Twins | Case::Dstage => {}
                 // WS-11c: the lead moves first and the foe hardly hurts (a red bar must not faint); RedEnd's foe falls to
                 // the first move; Status's lead always hits (POISON POWDER is 75 accurate) and its foe lasts the turns.
                 Case::Red | Case::RedEnd | Case::Status => {
@@ -1022,6 +1061,20 @@ pub(super) fn drive(
                     }
                 }
             }
+            // R-2 D-9: the opening's shots with both foe people, and both balls in the air at once.
+            if case == Case::Dstage {
+                use battle_director::{Fx, View};
+                let name = double_stage().name;
+                let view = director.player.view;
+                let wipe_done = director.player.fx.is_some_and(|(g, p)| g == Fx::Wipe && p >= 0.95);
+                let versus = view == Some(View::Versus) && director.player.showing_line() && director.player.fx.is_none();
+                let two_balls = matches!((director.player.ball, director.player.second.ball), (Some(battle_director::Ball::Flying(a)), Some(battle_director::Ball::Flying(_))) if a > 0.4);
+                for (now, what) in [(wipe_done, "01-pose"), (versus, "02-versus"), (two_balls, "03-two-balls")] {
+                    if now {
+                        shot(&mut c, sm, format!("dstage-{name}-{what}"));
+                    }
+                }
+            }
             if director.player.showing_line() && director.player.shown.len() == 1 {
                 shot(&mut c, sm, format!("{tag}-opening"));
             }
@@ -1042,6 +1095,34 @@ pub(super) fn drive(
                 return;
             }
             if !director.choosing() {
+                return;
+            }
+            // R-2 D-9: at the first command the main view, then the side view of each battler in turn (the view is set as a look's
+            // attack sets it: the camera eases there), each pictured once it has settled; then the battle is played out.
+            if case == Case::Dstage {
+                let Some(pick) = battle.double_pick.clone() else { return };
+                let name = double_stage().name;
+                sm.twins_wait += 1;
+                match sm.sub {
+                    0 if sm.twins_wait >= 60 && pick.battler == 0 && pick.aiming.is_none() => {
+                        shot(&mut c, sm, format!("dstage-{name}-04-main"));
+                        director.player.view = Some(battle_director::View::Side(0));
+                        sm.sub += 1;
+                        sm.twins_wait = 0;
+                    }
+                    1..=4 if sm.twins_wait >= 60 => {
+                        let battler = (sm.sub - 1) as usize;
+                        shot(&mut c, sm, format!("dstage-{name}-0{}-side-{battler}", 5 + battler));
+                        director.player.view = Some(if battler < 3 { battle_director::View::Side(battler + 1) } else { battle_director::View::Main });
+                        sm.sub += 1;
+                        sm.twins_wait = 0;
+                    }
+                    // Then the turns play out: a move and a confirm for each.
+                    5.. if sm.stage_frames % 10 == 0 => {
+                        keys.press(if pick.aiming.is_some() { KeyCode::Space } else { KeyCode::Digit1 });
+                    }
+                    _ => {}
+                }
                 return;
             }
             // R-2 D-8: the Twins' commands, pictured once each card is drawn (25 frames), one key at a time.
@@ -1428,7 +1509,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::CatchFull | Case::Mark | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak | Case::Twins, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak | Case::Twins | Case::Dstage, _) => KeyCode::Digit1,
                 (Case::Red | Case::RedEnd | Case::Status, _) => KeyCode::Digit1,
             });
         }
@@ -1466,6 +1547,10 @@ pub(super) fn drive(
                     keys.press(KeyCode::Space);
                 }
                 return;
+            }
+            // D-9's pictures stood on another route for its backdrop: the step is judged on the case's usual tile.
+            if case == Case::Dstage {
+                s.place("route1", Cell(10, 6), None);
             }
             sm.start_pos = Some((s.game.map.clone(), s.game.position, s.free.position));
             sm.step_secs = 0.;
@@ -1657,6 +1742,12 @@ pub(super) fn drive(
                     Case::Oak => has("OAK: Oh, for Pete's sake") && has(" fainted!"),
                     // R-2 D-8: the four pictures were taken and the battle was played to its end.
                     Case::Twins => ["twins-01-four-cards", "twins-02-marker-foe", "twins-03-marker-partner", "twins-04-empty-place"].iter().all(|n| sm.shots.iter().any(|s| s == n)),
+                    // R-2 D-9: the pictures of the run were taken (the pose, the versus shot, the main view, a side view of each battler).
+                    Case::Dstage => {
+                        let name = double_stage().name;
+                        let wanted = ["01-pose", "02-versus", "04-main", "05-side-0", "06-side-1", "07-side-2", "08-side-3"];
+                        wanted.iter().all(|w| sm.shots.iter().any(|s| *s == format!("dstage-{name}-{w}")))
+                    }
                     // BL-3221: with a switch by choice in it (the lead called back, its twin sent in).
                     Case::Trainer => {
                         has(", come back!") && has("Go! TWIN!") && has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
@@ -1682,12 +1773,12 @@ pub(super) fn drive(
                     }
                     pressed == owed
                 };
-                let opening = matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer | Case::Twins) || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
+                let opening = matches!(case, Case::Trainer | Case::Oak | Case::TeamShareTrainer | Case::Twins | Case::Dstage) || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
                 // WS-11b: the case's sounds against its own lines, by rule.
                 let ids = &session.data.ids;
                 let proof = super::sound_proof::check(&sm.timeline, |name| ids.get(&format!("SPECIES_{}", name.replace([' ', '-'], "_"))).copied());
                 // (The sound rules are the single battle's: the double's own sounds are R-2 D-9's.)
-                let sounds_ok = proof.faults.is_empty() || case == Case::Twins;
+                let sounds_ok = proof.faults.is_empty() || matches!(case, Case::Twins | Case::Dstage);
                 // BL-3203: a catch's music in FireRed's order: the battle's song, silence from the click's fanfare on,
                 // then the catch's own song (the wild victory theme where the import has no caught.wav yet).
                 let after_catch = if music.base.join("music").join("caught.wav").exists() { "caught" } else { "victory_wild" };

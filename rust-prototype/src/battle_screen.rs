@@ -30,6 +30,9 @@ pub(super) struct Screen {
     /// The picture (FireRed's OBJ_EVENT_GFX_ name) of the person a trainer's battle is with, the one the field draws; None when
     /// no person on the map is (a wild battle too).
     pub trainer_graphics: Option<String>,
+    /// A double battle's second foe person (R-2 D-9): the other person on the map whose script names the same trainer, drawn behind the
+    /// foe's right battler. None when there is no such person (the trainer's picture is then drawn once).
+    pub trainer_graphics2: Option<String>,
     /// The after-catch screen that is open (after_catch.rs), and the nickname the player gave the Pokemon just caught (the field puts it on
     /// the Pokemon when it gives it to the team or a box).
     pub after: Option<super::after_catch::Flow>,
@@ -246,6 +249,14 @@ impl Screen {
     pub fn foe_specs(&self) -> Vec<&str> {
         [self.trainer_graphics.as_deref(), self.trainer_pic.as_deref()].into_iter().flatten().collect()
     }
+    /// The picture of a double battle's second foe person (R-2 D-9), the one list of pictures `foe_trainer_key` reads.
+    pub fn foe2_specs(&self) -> Vec<&str> {
+        self.trainer_graphics2.as_deref().filter(|_| self.battle.double).into_iter().collect()
+    }
+    /// A double battle with a second person on the map: the foe's two people both stand on the stage.
+    pub fn second_person(&self) -> bool {
+        self.battle.double && self.trainer_graphics2.is_some()
+    }
     /// The rival practice battle ("Rival battle", B / Y; BL-3113, D-296 RB-1 to RB-3): opened from the save, a practice
     /// one (not integrated: nothing gained or lost, RESTART and RETURN). With no team Pokémon able to battle it does not
     /// open and the line to show comes back.
@@ -275,6 +286,7 @@ impl Screen {
             evolve_after: Vec::new(),
             opening: Vec::new(),
             trainer_graphics: None,
+            trainer_graphics2: None,
             after: None,
             caught_nick: None,
             demo: None,
@@ -1043,6 +1055,15 @@ pub(super) fn card_geometry(stage: bool, double: bool) -> CardGeometry {
         (false, true) => CardGeometry { half_width: percent(50), gap: DOUBLE_GAP, pad: DOUBLE_PAD, image: DOUBLE_IMAGE },
         (true, true) => CardGeometry { half_width: px(360), gap: 6., pad: 10., image: DOUBLE_IMAGE },
     }
+}
+/// The height of the two stacked cards of a half over the stage (R-2 D-8's own numbers: a card's lines, its padding, the gap): the
+/// player's (a name line, an HP line, the bars) and the foe's. The stage's camera keeps a Pokemon under a column of cards below it.
+pub(super) fn stage_stack_heights() -> [f32; 2] {
+    use super::ui_tokens as t;
+    let g = card_geometry(true, true);
+    let own = 2. * t::BATTLE_BADGE_LINE + 12. + 12. + 12. + t::EXP_BAR_H;
+    let foe = t::BATTLE_BADGE_LINE + 12. + 12.;
+    [2. * (own + 2. * g.pad) + g.gap, 2. * (foe + 2. * g.pad) + g.gap]
 }
 /// A card by battler is shown when the battle has that battler and its place is not left empty (B-8: nobody left for it; while the
 /// director is playing a turn (`playing`) the cards show what it plays, so a place stays until its faint has been seen).

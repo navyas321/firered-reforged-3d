@@ -973,6 +973,20 @@ fn start_double_battle(
         .iter()
         .find(|a| a.present && a.object.local_id == field.selected && field.selected != 0)
         .map(|a| a.object.graphics.clone());
+    // R-2 D-9: the other person on the map whose script names the same trainer (ELI and ANNE both name trainer 484) stands behind the
+    // foe's right battler. With none (or no person talked to) the trainer's picture is drawn once.
+    battle.trainer_graphics2 = battle.trainer_graphics.as_ref().and_then(|_| {
+        field
+            .actors
+            .actors
+            .iter()
+            .find(|a| {
+                a.present
+                    && a.object.local_id != field.selected
+                    && Vm::start(&field.data, &a.object.script).ok().and_then(|vm| vm.peek_trainer(&field.data)) == Some(trainer)
+            })
+            .map(|a| a.object.graphics.clone())
+    });
     battle.trainer_pic = Some(t.pic.clone()).filter(|p| !p.is_empty());
     battle.learn.clear();
     battle.double_pick = None;
@@ -1919,6 +1933,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.trainer_graphics = None;
+    battle.trainer_graphics2 = None;
     battle.trainer_pic = None;
     battle.active = true;
     battle.integrated = true;
@@ -7847,6 +7862,39 @@ mod twins_battle_tests {
         assert!(after.iter().any(|l| l.contains("raising")), "ANNE's after-battle line (Route8_Text_AnnePostBattle): {after:?}");
         assert!(!app.world().resource::<Screen>().active, "no second battle");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// R-2 D-9 (section 4): a double battle draws two foe people: the one talked to, and the other person of the map whose script names the
+    /// same trainer (ELI and ANNE at Route 8, GIA and JES at Route 12, LEA and JED at Route 16), whichever of the two is talked to. With
+    /// nobody talked to (a battle no person started) no person is drawn twice: the trainer's picture stands once.
+    #[test]
+    fn a_doubles_second_foe_person_is_the_other_person_of_the_same_trainer() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (girl, beauty, man) = ("OBJ_EVENT_GFX_LITTLE_GIRL", "OBJ_EVENT_GFX_BEAUTY", "OBJ_EVENT_GFX_MAN");
+        for (map, local, trainer, first, second) in [
+            ("route8", 12u16, 484u16, girl, girl),
+            ("route8", 13, 484, girl, girl),
+            ("route12", 12, 486, beauty, man),
+            ("route12", 13, 486, man, beauty),
+            ("route16", 8, 489, beauty, man),
+            ("route16", 9, 489, man, beauty),
+        ] {
+            let mut game = Game::new(&world, map);
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            session.state.party = pair(&mut session);
+            let mut field = Field::new(0);
+            field.actors.load(&field.actor_data, map, &session.state, &[]).unwrap();
+            field.selected = local;
+            let mut screen = Screen::new(false);
+            start_double_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_graphics2.as_deref()), (Some(first), Some(second)), "{map} person {local}");
+            assert!(screen.second_person() && screen.foe2_specs() == vec![second]);
+            // Nobody talked to: no second person either.
+            field.selected = 0;
+            start_double_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_graphics2.as_deref()), (None, None), "{map}: no person talked to");
+            assert!(!screen.second_person());
+        }
     }
 
     /// B-8 (R-2 D-7): a place that falls in the middle of a turn is refilled at once by the team chooser, and the turn goes on. The
