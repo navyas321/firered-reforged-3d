@@ -346,7 +346,7 @@ pub(super) fn drive(
         Step::Scenery => {
             // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
             let all = scenes.iter().all(|(_, fitted)| fitted.is_some());
-            if (all && !scenes.is_empty() && sm.t >= 30) || (scenes.is_empty() && sm.t >= 120) || sm.t > 1800 {
+            if (all && !scenes.is_empty() && sm.t >= 30) || (scenes.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 120) || sm.t > 1800 {
                 sm.next();
             }
         }
