@@ -358,6 +358,8 @@ struct Cans {
     /// The can just read, and how many lines had been said when it was.
     pending: Option<usize>,
     mark: usize,
+    /// Frames waited for the can's line (the script starts a frame after A, so a reading taken at once sees nothing yet).
+    wait: u32,
     done: bool,
 }
 
@@ -1123,6 +1125,10 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
         }
         return false;
     }
+    if sm.cans.pending.is_some() && sm.said.len() <= sm.cans.mark && sm.cans.wait < 60 {
+        sm.cans.wait += 1;
+        return false;
+    }
     if let Some(n) = sm.cans.pending.take() {
         let said = sm.said[sm.cans.mark.min(sm.said.len())..].join(" ");
         if said.contains("second electric lock opened") {
@@ -1174,6 +1180,7 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
     if talk_who(sm, s, at, GYM, Who::Sign(&label), keys, p) {
         sm.cans.pending = Some(n);
         sm.cans.mark = sm.said.len();
+        sm.cans.wait = 0;
     }
     false
 }
