@@ -885,7 +885,7 @@ pub(super) fn check(
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
     escape: Res<super::escape_scene::EscapeScene>,
-    (fishing, field, mut vtime): (Res<super::fishing_scene::FishingScene>, Res<super::field_screen::Field>, ResMut<Time<Virtual>>),
+    (fishing, field, mut vtime, fade): (Res<super::fishing_scene::FishingScene>, Res<super::field_screen::Field>, ResMut<Time<Virtual>>, Res<super::fade::Fade>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
@@ -1036,7 +1036,9 @@ pub(super) fn check(
             let (phase, since, lift) = (escape.phase, sm.esc.since, escape.lift);
             sm.esc.peak_lift = sm.esc.peak_lift.max(lift);
             sm.esc.came_down |= phase == Phase::Land && lift == 0.;
-            let due = match sm.esc.taken {
+            // A picture is taken once the screen is not under a dark of a map load (the fade draws over everything).
+            let clear = fade.alpha() < 0.05;
+            let due = clear && match sm.esc.taken {
                 0 => phase == Phase::Line && since > 0.3,
                 1 => phase == Phase::Spin && since > 0.45,
                 2 => phase == Phase::Lift && lift > 3.5,

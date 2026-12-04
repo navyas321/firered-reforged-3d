@@ -624,7 +624,8 @@ pub(super) fn drive(
                 }
                 1 => {
                     // The map's people and the models come in (and the camera settles behind him); then A on the tree.
-                    if sm.t < 480 {
+                    // ...and the tree's own model is drawn (it comes in last): the strip shows it.
+                    if sm.t < 480 || (sm.t < 3000 && !people.iter().any(|c| c.key == "kit_cut_tree" && c.ready)) {
                         return;
                     }
                     keys.press(KeyCode::Space);
@@ -694,7 +695,7 @@ pub(super) fn drive(
         // variable at 1 and the field's own update plays the script; the strip is the game's own camera turned to the boat, at frames of
         // the departure (the boat slides a pixel every five frames, its wake and smoke come with it).
         Stage::Anne => {
-            const STRIP: [u32; 6] = [10, 150, 300, 450, 600, 760];
+            const STRIP: [u32; 6] = [10, 300, 800, 1400, 2200, 3200];
             const SCENE: u16 = 0x407E;
             if sm.anne == 0 {
                 if sm.t < 10 {
@@ -725,7 +726,7 @@ pub(super) fn drive(
                 }
             }
             let over = s.game.map == "vermilion" && !field.active() && !field.entering() && session.state.events.var_get(SCENE).unwrap_or(0) == 3;
-            if over || sm.t > 4000 {
+            if over || sm.t > 12000 {
                 let (active, shots) = (sm.anne_active, sm.anne_shots.count_ones());
                 sm.check(
                     "the ship sails: the departure ran, the strip was taken, and the player is in Vermilion with the scene over",
