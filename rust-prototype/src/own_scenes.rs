@@ -1165,7 +1165,8 @@ mod tests {
             state.events.flag_set(term("FLAG_HIDE_CELADON_ROCKETS").unwrap().0 as u16);
             let shown = talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap_or_else(|| panic!("{kind}: there"));
             assert!(has(&core, &state, &item) && state.events.flag_get(flag), "{kind}");
-            assert!(shown.contains(&field.labels[&format!("OwnScene_Text_MegaStoneReceived{}", kind[..1].to_string() + &kind[1..].to_lowercase())]));
+            let receipt = script.commands.iter().find_map(|c| c.strip_prefix("giveitem_msg ")).and_then(|c| c.split(',').next()).unwrap();
+            assert!(shown.contains(&field.labels[receipt]), "{kind}: its receipt line");
             assert_eq!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).unwrap(), [field.labels["OwnScene_Text_MegaStoneGiven"]], "{kind}: once");
             assert_eq!(state.bag.pockets[0].iter().filter(|s| s.item == core.ids[&item]).map(|s| s.quantity).sum::<u16>(), 1);
         }
