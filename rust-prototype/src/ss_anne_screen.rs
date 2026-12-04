@@ -1,0 +1,129 @@
+//! The S.S. ANNE in Vermilion's harbour, and its leaving, drawn (0.13.0). The ship is a model, never a person's stand-in: Let's
+//! Go's own ship of the harbour if the player's models hold it (`LETS_GO_SHIP`, the one place it is named), else a plain hull the
+//! game builds itself from a few solid shapes (a hull, two decks, a funnel) until scenery reaches Vermilion. FireRed's own
+//! departure (ss_anne_scene.rs: the horn, the ship sliding out a fifth of a pixel a frame with its wake and a puff of smoke every
+//! 70 frames, the horn again) moves it; the ship stands at its own cell while the scene has not begun, and is gone with the
+//! map's object (the script's `removeobject`). Nothing here decides anything: it shows what the field's `departure` says.
+use super::{field_screen::Field, models, Simulation};
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::prelude::*;
+use firered_native_prototype::ss_anne_scene::TILE;
+
+/// The catalog key of Let's Go's own ship (field\area09\t006r0301_00, "inferred" in the facts), named here once: when a player's
+/// models hold it, it is the ship; the game's own hull is drawn until then.
+pub(super) const LETS_GO_SHIP: &str = "thing_t006r0301_00";
+/// The map the ship stands in, and FireRed's picture for it (OBJ_EVENT_GFX_SS_ANNE).
+const HARBOUR: &str = "ssanne_exterior";
+const PICTURE: &str = "OBJ_EVENT_GFX_SS_ANNE";
+/// The picture is 128 by 64 pixels (gObjectEventGraphicsInfo_SSAnne), its bottom on the bottom of the object's tile: eight tiles
+/// long, four deep. The hull lies in that box, its bow to the west (the way the ship goes).
+const LENGTH: f32 = 8.;
+const DEPTH: f32 = 4.;
+/// Where the smoke's puffs and the wake lie from the ship's middle (FireRed's 49 and 80 pixels), in tiles.
+const FUNNEL: f32 = 49. / TILE as f32;
+
+#[derive(Component)]
+pub(super) struct ShipPart;
+
+#[derive(Resource, Default)]
+pub(super) struct ShipDraw {
+    /// The ship (its hull is made of children), the wake and the puffs of smoke, while the harbour has them.
+    parts: Option<Parts>,
+}
+struct Parts {
+    ship: Entity,
+    wake: Entity,
+    puffs: Vec<Entity>,
+}
+/// How many puffs are alive at once: one every 70 frames, each for 80.
+const PUFFS: usize = 3;
+
+fn solid(materials: &mut Assets<StandardMaterial>, c: [f32; 3]) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial { base_color: Color::srgb(c[0], c[1], c[2]), perceptual_roughness: 0.7, ..default() })
+}
+fn soft(materials: &mut Assets<StandardMaterial>, c: [f32; 3], alpha: f32) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial { base_color: Color::srgba(c[0], c[1], c[2], alpha), alpha_mode: AlphaMode::Blend, unlit: true, ..default() })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn update(
+    mut c: Commands,
+    mut draw: ResMut<ShipDraw>,
+    field: Res<Field>,
+    s: Res<Simulation>,
+    catalog: Res<models::Catalog>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut placed: Query<(&mut Transform, &mut Visibility), With<ShipPart>>,
+) {
+    // The ship is there while its object is: on the harbour's map, with its hide flag clear.
+    let boat = (s.game.map == HARBOUR).then(|| field.actors.actors.iter().find(|a| a.present && a.object.graphics == PICTURE)).flatten();
+    let Some(boat) = boat else {
+        if let Some(old) = draw.parts.take() {
+            for e in [old.ship, old.wake].into_iter().chain(old.puffs) {
+                c.entity(e).despawn();
+            }
+        }
+        return;
+    };
+    if draw.parts.is_none() {
+        let hidden = || (ShipPart, NotShadowCaster, NotShadowReceiver, Visibility::Hidden);
+        let cube = meshes.add(Cuboid::new(1., 1., 1.));
+        let ship = c.spawn((Transform::default(), Visibility::Inherited, ShipPart)).id();
+        if catalog.has(LETS_GO_SHIP) {
+            let model = c.spawn((SceneRoot(catalog.scene(LETS_GO_SHIP)), Transform::default())).id();
+            c.entity(ship).add_child(model);
+        } else {
+            let (navy, white, red) = (solid(&mut materials, [0.13, 0.17, 0.30]), solid(&mut materials, [0.92, 0.92, 0.88]), solid(&mut materials, [0.78, 0.2, 0.14]));
+            let funnel = meshes.add(Cylinder::new(0.3, 1.));
+            // The hull, the lower deck, the upper deck, the funnel: (shape, material, middle, size) in the ship's own place,
+            // x along the ship (the bow to the west), z across, y up from the water.
+            let pieces: [(Handle<Mesh>, Handle<StandardMaterial>, Vec3, Vec3); 4] = [
+                (cube.clone(), navy, Vec3::new(0., 0.4, 0.), Vec3::new(LENGTH, 0.8, DEPTH * 0.6)),
+                (cube.clone(), white.clone(), Vec3::new(0.4, 1.1, 0.), Vec3::new(LENGTH * 0.62, 0.6, DEPTH * 0.45)),
+                (cube.clone(), white, Vec3::new(0.2, 1.65, 0.), Vec3::new(LENGTH * 0.38, 0.5, DEPTH * 0.34)),
+                (funnel, red, Vec3::new(FUNNEL, 1.95, 0.), Vec3::new(1., 0.9, 1.)),
+            ];
+            c.entity(ship).with_children(|p| {
+                for (mesh, material, at, size) in pieces {
+                    p.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_translation(at).with_scale(size)));
+                }
+            });
+        }
+        let wake = c.spawn((Mesh3d(cube.clone()), MeshMaterial3d(soft(&mut materials, [1., 1., 1.], 0.5)), Transform::default(), hidden())).id();
+        let puff_mesh = meshes.add(Sphere::new(0.5).mesh().build());
+        let puff_material = soft(&mut materials, [0.8, 0.8, 0.8], 0.6);
+        let puffs = (0..PUFFS).map(|_| c.spawn((Mesh3d(puff_mesh.clone()), MeshMaterial3d(puff_material.clone()), Transform::default(), hidden())).id()).collect();
+        draw.parts = Some(Parts { ship, wake, puffs });
+    }
+    let Some(parts) = &draw.parts else { return };
+    let d = &field.departure;
+    // Pixels are FireRed's; a tile is 16 of them. The ship's object stands on its cell, its picture's bottom on the cell's bottom edge.
+    let along = |px: i32| px as f32 / TILE as f32;
+    let (middle, z) = (boat.at.0 as f32, boat.at.1 as f32 + 0.5 - DEPTH / 2.);
+    let mut place = |e: Entity, at: Vec3, scale: Option<Vec3>, shown: bool| {
+        if let Ok((mut t, mut v)) = placed.get_mut(e) {
+            t.translation = at;
+            if let Some(scale) = scale {
+                t.scale = scale;
+            }
+            *v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        }
+    };
+    place(parts.ship, Vec3::new(middle + along(d.boat_offset()), 0., z), None, true);
+    match d.wake_offset() {
+        Some(px) => place(parts.wake, Vec3::new(middle + along(px), 0.03, z), Some(Vec3::new(2.4, 0.02, DEPTH * 0.6)), true),
+        None => place(parts.wake, Vec3::ZERO, None, false),
+    }
+    let puffs = d.smoke_offsets();
+    for (i, e) in parts.puffs.iter().enumerate() {
+        match puffs.get(i) {
+            Some((px, age)) => {
+                // The smoke rises as it drifts east, and grows.
+                let life = *age as f32 / firered_native_prototype::ss_anne_scene::SMOKE_LIFE as f32;
+                place(*e, Vec3::new(middle + along(*px), 2.6 + life * 1.2, z), Some(Vec3::splat(0.35 + life * 0.55)), true);
+            }
+            None => place(*e, Vec3::ZERO, None, false),
+        }
+    }
+}

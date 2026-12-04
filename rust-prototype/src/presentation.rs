@@ -73,6 +73,10 @@ pub(super) struct Art {
     /// The "!" over a head (BL-3219): a red unlit mark and its white unlit outline (a hull drawn from inside).
     mat_mark: Handle<StandardMaterial>,
     mat_mark_edge: Handle<StandardMaterial>,
+    /// The Vermilion Gym's electric beams (T-5, R4): the lit bar, its white core and the half-lit flicker, all unlit.
+    beam_full: Handle<StandardMaterial>,
+    beam_core: Handle<StandardMaterial>,
+    beam_half: Handle<StandardMaterial>,
     /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
     thing_map: Handle<StandardMaterial>,
 }
@@ -170,6 +174,47 @@ fn rounded_plate(lo: Vec2, hi: Vec2, radius: f32, y: f32) -> Mesh {
 /// The doormats of an indoor map (BL-3056, design BL-2859 V-2a): one across all the cells of each way out,
 /// in Let's Go's look (rounded, a red weave inside a lighter border, flat on the floor); an exit's mat
 /// reaches the wall. No arrows.
+/// The Vermilion Gym's beams, as the map's own tiles show them now (gym_beams.rs): a post at each end of each row and, between them,
+/// a glowing bar (kit shapes, no game file): the whole bar while the lock is closed, a short dim flicker of it after the first
+/// switch, nothing after the second. The bar is drawn where FireRed blocks the cells, so what stops the player is what he sees.
+fn spawn_gym_beams(c: &mut Commands, a: &Art, beams: &firered_native_prototype::gym_beams::Beams) {
+    use firered_native_prototype::gym_beams::{Glow, POSTS};
+    const HEIGHT: f32 = 0.55;
+    let lit = |c: &mut Commands, x: f32, z: f32, length: f32, glow: Glow| {
+        let (outer, thick) = match glow {
+            Glow::Full => (&a.beam_full, 0.1),
+            Glow::Half => (&a.beam_half, 0.07),
+            Glow::Off => return,
+        };
+        // The full bar has a white core; the flicker has none.
+        for (material, size) in [(outer, thick), (&a.beam_core, thick * 0.4)].into_iter().take(if glow == Glow::Full { 2 } else { 1 }) {
+            c.spawn((
+                geo(),
+                Mesh3d(a.cube.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(Vec3::new(x, HEIGHT, z) + origin()).with_scale(Vec3::new(length, size, size)),
+                NotShadowCaster,
+            ));
+        }
+    };
+    for post in &beams.posts {
+        let (x, z) = (post.0 as f32, post.1 as f32);
+        block(c, a, Vec3::new(x, 0.4, z), Vec3::new(0.24, 0.8, 0.24), DARK);
+        block(c, a, Vec3::new(x, 0.86, z), Vec3::new(0.16, 0.12, 0.16), GOLD);
+    }
+    for (cell, glow) in &beams.bars {
+        let (x, z) = (cell.0 as f32, cell.1 as f32);
+        // Half the beam: the middle half of the cell, so the bar is a dashed line of lit pieces.
+        let length = if *glow == Glow::Half { 0.5 } else { 1.0 };
+        lit(c, x, z, length, *glow);
+    }
+    // The stubs between each post and the first bar cell (the post stands on the cell's middle; the bar starts at its edge).
+    for row in beams.posts.iter().map(|p| p.1).collect::<std::collections::BTreeSet<_>>() {
+        let glow_at = |x: i32| beams.bars.iter().find(|b| b.0 == firered_native_prototype::Cell(x, row)).map_or(Glow::Off, |b| b.1);
+        lit(c, POSTS[0] as f32 + 0.25, row as f32, 0.5, glow_at(POSTS[0] + 1));
+        lit(c, POSTS[1] as f32 - 0.25, row as f32, 0.5, glow_at(POSTS[1] - 1));
+    }
+}
 fn spawn_markers(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
     spawn_mats(c, a, meshes, &firered_native_prototype::mats(m));
 }
@@ -409,6 +454,9 @@ pub(super) fn setup(
         }),
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
+        beam_full: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.86, 0.2), unlit: true, ..default() }),
+        beam_core: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.98, 0.85), unlit: true, ..default() }),
+        beam_half: materials.add(StandardMaterial { base_color: Color::srgb(0.85, 0.5, 0.12), unlit: true, ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
         thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
@@ -1696,6 +1744,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let inside = m.indoor;
     // A cave's stand-in floor is rock, not lawn: FireRed's own map type decides (MAP_TYPE_UNDERGROUND), never the map's name.
     let cave = !inside && m.map_type == "MAP_TYPE_UNDERGROUND";
+    // The Vermilion Gym's beams stand where FireRed blocks the way: the beam is the obstacle, so no wall block hides it.
+    let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     let width = m.tiles[0].len() as f32;
     let depth = m.tiles.len() as f32;
     if !terrain {
@@ -1755,7 +1805,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 );
             }
             if inside {
-                if tile == b'X' {
+                if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
                     let height = if z == 0 { 2.8 } else { 0.55 };
                     block(
@@ -2139,6 +2189,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         .collect();
     spawn_mats(c, a, meshes, &doors);
     for p in &plan.pieces {
+        // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
+        if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
+            continue;
+        }
         let Some(art) = look.pieces.get(&p.kind) else { continue };
         let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
         // RC-11k: one piece over the whole group's box, laid once (at the group's first rectangle).
@@ -2402,10 +2456,14 @@ pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
 /// that it cannot sit inside buildings (past the map's edge the neighbour's trees and walls count too, S3, SW-9).
 pub(super) fn clear_boom(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3) -> f32 {
+    clear_boom_up_to(world, map, scenery, letsgo, target, direction, firered_native_prototype::riding::CAMERA_BOOM)
+}
+/// clear_boom for a boom that may be longer than the game's own 4.6 (a tall mount, riding::framing).
+pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, direction: Vec3, longest: f32) -> f32 {
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
-    let mut distance = 4.6;
-    for step in 3..47 {
+    let mut distance = longest;
+    for step in 3..((longest * 10.).ceil() as i32 + 1) {
         let t = step as f32 * 0.1;
         let point = target + direction * t;
         let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
@@ -2455,11 +2513,11 @@ const PITCH_MOST: f32 = 1.4;
 /// The camera's pitch and boom behind the player, one rule on every map: his own pitch while the boom is free to MIN_BOOM;
 /// where something that does not fade stands nearer, the camera is lifted over it, by the least that gives MIN_BOOM (a wall
 /// right behind him: looking down on him from over the wall's edge), so he is whole in the frame and nothing is in front.
-pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32) -> (f32, f32) {
+pub(super) fn clear_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, letsgo: bool, target: Vec3, angle: f32, pitch: f32, longest: f32) -> (f32, f32) {
     const STEPS: usize = 14;
     for k in 0..=STEPS {
         let lifted = pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32;
-        let boom = clear_boom(world, map, scenery, letsgo, target, boom_direction(angle, lifted));
+        let boom = clear_boom_up_to(world, map, scenery, letsgo, target, boom_direction(angle, lifted), longest);
         if boom >= MIN_BOOM {
             return (lifted, boom);
         }
@@ -2535,6 +2593,74 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
     let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
+/// How many connections out from the player's map a map's Let's Go scenes are held (BL-3287). `in_view` draws two out,
+/// so this ring is the one the player has not reached yet: it is loaded before its edge, never at it.
+const RESIDENT_RING: usize = 3;
+/// The outdoor maps a warp of `map` leads to, directly or through one indoor map (a gate, a cave mouth's hall), direct ones
+/// first. A way through is not a connection, so these maps are not in the connection ring.
+pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |id: &str, out: &mut Vec<String>| {
+        if id != map && !out.iter().any(|o| o == id) && !world.map(id).indoor {
+            out.push(id.to_string());
+        }
+    };
+    let m = world.map(map);
+    for w in &m.warps {
+        add(&w.map, &mut out);
+    }
+    for w in &m.warps {
+        let through = world.map(&w.map);
+        if through.indoor {
+            for w2 in &through.warps {
+                add(&w2.map, &mut out);
+            }
+        }
+    }
+    out
+}
+/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and (second) the ring beyond:
+/// the connection ring, then the maps a warp of a drawn map leads to.
+pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
+    let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    for id in &now {
+        for exit in warp_exits(world, id) {
+            if !now.contains(&exit) && !ring.contains(&exit) {
+                ring.push(exit);
+            }
+        }
+    }
+    (now, ring)
+}
+/// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
+/// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
+/// door out opens onto them, and the maps its ways out lead to are queued.
+pub(super) fn keep_scenes(
+    s: Res<Simulation>,
+    scenery: Res<models::Scenery>,
+    mut held: ResMut<models::SceneResidency>,
+    preferences: Res<Preferences>,
+    server: Res<AssetServer>,
+    mut last: Local<Option<(String, bool)>>,
+) {
+    let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
+    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    if last.as_ref() != Some(&key) {
+        *last = Some(key);
+        if !preferences.letsgo_scenery {
+            held.keep(&[], &[], &scenery.scenes, &load);
+        } else if !s.world.map(&s.game.map).indoor {
+            let (now, ring) = resident_maps(&s.world, &s.game.map);
+            held.keep(&now, &ring, &scenery.scenes, &load);
+        } else {
+            // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
+            held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
+        }
+        held.for_map = s.game.map.clone();
+    }
+    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
@@ -2550,7 +2676,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
-    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
 ) {
     if !s.dirty {
         return;
@@ -2602,7 +2728,7 @@ pub(super) fn rebuild(
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
-            for (i, h) in scenery.scenes[id.as_str()].iter().enumerate() {
+            for (i, h) in residency.handles.get(id.as_str()).into_iter().flatten().enumerate() {
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
@@ -2669,6 +2795,10 @@ pub(super) fn rebuild(
                 if let Some(g) = ground.filter(|g| own || g.walked_ground) {
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0., LIP_MIN_DROP);
                 }
+            }
+            // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
+            if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
+                spawn_gym_beams(&mut c, &a, &beams);
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
@@ -2755,6 +2885,11 @@ pub(super) fn rebuild(
     }
     character(&mut c, &a, s.displayed, true, 0, None);
 }
+/// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
+/// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.
+pub(super) fn block_shown(models_on: bool, model: Option<models::Load>) -> bool {
+    !models_on || matches!(model, None | Some(models::Load::Failed))
+}
 pub(super) fn animate(
     s: Res<Simulation>,
     p: Res<Preferences>,
@@ -2781,7 +2916,13 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     view: Res<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
+    catalog: Res<models::Catalog>,
 ) {
+    // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
+    // on foot they are the game's own.
+    let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
+        s.game.mount.and_then(|m| catalog.land_mount(m.species)).map_or(0., |r| r.top),
+    );
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -2792,9 +2933,8 @@ pub(super) fn animate(
         if !part.emote {
             // A person's model follows the people's setting, a Pokemon placed as an object's the POKEMON models setting (BL-3184).
             let models_on = if part.pokemon { p.pokemon_models } else { p.trainer_models };
-            *visible = if models_on && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
-                Visibility::Hidden
-            } else { Visibility::Inherited };
+            let load = part.model.map(|e| models.get(e).map_or(models::Load::Failed, |m| m.load()));
+            *visible = if block_shown(models_on, load) { Visibility::Inherited } else { Visibility::Hidden };
         }
         if part.emote {
             *visible = if field
@@ -2861,7 +3001,7 @@ pub(super) fn animate(
         };
         // A script's camera object (Bill's scene, SpawnCameraObject) is what the camera looks at while it stands.
         let trainer = field.actors.camera_at().map(|at| Vec3::new(at[0], 1.15, at[1])).or(trainer);
-        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
+        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * frame_height);
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
         let rate = if look.1 { 4. } else { 14. };
@@ -2871,12 +3011,12 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch);
+        let (lifted, distance) = clear_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, p.pitch, frame_boom);
         let lift = lifted - p.pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 12. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, p.pitch + rig.3);
         // While it is still being lifted the boom is what that way gives.
-        let distance = distance.min(clear_boom(&s.world, &s.game.map, &scenery, letsgo, target, direction).max(MIN_BOOM));
+        let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -2968,6 +3108,41 @@ mod tests {
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
     }
 
+    /// BL-3287: the scenes held are the maps drawn plus one ring, never the whole world: a map two connections past
+    /// the drawn ones is not held, and every map the next step would draw already is.
+    #[test]
+    fn the_resident_maps_are_the_drawn_maps_and_one_ring_not_the_world() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let all = neighbourhood(&world, "route1", usize::MAX);
+        let (now, ring) = resident_maps(&world, "route1");
+        let held: Vec<String> = now.iter().chain(&ring).cloned().collect();
+        for (id, _) in in_view(&world, "route1").0 {
+            assert!(now.contains(&id), "{id} is drawn, so it is held at once");
+        }
+        for (step, _) in neighbourhood(&world, "route1", 1) {
+            for (id, _) in neighbourhood(&world, &step, 2) {
+                assert!(held.contains(&id), "{id} is two connections from {step}, one step from Route 1, so it is held already");
+            }
+        }
+        assert!(held.len() < all.len(), "{} held of {} connected: not the whole world", held.len(), all.len());
+        let mut once = held.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), held.len(), "a map is held once");
+    }
+
+    /// BL-3287: a warp is not a connection. Route 2 holds Viridian Forest (its gate leads there), and the forest's gate
+    /// interior, entered from Route 2, queues the forest.
+    #[test]
+    fn the_maps_a_warp_leads_to_are_held_too() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (now, ring) = resident_maps(&world, "route2");
+        assert!(now.iter().chain(&ring).any(|m| m == "viridian_forest"), "Route 2's gate leads to the forest: {now:?} {ring:?}");
+        assert!(!neighbourhood(&world, "route2", usize::MAX).iter().any(|(m, _)| m == "viridian_forest"), "and it is no connection of Route 2's");
+        assert!(warp_exits(&world, "route2_gate_north").contains(&"viridian_forest".to_string()), "inside the gate the forest is queued");
+        assert!(warp_exits(&world, "route2").iter().all(|m| !world.map(m).indoor), "only outdoor maps");
+    }
+
     /// F2: beside a lower neighbour the own-ground floor sheet lies under the neighbour's ground (Route 4 and Route 24 are higher
     /// than Cerulean: their sheets lay on top of Cerulean's ground); where no map is beyond, the own clamped height as before.
     #[test]
@@ -3004,14 +3179,14 @@ mod tests {
         // The trees of Pewter City's south-east corner (row 24) stand right behind a player on row 23, column 45.
         let target = Vec3::new(45., 0., 23.) + Vec3::Y * 1.15;
         assert!(clear_boom(&world, "pewter", &scenery, false, target, boom_direction(0., 0.42)) < MIN_BOOM);
-        let (pitch, boom) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42);
+        let (pitch, boom) = clear_view(&world, "pewter", &scenery, false, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
         let direction = boom_direction(0., pitch);
         assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST, "{pitch} {boom}");
         assert!(clear_boom(&world, "pewter", &scenery, false, target, direction) >= MIN_BOOM, "the lifted way is clear");
         // Let's Go's trees there fade: the camera keeps his own pitch.
-        assert_eq!(clear_view(&world, "pewter", &scenery, true, target, 0., 0.42).0, 0.42);
+        assert_eq!(clear_view(&world, "pewter", &scenery, true, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM).0, 0.42);
         // Route 3's pocket (1, 12), a low stand-in block beside him: the camera is not lifted over it as over a tree.
-        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42);
+        let (pitch, _) = clear_view(&world, "route3", &scenery, true, Vec3::new(1., 1.15, 12.), 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
         assert!(pitch < 1.1, "{pitch}");
         // Every cell one can stand on, the four ways round: the camera keeps the floor.
         for map in ["pewter", "viridian", "route3", "viridian_center"] {
@@ -3020,7 +3195,7 @@ mod tests {
                 for k in 0..4 {
                     let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
                     for letsgo in [true, false] {
-                        let (_, boom) = clear_view(&world, map, &scenery, letsgo, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42);
+                        let (_, boom) = clear_view(&world, map, &scenery, letsgo, target, k as f32 * std::f32::consts::FRAC_PI_2, 0.42, firered_native_prototype::riding::CAMERA_BOOM);
                         assert!((MIN_BOOM..=4.6).contains(&boom), "{map} {at:?} {k}: {boom}");
                     }
                 }

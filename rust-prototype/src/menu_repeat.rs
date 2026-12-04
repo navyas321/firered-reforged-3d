@@ -84,7 +84,7 @@ pub(super) fn repeat(
         || dex.is_some_and(|d| d.blocks_field())
         || launcher.is_some_and(|l| l.blocks_field())
         // A list a script asks (choice_screen.rs, LP-6).
-        || field.is_some_and(|f| f.wants_choice());
+        || field.is_some_and(|f| f.wants_choice() || f.item_pc_asking());
     r.repeated = false;
     let held = (if row { ROW_KEYS } else { COLUMN_KEYS }).into_iter().find(|k| keys.pressed(*k));
     if !list || held.is_none() || held != r.key || keys.just_pressed(held.unwrap()) {

@@ -222,6 +222,11 @@ pub fn forget(mon: &mut Pokemon, slot: usize) -> Result<u16, Refusal> {
     Ok(old)
 }
 
+/// `move_label` under the script runner's name for the data (gMoveNames: the imported name, else the symbol's words).
+pub fn move_label_of(data: &Data, move_id: u16) -> String {
+    data.text.move_name(move_id).map(str::to_string).unwrap_or_else(|| move_label(data, move_id))
+}
+
 /// A move as battle text shows it: MOVE_THUNDER_WAVE -> "THUNDER WAVE"; an added move by its own name ("U-TURN").
 pub fn move_label(data: &Data, move_id: u16) -> String {
     if move_id > crate::added_moves::FIRERED_LAST {

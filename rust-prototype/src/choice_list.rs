@@ -277,6 +277,29 @@ impl ChoiceList {
         }
     }
 
+    /// A list of rows made at run time that scrolls (the item storage's lists): `shown` rows at once, the cursor on `start`, the
+    /// arrows at the ends; it never goes round (the ListMenu's rule), B as given.
+    pub fn scrolling(rows: Vec<Row>, start: usize, back: Option<u16>, shown: usize, at: (u8, u8)) -> Self {
+        let n = rows.len();
+        let start = if start < n { start } else { 0 };
+        let shown = shown.min(n).max(1);
+        let scroll = (start + 1).saturating_sub(shown).min(n.saturating_sub(shown));
+        Self {
+            kind: Kind::ListMenu,
+            rows,
+            answers: (0..n as u16).collect(),
+            columns: 1,
+            shown,
+            scroll,
+            above: start - scroll,
+            wrap: false,
+            back,
+            stays_open: false,
+            phase: Phase::Open,
+            at,
+        }
+    }
+
     /// The row the cursor is on.
     pub fn cursor(&self) -> usize {
         self.scroll + self.above

@@ -48,6 +48,13 @@ $smokes = @(
     @{ Label = 'pad-smoke'; Mode = 'pad-smoke' },
     @{ Label = 'grass-smoke'; Mode = 'grass-smoke' },
     @{ Label = 'roam-smoke'; Mode = 'roam-smoke' },
+    # The ESCAPE ROPE through the player's own keys (BL-3258): the refusal in a CENTER, then in Mt. Moon the line, the spin, the lift, the warp and the
+    # arrival; pictures in the run's folder. The rope is put in the bag by the run (it is sold in the Viridian and Pewter marts, whose
+    # clerks the shop smoke walks; this run is about the effect, not the till).
+    @{ Label = 'escape-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'escape') },
+    # DIG through the player's own keys (0.13.0 T-6): the START MENU, POKeMON, the first card's DIG entry; in Mt. Moon the Pokemon's scene, the spin, the lift, the warp and the
+    # arrival at the cave's door; then in a CENTER FireRed's "Can't use that here.". The move is put on the first Pokemon by the run.
+    @{ Label = 'dig-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'dig') },
     # Fishing through the player's own keys (BL-3256): the START MENU, the BAG, the OLD ROD, USE facing land (FireRed's refusal) and facing the
     # water (the cast, the dots, the bite, the line, the battle from Viridian City's old rod slots); six pictures in the run's folder.
     @{ Label = 'fish-smoke'; Mode = 'roam-smoke'; Arguments = @('--roam-smoke', 'fish') },
@@ -63,8 +70,12 @@ $smokes = @(
     # start menu, POKeDEX and Trainer Card draw their models through the CPU path; 0.7.4 and 0.7.5 drew none.
     @{ Label = 'team-smoke --no-gpu-preprocessing'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-gpu-preprocessing') },
     @{ Label = 'service-smoke'; Mode = 'service-smoke' },
+    # CUT (0.12.0): A on Vermilion's tree, YES, the scene, the tree gone and back with the map; a Story game, the service smoke's own stage.
+    @{ Label = 'cut-smoke'; Mode = 'service-smoke'; Arguments = @('--service-smoke', '--field-scripts', '--actor-scenes', '--cut-only') },
     # The shops (0.10.0 S-6): a Story game's clerk, BUY and SELL, a full bag, the five-ball net.
     @{ Label = 'shop-smoke'; Mode = 'shop-smoke'; Arguments = @('--shop-smoke', '--field-scripts') },
+    # Riding in the field (R6): the card's RIDE and the BICYCLE, real key events, a counted walk, a wild battle, a ledge, FireRed's refusal.
+    @{ Label = 'ride-smoke'; Mode = 'ride-smoke'; Arguments = @('--ride-smoke', '--field-scripts') },
     # B-14: a trainer of the Viridian Forest spots the player; the songs asked for at the "!", at the battle and after it (the shop smoke's
     # last stage, run alone and named by itself, so a music fault is never read as the shop's).
     @{ Label = 'trainer-music-smoke'; Mode = 'shop-smoke'; Arguments = @('--shop-smoke', '--field-scripts', '--trainer-music') },

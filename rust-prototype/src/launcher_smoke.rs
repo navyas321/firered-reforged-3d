@@ -202,7 +202,7 @@ pub(super) fn drive(
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
     (figures, music, catalog): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>, Res<super::models::Catalog>),
-    (scenery, server): (Res<super::models::Scenery>, Res<AssetServer>),
+    (residency, server): (Res<super::models::SceneResidency>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -213,7 +213,7 @@ pub(super) fn drive(
     // only), ten seconds at most.
     // (Counted once each ten frames: 240 is 2400 frames, ten seconds at the run's 240 a second.)
     if sm.step == 0 && sm.t == 60 && sm.fresh_wait < 240 {
-        let ready = scenery.scenes.get(&s.game.map).is_none_or(|scenes| scenes.iter().all(|h| server.is_loaded_with_dependencies(h)));
+        let ready = residency.handles.get(&s.game.map).is_none_or(|scenes| scenes.iter().all(|h| server.is_loaded_with_dependencies(h)));
         if !ready {
             sm.t = 50;
             sm.fresh_wait += 1;
