@@ -288,6 +288,8 @@ impl Data {
         crate::added_moves::add_to(&mut data).expect("Modern's added moves");
         // FV-1: the Alolan forms and their traders, after the moves their level-up lists name.
         crate::forms::add_to(&mut data).expect("The Alolan forms");
+        // 0.16.0: the LINKING CORD (added_items.rs).
+        crate::added_items::add_to(&mut data).expect("the added items");
         data
     }
     /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN

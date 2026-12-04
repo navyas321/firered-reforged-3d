@@ -238,6 +238,32 @@ pub fn stone_target(data: &Data, species: u16, item: u16) -> Option<u16> {
 /// Pokedex: party_menu.c MonCanEvolve, 5318).
 pub const KANTO_DEX_COUNT: u16 = 151;
 
+/// Whether an evolution into `into` waits for the National POKéDEX (party_menu.c MonCanEvolve 5318; pokemon.c 5128): a kind past the
+/// first 151, until the National POKéDEX is on. The one test of every way a kind evolves into a later game's kind (a stone, a
+/// LINKING CORD, a level).
+pub fn evolution_gated(data: &Data, into: u16, national_pokedex: bool) -> bool {
+    !national_pokedex && data.species.get(&into).map_or(0, |s| s.dex) > KANTO_DEX_COUNT
+}
+
+/// GetEvolutionTargetSpecies(mon, EVO_MODE_TRADE) (pokemon.c 5114-5139), what the LINKING CORD does where a trade did: the kind a Pokémon
+/// evolves into by a trade now, and whether its held item goes with it (EVO_TRADE_ITEM: only while it holds that item, which is taken).
+/// An EVERSTONE holder never evolves (pokemon.c 5044-5045). The National POKéDEX gate is `evolution_gated`, asked by the caller.
+pub fn trade_evolution(data: &Data, mon: &Pokemon) -> Option<(u16, bool)> {
+    let holds = |effect: &str| data.items.get(&mon.held_item).and_then(|i| i.fields.get("holdEffect")).and_then(serde_json::Value::as_str) == Some(effect);
+    if holds("HOLD_EFFECT_PREVENT_EVOLVE") {
+        return None;
+    }
+    let mut found = None;
+    for (method, param, into) in &data.species.get(&mon.species)?.evolutions {
+        match method.as_str() {
+            "EVO_TRADE" => found = Some((*into, false)),
+            "EVO_TRADE_ITEM" if mon.held_item != 0 && *param == mon.held_item => found = Some((*into, true)),
+            _ => {}
+        }
+    }
+    found
+}
+
 /// CalculatePPWithBonus (pokemon.c 3898).
 pub fn pp_with_bonus(data: &Data, mon: &Pokemon, slot: usize) -> u8 {
     let base = data.moves.get(&mon.moves[slot]).map_or(0, |m| m.pp);

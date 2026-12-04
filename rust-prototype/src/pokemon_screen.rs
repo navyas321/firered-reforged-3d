@@ -97,7 +97,13 @@ fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
         ("OT".into(), m.ot_name_or(player).into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
+        ("ITEM".into(), held_name(data, m)),
     ]
+}
+
+/// The item the Pokémon holds, as FireRed's summary writes it: its name, or NONE (gText_None).
+fn held_name(data: &Data, m: &Pokemon) -> String {
+    if m.held_item == 0 { "NONE".into() } else { firered_native_prototype::held_items::item_name(data, m.held_item) }
 }
 
 /// SKILLS' numbers as label and value: HP first, then the stat and experience lines ("ATTACK 12" is
@@ -206,7 +212,9 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::MovesMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
-        Mode::TeachAsk(_) | Mode::TeachStop(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::UseItem if team.give => vec![p(a, "GIVE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
+        Mode::ItemMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
         Mode::Choose => vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseMove(_) => vec![p(a, "OK"), p(b, "BACK")],
@@ -227,7 +235,13 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
         Mode::UseItem if team.tutor.is_some() || team.item.is_some_and(|i| data.tm_hm_move(i).is_some()) => words("gText_TeachWhichPokemon"),
+        Mode::UseItem if team.give => firered_native_prototype::held_items::GIVE_TO_WHICH.into(),
         Mode::UseItem => words("gText_UseOnWhichPokemon"),
+        Mode::SwitchAsk(_) => {
+            let held = party.get(team.cursor).map(|m| firered_native_prototype::held_items::item_name(data, m.held_item)).unwrap_or_default();
+            firered_native_prototype::held_items::already_pages(&name, &held)[1].clone()
+        }
+        Mode::ItemMenu(_) => "Do what with an item?".into(),
         Mode::TeachAsk(_) | Mode::TeachStop(_) => {
             let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
             let label = if matches!(team.mode, Mode::TeachStop(_)) { "gText_StopLearningMove2" } else { "gText_PkmnNeedsToReplaceMove" };
@@ -368,7 +382,7 @@ pub(super) fn draw(
         prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
     };
-    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","));
+    let state = format!("{shown:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}", p.species, p.held_item)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -477,6 +491,11 @@ pub(super) fn draw(
                                     parts::hp_bar(hp, m.hp, m.stats[0], None);
                                     hp.spawn(kit.text(t::NUMBER, format!("{}/{}", m.hp, m.stats[0]), t::INK));
                                 });
+                                // The held item (FireRed's summary: ITEM, under the experience), or NONE.
+                                id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|it| {
+                                    it.spawn(kit.text(t::NUMBER, "ITEM", t::INK_SOFT));
+                                    it.spawn(kit.text(t::NUMBER, held_name(data, m), t::INK));
+                                });
                                 let (share, next) = experience(data, m);
                                 id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|xp| {
                                     xp.spawn(kit.text(t::NUMBER, "EXP", t::INK_SOFT));
@@ -490,7 +509,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
-                                Mode::List | Mode::Actions(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
                                     for slot in team_screen::known_slots(m) {
                                         let id = m.moves[slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
@@ -589,7 +608,13 @@ pub(super) fn draw(
                                 }
                             }
                         });
-                        if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) = team.mode {
+                        if let Mode::ItemMenu(i) = team.mode {
+                            p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
+                                for (k, label) in team_screen::ITEM_MENU.iter().enumerate() {
+                                    parts::panel_button(r, &kit, label, k == i, accent);
+                                }
+                            });
+                        } else if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) | Mode::SwitchAsk(yes) = team.mode {
                             p.spawn(parts::choice_node(firered_native_prototype::list_move::YES_NO)).with_children(|r| {
                                 parts::panel_button(r, &kit, "YES", yes, accent);
                                 parts::panel_button(r, &kit, "NO", !yes, accent);

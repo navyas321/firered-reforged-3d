@@ -942,7 +942,7 @@ pub(super) fn drive(
         }
         62 => {
             let b = &bag_shown.shown;
-            sm.check("A on an item: USE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            sm.check("A on an item: USE, GIVE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
             keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;

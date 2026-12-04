@@ -36,8 +36,8 @@ def test_the_table_has_every_model_placed():
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
         assert r['how'] in ('released', 'registration') or r['how'].startswith('chain from '), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
-    # Diglett's Cave's north entrance and B1F (V-4) the sixteenth and seventeenth (its south entrance stays on its stand-in).
-    assert len({r['map'] for r in t['models']}) == 17
+    # Diglett's Cave's north entrance and B1F (V-4) the sixteenth and seventeenth (its south entrance stays on its stand-in); Route 5, Vermilion City, Route 6 and Route 11 (V-1) the eighteenth to twenty-first.
+    assert len({r['map'] for r in t['models']}) == 21
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -109,6 +109,22 @@ def test_route24_and_route25_chain_from_cerulean_in_the_same_frame():
             assert max(abs(r['root'][0] - r['chain_start'][0]), abs(r['root'][1] - r['chain_start'][1])) <= 3.0, r
 
 
+def test_vermilion_and_its_routes_are_placed_in_their_own_frames():
+    """V-1: Route 5 (area04) chains from Cerulean City in Cerulean's frame; Vermilion City and Route 6 and the west of Route 11 are area09, one frame
+    anchored on Route 6 (the sharpest registration), Vermilion chained from it, Route 11's west model from Vermilion; Route 11's east end is area08, a frame
+    of its own. The harbour's pier is no row: it lies past Vermilion's south edge and is made as a scene of its own (import_letsgo_field.SHIPS)."""
+    t = table()
+    rows = {(r['map'], r['model']): r for r in t['models']}
+    order = [(r['map'], r['model']) for r in t['models']]
+    assert order.index(('route25', 'road025_00')) < order.index(('route5', 'road005_00')) < order.index(('vermilion', 'town006_00')) < order.index(('route6', 'road006_00')) < order.index(('route11', 'road011_1_00'))
+    assert rows[('route5', 'road005_00')]['how'].startswith('chain from cerulean')
+    assert rows[('vermilion', 'town006_00')]['how'].startswith('chain from route6')
+    assert rows[('route6', 'road006_00')]['how'] == 'registration'
+    assert rows[('route11', 'road011_1_00')]['how'].startswith('chain from vermilion')
+    assert ('route11', 'road011_2_00') not in rows  # weak east model left out: its sharpness 0.024 put a grey slab over the walk
+    assert not any(r['model'] == 't006r0301_00' for r in t['models'])
+
+
 def test_the_tool_gives_the_table():
     world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
     if not ROMFS or not os.path.isdir(ROMFS) or not os.path.exists(world):
@@ -128,5 +144,6 @@ if __name__ == '__main__':
     test_pallet_keeps_its_released_root()
     test_cerulean_chains_from_route4_in_the_area04_frame()
     test_route24_and_route25_chain_from_cerulean_in_the_same_frame()
+    test_vermilion_and_its_routes_are_placed_in_their_own_frames()
     test_the_tool_gives_the_table()
     print('ok')
