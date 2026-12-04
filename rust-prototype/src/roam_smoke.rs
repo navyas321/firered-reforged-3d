@@ -114,6 +114,8 @@ struct EscStats {
     /// What the lift and the arrival showed: the highest the model was, and that it came down to the ground.
     peak_lift: f32,
     came_down: bool,
+    /// Rendered frames the game's time stays held while a picture lands.
+    hold: u32,
 }
 
 const ESC_STILLS: [&str; 6] = ["line", "spin", "lift", "arrive-high", "arrive-spin", "landed"];
@@ -883,7 +885,7 @@ pub(super) fn check(
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
     escape: Res<super::escape_scene::EscapeScene>,
-    (fishing, field): (Res<super::fishing_scene::FishingScene>, Res<super::field_screen::Field>),
+    (fishing, field, mut vtime): (Res<super::fishing_scene::FishingScene>, Res<super::field_screen::Field>, ResMut<Time<Virtual>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     if sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
@@ -1024,6 +1026,13 @@ pub(super) fn check(
                 sm.esc.seen = escape.phase;
                 sm.esc.since = 0.;
             }
+            // A picture lands a few rendered frames after it is asked for, and a hitch lets the scene run on: the game's time is held.
+            if sm.esc.hold > 0 {
+                sm.esc.hold -= 1;
+                if sm.esc.hold == 0 {
+                    vtime.unpause();
+                }
+            }
             let (phase, since, lift) = (escape.phase, sm.esc.since, escape.lift);
             sm.esc.peak_lift = sm.esc.peak_lift.max(lift);
             sm.esc.came_down |= phase == Phase::Land && lift == 0.;
@@ -1041,6 +1050,8 @@ pub(super) fn check(
                     let _ = std::fs::create_dir_all(&dir);
                     let file = format!("escape-{:02}-{}.png", sm.esc.taken + 1, ESC_STILLS[sm.esc.taken]);
                     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
+                    sm.esc.hold = 20;
+                    vtime.pause();
                 }
                 sm.esc.taken += 1;
             }

@@ -159,7 +159,7 @@ pub(super) fn drive(
     catalog: Res<super::models::Catalog>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
-    (texts, window, people, menu, bag): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>, Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>),
+    (texts, window, people, menu, bag, mut vtime): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>, Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, ResMut<Time<Virtual>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -632,6 +632,8 @@ pub(super) fn drive(
                     sm.t = 0;
                 }
                 2 => {
+                    // The game's time slowed while the strip is taken: a picture lands several rendered frames after it is asked for.
+                    vtime.set_relative_speed(0.1);
                     if let Some(f) = field.fx.as_ref().map(|fx| fx.frames) {
                         sm.cut_seen = true;
                         p.hud_hidden = false;
@@ -650,10 +652,11 @@ pub(super) fn drive(
                         // Out of the map and back in: the tree is there again (FLAG_TEMP_12 is a temporary flag).
                         s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
                         sm.cut = 3;
+                        vtime.set_relative_speed(1.);
                         sm.t = 0;
                         return;
                     }
-                    if sm.t > 3000 {
+                    if sm.t > 12000 {
                         let lines = sm.lines.join(" | ");
                         sm.check("A on the tree asks, YES runs the scene, and the tree is gone", false, format!("stopped: seen {}, gone {gone}, talking {talking}; {lines}", sm.cut_seen));
                         sm.cut = 5;

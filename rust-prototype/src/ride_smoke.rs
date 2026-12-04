@@ -78,9 +78,14 @@ impl RideSmoke {
             Step::Wait(40), Step::Check("after the battle he is on again"), Step::Shot("ride-04-after-battle")]);
         script.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::HoldUntilJump(KeyCode::ArrowDown, "ride-05-ledge"), Step::Check("a ledge is a jump of 32 ticks"), Step::Wait(60)]);
         // The big and the small mounts, in the game's own camera.
-        for (slot, name) in [(2, "ride-06-onix"), (3, "ride-07-aerodactyl"), (4, "ride-08-rhyhorn")] {
+        // One at a time: the card of a Pokemon offers RIDE only while nobody is ridden, so the one before is got off first.
+        script.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40)]);
+        for (slot, name, check) in [(2, "ride-06-onix", "on the ONIX"), (3, "ride-07-aerodactyl", "on the AERODACTYL"), (4, "ride-08-rhyhorn", "on the RHYHORN")] {
             script.extend(card(slot, 3));
-            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(90), Step::Check("on the one asked for"), Step::Shot(name)]);
+            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(90), Step::Check(check), Step::Shot(name)]);
+            if slot < 4 {
+                script.extend([Step::OpenCard(slot), Step::Pick(3), Step::Wait(40)]);
+            }
         }
         // GET OFF on the ridden one's card.
         script.extend([Step::OpenCard(4), Step::Check("the ridden one's list reads GET OFF"), Step::Shot("ride-09-card-get-off"), Step::Pick(3), Step::Wait(40),
@@ -329,7 +334,9 @@ pub(super) fn drive(
                 "the ARCANINE's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 1, format!("{:?}", team.ride_entry)),
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
-                "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
+                "on the ONIX" => (s.game.mount.is_some_and(|m| m.slot == 2) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
+                "on the AERODACTYL" => (s.game.mount.is_some_and(|m| m.slot == 3) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
+                "on the RHYHORN" => (s.game.mount.is_some_and(|m| m.slot == 4) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "three steps at the bicycle's ticks" => (sm.walked.is_some_and(|t| (21..=24).contains(&t)), format!("{:?} ticks, on foot it is 51", sm.walked)),
                 "a wild battle: the mount is still his" => (sm.battle_seen && s.game.mount.is_some() && battle.active, format!("battle {} mount {:?}", battle.active, s.game.mount)),
                 "after the battle he is on again" => (sm.battle_seen && s.game.mount.is_some() && !battle.active, format!("mount {:?}", s.game.mount)),
