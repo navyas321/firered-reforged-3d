@@ -85,6 +85,11 @@ $smokes = @(
     @{ Label = 'exhibit-smoke'; Mode = 'exhibit-smoke'; Arguments = @('--exhibit-smoke', '--field-scripts', '--actor-scenes') },
     # The Game Corner's slot machine: the question, a bet, the reels, a win and the case run dry.
     @{ Label = 'slot-smoke'; Mode = 'slot-smoke'; Arguments = @('--slot-smoke', '--field-scripts', '--actor-scenes') },
+    # The story smoke's third half (0.13.0 T-1): from MISTY's CASCADEBADGE to the THUNDERBADGE, played as a player plays it. It is a long
+    # play (legs of 20 minutes) that starts from a saved state (FR3D_STORY_FROM and FR3D_STORY_AFTER in the environment, see
+    # src/story_smoke_thunder.rs), so the full set does not start it: it runs when it is named (-Only 'story-smoke-thunder'), and
+    # thunder-run\prove.ps1 plays the legs. A stop is a finding with its cause in the result's stopped_at, and the run exits 1.
+    @{ Label = 'story-smoke-thunder'; Mode = 'story-smoke'; Named = $true; TimeoutSeconds = 1200 },
     # The launcher (BL-3014): a fresh folder, NEW GAME, SAVE, CONTINUE, LOAD GAME, deleting a save.
     @{ Label = 'launcher-smoke'; Mode = 'launcher-smoke' }
 )
@@ -93,6 +98,9 @@ if ($Only) {
     $unknown = @($Only | Where-Object { $_ -notin $smokes.Label })
     if ($unknown) { throw "smokes.ps1: no run named $($unknown -join ', ') (runs: $($smokes.Label -join ', '))" }
     $smokes = @($smokes | Where-Object { $_.Label -in $Only })
+} else {
+    # The runs that are only played when named (a long play from a saved state) are not part of the set.
+    $smokes = @($smokes | Where-Object { -not $_.Named })
 }
 
 # The build's stamp, worked out once: an edit made while the runs go cannot change what they are judged against.
@@ -138,6 +146,7 @@ while ($pending.Count -or $running) {
         $s = $pending.Dequeue()
         $how = @{ Mode = $s.Mode; Name = $s.Label; Commit = $commit }
         if ($s.Arguments) { $how.Arguments = $s.Arguments }
+        if ($s.TimeoutSeconds) { $how.TimeoutSeconds = $s.TimeoutSeconds }
         if ($s.NoResult) { $how.NoResult = $true }
         if ($Exe) { $how.Exe = (Resolve-Path $Exe).Path }
         if ($Assets) { $how.Assets = (Resolve-Path $Assets).Path }

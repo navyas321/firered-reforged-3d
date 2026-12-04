@@ -58,6 +58,8 @@ mod launcher;
 mod launcher_smoke;
 mod story_smoke;
 mod story_smoke_cascade;
+mod story_smoke_flute;
+mod story_smoke_thunder;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -1723,6 +1725,12 @@ fn input(
         if pick == Some(KeyCode::F30) {
             let mut r = session.state.rules();
             r.nickname_catch = Some(!r.nickname_after_catch());
+            session.state.rules = Some(r);
+        }
+        // REGIONAL FORMS (FV-2): the Alolan forms and their traders, or FireRed's Kanto kinds alone.
+        if pick == Some(KeyCode::F32) {
+            let mut r = session.state.rules();
+            r.regional_forms = Some(!r.regional_forms());
             session.state.rules = Some(r);
         }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.

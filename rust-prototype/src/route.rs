@@ -4,7 +4,7 @@
 //! from the south, people stand in the way), the same `World::destination` across map edges, and the same arrival
 //! on a warp tile (`Game::arrive`: the warp's map and cell, a door's threshold cleared). Nothing here moves the player:
 //! the caller presses the first direction and asks again, so people who walk are met as they stand.
-use crate::{Cell, Collision, EAST, NORTH, SOUTH, WEST, World, collision};
+use crate::{Cell, Collision, EAST, MB_STOP_SPINNING, NORTH, SOUTH, WEST, World, collision, spin_direction};
 use std::collections::{HashMap, VecDeque};
 
 /// Where a step can start: the map, the cell and the elevation the player stands at.
@@ -30,7 +30,32 @@ pub fn step(world: &World, at: &At, d: Cell) -> Option<At> {
     if distance == 2 && !world.map(&map).walkable(to) {
         return None;
     }
-    Some(arrive(world, map, to, at.elevation))
+    Some(spin(world, arrive(world, map, to, at.elevation), d))
+}
+
+/// The spinner floor (the Rocket Hideout's B2F and B3F): a step that ends on a spinner tile carries the player on the way the tile
+/// points, a step at a time, over any floor, until a wall or a person ends it or a stopping tile does (Game::entered_cell, spin_step).
+fn spin(world: &World, at: At, _came: Cell) -> At {
+    let mut at = at;
+    let mut d = match spin_direction(world.map(&at.map).behavior(at.cell)) {
+        Some(d) => d,
+        None => return at,
+    };
+    for _ in 0..200 {
+        if collision(world, &at.map, at.cell, at.elevation, d) != Collision::None {
+            break;
+        }
+        let Some((map, to)) = world.destination(&at.map, at.cell.offset(d)) else { break };
+        at = arrive(world, map, to, at.elevation);
+        let b = world.map(&at.map).behavior(at.cell);
+        if b == MB_STOP_SPINNING {
+            break;
+        }
+        if let Some(next) = spin_direction(b) {
+            d = next;
+        }
+    }
+    at
 }
 
 /// Game::arrive and update_elevation: a warp tile takes the player to its warp; a door's threshold is cleared.
@@ -120,5 +145,24 @@ mod tests {
         // Route 1's ledges are jumped one way only: the way back up from Viridian goes round them.
         assert!(route(&w, &at, "pallet", None).is_some());
         assert_eq!(route(&w, &start, "bedroom", Some(Cell(6, 6))), Some(vec![]));
+    }
+    /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to
+    /// B4F exists, every step of it is one the game takes (`step` slides the player on a spinner tile as `Game::spin_step` does), and
+    /// it ends on B4F.
+    #[test]
+    fn the_way_down_the_hideout_goes_over_its_spinner_floor() {
+        let w = world();
+        let door = w.map("rocket_hideout_b1f").warps.iter().find(|x| x.map == "celadon_game_corner").expect("the way in from the Game Corner").at;
+        let start = At { map: "rocket_hideout_b1f".into(), cell: door, elevation: w.map("rocket_hideout_b1f").elevation(door) };
+        let path = route(&w, &start, "rocket_hideout_b4f", None).expect("a way down to B4F");
+        let mut at = start.clone();
+        let mut slid = false;
+        for d in &path {
+            let next = step(&w, &at, *d).expect("each step can be taken");
+            slid |= next.map == at.map && (next.cell.0 - at.cell.0).abs() + (next.cell.1 - at.cell.1).abs() > 1;
+            at = next;
+        }
+        assert_eq!(at.map, "rocket_hideout_b4f");
+        assert!(slid, "the way goes over a spinner tile that carries the player more than one cell");
     }
 }

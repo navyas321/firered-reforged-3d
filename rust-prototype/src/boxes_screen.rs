@@ -367,7 +367,7 @@ pub(super) fn draw(
                                 grid.spawn(Node { column_gap: px(t::BOX_GAP), ..default() }).with_children(|r| {
                                     for col in 0..COLS {
                                         let k = row * COLS + col;
-                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &super::models::species_key(data, b.species)));
+                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &super::models::species_form_key(data, b.species, b.form)));
                                         parts::box_slot(r, &kit, picture, screen.cursor == Place::Box(k), held_at(Place::Box(k)), accent);
                                     }
                                 });
