@@ -9,7 +9,7 @@ Over every imported outdoor map:
 - every drawn door stands within a tenth of a tile of its entry tile's face;
 - every map drawn by its own model lists its holes (the game draws ground there);
 - no filler's centre lies within a house's or lab's ground footprint (the area model's drawn box, or the kit's prop);
-- the lists (a) blocked tiles nothing shows, (a') open tiles that look blocked, doors not known from the files, and
+- the lists (a) blocked tiles with a side nothing shows (invisible walls, D-260), (a') open tiles that look blocked, doors not known from the files, and
   ledges without a lip or a drop are no longer than tools/world_gaps_known.json says, and empty for any map it does
   not name: a map added later fails until it passes (since W2 only the kit maps' ledge drops are named);
 - every kit door (world_fill.rs kit_doors) stands on its entry tile's face and faces the open tile it is walked in
@@ -35,7 +35,8 @@ def report(assets):
 
 
 def counts(m):
-    return dict(blocked_not_drawn=len(m['blocked_not_drawn']), open_looks_blocked=len(m['open_looks_blocked']),
+    # D-260: an invisible wall is a blocked cell with a side one meets it from that nothing drawn covers (wall_faces.py): none on any map.
+    return dict(invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
                 doors_not_known=sum(1 for d in m['doors'] if not isinstance(d['door'], list)),
                 ledges_without_lip=sum(1 for x in m['ledges'] if not x['lip']),
                 ledges_without_drop=sum(1 for x in m['ledges'] if x['drop'] < 0.45))
@@ -72,7 +73,7 @@ def check(rep, known, scenery, assets):
     for i, m in rep['maps'].items():
         for f in m['filled']:
             x, z = f.get('at', f['tile'])
-            reach = r.BUSH_REACH * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0
+            reach = f.get('reach', r.BUSH_REACH) * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0
             for b in m['buildings']:
                 if r.box_gap(x, z, b) < reach - 1e-3 or (b[0] <= x <= b[1] and b[2] <= z <= b[3]):
                     bad.append(f"{i}: a {f['kind']} filler of {f['tile']} at {[x, z]} reaches into a building ({b})")
@@ -88,7 +89,7 @@ def check(rep, known, scenery, assets):
         for x, z in sorted(world_fit.building_cells(fm, m['buildings'])):
             if fm['tiles'][z][x] == 'X' and h.get('cover') and h['cover'][z][x] < 0.5:
                 bad.append(f"{i}: the game would stand a filler at {[x, z]}, a cell its building shows (cover {h['cover'][z][x]})")
-    own = {(i, tuple(b['tile'])) for i, m in rep['maps'].items() for b in m['blocked_not_drawn']}
+    own = {(i, tuple(b['tile'])) for i, m in rep['maps'].items() for b in m['faces']}
     for spot in [('pallet', (11, 0)), ('pallet', (11, 1)), ('route1', (22, 31)), ('route1', (23, 31))]:
         if spot in own:
             bad.append(f"the owner's tile {spot} shows nothing")
