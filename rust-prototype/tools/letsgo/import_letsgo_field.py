@@ -47,6 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge, door_rule  # noqa: E402
 
 SCALE = 0.01
+CAP = 0.0  # MC-12: a cave's floor and walls are never drawn higher than this (tiles) over the walking height on a cell one walks on
 PAIR_REACH = 8.0  # SF-4b
 
 # The maps the game draws Let's Go scenery on today (the README's "Let's Go scenery" column, read by
@@ -1248,6 +1249,13 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
+        def walk_cap(xt, zt):
+            # MC-12: where FireRed's cell is one to walk on (not a ledge's), what is drawn there stays at its walking height: the foot of
+            # Let's Go's rock bank reaches into the cell, and the walker would stand inside it (the walk proof's samples under the ground).
+            cell = area_rules.cell_of(xt, zt)
+            if area_rules.walkable(fm, *cell) and fm['tiles'][cell[1]][cell[0]] != 'L':
+                return terrain.sample(res, grid, xt, zt) + CAP
+            return float('inf')
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
             if area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
@@ -1285,6 +1293,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, bend=bent,
+                              cap=(lambda x, z, tx=tx, tz=tz: walk_cap(x * s + tx, z * s + tz) / s) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
                                          (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),

@@ -507,14 +507,23 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
     return moved
 
 
-def bent_positions(pos, owner, dy, bent, thing_lift):
+def bent_positions(pos, owner, dy, bent, thing_lift, cap=None):
     """MC-10: the vertices `pos` [(x, y, z)] moved: each by its part's `dy[owner[v]]`, and a vertex of a part in `bent` (a part made
-    only of floor and wall) further by thing_lift(x, z) where it stands, so a levelled floor is the model's own floor bent to it."""
-    return [(x, y + dy[owner[v]] + (thing_lift(x, z) if owner[v] in bent else 0.0), z) for v, (x, y, z) in enumerate(pos)]
+    only of floor and wall) further by thing_lift(x, z) where it stands, so a levelled floor is the model's own floor bent to it.
+    MC-12: with `cap(x, z)` (the highest y a bent vertex may have there, model units), none stands higher."""
+    out = []
+    for v, (x, y, z) in enumerate(pos):
+        y = y + dy[owner[v]]
+        if owner[v] in bent:
+            y += thing_lift(x, z)
+            if cap is not None:
+                y = min(y, cap(x, z))
+        out.append((x, y, z))
+    return out
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=False):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=False, cap=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -529,6 +538,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
     bend: with thing_lift and is_ground, the parts made only of materials `is_ground` accepts (a cave's floor and walls) are bent
     vertex by vertex by thing_lift, not dropped and not moved whole (MC-10: no hole for the game to fill where the floor is levelled).
+    cap(x, z): with `bend`, the highest y a bent vertex may have at (x, z) (model units; MC-12), else None.
     bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
     whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
     leave_out(material): True for a material that is not drawn at all (MC-5: a cave's rock-edge cards).
@@ -606,7 +616,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             dy[r] = bridge_dy
             # MC-10: with `bend`, a part made only of floor and wall (every material `is_ground` accepts) is not moved as one: each of its
             # vertices moves by thing_lift where it stands, so the floor follows the levelled ground and its walls' feet follow the floor.
-            pos = bent_positions(pos, owner, dy, bent, thing_lift)
+            pos = bent_positions(pos, owner, dy, bent, thing_lift, cap)
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1

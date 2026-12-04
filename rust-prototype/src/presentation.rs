@@ -1747,6 +1747,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 }
                 if tile == b'L' && own_ground {
                     // The ledge is the ground's own terrace face (spawn_own_ground).
+                } else if tile == b'L' && terrain && m.map_type == "MAP_TYPE_UNDERGROUND" {
+                    // MC-2: a cave's ledge cells are closed (a wall's top decoration FireRed never lets one walk): the import's own
+                    // walls and fills stand there, and no ridge of the kit's is laid over them (its striped cliff showed through).
                 } else if tile == b'L' && kit {
                     // D-360: no ground is raised; the ledge cell is a ridge rising to the ledge's height at its jump
                     // edge, with the drop face there and sloped ends where its run ends (world_fill::kit_ridge).

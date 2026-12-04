@@ -116,6 +116,8 @@ def walk(fm, hj, top, path, ledge_cells):
             worst = max(worst, s)
             if s > BIG:
                 big += 1
+                if os.environ.get('WALK_VERBOSE'):
+                    print(f'  step of {s:.2f} at ({p[0]:.2f}, {p[1]:.2f}) to ({q[0]:.2f}, {q[1]:.2f})', file=sys.stderr)
     for p in pts:
         i, j = int(math.floor((p[0] + 0.5) * res)), int(math.floor((p[1] + 0.5) * res))
         if 0 <= j < len(top) and 0 <= i < len(top[0]) and top[j][i] is not None:
@@ -138,7 +140,9 @@ def main(out, world_path, only=()):
     for mid, entry in manifest.items():
         if only and mid not in only:
             continue
-        fm = maps[mid]
+        fm_raw = fm = maps[mid]
+        if entry.get('cave'):
+            fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: a cave's closed ledge cells are wall (the importer's own reading)
         w, h = len(fm['tiles'][0]), len(fm['tiles'])
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
         top = drawn_ground(out, entry, hj, w, h)
@@ -148,7 +152,7 @@ def main(out, world_path, only=()):
                 for i, c in enumerate(row):
                     if c == '1':
                         top[j][i] = None
-        ledge = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'L']
+        ledge = [(x, z) for z, row in enumerate(fm_raw['tiles']) for x, ch in enumerate(row) if ch == 'L']
         import import_letsgo_field
         ledge += sorted(import_letsgo_field.stairs_cells(fm))      # CE-4: rock stairs are a rise like a ledge
         spots = ways(fm, maps)
