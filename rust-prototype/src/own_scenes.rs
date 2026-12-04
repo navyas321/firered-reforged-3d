@@ -688,13 +688,13 @@ mod tests {
 
     /// OS-3: the gifts as data. Each gift's kind, level and badge are FireRed's script commands: the people's conditions name
     /// the badge, the script gives that species at that level, offers only a kind the player did not choose at OAK's, and
-    /// sets its own flag once. The built ones are put on their maps; Vermilion's is data only.
+    /// sets its own flag once. All three are put on their maps (Vermilion's since 0.13.0, T-9).
     #[test]
     fn the_three_gifts_are_what_the_design_says() {
         let rows = [
             ("CERULEAN_BULBASAUR", "cerulean", "SPECIES_BULBASAUR", 12, "FLAG_BADGE02_GET", 0, "FLAG_GAME_GIFT_BULBASAUR_CERULEAN", true),
             ("ROUTE24_CHARMANDER", "route24", "SPECIES_CHARMANDER", 14, "FLAG_BADGE02_GET", 2, "FLAG_GAME_GIFT_CHARMANDER_ROUTE24", true),
-            ("VERMILION_SQUIRTLE", "vermilion", "SPECIES_SQUIRTLE", 16, "FLAG_BADGE03_GET", 1, "FLAG_GAME_GIFT_SQUIRTLE_VERMILION", false),
+            ("VERMILION_SQUIRTLE", "vermilion", "SPECIES_SQUIRTLE", 16, "FLAG_BADGE03_GET", 1, "FLAG_GAME_GIFT_SQUIRTLE_VERMILION", true),
         ];
         let actors = crate::actors::Data::source();
         let script = |label: &str| file().scripts.iter().find(|s| s.label == label).unwrap();
@@ -863,5 +863,55 @@ mod tests {
         let mut state = game(&core, Rules::modern(), &["FLAG_BADGE02_GET"], 2, 1);
         let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "route24", &boy.script).unwrap();
         assert_eq!((shown, state.party.len()), (vec![field.labels["OwnScene_Text_Route24BoyOwnKind"]], 1));
+    }
+
+    /// T-9 (D-457): after the THUNDERBADGE the woman on Vermilion's square gives a SQUIRTLE at level 16 to a player who chose BULBASAUR
+    /// or CHARMANDER, under both presets: YES, the "obtained" line, the nickname question, the Pokemon in the team (or, with the team full,
+    /// in the PC's box with FireRed's box line), the POKeDEX marked, her flag set; talked to again she only talks; before the badge she is not
+    /// there; to the player who chose SQUIRTLE she says one line and gives nothing; with the boxes full nothing is given and she can be asked
+    /// again.
+    #[test]
+    fn the_woman_in_vermilion_gives_her_squirtle_once_after_the_badge() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let (woman, squirtle) = (person("VERMILION_SQUIRTLE"), core.ids["SPECIES_SQUIRTLE"]);
+        let flag = term("FLAG_GAME_GIFT_SQUIRTLE_VERMILION").unwrap().0 as u16;
+        for rules in [Rules::firered(), Rules::modern()] {
+            for starter in [0, 2] {
+                let mut state = game(&core, rules, &["FLAG_BADGE02_GET"], starter, 1);
+                assert!(talk(&field, &core, &actor_data, &mut world, &mut state, "vermilion", &woman.script).is_none(), "not there before the THUNDERBADGE");
+                state.events.flag_set(term("FLAG_BADGE03_GET").unwrap().0 as u16);
+                let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "vermilion", &woman.script).expect("there after the badge");
+                assert_eq!(shown[0], field.labels["OwnScene_Text_VermilionWomanOffer"]);
+                assert!(shown.contains(&field.labels["OwnScene_Text_ObtainedSquirtle"]) && shown.contains(&field.labels["Text_GiveNicknameToThisMon"]), "{shown:?}");
+                assert_eq!((state.party.len(), state.party[1].species, state.party[1].level), (2, squirtle, 16), "{rules:?}");
+                assert!(state.pokedex.caught_national(7) && state.events.flag_get(flag), "the POKeDEX is marked and her flag is set");
+                let again = talk(&field, &core, &actor_data, &mut world, &mut state, "vermilion", &woman.script).unwrap();
+                assert_eq!((again, state.party.len()), (vec![field.labels["OwnScene_Text_VermilionWomanGiven"]], 2), "once");
+                // The team full: the box, with FireRed's own line.
+                let mut full = game(&core, rules, &["FLAG_BADGE03_GET"], starter, 6);
+                let shown = talk(&field, &core, &actor_data, &mut world, &mut full, "vermilion", &woman.script).unwrap();
+                assert!(shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "{shown:?}");
+                let boxed: Vec<_> = full.storage.boxes.iter().flatten().flatten().collect();
+                let in_box = boxed[0].clone().into_pokemon(&core).unwrap();
+                assert_eq!((full.party.len(), boxed.len(), in_box.species, in_box.level), (6, 1, squirtle, 16), "{rules:?}");
+                assert!(full.events.flag_get(flag));
+            }
+            // The boxes full too: nothing is given and the flag stays clear.
+            let mut state = game(&core, rules, &["FLAG_BADGE03_GET"], 0, 6);
+            let filler = state.party[0].clone();
+            for b in state.storage.boxes.iter_mut() {
+                for slot in b.iter_mut() {
+                    *slot = Some(filler.clone().into());
+                }
+            }
+            let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "vermilion", &woman.script).unwrap();
+            assert!(shown.contains(&field.labels["Text_NoMoreRoomForPokemon"]), "{shown:?}");
+            assert!(!state.events.flag_get(flag) && !state.pokedex.caught_national(7), "nothing given, she can be asked again");
+        }
+        // The one who chose SQUIRTLE at OAK's is told one line and given nothing.
+        let mut state = game(&core, Rules::modern(), &["FLAG_BADGE03_GET"], 1, 1);
+        let shown = talk(&field, &core, &actor_data, &mut world, &mut state, "vermilion", &woman.script).unwrap();
+        assert_eq!((shown, state.party.len()), (vec![field.labels["OwnScene_Text_VermilionWomanOwnKind"]], 1));
     }
 }

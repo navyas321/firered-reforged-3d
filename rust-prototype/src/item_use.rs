@@ -699,6 +699,37 @@ pub fn battle_bag(data: &Data, item: u16) -> BattleBag {
     }
 }
 
+/// VAR_REPEL_STEP_COUNT (include/constants/vars.h): the steps a REPEL still works for. The field's step counts it down
+/// (`Events::update_repel_counter`) and the encounter roll reads it (field_screen.rs).
+pub const VAR_REPEL_STEP_COUNT: u16 = 0x4020;
+
+/// What FieldUseFunc_Repel (item_use.c 550-571) did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepelUse {
+    /// An earlier REPEL is still working: nothing is used up (gText_RepelEffectsLingered).
+    Lingered,
+    /// The item is used up and the count is its steps (the item's hold-effect parameter: 100, 200, 250).
+    Used { steps: u16 },
+}
+
+/// FieldUseFunc_Repel / Task_UseRepel: with no REPEL working, the count is set to the item's steps and one of the item is used
+/// up; with one working, nothing happens. None for an item that is not a REPEL (its fieldUseFunc says), or one the bag lacks.
+pub fn use_repel(data: &Data, state: &mut crate::core::State, item: u16) -> Option<RepelUse> {
+    let fields = &data.items.get(&item)?.fields;
+    if fields.get("fieldUseFunc").and_then(|v| v.as_str()) != Some("FieldUseFunc_Repel") {
+        return None;
+    }
+    if state.events.var_get(VAR_REPEL_STEP_COUNT).ok()? != 0 {
+        return Some(RepelUse::Lingered);
+    }
+    let steps = u16::try_from(fields.get("holdEffectParam").and_then(|v| v.as_u64())?).ok()?;
+    if !state.bag.remove(data, item, 1) {
+        return None;
+    }
+    state.events.var_set(VAR_REPEL_STEP_COUNT, steps).ok()?;
+    Some(RepelUse::Used { steps })
+}
+
 /// A count of what the table holds, by what each row does (for the tests): item id -> kind.
 pub fn kinds(data: &Data) -> HashMap<u16, Kind> {
     data.item_effects.iter().map(|(item, row)| (*item, kind(row))).collect()
@@ -1053,6 +1084,35 @@ sharply rose!".to_string()]);
                 assert!(row(&data, item).is_some(), "item {item} has a battle use for a Pokemon but no effect row");
             }
         }
+    }
+
+    /// FieldUseFunc_Repel (item_use.c 550-571): the three REPELs set their own steps (100, 200, 250) and are used up; while one
+    /// works a second does nothing and is kept; the field's own step count then counts it down to the end; no other item answers.
+    #[test]
+    fn a_repel_sets_its_steps_is_used_up_and_a_second_lingers() {
+        let d = Data::source();
+        let mut state = crate::core::State::new(&d, 1, 2);
+        for (name, steps) in [("ITEM_REPEL", 100), ("ITEM_SUPER_REPEL", 200), ("ITEM_MAX_REPEL", 250)] {
+            let id = d.ids[name];
+            assert!(state.bag.add(&d, &mut state.events, id, 2), "{name}");
+            assert_eq!(use_repel(&d, &mut state, id), Some(RepelUse::Used { steps }), "{name}");
+            assert_eq!(state.events.var_get(VAR_REPEL_STEP_COUNT), Ok(steps), "{name}");
+            assert!(state.bag.has(&d, id, 1) && !state.bag.has(&d, id, 2), "{name}: one is used up");
+            // A second while it works: FireRed's "lingered" line, the count and the item untouched.
+            assert_eq!(use_repel(&d, &mut state, id), Some(RepelUse::Lingered), "{name}");
+            assert_eq!(state.events.var_get(VAR_REPEL_STEP_COUNT), Ok(steps));
+            assert!(state.bag.has(&d, id, 1) && !state.bag.has(&d, id, 2));
+            // The field's step count (UpdateRepelCounter) runs it out; the last step asks for "REPEL's effect wore off".
+            for _ in 1..steps {
+                assert_eq!(state.events.update_repel_counter(false, false), Ok(false));
+            }
+            assert_eq!(state.events.update_repel_counter(false, false), Ok(true), "{name}: the last step");
+            assert_eq!(state.events.var_get(VAR_REPEL_STEP_COUNT), Ok(0));
+        }
+        let potion = d.ids["ITEM_POTION"];
+        assert!(state.bag.add(&d, &mut state.events, potion, 1));
+        assert_eq!(use_repel(&d, &mut state, potion), None);
+        assert!(state.bag.has(&d, potion, 1));
     }
 
     #[test]

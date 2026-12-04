@@ -1,0 +1,224 @@
+//! Riding a Pokemon in the field (design 0.13.0 RD-2 to RD-5, RD-8; step R6): FireRed's bicycle rules for Let's Go's look.
+//!
+//! FireRed's own lines this stands on (all read at the pinned decomp):
+//! - bike.c GetOnOffBike: the BICYCLE (or the RIDE entry) toggles the avatar between on foot and on the bike; the bike song
+//!   starts only where Overworld_MusicCanOverrideMapMusic allows (not Victory Road, Route 23, the Indigo Plateau);
+//! - item_use.c FieldUseFunc_Bike: allowed only where the map's header says `allow_cycling` (Overworld_IsBikingAllowed) and
+//!   the tile does not forbid it (IsBikingDisallowedByPlayer: MB_RUNNING_DISALLOWED); otherwise "OAK: {PLAYER}! This isn't
+//!   the time to use that!" (gText_OakForbidsUseOfItemHere);
+//! - overworld.c GetAdjustedInitialTransitionFlags: a warp into a map that does not allow cycling puts the player on foot;
+//! - bike.c BikeTransition_MoveDirection: the bike moves with PlayerWalkFast (MOVE_SPEED_FAST_2, six ticks a tile), a ledge is
+//!   jumped as on foot (PlayerJumpLedge);
+//! - wild_encounter.c DoWildEncounterRateTest: the encounter rate is 80 percent while on the bike (encounter.rs `cycling`);
+//! - a battle leaves the avatar's flags alone, so he is on the bike again after it: the mount stays set through a battle and
+//!   is only not drawn there;
+//! - a script's applymovement on the player keeps the bike flags: only some scripts (ForcePlayerOntoBike, surfing, stairs)
+//!   change them, so a scripted walk does not get him off here either;
+//! - bike.c BikeInputHandler_Normal and _Turning: an input that differs from the way he faces, while he is not moving, turns him
+//!   (BikeTransition_TurnDirection = PlayerFaceDirection: one frame) and the next frame he moves; an input while he is moving
+//!   moves him at once in that direction;
+//! - the avatar's state (on the bike) is kept in the save (the owner's ruling for 0.13.0): the mount is saved with the Pokemon's\n//!   own identity (slot, kind, personality), and a load puts him on it only while that Pokemon is still in that slot and has not\n//!   fainted (still_ridden, RD-8), and the map allows cycling; else on foot;
+//! - NOT built here, said plainly: gText_CantDismountBike ("You can't dismount your BIKE here.") and the cycling road's
+//!   pull-down tiles (MB_CYCLING_ROAD_PULL_DOWN, BikeTransition_Downhill) go with the Cycling Road step; the rails likewise.
+//! The speed a kind moves at comes from the ride-walk speed its pack carries (riding.json's one line, `fast_line_mps`).
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+struct Rules {
+    fast_line_mps: f32,
+    bicycle_ticks: u8,
+    run_ticks: u8,
+    no_song_sections: Vec<String>,
+}
+
+fn rules() -> &'static Rules {
+    static RULES: std::sync::OnceLock<Rules> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| serde_json::from_str(include_str!("../riding.json")).expect("riding.json"))
+}
+
+/// The Pokemon the player is riding (the avatar's state in FireRed's terms: the bike's flag), as the party Pokemon itself: the slot
+/// it stands in and its personality (`pid`), so a reorder, a faint or a release ends the ride (`still_ridden`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mount {
+    /// The kind's species number (FireRed's).
+    pub species: u16,
+    /// It moves at FireRed's bicycle speed (else at the run's).
+    pub fast: bool,
+    /// The party slot it stands in and its personality value (the Pokemon's own identity).
+    pub slot: u8,
+    pub pid: u32,
+}
+
+impl Mount {
+    /// A mount of `species` in party slot `slot` with personality `pid`, whose ride-walk speed (metres a second at the size it was
+    /// made, from the importer) is `speed_mps`.
+    pub fn new(species: u16, speed_mps: f32, slot: usize, pid: u32) -> Self {
+        Self { species, fast: speed_mps.is_finite() && speed_mps >= rules().fast_line_mps, slot: u8::try_from(slot).unwrap_or(u8::MAX), pid }
+    }
+    /// The BICYCLE itself (RD-7: with no Pokemon to ride he rides the bicycle Let's Go's Bike Shop shows): species 0 and no slot,
+    /// at FireRed's bicycle speed whatever the speed the files give it.
+    pub fn bicycle() -> Self {
+        Self { species: Self::BICYCLE, fast: true, slot: u8::MAX, pid: 0 }
+    }
+    /// The species number the bicycle goes by (no Pokemon has it); RED's riding motions on it are Ride0000Idle and Ride0000Walk.
+    pub const BICYCLE: u16 = 0;
+    /// Ticks a tile takes: six at the bicycle's speed, eight at the run's.
+    pub fn ticks_per_tile(self) -> u8 {
+        if self.fast { rules().bicycle_ticks } else { rules().run_ticks }
+    }
+    /// He is still on this one: the Pokemon in that slot is the same one (its personality and kind) and has not fainted. The
+    /// bicycle belongs to no party slot: he stays on it.
+    pub fn still_ridden(self, party: &[(u16, u32, u16)]) -> bool {
+        self.species == Self::BICYCLE
+            || party.get(usize::from(self.slot)).is_some_and(|&(species, pid, hp)| species == self.species && pid == self.pid && hp > 0)
+    }
+}
+
+/// What a tile does to a bike (FieldUseFunc_Bike and GetBikeCollisionAt as one table): MB_RUNNING_DISALLOWED forbids riding on it
+/// (MetatileBehaviorForbidsBiking: impassable for the bike, and no getting on there), MB_CRACKED_ICE is ridden onto whatever
+/// else stands in the way (the bike's collision answers COLLISION_COUNT there); every other tile is as for walking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BikeTile {
+    Plain,
+    Forbidden,
+    Passes,
+}
+
+/// metatile_behaviors.h: MB_RUNNING_DISALLOWED and MB_CRACKED_ICE.
+pub const MB_RUNNING_DISALLOWED: u16 = 0x0A;
+pub const MB_CRACKED_ICE: u16 = 0x27;
+
+pub fn bike_tile(behavior: u16) -> BikeTile {
+    match behavior {
+        MB_RUNNING_DISALLOWED => BikeTile::Forbidden,
+        MB_CRACKED_ICE => BikeTile::Passes,
+        _ => BikeTile::Plain,
+    }
+}
+
+/// The song FireRed plays on the bike may not replace the map's in these region sections (Overworld_MusicCanOverrideMapMusic:
+/// MAPSEC_KANTO_VICTORY_ROAD, MAPSEC_ROUTE_23, MAPSEC_INDIGO_PLATEAU), read from the map's own `region_map_section`.
+pub fn bike_song_allowed(region_section: &str) -> bool {
+    !rules().no_song_sections.iter().any(|m| m == region_section)
+}
+
+/// Whether RED is drawn on his mount: not in a battle (it starts with RED off and the mount away; FireRed's avatar flags are
+/// untouched by a battle, so he is on again after it, with no further step).
+pub fn rider_shown(mounted: bool, battle_active: bool) -> bool {
+    mounted && !battle_active
+}
+
+/// The speed line, metres a second (riding.json).
+pub fn fast_line_mps() -> f32 {
+    rules().fast_line_mps
+}
+
+/// The game's own camera (presentation.rs): the vertical field of view, the pitch and the longest boom, and what a ridden mount may
+/// ask of it.
+pub const CAMERA_FOV: f32 = 60. * std::f32::consts::PI / 180.;
+pub const CAMERA_PITCH: f32 = 0.42;
+pub const CAMERA_BOOM: f32 = 4.6;
+/// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
+pub const CAMERA_TARGET: f32 = 1.15;
+/// RED's head clears the mount's top by this much (metres), and a point must be inside this share of the half view (the margin).
+pub const HEAD_ABOVE_TOP_M: f32 = 0.3;
+pub const VIEW_SHARE: f32 = 0.9;
+
+/// How far above its axis a point `dy` above the target shows in a view whose eye stands `boom` from the target at `pitch`.
+fn angle_of(dy: f32, boom: f32, pitch: f32) -> f32 {
+    let along = boom - dy * pitch.sin();
+    let across = dy * pitch.cos();
+    across.abs().atan2(along)
+}
+
+/// The camera's look-at height above the feet and its boom for a rider whose mount tops out at `top_m` (the ride pose's highest
+/// point at the size it is drawn): one rule for every mount. On foot (`top_m` 0) it is the game's own (1.15, 4.6). Else the target
+/// is the middle of RED and his mount and the boom is the shortest, from the game's own 4.6 outward, that keeps the mount's feet and
+/// RED's head (HEAD_ABOVE_TOP_M over the top) inside VIEW_SHARE of the half view at the game's own pitch.
+pub fn framing(top_m: f32) -> (f32, f32) {
+    if !top_m.is_finite() || top_m <= 0. {
+        return (CAMERA_TARGET, CAMERA_BOOM);
+    }
+    let head = top_m + HEAD_ABOVE_TOP_M;
+    let target = CAMERA_TARGET.max(head / 2.);
+    let half = CAMERA_FOV / 2. * VIEW_SHARE;
+    let mut boom = CAMERA_BOOM;
+    while boom < 60. && (angle_of(head - target, boom, CAMERA_PITCH) > half || angle_of(-target, boom, CAMERA_PITCH) > half) {
+        boom += 0.1;
+    }
+    (target, boom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_speed_line_sorts_kinds_into_firered_s_two_speeds() {
+        // Let's Go's own ride-walk speeds: ARCANINE 8.0, MACHAMP 6.0 (on the line), STARMIE 4.2, SNORLAX 4.0.
+        assert_eq!(Mount::new(59, 8.0, 0, 1).ticks_per_tile(), 6);
+        assert_eq!(Mount::new(68, 6.0, 0, 1).ticks_per_tile(), 6, "at the line is fast");
+        assert_eq!(Mount::new(121, 4.2, 0, 1).ticks_per_tile(), 8);
+        assert_eq!(Mount::new(143, 4.0, 0, 1).ticks_per_tile(), 8);
+        assert_eq!(Mount::new(1, f32::NAN, 0, 1).ticks_per_tile(), 8, "no usable speed: the run's");
+    }
+
+    #[test]
+    fn he_is_on_the_same_pokemon_only() {
+        let m = Mount::new(59, 8.0, 1, 0xBEEF);
+        let party = [(25, 7, 20), (59, 0xBEEF, 30)];
+        assert!(m.still_ridden(&party));
+        assert!(!m.still_ridden(&[(25, 7, 20), (59, 0xBEEF, 0)]), "fainted (poison in the field)");
+        assert!(!m.still_ridden(&[(59, 0xBEEF, 30), (25, 7, 20)]), "a reorder moved him");
+        assert!(!m.still_ridden(&[(25, 7, 20), (59, 0xCAFE, 30)]), "another one of the kind in the slot");
+        assert!(!m.still_ridden(&[(25, 7, 20)]), "released or boxed");
+    }
+
+    /// Overworld_MusicCanOverrideMapMusic (overworld.c): the sections it names are the ones riding.json lists; the C is read where the
+    /// decomp is on this machine (CI and the data steps fetch it), else this check says it is skipped.
+    #[test]
+    fn the_bike_song_exclusions_are_the_c_s() {
+        let path = std::path::Path::new("reference/pokefirered/src/overworld.c");
+        let Ok(text) = std::fs::read_to_string(path) else {
+            eprintln!("SKIPPED the_bike_song_exclusions_are_the_c_s: the decomp is not here");
+            return;
+        };
+        let from = text.find("bool32 Overworld_MusicCanOverrideMapMusic").expect("the function");
+        let body = &text[from..from + text[from..].find("\n}\n").unwrap()];
+        let mut c: Vec<&str> = body.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).filter(|w| w.starts_with("MAPSEC_")).collect();
+        c.sort_unstable();
+        let mut ours: Vec<&str> = rules().no_song_sections.iter().map(String::as_str).collect();
+        ours.sort_unstable();
+        assert_eq!(c, ours);
+        for section in &c {
+            assert!(!bike_song_allowed(section));
+        }
+        assert!(bike_song_allowed("MAPSEC_ROUTE_1"));
+    }
+
+    #[test]
+    fn the_bike_s_tiles_are_firered_s() {
+        assert_eq!(bike_tile(0x0A), BikeTile::Forbidden);
+        assert_eq!(bike_tile(0x27), BikeTile::Passes);
+        assert_eq!(bike_tile(0x02), BikeTile::Plain);
+    }
+
+    /// Every land rider the made files give (the measured tops of their ride poses at the size they are made, metres: the facts file
+    /// research/ride-motions-facts) keeps RED's head and the mount's feet inside the view at the game's own pitch, with the margin
+    /// stated above (HEAD_ABOVE_TOP_M over the top, inside VIEW_SHARE of the half view), by one function.
+    #[test]
+    fn the_camera_keeps_red_in_view_on_every_land_rider() {
+        let tops = [("CHARIZARD", 2.29), ("PERSIAN", 0.99), ("ARCANINE", 2.02), ("MACHAMP", 1.52), ("RAPIDASH", 1.82), ("DODRIO", 1.81), ("HAUNTER", 2.18),
+            ("ONIX", 5.08), ("RHYHORN", 1.0), ("RHYDON", 1.85), ("KANGASKHAN", 2.26), ("STARMIE", 1.16), ("TAUROS", 1.45), ("AERODACTYL", 2.93),
+            ("SNORLAX", 2.03), ("DRAGONITE", 2.6)];
+        for (name, top) in tops {
+            let (target, boom) = framing(top);
+            let half = CAMERA_FOV / 2.;
+            assert!(angle_of(top + HEAD_ABOVE_TOP_M - target, boom, CAMERA_PITCH) <= half * VIEW_SHARE + 1e-4, "{name}: head");
+            assert!(angle_of(-target, boom, CAMERA_PITCH) <= half * VIEW_SHARE + 1e-4, "{name}: feet");
+            assert!(boom >= CAMERA_BOOM && boom < 40., "{name}: boom {boom}");
+        }
+        assert_eq!(framing(0.), (CAMERA_TARGET, CAMERA_BOOM), "on foot the game's own");
+        assert!(framing(5.08).1 > framing(2.02).1, "a taller mount stands the eye further off");
+    }
+}

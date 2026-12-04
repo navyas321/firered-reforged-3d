@@ -23,6 +23,32 @@ pub struct Species {
     #[serde(default)]
     pub evolutions: Vec<(String, u16, u16)>,
 }
+/// IsOtherTrainer (pokemon.c 5974-5990), THE test of "not the player's": the original trainer's number differs from the player's,
+/// or (the same number) its name does. A Pokemon with no name of its own (`ot_name` None) carries the player's.
+pub fn is_other_trainer(ot_id: u32, ot_name: Option<&str>, trainer_id: u32, player_name: &str) -> bool {
+    ot_id != trainer_id || ot_name.is_some_and(|name| name != player_name)
+}
+/// One row of FireRed's in-game trade table (src/data/ingame_trades.h, struct InGameTrade in trade_scene.c), FireRed's side of every
+/// conditional (tools/import_core.py), by the trade's number (constants/trade.h INGAME_TRADE_*). Species and item are core ids.
+/// `conditions` (the contest conditions in C's order COOL, BEAUTY, CUTE, SMART, TOUGH), `sheen` and `mail_num` are the file's own;
+/// the game has no contests and no mail, so nothing reads them yet.
+#[derive(Clone, Debug, Deserialize)]
+pub struct InGameTrade {
+    pub key: String,
+    pub nickname: String,
+    pub species: u16,
+    pub ivs: [u8; 6],
+    pub ability_num: u8,
+    pub ot_id: u32,
+    pub conditions: [u8; 5],
+    pub personality: u32,
+    pub held_item: u16,
+    pub mail_num: u8,
+    pub ot_name: String,
+    pub ot_female: bool,
+    pub sheen: u8,
+    pub requested_species: u16,
+}
 /// PlayTrainerEncounterMusic's switch (battle_setup.c), as imported: the song of each kind of encounter music.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct EncounterSongs {
@@ -136,6 +162,12 @@ pub struct Data {
     /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
     #[serde(default)]
     pub tm_moves: Vec<u16>,
+    /// FireRed's in-game trades, by trade number (sInGameTrades): what each asks and gives.
+    #[serde(default)]
+    pub in_game_trades: Vec<InGameTrade>,
+    /// gSpeciesNames (species_names.h) by species: the names FireRed's own texts say ("MR. MIME").
+    #[serde(default)]
+    pub species_labels: HashMap<u16, String>,
     /// Every list a script asks (script_menu.c's multichoice sets and field_specials.c's ListMenu lists), rows as FireRed's
     /// build shows them: tools/import_core.py, choice_list.rs.
     #[serde(default)]
@@ -191,6 +223,18 @@ impl Text {
     }
 }
 impl Data {
+    /// A kind's name as FireRed's texts say it (gSpeciesNames, species_names.h: "MR. MIME", "FARFETCH'D", "NIDORAN" with its sign):
+    /// the ONE table every place that shows a kind's name reads. A kind the table has no row for: its id's own name.
+    pub fn species_label(&self, species: u16) -> String {
+        self.species_labels.get(&species).cloned().unwrap_or_else(|| self.species_id_name(species))
+    }
+    /// A kind's name from its id ("SPECIES_NIDORAN_F" -> "NIDORAN F"): a key and a spelling for what is not shown, never a shown name.
+    pub fn species_id_name(&self, species: u16) -> String {
+        self.ids
+            .iter()
+            .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
+            .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
+    }
     /// CanMonLearnTMHM (pokemon.c 5722): whether the kind can learn machine `tm` (0 is TM01, 50 is HM01).
     pub fn can_learn_tmhm(&self, species: u16, tm: usize) -> bool {
         let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
@@ -404,6 +448,24 @@ pub enum OtId {
 fn default_poke_ball() -> u16 {
     4
 }
+/// A place to warp to: the map and the cell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EscapeWarp {
+    pub map: String,
+    pub cell: [i32; 2],
+}
+
+/// PC_ITEMS_COUNT (include/constants/global.h): the PC's item slots.
+pub const PC_ITEMS_COUNT: usize = 30;
+/// ITEM_POTION's number (include/constants/items.h).
+pub const ITEM_POTION_ID: u16 = 13;
+/// NewGameInitPCItems (player_pc.c 112-120): a new game's PC holds one POTION. A save made before the PC's item storage worked has
+/// no such list and loads with this one: the player never could have taken it, so FireRed's start state is right for him.
+pub fn starting_pc_items() -> Vec<Slot> {
+    let mut slots = vec![Slot::default(); PC_ITEMS_COUNT];
+    slots[0] = Slot { item: ITEM_POTION_ID, quantity: 1 };
+    slots
+}
 fn default_respawn() -> u16 {
     1
 }
@@ -430,6 +492,11 @@ pub struct Pokemon {
     /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// The original trainer's name when it is not the player: a Pokemon from an in-game trade (trade_scene.c
+    /// CreateInGameTradePokemonInternal sets MON_DATA_OT_NAME). None for every Pokemon the player caught, was given or bought;
+    /// it is then the player's own. Optional in the save: absent for them, so the save format number is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ot_name: Option<String>,
     /// Level-up moves the battles can't run yet, as `[move, level due]` in the order they were due
     /// (BL-2967, D-57): offered once a version runs them (`learn.rs`). Optional in the save: absent when
     /// empty, so the save format number is unchanged.
@@ -571,6 +638,7 @@ impl Pokemon {
             status: 0,
             poke_ball: data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4),
             nickname: None,
+            ot_name: None,
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
         };
@@ -594,6 +662,31 @@ impl Pokemon {
         }
         mon.recalculate(data)?;
         Ok(mon)
+    }
+    /// IsTradedMon (pokemon.c 5965): its original trainer is not the player (`is_other_trainer`).
+    pub fn is_other_trainer(&self, trainer_id: u32, player_name: &str) -> bool {
+        is_other_trainer(self.ot_id, self.ot_name.as_deref(), trainer_id, player_name)
+    }
+    /// The name of its original trainer as the Summary shows it: its own, else the player's.
+    pub fn ot_name_or<'a>(&'a self, player_name: &'a str) -> &'a str {
+        self.ot_name.as_deref().unwrap_or(player_name)
+    }
+    /// CreateInGameTradePokemonInternal (trade_scene.c 2456): in-game trade `index`'s Pokemon at `level` (the level of the one
+    /// the player sends): CreateMon with the row's personality and OT ID and random IVs, then the row's IVs, nickname, OT name,
+    /// ability and held item, the stats worked out again (CalculateMonStats) and the Pokemon at full HP. Its friendship is
+    /// 70, as TradeMons (trade_scene.c 1073) makes it when it becomes the player's.
+    pub fn from_in_game_trade(data: &Data, rng: &mut Rng, index: usize, level: u8, player_id: u32) -> Result<Self, String> {
+        let row = data.in_game_trades.get(index).ok_or("There is no such in-game trade")?;
+        let mut mon = Self::create(data, rng, row.species, level, 32, Some(row.personality), OtId::Preset(row.ot_id), player_id)?;
+        mon.ivs = row.ivs;
+        mon.nickname = Some(row.nickname.clone());
+        mon.ot_name = Some(row.ot_name.clone());
+        mon.ability_num = row.ability_num;
+        mon.held_item = row.held_item;
+        mon.recalculate(data)?;
+        mon.hp = mon.stats[0];
+        // TradeMons (1071-1075) sets the friendship of what a trade brings to 70; nothing changes it between here and the swap.
+        Ok(Self { friendship: 70, ..mon })
     }
     /// pokemon.c:MonRestorePP/BoxMonRestorePP.
     pub fn restore_pp(&mut self, data: &Data) -> Result<(), String> {
@@ -669,6 +762,9 @@ pub struct BoxPokemon {
     /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// As on `Pokemon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ot_name: Option<String>,
     /// As on `Pokemon`: kept while it is in the PC.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_moves: Vec<[u16; 2]>,
@@ -703,6 +799,7 @@ impl BoxPokemon {
             status: 0,
             poke_ball: self.poke_ball,
             nickname: self.nickname,
+            ot_name: self.ot_name,
             owed_moves: self.owed_moves,
             forgotten: self.forgotten,
         };
@@ -740,6 +837,7 @@ impl From<Pokemon> for BoxPokemon {
             held_item: mon.held_item,
             poke_ball: mon.poke_ball,
             nickname: mon.nickname,
+            ot_name: mon.ot_name,
             owed_moves: mon.owed_moves,
             forgotten: mon.forgotten,
             kept: None,
@@ -906,6 +1004,12 @@ impl Pokedex {
 pub struct Slot {
     pub item: u16,
     pub quantity: u16,
+}
+impl Slot {
+    /// The slot holds an item with a count: the one test every list of a BAG's or the PC's slots is built by.
+    pub fn holds(&self) -> bool {
+        self.item != 0 && self.quantity > 0
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Bag {
@@ -1140,6 +1244,10 @@ pub struct State {
     pub play_seconds: u64,
     #[serde(default = "default_respawn")]
     pub respawn: u16,
+    /// FireRed's escape warp (see lib.rs Game::escape_warp). Absent in a save made before it: None, and the ESCAPE ROPE
+    /// then takes the player to the last healing place (escape::destination).
+    #[serde(default)]
+    pub escape_warp: Option<EscapeWarp>,
     /// The moves Pokemon passed in a version that taught none (0.4.0) are owed (learn::catch_up). Absent
     /// in older saves, so the catch-up runs once when one loads; a new game starts with it done.
     #[serde(default)]
@@ -1174,10 +1282,16 @@ pub struct State {
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
     pub selected_ball: u16,
+    /// The PC's item storage (FireRed's pcItems, 30 slots): the bedroom PC's POTION to start with (`starting_pc_items`).
+    #[serde(default = "starting_pc_items")]
+    pub pc_items: Vec<Slot>,
     /// gSaveBlock1.savedMusic (overworld.c): the song a script saved (savebgm, playbgm with save) that every map load plays instead
     /// of the map's own. 0: none. Absent in an older save, which reads as none.
     #[serde(default)]
     pub saved_music: u16,
+    /// gSaveBlock1Ptr->registeredItem (item_menu.c): the key item the BAG's REGISTER put on SELECT; 0 none. Absent in an older save.
+    #[serde(default)]
+    pub registered_item: u16,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1430,13 +1544,51 @@ impl State {
                 self.party = now.party.clone();
                 self.storage = now.storage.clone();
             }
-            PlayersScreen::ItemStorage => self.bag = now.bag.clone(),
+            PlayersScreen::ItemStorage => {
+                self.bag = now.bag.clone();
+                self.pc_items = now.pc_items.clone();
+            }
             PlayersScreen::Shop => {
                 self.bag = now.bag.clone();
                 self.money = now.money;
             }
             PlayersScreen::Naming => self.party = now.party.clone(),
         }
+    }
+    /// CountItemsInPC (item.c 353).
+    pub fn pc_count(&self) -> usize {
+        self.pc_items.iter().filter(|s| s.holds()).count()
+    }
+    /// AddPCItem (item.c 385): onto the stack of the same item (up to 999), else the first empty slot.
+    pub fn pc_add(&mut self, item: u16, count: u16) -> bool {
+        if let Some(s) = self.pc_items.iter_mut().find(|s| s.item == item) {
+            if u32::from(s.quantity) + u32::from(count) > 999 {
+                return false;
+            }
+            s.quantity += count;
+            return true;
+        }
+        let Some(s) = self.pc_items.iter_mut().find(|s| s.item == 0) else { return false };
+        *s = Slot { item, quantity: count };
+        true
+    }
+    /// RemovePCItem (item.c 416).
+    pub fn pc_remove(&mut self, item: u16, count: u16) {
+        if item == 0 {
+            return;
+        }
+        if let Some(s) = self.pc_items.iter_mut().find(|s| s.item == item) {
+            s.quantity = s.quantity.saturating_sub(count);
+            if s.quantity == 0 {
+                s.item = 0;
+            }
+        }
+    }
+    /// ItemPcCompaction (item.c 439): the filled slots first, in their order.
+    pub fn pc_compact(&mut self) {
+        let (mut full, empty): (Vec<Slot>, Vec<Slot>) = self.pc_items.drain(..).partition(Slot::holds);
+        full.extend(empty);
+        self.pc_items = full;
     }
     /// A map has been loaded (a warp, a door, a crossing from one area to the next) or a save has: FireRed's
     /// ClearTempFieldEventData (overworld.c 762 and 797), so a temporary flag lives one map visit as the scripts expect.
@@ -1620,6 +1772,7 @@ impl State {
             play_seconds: 0,
             moves_caught_up: true,
             respawn: default_respawn(),
+            escape_warp: None,
             met_here: Default::default(),
             rules: Some(Rules::modern()),
             play: None,
@@ -1627,9 +1780,15 @@ impl State {
             rival_name: None,
             pp_modern: data.modern_numbers,
             selected_ball: default_poke_ball(),
+            pc_items: starting_pc_items(),
             saved_music: 0,
+            registered_item: 0,
             pc_box_to_send_mon: 0,
         }
+    }
+    /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.
+    pub fn is_other_trainer(&self, mon: &Pokemon) -> bool {
+        mon.is_other_trainer(self.trainer_id, self.player_name())
     }
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
     pub fn player_name(&self) -> &str {
@@ -2577,6 +2736,18 @@ pub(crate) mod friendship_tests {
         low.add_friendship(&data, -10);
         assert_eq!(low.friendship, 0);
         assert_eq!([3, 5, 2, -5].map(|d| soothe_bell_delta(d, true)), [4, 7, 3, -5]);
+    }
+
+    /// IsOtherTrainer (pokemon.c 5974-5990), the one test of "not the player's" (the experience rule, the Summary's OT, the Name Rater's
+    /// refusal IsMonOTIDNotPlayers / IsMonOTNameNotPlayers, obedience): another number is another trainer; the same number with another
+    /// name is too; a Pokemon with no name of its own carries the player's.
+    #[test]
+    fn not_the_players_is_the_c_s_test_of_number_and_name() {
+        assert!(!is_other_trainer(5, None, 5, "RED"), "one the player caught");
+        assert!(!is_other_trainer(5, Some("RED"), 5, "RED"), "same number, same name");
+        assert!(is_other_trainer(5, Some("BLUE"), 5, "RED"), "same number, another name");
+        assert!(is_other_trainer(6, None, 5, "RED"), "another number");
+        assert!(is_other_trainer(1985, Some("REYLEY"), 5, "RED"), "REYLEY's MIMIEN");
     }
 
     /// No place outside the core rule writes a friendship number: every change goes through `adjust_friendship` (an event's

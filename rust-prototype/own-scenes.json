@@ -53,9 +53,8 @@
       "local_id": 202,
       "when": [{"flag": "FLAG_BADGE03_GET", "set": true}],
       "script": "OwnScene_VermilionCity_WomanSquirtle",
-      "built": false,
-      "not_built": "Vermilion City's story is a later release: the person is written here and tested as data only, and is not put on the map.",
-      "why": "Gift starter D-457 ST-6: SQUIRTLE, level 16, once the THUNDERBADGE is held, on the open square below the Pokemon Center."
+      "built": true,
+      "why": "Gift starter D-457 ST-6: SQUIRTLE, level 16, once the THUNDERBADGE is held, on the open square below the Pokemon Center (built in 0.13.0, T-9, with Vermilion's story)."
     }
   ],
   "scripts": [

@@ -47,6 +47,8 @@ pub(super) struct TeamSmoke {
     strip: bool,
     strip_case: usize,
     strip_shot: usize,
+    /// The team slot the trade's ABRA stands in.
+    trade_slot: usize,
     /// The old man's lesson through its own script (every run but one with `--no-old-man-lesson`): the state before it, the lines the battle showed, and
     /// the pictures taken (a bit each).
     lesson: bool,
@@ -90,6 +92,12 @@ impl TeamSmoke {
 
 /// The evolution scene's pictures (--evolution-strip): the kind, what it evolves into, its level, whether the case is stopped.
 const STRIP: [(&str, &str, usize, bool); 3] = [("SPECIES_WEEDLE", "KAKUNA", 7, false), ("SPECIES_CHARMANDER", "CHARMELEON", 16, false), ("SPECIES_WEEDLE", "KAKUNA", 7, true)];
+
+/// The moments of an in-game trade the stills are taken at (seconds into its scene), then one more when "Take good care" waits for A:
+/// the first line, the ball taking the Pokemon in, the balls crossing, the other ball bouncing, the new Pokemon out of its ball.
+const TRADE_STILLS: [f32; 5] = [0.7, 1.9, 3.9, 5.1, 7.0];
+/// What the line of each of the six stills says (FireRed's, evolution_screen::trade_line).
+const TRADE_LINES: [&str; 6] = ["will be\nsent to REYLEY.", "Bye-bye,", "Bye-bye,", "Bye-bye,", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
 
 /// The places two states differ (up to ten), by their JSON paths.
 fn json_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
@@ -184,7 +192,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, mut prefs, field_hud): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>),
-    (mut fight, evo, boxes, sound): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
+    (mut fight, mut evo, boxes, sound): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>),
     (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -235,7 +243,24 @@ pub(super) fn drive(
     if finish {
         if sm.frames > limit {
             let step = sm.step;
-            sm.check("finishes in time", false, format!("stopped at step {step}"));
+            sm.check(
+                "finishes in time",
+                false,
+                format!(
+                    "stopped at step {step}: script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
+                    field.script_label,
+                    field.waiting_on(),
+                    s.game.dialogue.as_ref().map(|d| d.1.clone()),
+                    s.game.script_locked,
+                    s.game.pending_script,
+                    team.open,
+                    team.mode,
+                    evo.run.is_some(),
+                    session.error,
+                    prefs.field_scripts,
+                    sm.strip_shot
+                ),
+            );
         }
         let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.step == 99;
         let size = window.single().map(|w| (w.width(), w.height())).unwrap_or_default();
@@ -1741,8 +1766,85 @@ pub(super) fn drive(
         505 => {
             let answer = session.state.events.var_get(0x8004).unwrap_or(99);
             sm.check("B answers SLOT_CANCEL (7) and closes the screen", !team.open && answer == 7, format!("open {}, VAR_0x8004 {answer}", team.open));
-            sm.step = if sm.lesson { 420 } else { 99 };
+            sm.step = 506;
             sm.wait = 5;
+        }
+        // An in-game trade through the script (REYLEY's, Route 2's house: A on him starts `Route2_House_EventScript_Reyley`): an ABRA is
+        // put in the team's last place, the script asks (YES), the chooser opens (the ABRA's card, A), the scene runs; six stills in
+        // FireRed's order of lines; A ends the last line and the MIMIEN stands in the ABRA's place; the script goes on to its flag.
+        506 => {
+            let persistence::Session { data, state, .. } = &mut *session;
+            match firered_native_prototype::encounter::create_land_mon(data, state, "ABRA", 8) {
+                Ok(abra) if !state.party.is_empty() => {
+                    sm.trade_slot = state.party.len() - 1;
+                    state.party[sm.trade_slot] = abra;
+                    s.game.pending_script = Some(("Route2_House_EventScript_Reyley".into(), "REYLEY".into()));
+                    s.game.script_locked = true;
+                    // The story's scripts are off in a test run's settings (a script's start is then held back): the trade is a script.
+                    prefs.field_scripts = true;
+                    prefs.actor_scenes = true;
+                    sm.strip_shot = 0;
+                    sm.step = 507;
+                }
+                _ => {
+                    sm.check("an ABRA to trade", false, String::new());
+                    sm.step = if sm.lesson { 420 } else { 99 };
+                }
+            }
+            sm.wait = 1;
+        }
+        507 => {
+            // The script's chooser: down to the ABRA's card, A.
+            if team.open && team.mode == team_screen::Mode::Choose {
+                keys.press(if team.cursor != sm.trade_slot { KeyCode::ArrowDown } else { KeyCode::Space });
+                sm.wait = 4;
+                return;
+            }
+            let Some(run) = evo.run.clone() else {
+                // The script's lines and its YES / NO answer with A; once the scene has been, the script ends on its own.
+                if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
+                    if sm.frames % 8 == 0 {
+                        keys.press(KeyCode::Space);
+                    }
+                    sm.wait = 1;
+                    return;
+                }
+                let mr_mime = session.data.ids["SPECIES_MR_MIME"];
+                let got = session.state.party.get(sm.trade_slot);
+                sm.check("the trade's six stills were taken", sm.strip_shot == 6, format!("{} stills", sm.strip_shot));
+                sm.check(
+                    "the Pokemon in the sent one's place is the table's MIMIEN, not the player's, at friendship 70, and the script set its flag",
+                    got.is_some_and(|m| m.species == mr_mime && m.nickname.as_deref() == Some("MIMIEN") && m.ot_name.as_deref() == Some("REYLEY") && m.friendship == 70 && session.state.is_other_trainer(m))
+                        && session.state.events.flag_get(0x248),
+                    format!("{:?}", got.map(|m| (m.species, m.nickname.clone(), m.ot_name.clone(), m.friendship))),
+                );
+                sm.step = if sm.lesson { 420 } else { 99 };
+                sm.wait = 5;
+                return;
+            };
+            let due = match run.phase {
+                evolution_screen::Phase::Hold(t) => sm.strip_shot < TRADE_STILLS.len() && t >= TRADE_STILLS[sm.strip_shot],
+                evolution_screen::Phase::Done => sm.strip_shot == TRADE_STILLS.len(),
+                _ => false,
+            };
+            if due {
+                let want = TRADE_LINES[sm.strip_shot];
+                sm.check(&format!("trade still {}: FireRed's line", sm.strip_shot + 1), evo.shown.line.contains(want), format!("{:?} for {want:?}", evo.shown.line));
+                if sm.strip_shot == TRADE_STILLS.len() {
+                    let old = session.state.party.get(sm.trade_slot).map(|m| m.species);
+                    sm.check("the last line waits for A with the sent Pokemon still in the team", old == Some(session.data.ids["SPECIES_ABRA"]), format!("{old:?}"));
+                }
+                shot(sm, &mut c, &format!("trade-{}", sm.strip_shot + 1));
+                sm.strip_shot += 1;
+                // The last still is taken before A ends the scene (the picture is of the frame the key leaves alone).
+                sm.wait = if sm.strip_shot == TRADE_STILLS.len() + 1 { 30 } else { 1 };
+                return;
+            }
+            // A ends the last line.
+            if matches!(run.phase, evolution_screen::Phase::Done) && sm.strip_shot == TRADE_STILLS.len() + 1 {
+                keys.press(KeyCode::Space);
+            }
+            sm.wait = 1;
         }
         // A on a person runs that person's own script (BL-3248, rule 16): from the real A key (Space) through the key table and the field's update
         // to the person's script label having started. Nothing is named: the first people of the world's maps that have a script and no service.

@@ -1,0 +1,8 @@
+{
+  "fast_line_mps": 6.0,
+  "why": "RD-4, ruled 2026-12-01: the ride-walk speed each Let's Go pack carries (4.0 to 8.5 m/s, the Origin's travel in its clip) sorts the kinds into FireRed's two speeds. The hero's own run in Let's Go is 4.51 m/s, so a kind at or above 6.0 is clearly faster than running (a third or more) and moves at FireRed's bicycle speed (MOVE_SPEED_FAST_2, six ticks a tile: PlayerWalkFast, bike.c BikeTransition_MoveDirection); a kind below it (4.0 to 5.0: about the hero's run) moves at FireRed's run speed (MOVE_SPEED_FAST_1, eight ticks a tile).",
+  "bicycle_ticks": 6,
+  "run_ticks": 8,
+  "song": "MUS_CYCLING",
+  "no_song_sections": ["MAPSEC_KANTO_VICTORY_ROAD", "MAPSEC_ROUTE_23", "MAPSEC_INDIGO_PLATEAU"]
+}

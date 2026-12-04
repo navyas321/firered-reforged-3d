@@ -14,7 +14,7 @@ world. Each stands its usual lowest point in its standing clip on its origin, wh
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import char2glb, gfpak, anim_names, stride_speed, ride_rule
+import char2glb, gfpak, anim_names, stride_speed, ride_rule, bike_rule
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TABLE = os.path.join(ROOT, 'people-models.json')
@@ -142,6 +142,14 @@ def main(romfs):
                 except Exception as e:
                     raise SystemExit("people: RED's riding motions could not be made (%s): %s" % (table['player']['rider'], str(e) or type(e).__name__))
                 battle.update(motions)
+                # RD-7: and RED on Let's Go's bicycle (bike_rule.py), baked into two more of his motions, Ride0000Idle and Ride0000Walk
+                # (species 0 is the bicycle). Without it the BICYCLE keeps FireRed's refusal line, and this says why.
+                bike = None
+                try:
+                    bike_motions, bike = bike_rule.rider_clips(romfs, ROOT, motions, sea, src)
+                    battle.update(bike_motions)
+                except Exception as e:
+                    print("people: no bicycle look for RED (%s): the BICYCLE keeps FireRed's refusal line" % (str(e) or type(e).__name__))
             try:
                 info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True, battle_clips=battle)
             except ValueError as e:
@@ -185,6 +193,10 @@ def main(romfs):
         entry.pop('ride_sea', None)
         if sea is not None:
             entry['ride_sea'] = sorted(sea)
+        # What the bicycle's look made (the things importer reads it to make the bicycle's own model and entry).
+        entry.pop('bicycle', None)
+        if key == table['player']['key'] and table['player'].get('rider') and bike:
+            entry['bicycle'] = bike
         if folder == 'ob':
             entry['moves'] = 'static'
         entries[key] = entry

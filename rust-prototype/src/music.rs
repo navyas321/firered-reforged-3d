@@ -150,6 +150,19 @@ pub(super) fn encounter_file(song: u16) -> Option<&'static str> {
 /// No song at all: the silence FireRed makes under the catch's fanfare.
 pub(super) const NO_SONG: &str = "";
 
+/// MUS_CYCLING (282, songs.h), by the name the music files carry (`song-<number>`).
+pub(super) const BIKE_SONG: &str = "song-282";
+
+/// The song while riding (bike.c GetOnOffBike: the bike song replaces the map's where Overworld_MusicCanOverrideMapMusic allows):
+/// the bike's song, or silence when Setup has not made it (the music group does not render it yet); None when not riding or the
+/// map keeps its own.
+pub(super) fn cycling_theme(mounted: bool, region_section: &str, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    if !mounted || !firered_native_prototype::riding::bike_song_allowed(region_section) {
+        return None;
+    }
+    Some(if exists(BIKE_SONG) { BIKE_SONG } else { NO_SONG })
+}
+
 /// The theme for what is on screen: the map's own song on the field; in battle the wild or trainer battle
 /// theme, then the matching victory theme once you win, until you return. `ball_in_play`: a ball
 /// is still flying or rocking, so a catch the battle already knows about has not been seen yet and the
@@ -195,6 +208,7 @@ pub(super) fn update(
     welcome: Res<super::welcome_screen::WelcomeScreen>,
     field: Res<super::field_screen::Field>,
     time: Res<Time>,
+    mut told: Local<bool>,
     mut script: ResMut<super::script_music::ScriptMusic>,
 ) {
     // The map's own song, or the one a script asked for and FireRed's overworld keeps (script_music.rs).
@@ -237,6 +251,16 @@ pub(super) fn update(
         }
     } else {
         music.last_battle = None;
+    }
+    // Riding: the bike's song (a file Setup has not made is silence, said once in the log).
+    if !battle.active && !from_script {
+        if let Some(t) = cycling_theme(s.game.mount.is_some(), &s.world.map(&s.game.map).region_section, &|t: &str| music.base.join("music").join(format!("{t}.wav")).exists()) {
+            if t == NO_SONG && !*told {
+                *told = true;
+                eprintln!("[music] riding: MUS_CYCLING ({BIKE_SONG}) is not in the installed music set: silent while riding");
+            }
+            theme = t;
+        }
     }
     // When the scene ends the map's song starts again from the top, whatever the scene left playing (BL-3263).
     if music.evolving && evolution.run.is_none() {
@@ -438,6 +462,16 @@ mod tests {
             assert!(script.contains(&n.to_string()), "import_music.py does not render song {n} ({file})");
         }
         assert_eq!(super::map_song(308), "song-308", "Cerulean City's song, by number");
+    }
+
+    /// RD-5: Setup renders MUS_CYCLING (282) as the file the riding song is looked up by (recipe 9), and the song plays only where FireRed's rule allows.
+    #[test]
+    fn setup_renders_the_bike_song_the_riding_rule_asks_for() {
+        let script = include_str!("../tools/import_music.py");
+        assert!(script.contains("MAP_SONGS+=[282]"), "import_music.py does not render MUS_CYCLING (282)");
+        assert_eq!(super::BIKE_SONG, format!("song-{}", 282));
+        assert_eq!(super::cycling_theme(true, "MAPSEC_ROUTE_1", &|t| t == super::BIKE_SONG), Some(super::BIKE_SONG));
+        assert_eq!(super::cycling_theme(false, "MAPSEC_ROUTE_1", &|_| true), None, "on foot the map's own song plays");
     }
 
     #[test]

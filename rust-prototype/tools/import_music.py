@@ -75,10 +75,13 @@ MAP_SONGS=[264,273,274,275,280,287,288,289,292,293,294,301,303,304,306,308,309,3
 # MUS_FOLLOW_ME, MUS_JIGGLYPUFF, MUS_OAK, MUS_SURF, MUS_ENCOUNTER_RIVAL, MUS_RIVAL_EXIT, MUS_ENCOUNTER_GYM_LEADER (music.rs MAP_SONGS names
 # them; MUS_ENCOUNTER_ROCKET, 283, is rendered with the trainers' songs).
 MAP_SONGS+=[272,276,302,305,315,316,342]
+# Recipe 9: MUS_CYCLING (282), the song riding plays where FireRed's Overworld_MusicCanOverrideMapMusic allows it (music.rs BIKE_SONG,
+# RD-5). Like the scene songs below it takes the real file's own length: any length over a second is believable.
+MAP_SONGS+=[282]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
-SCENE_SONGS={272,276,302,305,315,316,342}
+SCENE_SONGS={272,276,302,305,315,316,342,282}
 SONGS+=[(n,f'song-{n}',None,1 if n in SCENE_SONGS else 10) for n in MAP_SONGS]
 for index,name,symbol,shortest in SONGS:
     if symbol is not None:
