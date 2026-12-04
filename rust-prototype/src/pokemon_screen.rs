@@ -70,6 +70,50 @@ fn move_type(data: &Data, id: u16) -> usize {
     data.moves.get(&id).and_then(|mv| mv.fields.get("type")).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
 }
 
+/// One card of "Forget which move?" (FireRed's summary in its move-select mode, pokemon_summary_screen.c: the four known moves
+/// and the move being learned as a fifth row, moveIds[4] at line 1053, printed with its name, type icon and PP at 2519-2526 and
+/// 2926; A on that fifth row backs out, 3578-3589). One function builds them for every place the choice comes up: the level-up in a
+/// battle or after an evolution, a TM or HM, a tutor, the Move Reminder, the team screen and the battle screen alike.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ForgetCard {
+    /// The move being learned (the fifth card): marked NEW, in its own colour, and its button is "do not learn".
+    pub new: bool,
+    pub name: String,
+    /// The type and the PP: "FLYING  PP 35/35" (the new move shows its full PP).
+    pub count: String,
+    /// The move's POWER, ACCURACY and FireRed's description line, shown for the focused card and the NEW one.
+    pub detail: String,
+}
+impl ForgetCard {
+    /// The card's words on one line.
+    pub fn words(&self) -> String {
+        format!("{}  {}", self.name, self.count)
+    }
+}
+fn move_detail(data: &Data, id: u16) -> String {
+    let (power, accuracy) = power_accuracy(data, id);
+    format!("{}: POWER {power}  ACCURACY {accuracy}  {}", move_name(data, id), data.text.move_description(id).unwrap_or_default())
+}
+fn move_type_word(data: &Data, id: u16) -> &'static str {
+    t::TYPE_NAMES[move_type(data, id).min(18)]
+}
+/// The five cards of "Forget which move?" for `m` (four moves known) and the move `new_id` it is learning.
+pub(super) fn forget_cards(data: &Data, m: &Pokemon, new_id: u16) -> Vec<ForgetCard> {
+    let mut cards: Vec<ForgetCard> = (0..4)
+        .map(|slot| {
+            let id = m.moves[slot];
+            ForgetCard { new: false, name: move_name(data, id), count: format!("{}  PP {}/{}", move_type_word(data, id), m.pp[slot], max_pp(data, m, slot)), detail: move_detail(data, id) }
+        })
+        .collect();
+    cards.push(ForgetCard {
+        new: true,
+        name: format!("NEW  {}", move_name(data, new_id)),
+        count: format!("{}  PP {}", move_type_word(data, new_id), data.moves.get(&new_id).map_or(0, |x| x.pp)),
+        detail: format!("NEW {}", move_detail(data, new_id)),
+    });
+    cards
+}
+
 /// Experience into this level as a share of the level, and what the next level needs.
 fn experience(data: &Data, m: &Pokemon) -> (f32, u32) {
     let Some(info) = data.species.get(&m.species) else { return (0., 0) };
@@ -223,8 +267,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
-        Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
-        Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
+        Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
         Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
         Mode::List => vec![p(a, "OK"), p(b, "BACK")],
     }
@@ -314,6 +357,13 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<Strin
                 let (power, accuracy) = power_accuracy(data, id);
                 out.push(format!("{}  PP {}  POWER {power}  ACCURACY {accuracy}", move_name(data, id), data.moves.get(&id).map_or(0, |x| x.pp)));
             }
+        }
+        // "Forget which move?" for a move being learned: the five cards, then the focused one's details and the NEW one's.
+        Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
+            let cards = forget_cards(data, m, *new_id);
+            let cursor = *cursor;
+            out.extend(cards.iter().map(ForgetCard::words));
+            out.extend(cards.iter().enumerate().filter(|(i, c)| *i == cursor || c.new).map(|(_, c)| c.detail.clone()));
         }
         _ => {
             for slot in (0..4).filter(|s| m.moves[*s] != 0) {
@@ -575,7 +625,20 @@ pub(super) fn draw(
                                         low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));
                                     }
                                 }
-                                Mode::UseMove(cursor) | Mode::Teach(_, cursor) | Mode::RememberForget(_, cursor) => {
+                                Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
+                                    let cards = forget_cards(data, m, new_id);
+                                    for (k, card) in cards.iter().enumerate() {
+                                        // The NEW card keeps its own colour (gold); "do not learn" is B, or A on it.
+                                        let count = if card.new && k == cursor { "DO NOT LEARN".to_string() } else { card.count.clone() };
+                                        parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &card.name, &count, card.new || k == cursor, if card.new { Accent::Gold } else { accent }, t::REMEMBER_ROW_W);
+                                    }
+                                    for (k, card) in cards.iter().enumerate() {
+                                        if k == cursor || card.new {
+                                            low.spawn(kit.text(t::BODY_SMALL, card.detail.clone(), t::INK_SOFT));
+                                        }
+                                    }
+                                }
+                                Mode::UseMove(cursor) => {
                                     for slot in 0..4 {
                                         let id = m.moves[slot];
                                         if id != 0 {

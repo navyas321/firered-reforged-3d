@@ -898,18 +898,19 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
 }
 
 /// The Let's Go import's stages in import_all.py's order: the Pokémon, then the move effects (its own folder).
-const STAGES: [(&str, &str); 7] = [
+const STAGES: [(&str, &str); 8] = [
     ("import_letsgo_field.py", "scenery"),
     ("import_letsgo_kit.py", "trees, fences and props"),
     ("import_letsgo_rooms.py", "rooms"),
     ("import_letsgo_battle.py", "battle arenas"),
+    ("import_letsgo_spawns.py", "wild Pokémon spawn numbers"),
     ("import_letsgo_trainers.py", "people"),
     ("import_letsgo_pokemon.py", "Pokémon"),
     ("import_letsgo_effects.py", "move effects"),
 ];
 
 /// The scripts alone, in that order (recipes.json names each group's).
-pub const LETSGO_SCRIPTS: [&str; 7] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0];
+pub const LETSGO_SCRIPTS: [&str; 8] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0];
 const POKEMON_STAGE: &str = "Pokémon";
 
 /// The Let's Go import stage the output has reached among the scripts this run makes (`running`, in their order):
@@ -1124,11 +1125,11 @@ mod tests {
         assert_eq!(letsgo_stage("model manifest: 16 keys\n== import_letsgo_field.py C:/romfs out\nPAL...\n", all), Some((1, "scenery")));
         let later = "== import_letsgo_field.py r o\n...\n== import_letsgo_kit.py r o\n== import_letsgo_battle.py r o\nbattle ok\n";
         assert_eq!(letsgo_stage(later, all), Some((4, "battle arenas")));
-        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((6, "Pokémon")));
+        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((7, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
-        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((7, "move effects")));
+        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects")));
         // The last stage's own "took" line is still that stage.
-        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((6, "Pokémon")));
+        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((7, "Pokémon")));
         // D-424: when only some groups are made, a stage is counted among the scripts that run.
         let some = ["import_letsgo_rooms.py", "import_letsgo_pokemon.py"];
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", &some), Some((1, "rooms")));

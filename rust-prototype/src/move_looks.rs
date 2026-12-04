@@ -56,11 +56,20 @@ pub struct Emitter {
     pub white: f32,
     /// Its upward throw follows the row's direction (stat arrows that fall).
     pub rises: bool,
+    /// The particles gather in to the point instead of leaving it (light drawn into a charging user).
+    #[serde(default)]
+    pub inward: bool,
+    /// The particles are born over a circle this wide (heights) round the point (weather over the field).
+    #[serde(default)]
+    pub area: f32,
     /// How the emitter's point gets from `from` to `to` (a ribbon follows a thrown thing's arc).
     #[serde(default)]
     pub path: PathKind,
     #[serde(default)]
     pub bend: f32,
+    /// The least a particle's width is on screen, as a part of the frame's height.
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// The seam for step L7's particle library: an emitter marked dense is asked of `move_kit::dense_or_own`, which today always
     /// answers the kit's own emitter. `dense_kind` (fire, smoke, spray, sparks) and `blend` are what a library asks for; the rest of
     /// what it needs (a ramp over life, sizes, rate from count and life, speed, spread, gravity, a picture) is above.
@@ -83,6 +92,8 @@ pub enum Aim {
     Up,
     /// Every way.
     Out,
+    /// Falling.
+    Down,
 }
 
 /// One mesh part of a recipe: a shape that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the
@@ -123,6 +134,14 @@ pub struct Part {
     /// A streak's length behind its head, as a part of its path (1 is all of it).
     #[serde(default)]
     pub tail: f32,
+    /// A standing offset up (fraction of the height; negative down) and a turn (radians) for a slash.
+    #[serde(default)]
+    pub offy: f32,
+    #[serde(default)]
+    pub roll: f32,
+    /// The least this piece's width is on screen, as a part of the frame's height (the readability rule: the generator's).
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// How it gets from `from` to `to`.
     #[serde(default)]
     pub path: PathKind,
@@ -134,6 +153,9 @@ pub struct Part {
 /// The projectile mover: straight, in an arc, or homing (a swing that closes on the joint, which is read every frame).
 fn one() -> u32 {
     1
+}
+fn floor_default() -> f32 {
+    0.015
 }
 fn add() -> String {
     "add".into()
@@ -166,6 +188,10 @@ pub enum Shape {
 pub enum Place {
     Start,
     End,
+    /// Over the target: two of its heights above its place at the end.
+    Over,
+    /// Halfway between the start and the end.
+    Mid,
 }
 /// Whose height a size is measured on.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -208,7 +234,8 @@ pub struct Row {
     pub start: String,
     pub end: String,
     /// ML-15 (a): how the user's own body moves: "lunge" (crosses to the target and back), "step" (a step from its spot),
-    /// "spot" (done from where it stands). Other words are step L4's (leaving the field, recoil, self-destruct).
+    /// "spot" (done from where it stands), "own" (FireRed's script moves the body itself: the screen tasks of step L4 play it).
+    /// Other words are step L4's (leaving the field, recoil, self-destruct).
     pub body: String,
     /// ML-16: the rule key of the user's own attack motion (`Looks::motions` gives the names to ask the model for).
     pub motion: String,
@@ -254,6 +281,20 @@ impl Row {
     }
     pub fn hit_secs(&self) -> f32 {
         self.hit as f32 / FRAMES_PER_SEC
+    }
+    /// Where in the row (seconds) its effect first LEAVES the attacker: the first piece that starts at the user and goes
+    /// somewhere else (a projectile, a beam, a wave). None for a row whose effect never leaves (a strike, a glow on the user).
+    pub fn launch_secs(&self) -> Option<f32> {
+        let t0 = self
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Emitter(e) if e.from == Place::Start && e.to != Place::Start && !e.inward => Some(e.t0),
+                Piece::Mesh(m) if m.from == Place::Start && m.to != Place::Start => Some(m.t0),
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        t0.is_finite().then(|| t0 * self.length_secs())
     }
 }
 
@@ -330,6 +371,9 @@ impl Looks {
     /// The row a look plays: the move's own, or on the FIRST turn of a two-turn move (`charging`, which the engine's event
     /// says: its effect takes two turns and the user is not yet charged) a charge on the user.
     pub fn row_for(&self, move_id: &str, charging: bool) -> Option<Row> {
+        if is_stat_look(move_id) {
+            return self.stat_row(move_id);
+        }
         if let Some(key) = move_id.strip_prefix(MEGA_SCENE) {
             return mega_scene(key);
         }
@@ -340,6 +384,125 @@ impl Looks {
         }
         Some(row)
     }
+}
+
+/// The seven stats a stage change names, in FireRed's order (STAT_ATK to STAT_EVASION), by the word their looks' ids carry.
+pub const STAT_WORDS: [&str; 7] = ["ATK", "DEF", "SPD", "SPA", "SPE", "ACC", "EVA"];
+
+/// The id of a stat stage change's look: `STAT_UP_ATK`, `STAT_DOWN2_SPD` (two stages), `STAT_UP_ALL` (several stats at once).
+pub fn stat_look_id(down: bool, by_two: bool, stat: Option<usize>) -> String {
+    format!("STAT_{}{}_{}", if down { "DOWN" } else { "UP" }, if by_two { "2" } else { "" }, stat.and_then(|s| STAT_WORDS.get(s)).copied().unwrap_or("ALL"))
+}
+
+/// Whether a look id is a stat change's (it has no move: no attack clip, no row of the moves).
+pub fn is_stat_look(id: &str) -> bool {
+    id.starts_with("STAT_")
+}
+
+/// FireRed's colours of the stat change's stripes (graphics/battle_anims/masks/stat1.pal to stat8.pal): the field (palette entry 4),
+/// the arrows' edge (entry 8) and their middle (entry 1), by the stat's number in `AnimTask_StatsChange` (`animStatId`: ATK 0, DEF 1,
+/// ACC 2, SPEED 3, EVASION 4, SPATK 5, SPDEF 6, several 7). The colours are the stat's: a rise and a fall of one stat share them,
+/// only the arrows' direction and the way the stripes run tell which it is.
+pub const STAT_STRIPE_COLOURS: [[[u8; 3]; 3]; 8] = [
+    [[255, 255, 57], [255, 8, 8], [255, 255, 255]],
+    [[156, 255, 123], [0, 148, 0], [255, 255, 255]],
+    [[205, 156, 246], [131, 57, 180], [255, 255, 255]],
+    [[57, 255, 255], [65, 57, 205], [255, 255, 255]],
+    [[106, 246, 197], [0, 148, 98], [255, 255, 255]],
+    [[255, 189, 41], [255, 255, 255], [255, 8, 8]],
+    [[115, 222, 90], [255, 255, 255], [0, 148, 0]],
+    [[180, 180, 189], [98, 98, 106], [255, 255, 255]],
+];
+
+/// FireRed's `animStatId` of each of `STAT_WORDS` (ATK, DEF, SPD, SPA, SPE, ACC, EVA); the several-stats look is 7.
+const STAT_ANIM_IDS: [usize; 7] = [0, 1, 3, 5, 6, 2, 4];
+
+/// What the stripes of a stat change look show (FireRed's AnimTask_StatsChange, battle_anim_utility_funcs.c): the arrows' colours, whether
+/// they point and run down (a fall) or up (a rise) and whether it is sharply (two stages: the stripes come in to 13/16 and stay 30
+/// frames, else 10/16 and 20).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatStripe {
+    pub colours: [[u8; 3]; 3],
+    pub down: bool,
+    pub sharply: bool,
+}
+
+/// The stripes of a stat look's id (`stat_look_id`); None for any other id.
+pub fn stat_stripe_of(id: &str) -> Option<StatStripe> {
+    let rest = id.strip_prefix("STAT_")?;
+    let (way, stat) = rest.split_once('_')?;
+    let (down, sharply) = match way {
+        "UP" => (false, false),
+        "UP2" => (false, true),
+        "DOWN" => (true, false),
+        "DOWN2" => (true, true),
+        _ => return None,
+    };
+    let anim = match STAT_WORDS.iter().position(|w| *w == stat) {
+        Some(i) => STAT_ANIM_IDS[i],
+        None if stat == "ALL" => 7,
+        None => return None,
+    };
+    Some(StatStripe { colours: STAT_STRIPE_COLOURS[anim], down, sharply })
+}
+
+/// How strongly the stripes show at game frame `f` of the look, as FireRed's StatsChangeAnimation_Step3 blends them (the blend's own
+/// number out of 16 grows one every two frames to 10 (13 sharply), holds 20 (30) frames, and goes down again at the same pace),
+/// and how far the stripes have scrolled by then in FireRed's pixels (3 a frame, up or down).
+pub fn stat_stripe_at(s: &StatStripe, f: f32) -> (f32, f32) {
+    let peak = if s.sharply { 13. } else { 10. };
+    let hold = if s.sharply { 30. } else { 20. };
+    let rise = 2. * peak;
+    let blend = if f < rise {
+        (f / 2.).floor()
+    } else if f < rise + hold {
+        peak
+    } else {
+        (peak - ((f - rise - hold) / 2.).floor()).max(0.)
+    };
+    (blend / 16., if s.down { -3. } else { 3. } * f)
+}
+
+/// The length in frames of a stat look: the stripes come in, hold and go out (FireRed's 60, sharply 82).
+pub fn stat_look_frames(sharply: bool) -> u32 {
+    if sharply { 82 } else { 60 }
+}
+
+impl Looks {
+    /// The row of a stat change's look (`stat_look_id`): it has no parts of the kit; the stripes over the Pokemon are the stage's
+    /// (`stat_stripe_of`). Built on the row of a stat-raising move for its place in the kit.
+    pub fn stat_row(&self, id: &str) -> Option<Row> {
+        let st = stat_stripe_of(id)?;
+        let mut row = self.moves.get("MOVE_SWORDS_DANCE")?.clone();
+        row.recipe = "stat_change".into();
+        row.kind = "NORMAL".into();
+        row.size = if st.sharply { "medium".into() } else { "small".into() };
+        row.start = "user.feet".into();
+        row.end = "user.over".into();
+        row.body = "spot".into();
+        row.motion = "plain".into();
+        (row.fast, row.hit, row.length, row.dir, row.multi, row.two_turn) = (false, 30, stat_look_frames(st.sharply), if st.down { -1 } else { 1 }, false, false);
+        row.sound = Vec::new();
+        row.why = "a stat stage changed".into();
+        row.view = "user".into();
+        row.push = 0.;
+        row.parts = Vec::new();
+        Some(row)
+    }
+}
+
+/// Every stat change look's row (for the kit's warm-up: the materials it will ask for are made before the look plays).
+pub fn stat_rows() -> Vec<Row> {
+    let looks = looks();
+    let mut rows = Vec::new();
+    for down in [false, true] {
+        for by_two in [false, true] {
+            for stat in (0..STAT_WORDS.len()).map(Some).chain([None]) {
+                rows.extend(looks.stat_row(&stat_look_id(down, by_two, stat)));
+            }
+        }
+    }
+    rows
 }
 
 /// The id the director gives the look of a Mega Evolution (MG-10): this and the form's key (`MEGA:charizard_mega_x`). Its row is
@@ -536,7 +699,7 @@ mod tests {
         let fly = looks().row("MOVE_FLY").unwrap();
         assert!(fly.two_turn);
         let (first, second) = (looks().row_for("MOVE_FLY", true).unwrap(), looks().row_for("MOVE_FLY", false).unwrap());
-        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("aura", "spot", "user.center"));
+        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("charge", "spot", "user.center"));
         assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
         assert_eq!(second.length, fly.length);
         assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());

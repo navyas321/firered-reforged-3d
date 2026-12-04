@@ -40,6 +40,8 @@ const F_EYE: u32 = 131072;
 /// painted dark in the picture. Thirteen kinds paint their eyes into a body picture, with no eye material of their own
 /// (Let's Go has no separate eye layer or mask for them), so no material name tells their eye; the picture does.
 const F_PAINTED_DARKS: u32 = 262144;
+/// The encounter grass's own pieces (their tufts are cleared off a battle's strip, BS-2).
+const F_GRASS: u32 = 524288;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -47,6 +49,9 @@ const KIND_WAVE: u32 = 6;
 const KIND_SKY: u32 = 7;
 const KIND_CHAR: u32 = 8;
 const KIND_FIRE: u32 = 9;
+/// The gas of Gastly, Koffing and Weezing (BL-2931 E2, D-82): the smoke-mask mesh drawn see-through, its
+/// mask atlas as soft edges, the fill's smoke texture in two sliding layers, the kind's own colours.
+const KIND_GAS: u32 = 10;
 /// Brightness of a fully sun-lit white surface after exposure (see shader `L`).
 const LIGHT_REF: f32 = 1.2;
 /// x: shadow colour gain, y: rim gain, z: overall gain, w: vertex colour on plain objects.
@@ -63,11 +68,14 @@ const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 pub(super) struct CharShading {
     pub letsgo: bool,
     pub classic_colour: bool,
+    /// The model effects the import keeps (BL-2931: the gas of Gastly, Koffing and Weezing): drawn by default,
+    /// and hidden only with `--no-model-effects`.
+    pub effects: bool,
 }
 
 impl Default for CharShading {
     fn default() -> Self {
-        Self { letsgo: false, classic_colour: true }
+        Self { letsgo: false, classic_colour: true, effects: true }
     }
 }
 
@@ -75,11 +83,13 @@ impl CharShading {
     /// From `--char-shading <classic | classic-colour | letsgo>`; without it (or with any other value),
     /// the default.
     pub(super) fn from_args(args: &[String]) -> Self {
-        match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
-            Some("classic") => Self { letsgo: false, classic_colour: false },
-            Some("letsgo") => Self { letsgo: true, classic_colour: false },
+        let effects = !args.iter().any(|a| a == "--no-model-effects");
+        let shading = match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
+            Some("classic") => Self { letsgo: false, classic_colour: false, effects },
+            Some("letsgo") => Self { letsgo: true, classic_colour: false, effects },
             _ => Self::default(),
-        }
+        };
+        Self { effects, ..shading }
     }
 
     /// The switch's name, as the pictures and reports record it.
@@ -135,6 +145,13 @@ pub(super) struct LgParams {
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
     white: Vec4,
+    /// A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show (0 none, 1 all), y how far they
+    /// have scrolled (metres), z the length of one tile (metres), w 1 for the downward arrows. The three colours: the field, the
+    /// arrows' edge, their middle (linear).
+    stripe: Vec4,
+    stripe_field: Vec4,
+    stripe_edge: Vec4,
+    stripe_middle: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -143,6 +160,10 @@ pub(super) struct LgParams {
 pub(super) struct FadeParams {
     a: Vec4,
     b: Vec4,
+    /// A battle on the world's strip (BS-2): c the camera's place on the ground and the strip's half width, d the foe's person's place and
+    /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
+    c: Vec4,
+    d: Vec4,
 }
 
 #[derive(Resource)]
@@ -360,6 +381,9 @@ pub(super) fn swap(
             if *kind == KIND_SKY {
                 c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
+            if *kind == KIND_GAS {
+                gas_entity(&mut c, entity, shading.effects);
+            }
             continue;
         }
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&extras.value) else {
@@ -423,6 +447,7 @@ pub(super) fn swap(
         if keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")) { flags |= F_PAINTED_DARKS; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
+        if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
@@ -462,6 +487,10 @@ pub(super) fn swap(
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::ZERO,
+                    stripe: Vec4::ZERO,
+                    stripe_field: Vec4::ZERO,
+                    stripe_edge: Vec4::ZERO,
+                    stripe_middle: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -481,6 +510,17 @@ pub(super) fn swap(
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
+        if kind == KIND_GAS {
+            gas_entity(&mut c, entity, shading.effects);
+        }
+    }
+}
+
+/// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
+fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
+    c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+    if !effects {
+        c.entity(entity).insert(Visibility::Hidden);
     }
 }
 
@@ -493,6 +533,8 @@ fn uses_ramp(tex1: Option<&str>) -> bool {
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
 /// player's head, and how quickly the fade comes in (seconds).
 const FADE_RADIUS: f32 = 1.7;
+/// Half the width of the strip of encounter grass a battle clears (the row's own half width, with a little over).
+const CLEAR_HALF_WIDTH: f32 = 1.6;
 const FADE_SECONDS: f32 = 0.15;
 
 /// S-12: what stands between the camera and the player is drawn faded (a dither that leaves about 15 percent), on every
@@ -510,21 +552,42 @@ pub(super) fn fade(
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
 ) {
-    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor;
+    // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
+    let in_battle = battle.active && !super::battle_stage::world_battle();
+    let outdoors = p.letsgo_scenery && p.third_person && !in_battle && !s.world.map(&s.game.map).indoor;
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let before = *strength;
     let step = time.delta_secs() / FADE_SECONDS;
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
-    if *strength == 0. && before == 0. && last.is_none_or(|l| l.a.w == 0.) {
+    let clearing = battle.active && super::battle_stage::world_battle();
+    if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
-    let head = s.displayed + Vec3::Y * 1.15;
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS) };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b) {
+    let head = if battle.active && super::battle_stage::world_battle() {
+        super::battle_stage::Layout::of(&battle).person(0) + Vec3::Y * 1.15
+    } else {
+        s.displayed + Vec3::Y * 1.15
+    };
+    let (c, d) = if clearing {
+        let layout = super::battle_stage::Layout::of(&battle);
+        let (red, foe) = (layout.person(0), layout.person(1));
+        {
+            // (The main view's own eye, which holds for the battle: the clearing volume is written once.)
+            let lens = layout.eye();
+            (Vec3::new(lens.x, red.y, lens.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
+        }
+    } else {
+        (Vec4::ZERO, Vec4::ZERO)
+    };
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
+    }
+    if last.is_none_or(|l| l.c != want.c || l.d != want.d) {
+        REBIND.store(4, std::sync::atomic::Ordering::Relaxed);
     }
     *last = Some(want);
     if let Some(buf) = buffers.get_mut(&buffer.0) {
@@ -532,9 +595,40 @@ pub(super) fn fade(
     }
 }
 
+/// Frames left before the field materials are touched once (set by `fade` when a battle's clearing volume is written).
+static REBIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// A storage buffer written again is a new buffer on the GPU, and a material's bind group keeps the one it was made with until the
+/// material itself changes: after the battle's clearing volume is written (it holds for the whole battle), every field material is
+/// touched once, a few frames on (the buffer is ready by then), so they bind it. (The fade's own line changes every frame and is not
+/// touched: it follows the camera as it can; `fade` itself reaches no material.)
+pub(super) fn rebind(mut field: ResMut<Assets<FieldMaterial>>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let left = REBIND.load(Relaxed);
+    if left > 0 {
+        REBIND.store(left - 1, Relaxed);
+        if left == 1 {
+            for (_, _) in field.iter_mut() {}
+        }
+    }
+}
+
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
 pub(super) fn set_white(m: &mut FieldMaterial, amount: f32) {
     m.extension.p.white.x = amount.clamp(0., 1.);
+}
+
+/// A stat change's stripes on this material (a character's): `alpha` how much they show (0 takes them off), `scroll` how far they have
+/// run and `tile` the length of one tile (metres), `down` the downward arrows, `colours` (sRGB) the field, the edge and the middle.
+pub(super) fn set_stripe(m: &mut FieldMaterial, alpha: f32, scroll: f32, tile: f32, down: bool, colours: [[u8; 3]; 3]) {
+    let lin = |c: [u8; 3]| {
+        let l = bevy::color::LinearRgba::from(bevy::color::Color::srgb_u8(c[0], c[1], c[2]));
+        Vec4::new(l.red, l.green, l.blue, 1.)
+    };
+    m.extension.p.stripe = Vec4::new(alpha.clamp(0., 1.), scroll, tile.max(0.01), if down { 1. } else { 0. });
+    m.extension.p.stripe_field = lin(colours[0]);
+    m.extension.p.stripe_edge = lin(colours[1]);
+    m.extension.p.stripe_middle = lin(colours[2]);
 }
 
 /// Settings toggle: flip the shading flag on every field material.
@@ -735,7 +829,8 @@ pub(super) fn sky(
         }
         return;
     }
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !battle.active && !shots.probe();
+    // (A battle on the world keeps the world's sky; the far stage has its own.)
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };
@@ -796,8 +891,10 @@ mod tests {
         assert_eq!(of(&["game.exe"]), CharShading::default());
         assert_eq!(of(&["game.exe"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading", "classic-colour"]).name(), "classic-colour");
-        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false });
-        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false });
+        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: true });
+        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false, effects: true });
+        assert!(of(&["game.exe"]).effects, "the gas is drawn by default");
+        assert_eq!(of(&["game.exe", "--no-model-effects", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: false });
         // A misspelt or missing value keeps the default.
         assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
