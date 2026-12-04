@@ -142,8 +142,6 @@ pub(super) enum Ask {
     NewGameOverAutosave(String),
     /// DELETE on a save (V3-2), for good; `true` for a newer version's save (V3-11).
     Remove(Slot, bool),
-    /// V3-6, once at the start that moved them: the old copies are in `old saves` (OPEN THE FOLDER, OK).
-    OldSaves(PathBuf),
     /// In the game: FireRed's save question before the title (H-13).
     Title,
     /// In the game: FireRed's save question before QUIT THE GAME (BL-3060).
@@ -164,7 +162,6 @@ impl Ask {
             Ask::Remove(slot, true) => {
                 format!("{} was made by a newer version of the game. Delete it? It cannot be brought back.", slot.name())
             }
-            Ask::OldSaves(_) => OLD_SAVES_LINE.into(),
             Ask::Title | Ask::Quit => super::start_menu::SAVE_QUESTION.into(),
             Ask::TitleUnsaved => "Go back to the title? Progress since the last save in this scene is not kept.".into(),
         }
@@ -200,11 +197,6 @@ const PICKER_EXTRA: f32 = 110.;
 
 /// NEW GAME's one question when any save exists (section 3).
 pub(super) const NEW_GAME_QUESTION: &str = "Start a new game? Your saves are kept.";
-/// V3-6's line, said once at the start that moved the old copies. The one text that names what is gone.
-pub(super) const OLD_SAVES_LINE: &str =
-    "The SAVE RECYCLE BIN is gone. Its old copies are in the folder 'old saves'; delete it when you like.";
-/// V3-6's two answers.
-pub(super) const OLD_SAVES_CHOICES: [&str; 2] = ["OPEN THE FOLDER", "OK"];
 
 /// What a mouse is over on the launcher (H-14): an entry, a card or a card's button.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,8 +242,6 @@ pub(super) struct Launcher {
     click: bool,
     root: Option<Entity>,
     drawn: Option<String>,
-    /// OPEN THE FOLDER in a test run: recorded, nothing opens (the owner streams the PC).
-    pub opened: Vec<PathBuf>,
     /// Which new game the entry chosen asks for (NEW GAME: Story; FREE PLAY: Free play), kept through its question.
     new_play: Play,
 }
@@ -272,12 +262,12 @@ impl Launcher {
         self.question = None;
         self.line = None;
         self.pending = None;
-        // V3-6: the copies an older version kept move into `old saves`, said once (only at the start that moved
-        // them). The game never deletes them.
-        match files::move_old_copies(&self.base) {
+        // D-281 / owner 2026-12-04 (review row 51): the folder `old saves` is deleted by the game, once, silently,
+        // and logged. The saves and their previous files are never touched.
+        match files::delete_old_saves(&self.base) {
             Ok(0) => {}
-            Ok(_) => self.question = Some((Ask::OldSaves(self.base.join(files::OLD_SAVES)), true)),
-            Err(e) => self.line = Some(e),
+            Ok(n) => eprintln!("deleted old saves deleted ({n} old copies)"),
+            Err(e) => eprintln!("{e}"),
         }
     }
     /// Reads every card again (after DELETE).
@@ -432,17 +422,6 @@ pub(super) fn controls(
                     }
                     l.refresh(&s.world);
                     l.page = Page::Cards;
-                }
-                // V3-6: OPEN THE FOLDER (the first answer) opens `old saves`; OK, or B, closes the line.
-                (Ask::OldSaves(folder), Some(open)) => {
-                    l.question = None;
-                    if open && !back {
-                        if super::test_run(&std::env::args().collect::<Vec<_>>()) {
-                            l.opened.push(folder);
-                        } else {
-                            let _ = std::process::Command::new("explorer.exe").arg(&folder).spawn();
-                        }
-                    }
                 }
                 (_, Some(false)) => l.question = None,
                 _ => {}
@@ -720,18 +699,6 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                     ..default()
                 })
                 .with_children(|q| match what {
-                    // V3-6: the line with its own two answers.
-                    Ask::OldSaves(_) => parts::panel(
-                        q,
-                        Node { width: px(t::DIALOG_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
-                        |d| {
-                            d.spawn(kit.text(t::BODY, OLD_SAVES_LINE, t::INK));
-                            d.spawn(parts::choice_node(firered_native_prototype::list_move::YES_NO)).with_children(|r| {
-                                parts::panel_button_with(r, &kit, OLD_SAVES_CHOICES[0], *yes, Accent::Flame, (Button, DialogAnswer(true)));
-                                parts::panel_button_with(r, &kit, OLD_SAVES_CHOICES[1], !*yes, Accent::Flame, (Button, DialogAnswer(false)));
-                            });
-                        },
-                    ),
                     _ => parts::dialog(q, &kit, &what.question(), *yes, None, Accent::Flame),
                 });
             }
@@ -749,7 +716,6 @@ mod tests {
         let caps = |s: &str| !s.chars().any(|c| c.is_ascii_lowercase());
         let mut labels: Vec<String> = [Entry::Continue, Entry::Load, Entry::New, Entry::FreePlay, Entry::Option, Entry::Quit].iter().map(|e| e.label().to_string()).collect();
         labels.extend([CardButton::Load, CardButton::Remove, CardButton::Cancel].iter().map(|b| b.label().to_string()));
-        labels.extend(OLD_SAVES_CHOICES.iter().map(|s| s.to_string()));
         labels.extend([Card::Empty, Card::Unreadable, Card::Newer].iter().map(|c| card_row(Slot::Autosave, c).1));
         labels.extend(super::super::start_menu::LEAVE_CHOICES.iter().map(|s| s.to_string()));
         for l in &labels {

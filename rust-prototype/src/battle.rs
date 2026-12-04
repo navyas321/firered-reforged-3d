@@ -3185,12 +3185,21 @@ impl Battle {
     /// with its own line for a SMOKE BALL (read first) and RUN AWAY (HandleEndTurn_RanFromBattle). Today's
     /// rules keep their own path (D-221).
     pub fn run(&mut self) -> RunResult {
+        self.run_from(true)
+    }
+    /// "Use next POKéMON?" answered NO (BattleScript_HandleFaintedMon, battle_scripts_1.s; Cmd_jumpifplayerran): the fainted
+    /// battler tries to run with TryRunFromBattle alone, so none of the choice's checks (IsRunningFromBattleImpossible) come
+    /// first. It gets away (the battle ends as RAN) or "Can't escape!" and the party screen follows.
+    pub fn run_after_faint(&mut self) -> RunResult {
+        self.run_from(false)
+    }
+    fn run_from(&mut self, at_choice: bool) -> RunResult {
         if !self.is_wild {
             self.say("Cannot run from a trainer battle!", Some("STRINGID_NORUNNINGFROMTRAINERS"));
             return RunResult::Failed;
         }
         let engine = crate::engine::active();
-        if let Some(all) = engine {
+        if let Some(all) = engine.filter(|_| at_choice) {
             let (chooser, by) = crate::engine::run_impossible(self, 0);
             if chooser != 0 {
                 let (line, id) = match by {

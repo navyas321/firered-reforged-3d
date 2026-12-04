@@ -1688,6 +1688,20 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         }
     }
     let current = field.wild_party_slot;
+    // "Use next POKéMON?" (BattleScript_HandleFaintedMon): waits for its answer; YES goes on to the party screen, NO tries to run
+    // (Cmd_jumpifplayerran): away, the battle ends; not, "Can't escape!" and the party screen follows.
+    if let Some(ask) = screen.use_next.clone() {
+        let Some(yes) = ask.answer else { return };
+        screen.use_next = None;
+        let ran = !yes && screen.battle.run_after_faint() == firered_native_prototype::battle::RunResult::Escaped;
+        if !ran {
+            if ask.single {
+                screen.switch_to = Some((ask.first, true));
+                return send_now(field, screen, state, data);
+            }
+            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: ask.first, note: None, baton: None, item: None });
+        }
+    }
     if screen.battle.winner == Some(1) {
         let healthy: Vec<usize> = state
             .party
@@ -1707,6 +1721,12 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // The faint ended the battle (winner 1): with someone left to send in, it goes on instead.
             let b = &mut screen.battle;
             b.winner = None;
+            // A wild battle asks first, whether one or several are left (the question is FireRed's; a trainer's never is).
+            if b.is_wild && !b.double && screen.integrated {
+                b.say(super::battle_screen::USE_NEXT_LINE, Some("STRINGID_USENEXTPKMN"));
+                screen.use_next = Some(super::battle_screen::UseNext { cursor: 0, answer: None, first, single: healthy.len() == 1 });
+                return;
+            }
             if healthy.len() == 1 {
                 screen.switch_to = Some((first, true));
                 // Sent in at once, below, in this same frame.
@@ -2254,7 +2274,9 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     field.entering = false;
     mirror(session, game);
     game.script_locked = false;
-    game.dialogue = Some(("Original field script".into(), vec![ENDS_EARLY.into()], 0));
+    // A place that is reachable but closed for now says so (own_words::CLOSED_FOR_NOW); any other end says the story's line.
+    let line = firered_native_prototype::own_words::closed_line(error).unwrap_or(ENDS_EARLY);
+    game.dialogue = Some(("Original field script".into(), vec![line.into()], 0));
 }
 
 /// GetLeadMonFriendship's bands (field_specials.c:163).
@@ -5776,6 +5798,84 @@ mod trainer_battle_tests {
         assert!(!game.script_locked && !field.active() && field.before.is_none());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
+    }
+    /// Review row 9: a place reachable but not built (the Day Care man, a link attendant, the ferry) ends with the plain
+    /// "closed for now" line, never the story's line and never nothing.
+    #[test]
+    fn an_unbuilt_place_says_it_is_closed_for_now() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.script_label = "Route5_PokemonDayCare_EventScript_DaycareMan".into();
+        field.before = Some(session.state.clone());
+        game.script_locked = true;
+        end_early(&mut field, &session, &mut game, "Unported original special: IsThereMonInRoute5Daycare");
+        assert!(!game.script_locked && !field.active());
+        assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
+    }
+    /// Review row 10: when the player's Pokemon faints in a WILD battle and another can go on, FireRed asks "Use next POKéMON?"
+    /// (BattleScript_HandleFaintedMon; a trainer's battle goes straight to the party screen). YES opens the party screen
+    /// (or sends the only one), NO tries to run: away when it can, else "Can't escape!" and the party screen.
+    #[test]
+    fn a_wild_faint_asks_use_next_pokemon() {
+        use super::super::battle_screen::{Action, UseNext, USE_NEXT_LINE};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        // `others`: how many Pokemon can still go on; `speeds`: the fainted one's speed and the foe's.
+        let setup = |others: usize, speeds: (u16, u16), wild: bool| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            for _ in 0..=others {
+                let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+                session.state.party.push(mon);
+            }
+            session.state.party[0].hp = 0;
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            screen.integrated = true;
+            screen.battle = firered_native_prototype::battle::Battle::new(&screen.data, 5);
+            screen.battle.begin().unwrap();
+            screen.battle.is_wild = wild;
+            screen.battle.mons[0].hp = 0;
+            screen.battle.mons[0].stats[3] = speeds.0;
+            screen.battle.mons[1].stats[3] = speeds.1;
+            screen.battle.winner = Some(1);
+            (field.wild_party_slot, field.participants) = (0, 1);
+            team_in_battle(&mut field, &mut screen, &mut session);
+            (field, screen, session)
+        };
+        // Wild, two others: the question first, the line said, the party screen not yet open.
+        let (mut field, mut screen, mut session) = setup(2, (50, 50), true);
+        assert!(matches!(screen.use_next, Some(UseNext { answer: None, cursor: 0, single: false, .. })), "{:?}", screen.use_next);
+        assert!(screen.team.is_none() && screen.battle.winner.is_none());
+        assert_eq!(screen.battle.log.last().map(String::as_str), Some(USE_NEXT_LINE));
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert!(screen.use_next.is_some() && screen.team.is_none(), "it waits for the answer");
+        // YES: the party screen, no way back.
+        screen.act(Action::UseNext(true), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced), "YES opens the party screen");
+        // The one Pokemon left asks too, and YES sends it in.
+        let (mut field, mut screen, mut session) = setup(1, (50, 50), true);
+        assert!(matches!(screen.use_next, Some(UseNext { single: true, .. })));
+        screen.act(Action::UseNext(true), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((field.wild_party_slot, screen.use_next.is_none()), (1, true), "the only one goes in");
+        // NO, and it can run (as fast as the foe): the battle ends as RAN.
+        let (mut field, mut screen, mut session) = setup(2, (60, 50), true);
+        screen.act(Action::UseNext(false), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((screen.battle.winner, screen.battle.fled, screen.team.is_none()), (Some(2), true, true));
+        assert_eq!(screen.battle.log.last().map(String::as_str), Some("Got away safely!"));
+        // NO, and it cannot (far slower, no tries yet): FireRed's line, then the party screen.
+        let (mut field, mut screen, mut session) = setup(2, (1, 255), true);
+        screen.act(Action::UseNext(false), &mut session);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert!(screen.battle.log.iter().any(|l| l == "Can't escape!"), "{:?}", screen.battle.log);
+        assert!(screen.battle.winner.is_none() && screen.team.as_ref().is_some_and(|t| t.forced), "the party screen follows");
+        // A trainer's battle never asks (running is not FireRed's option there): straight to the party screen.
+        let (_, screen, _) = setup(2, (50, 50), false);
+        assert!(screen.use_next.is_none() && screen.team.as_ref().is_some_and(|t| t.forced));
     }
     #[test]
     fn a_forced_switch_writes_back_as_a_chosen_one() {
