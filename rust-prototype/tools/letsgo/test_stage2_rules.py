@@ -38,7 +38,7 @@ def test_s2_a_ledge_cell_steps_half_a_tile_across_its_jump_edge():
     assert abs(drop - 0.5) < 1e-6, drop              # FireRed's ledge: one step of half a tile
 
 
-def test_s4_a_building_is_never_drawn_under_three_quarters_except_a_landmark():
+def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_included():
     class Models:
         def aparts(self, rec):
             return [dict(kind='building', key=(0, 1), bbox=(0, 1, 0, 1), tris=[('wall01', [(0, 0, 0), (1, 0, 0), (0, 1, 0)])])]
@@ -59,7 +59,7 @@ def test_s4_a_building_is_never_drawn_under_three_quarters_except_a_landmark():
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
         gym = dict(kind='gym', at=(1, 1), cells=[(1, 1)], map='gym')
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, {}, lambda x, z: 0.0, log=lambda *x: None)
-        assert got is not None and got['scale'] < 0.75      # a landmark keeps its own building at the scale that fits
+        assert got is None      # a landmark too: a Gym at half its size is a fault; the kind's stand-in stays
     finally:
         world_fit.door_face, world_fit.tile_face, area_rules.placed_cells = saved
 
