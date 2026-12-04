@@ -46,6 +46,8 @@ enum Step {
     UseBicycle,
     /// RD-7 (`FR3D_RIDE_SMOKE=bicycle`): a party of `PIDGEY` alone, or with the ARCANINE too, the BICYCLE in the bag, Story, Route 1.
     SetupBicycle(bool),
+    /// RD-7: hold a direction for 90 frames, the picture taken 40 frames in (mid-stride), the game's ticks and the cells gone counted.
+    RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
 }
@@ -74,7 +76,7 @@ pub(super) struct RideSmoke {
 impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
-            return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 8, ..default() };
+            return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 6, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
         let card = |slot: usize, pick: usize| [Step::OpenCard(slot), Step::Pick(pick)];
@@ -116,15 +118,16 @@ impl RideSmoke {
 
 /// RD-7: RED on Let's Go's own bicycle, with no Pokemon to ride and then with one (R6's rule: the Pokemon first). Pictures bike-*.png.
 fn bicycle_script() -> Vec<Step> {
-    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(50), Step::Shot(name)];
-    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::BikeAsk, Step::Wait(40), Step::Check("on the bicycle"), Step::Shot("bike-00-on")];
+    // The made model and RED's clips load a little after the ride starts: each picture waits for them.
+    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(90), Step::Shot(name), Step::Wait(10)];
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::BikeAsk, Step::Wait(150), Step::Check("on the bicycle"), Step::Shot("bike-00-on")];
     v.extend(still("bike-01-idle-side", Cell(1, 0)));
     v.extend(still("bike-02-idle-front", Cell(0, 1)));
     v.extend(still("bike-03-idle-behind", Cell(0, -1)));
-    v.extend([Step::Place("route1", 12, 34, Cell(0, -1)), Step::Wait(30), Step::WalkThree(KeyCode::ArrowUp), Step::Check("three steps at the bicycle's ticks"), Step::Shot("bike-04-route1-riding")]);
-    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(60), Step::WalkThree(KeyCode::ArrowLeft), Step::Check("three steps at the bicycle's ticks"), Step::Shot("bike-05-cerulean-riding")]);
-    v.extend([Step::BikeAsk, Step::Wait(40), Step::Check("off the bicycle"), Step::Shot("bike-06-off")]);
-    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(40), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon")]);
+    v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
+    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed")]);
+    v.extend([Step::BikeAsk, Step::Wait(60), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
+    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(150), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
     v
 }
 
@@ -215,6 +218,23 @@ pub(super) fn drive(
                 s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
             }
             sm.next();
+        }
+        Step::RideHold(k, name) => {
+            if sm.t == 1 {
+                sm.ticks_from = s.game.ticks;
+                sm.cell_from = Some(s.game.position);
+            }
+            if sm.t == 40 {
+                shot(sm, &mut c, name);
+            }
+            if sm.t >= 90 {
+                let from = sm.cell_from.unwrap_or(s.game.position);
+                let gone = ((s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs()) as u64;
+                sm.walked = (gone > 0).then(|| (s.game.ticks - sm.ticks_from) * 100 / gone);
+                sm.next();
+            } else {
+                keys.press(k);
+            }
         }
         Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
@@ -352,6 +372,7 @@ pub(super) fn drive(
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
+                "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=800).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
                 "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
                 "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == species("SPECIES_ARCANINE") && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
