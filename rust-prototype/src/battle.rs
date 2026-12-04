@@ -3216,7 +3216,7 @@ impl Battle {
             *t = t.saturating_sub(1);
         }
         // TurnValuesCleanUp: the recharge timer runs down, and its status goes with it.
-        for side in 0..2 {
+        for side in self.battlers() {
             if self.recharge_timer[side] != 0 {
                 self.recharge_timer[side] -= 1;
                 if self.recharge_timer[side] == 0 {
@@ -3274,7 +3274,7 @@ impl Battle {
         // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon), with the battle's own data (its
         // rules' yields): the field then sends in the next one, or the battle ends, as after any faint.
         if self.mons[side].hp == 0 && self.winner.is_none() {
-            self.resolve_faint(data, side ^ 1);
+            self.resolve_faint(data, opposite(side));
         }
         Ok(())
     }
@@ -3325,21 +3325,21 @@ impl Battle {
     /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
-        let foe_aims = self.sure_hit_by[side ^ 1] == Some(side) && self.mons[side ^ 1].status3 & (0b11 << 3) != 0;
+        let foe_aims = self.sure_hit_by[opposite(side)] == Some(side) && self.mons[opposite(side)].status3 & (0b11 << 3) != 0;
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
         let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
-        let foe_trapped = self.mons[side ^ 1].status2 & (1 << 26);
+        let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
         self.enter(side, mon);
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
-        self.mons[side ^ 1].status2 |= foe_trapped;
+        self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
         new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
         if foe_aims {
-            self.mons[side ^ 1].status3 = (self.mons[side ^ 1].status3 & !(0b11 << 3)) | (2 << 3);
-            self.sure_hit_by[side ^ 1] = Some(side);
+            self.mons[opposite(side)].status3 = (self.mons[opposite(side)].status3 & !(0b11 << 3)) | (2 << 3);
+            self.sure_hit_by[opposite(side)] = Some(side);
         }
     }
     /// The player's trainer number and name, given by the field as a battle starts (gSaveBlock2Ptr's, which IsOtherTrainer reads).
@@ -3379,13 +3379,13 @@ impl Battle {
         self.last_landed[side] = None;
         self.last_hit_type[side] = 0;
         self.last_hit_by[side] = None;
-        let other = &mut self.mons[side ^ 1];
+        let other = &mut self.mons[opposite(side)];
         other.status2 &= !((1 << 26) | (1 << (16 + side)) | (0b111 << 13)); // ESCAPE_PREVENTION, INFATUATED_WITH, WRAPPED
-        if self.sure_hit_by[side ^ 1] == Some(side) {
+        if self.sure_hit_by[opposite(side)] == Some(side) {
             other.status3 &= !(0b11 << 3);
-            self.sure_hit_by[side ^ 1] = None;
+            self.sure_hit_by[opposite(side)] = None;
         }
-        self.wrapped_move[side ^ 1] = None;
+        self.wrapped_move[opposite(side)] = None;
         self.protect_uses[side] = 0;
         self.rollout_timer[side] = 0;
         self.fury_cutter[side] = 0;
@@ -3595,7 +3595,7 @@ impl Battle {
     /// GetImprisonedMovesCount (battle_util.c 425-445): slot `i` of `side` is a move the other side's IMPRISON user
     /// knows (STRUGGLE never is).
     pub(crate) fn is_imprisoned(&self, side: usize, i: usize) -> bool {
-        let other = 1 - side;
+        let other = opposite(side);
         self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
             && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
     }
@@ -3693,7 +3693,7 @@ impl Battle {
     }
     /// Both down in one move: the first's faint, then the other's (FireRed's tryfaintmon order); DREW is a loss.
     fn resolve_both_down(&mut self, _data: &Data, first: usize) {
-        let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
+        let lines = [self.fainted_line(first), self.fainted_line(opposite(first))];
         for (i, line) in lines.into_iter().enumerate() {
             self.show_faint(first ^ i);
             self.say(line, Some("STRINGID_TARGETFAINTED"));
@@ -3769,7 +3769,7 @@ impl Battle {
         format!("{}\nfainted!", self.name_with_prefix(side))
     }
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
-        let fainted = winner ^ 1;
+        let fainted = opposite(winner);
         self.winner = Some(winner);
         self.show_faint(fainted);
         let line = self.fainted_line(fainted);
@@ -4045,8 +4045,8 @@ impl Battle {
         };
         // A faint on the engine ends the actions; resolved with the end of the turn after the loop (BL-3144).
         let mut engine_faint: Option<usize> = None;
-        for actor in [first, first ^ 1] {
-            let foe = actor ^ 1;
+        for actor in [first, opposite(first)] {
+            let foe = opposite(actor);
             if self.mons[actor].hp == 0 || self.mons[foe].hp == 0 {
                 break;
             }

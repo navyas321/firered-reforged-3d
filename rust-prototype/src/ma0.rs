@@ -452,7 +452,7 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
         let mut order: Vec<&str> = b.used.iter().skip(used_from).map(|(_, s)| if *s == 0 { "p1" } else { "p2" }).collect();
         // A side that charged a two-turn move this turn moved too in the simulator's report ("|move|...|[still]"):
         // before the other side if the turn's first line is not the other side's move (MB-8).
-        for side in 0..2 {
+        for side in b.battlers() {
             let tag = if side == 0 { "p1" } else { "p2" };
             if charging(&b, side).is_some() && !order.contains(&tag) {
                 let other = b.mons[1 - side].name.to_uppercase();

@@ -927,7 +927,7 @@ impl Player {
     }
     /// The boxes show what the battle has now (the buttons are up, or a battle begins): the turn has been seen.
     pub fn snap(&mut self, battle: &firered_native_prototype::battle::Battle) {
-        for side in 0..2 {
+        for side in battle.battlers() {
             let m = &battle.mons[side];
             self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
             self.balls[side] = m.poke_ball;

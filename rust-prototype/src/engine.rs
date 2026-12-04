@@ -819,7 +819,7 @@ fn running_impossible(b: &Battle, r: &mut Run, side: usize) -> usize {
 /// `running_impossible` without a script run: the answer and the foe whose ability stops it (the RUN choice
 /// asks it too, battle_main.c 3246).
 pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
-    let (me, foe) = (&b.mons[side], &b.mons[side ^ 1]);
+    let (me, foe) = (&b.mons[side], &b.mons[battle::opposite(side)]);
     if me.always_run {
         return (0, None);
     }
@@ -827,7 +827,7 @@ pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
         || (foe.ability == 71 && me.ability != 26 && !me.types.contains(&2))
         || (foe.ability == 42 && me.types.contains(&8))
     {
-        return (2, Some(side ^ 1));
+        return (2, Some(battle::opposite(side)));
     }
     // IsRunningFromBattleImpossible (battle_main.c 3048-3057): the first battle forbids it with OAK's line (chooser 1).
     if me.status2 & ((1 << 26) | (0b111 << 13)) != 0 || me.status3 & STATUS3_ROOTED != 0 || b.first_battle {
@@ -1412,7 +1412,7 @@ fn arm_destiny_bond(b: &Battle, r: &mut Run, only_with_effect: bool) {
 
 /// GetImprisonedMovesCount (battle_util.c 425-445) for `side`'s `move_id`: the other side's IMPRISON user knows it.
 fn imprisoned(b: &Battle, side: usize, move_id: &str) -> bool {
-    let other = 1 - side;
+    let other = battle::opposite(side);
     b.mons[other].status3 & battle::STATUS3_IMPRISONED_OTHERS != 0 && b.mons[other].moves.iter().any(|m| m == move_id)
 }
 
@@ -2348,7 +2348,7 @@ fn called_move_target(b: &mut Battle, data: &BattleData, actor: usize, move_id: 
             }
             Err(format!("{move_id}: the told GetMoveTarget draw is always the user"))
         }
-        _ => Ok(1 - actor),
+        _ => Ok(battle::opposite(actor)),
     }
 }
 
@@ -2572,7 +2572,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         pc,
         stack: vec![],
         actor,
-        foe: 1 - actor,
+        foe: battle::opposite(actor),
         chosen: move_id.clone(),
         called: String::new(),
         move_id,
@@ -2582,7 +2582,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         hp_dealt: 0,
         multiplier: 1,
         effect: 0,
-        eff: 1 - actor,
+        eff: battle::opposite(actor),
         chooser: 0,
         foe_moves_later,
         trap_chooser: None,
@@ -2700,7 +2700,7 @@ fn built_held(b: &Battle, data: &BattleData, side: usize) -> Option<crate::engin
 /// ItemBattleEffects(ITEMEFFECT_MOVE_END) over the battlers in order (battle_util.c 2847-2992): the first built held
 /// item that acts (a status berry, WHITE HERB), with what it did; the holder's state is changed. None when none acts.
 fn items_move_end(b: &mut Battle, data: &BattleData) -> Option<(usize, crate::engine_items::Used)> {
-    (0..2).find_map(|side| {
+    b.battlers().find_map(|side| {
         let held = held_of(b, data, side).filter(|h| crate::engine_items::built(Some(h)))?;
         crate::engine_items::move_end(&mut b.mons[side], &held).map(|u| (side, u))
     })
@@ -2925,7 +2925,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     // E-1b MOVEEND_SUBSTITUTE (4226-4233): a SUBSTITUTE with no HP left is gone.
                     if r.moveend_state == 13 {
-                        for i in 0..2 {
+                        for i in b.battlers() {
                             if b.substitute_hp[i] == 0 {
                                 b.mons[i].status2 &= !(1 << 24);
                             }
@@ -3219,7 +3219,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // UproarWakeUpCheck, then INSOMNIA and VITAL SPIRIT.
             "jumpifcantmakeasleep" => {
                 let t = r.foe;
-                let uproar = if b.mons[t].ability == 43 { None } else { (0..2).find(|i| b.mons[*i].status2 & 0x70 != 0) };
+                let uproar = if b.mons[t].ability == 43 { None } else { b.battlers().find(|i| b.mons[*i].status2 & 0x70 != 0) };
                 if let Some(i) = uproar {
                     r.scr = i;
                     r.chooser = if i == t { 0 } else { 1 }; // B_MSG_CANT_SLEEP_UPROAR, B_MSG_UPROAR_KEPT_AWAKE
@@ -3411,11 +3411,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // D-374 SUCKER PUNCH (family 5, the pinned source's onTry): it fails unless the target chose a damaging
                 // move this turn and has not moved yet.
                 if data.moves.get(&r.move_id).and_then(|m| m.test.as_deref()) == Some("target_attacking") {
-                    let attacking = b.chosen_move[actor ^ 1].as_deref().is_some_and(|m| {
+                    let attacking = b.chosen_move[battle::opposite(actor)].as_deref().is_some_and(|m| {
                         data.moves.get(m).is_some_and(|mv| if b.split { battle::category(m) != Some(battle::Category::Status) } else { mv.power != 0 })
                     });
                     // #106's read: and not while the target must recharge (the pinned onTry's mustrecharge).
-                    let recharging = b.mons[actor ^ 1].status2 & (1 << 22) != 0;
+                    let recharging = b.mons[battle::opposite(actor)].status2 & (1 << 22) != 0;
                     if !(attacking && r.foe_moves_later) || recharging {
                         r.out.result |= FAILED;
                         jump(&mut r, "BattleScript_ButItFailedAtkStringPpReduce")?;
@@ -3445,7 +3445,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // SNATCH (876-887): another battler's stealMove and a FLAG_SNATCH_AFFECTED move: a PRESSURE user takes
                 // one more PP of the snatcher's SNATCH, the steal is used up, the snatcher is gBattleScripting.battler,
                 // and BattleScript_SnatchedMove runs (a cursor call: attackcanceler again, the snatcher now the user).
-                let other = 1 - actor;
+                let other = battle::opposite(actor);
                 if b.steal_move[other] && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SNATCH_AFFECTED")) {
                     if b.mons[actor].ability == 46 {
                         if let Some(j) = b.mons[other].moves.iter().position(|m| m == "MOVE_SNATCH") {
@@ -3646,7 +3646,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // set ppNotAffectedByPressure. In a single battle each case is the foe's PRESSURE.
                 let mut deduct: u8 = 1;
                 let at_self = data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER");
-                if !r.no_pressure && !at_self && b.mons[actor ^ 1].ability == 46 {
+                if !r.no_pressure && !at_self && b.mons[battle::opposite(actor)].ability == 46 {
                     deduct += 1;
                 }
                 let skip = hit_marker_bit("HITMARKER_NO_PPDEDUCT").unwrap_or(0) | hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
@@ -4048,7 +4048,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // gBattlerAttacker = gBattlerByTurnOrder[gBattleCommunication[0]] (the damaging weather's loop).
             "copyarraywithindex" => {
                 r.actor = r.turn_order[r.comm0.min(1)];
-                r.foe = 1 - r.actor;
+                r.foe = battle::opposite(r.actor);
             }
             "playanimation_var" => {
                 let side = who(&r, arg(0));
@@ -4767,7 +4767,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_setdestinybond (7904-7908).
             "setdestinybond" => b.mons[actor].status2 |= STATUS2_DESTINY_BOND,
             // Cmd_selectfirstvalidtarget: the first battler that is not the user and is in (a single battle: the foe).
-            "selectfirstvalidtarget" => r.foe = 1 - actor,
+            "selectfirstvalidtarget" => r.foe = battle::opposite(actor),
             // Cmd_jumpifnexttargetvalid: only a double battle has a next target; in a single battle it goes on.
             "jumpifnexttargetvalid" => {}
             // Cmd_magnitudedamagecalculation: Random() % 100 picks MAGNITUDE 4 to 10 (5, 10, 20, 30, 20, 10, 5 in
@@ -4786,7 +4786,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 };
                 r.dynamic_power = power;
                 r.buff1 = magnitude.to_string();
-                r.foe = 1 - actor;
+                r.foe = battle::opposite(actor);
             }
             // Cmd_jumpifconfusedandstatmaxed: jump when the target is confused and the stat is at +6 (SWAGGER's
             // ATTACK, FLATTER's SP. ATK): both would fail, so the move does.
@@ -5320,7 +5320,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // VARIOUS_GET_MOVE_TARGET (6084-6086): GetMoveTarget(CURSE: MOVE_TARGET_SELECTED). One against one it is
             // the one foe; its Random() draw runs only when the target was the user, which a single battle never makes.
-            "getmovetarget" => r.foe = actor ^ 1,
+            "getmovetarget" => r.foe = battle::opposite(actor),
             // Cmd_cursetarget (8093-8108): a target already cursed fails; else cursed, and half the user's most HP (at
             // least 1) is the damage the user takes.
             "cursetarget" => {
@@ -5392,7 +5392,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Modern (MB-1, the pinned source's brickbreak onTryHit: only when the target is not immune to it): a target
             // the move's type has no effect on keeps its screens.
             "removelightscreenreflect" => {
-                let side = actor ^ 1;
+                let side = battle::opposite(actor);
                 let immune = b.modern_details
                     && type_table(data)?.iter().any(|&(atk, def, mul)| atk == r.mv.move_type && b.mons[side].types.contains(&def) && mul == 0);
                 if !immune && (b.reflect_turns[side] != 0 || b.light_screen_turns[side] != 0) {
@@ -5439,7 +5439,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // E-1b SPIKES. Cmd_trysetspikes (8110-8125): three layers on the foe's side, then it fails.
             "trysetspikes" => {
-                let side = actor ^ 1;
+                let side = battle::opposite(actor);
                 // D-374, family 2 (CF-1, CF-2): a row's side condition in place of SPIKES' layer; it fails while up.
                 if let Some(name) = data.moves.get(&r.move_id).and_then(|m| m.side_condition.clone()) {
                     if b.side_conditions[side].contains(&name) {
@@ -5476,7 +5476,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // counted from 3; none, it fails. First PressurePPLoseOnUsingPerishSong (8153; battle_util.c 137-165): one
             // more PP off the user's PERISH SONG for each other battler with PRESSURE.
             "trysetperishsong" => {
-                if b.mons[actor ^ 1].ability == 46 {
+                if b.mons[battle::opposite(actor)].ability == 46 {
                     if let Some(j) = b.mons[actor].moves.iter().position(|m| m == "MOVE_PERISH_SONG") {
                         if let Some(pp) = b.mons[actor].pp.get_mut(j) {
                             *pp = pp.saturating_sub(1);
@@ -5484,7 +5484,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
                 let mut not_affected = 0;
-                for i in 0..2 {
+                for i in b.battlers() {
                     if b.mons[i].status3 & (1 << 5) != 0 || b.mons[i].ability == 43 {
                         not_affected += 1;
                     } else {
@@ -5499,13 +5499,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // E-1b EXPLOSION and SELF-DESTRUCT. Cmd_tryexplosion (6255-6292): a DAMP battler stops it
             // (BattleScript_DampStopsExplosion); else the user's HP is its own damage and the target is the foe.
             "tryexplosion" => {
-                if let Some(damp) = (0..2).find(|&i| b.mons[i].ability == 6) {
+                if let Some(damp) = b.battlers().find(|&i| b.mons[i].ability == 6) {
                     // Cmd_tryexplosion leaves gBattlerTarget on the DAMP battler, whom its line names (B_DEF_...).
                     (r.scr, r.foe) = (damp, damp);
                     jump(&mut r, "BattleScript_DampStopsExplosion")?;
                 } else {
                     r.damage = i64::from(b.mons[actor].hp);
-                    r.foe = actor ^ 1;
+                    r.foe = battle::opposite(actor);
                 }
             }
             // E-1b METRONOME. Cmd_metronome (7519-7549): (Random() & 0x1FF) + 1 until a move number below MOVES_COUNT
@@ -5583,7 +5583,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // move, when MIRROR MOVE can copy it.
             "trymirrormove" => {
                 let mirror = |m: &String| data.moves.get(m).is_some_and(|mv| mv.flags.iter().any(|f| f == "FLAG_MIRROR_MOVE_AFFECTED"));
-                let copied = if b.modern_details { b.mons[actor ^ 1].last_move.clone().filter(|m| mirror(m)) } else { b.last_taken[actor].clone() };
+                let copied = if b.modern_details { b.mons[battle::opposite(actor)].last_move.clone().filter(|m| mirror(m)) } else { b.last_taken[actor].clone() };
                 if let Some(m) = copied.filter(|m| m != "MOVE_NONE" && m != MOVE_UNAVAILABLE && may_take(b, data, m)) {
                     run_called_move(b, data, &mut r, actor, &m)?;
                 } else {
@@ -5605,7 +5605,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // MB-8: the newest games read the target's last move used, landed or not (Showdown conversion2:
                     // target.lastMoveUsed, STRUGGLE as NORMAL); the type is drawn as FireRed draws it. CONVERSION 2 aims at
                     // its user in FireRed (gBattlerTarget is the user), so the foe is the other battler.
-                    match b.mons[1 - actor].last_move.as_deref() {
+                    match b.mons[battle::opposite(actor)].last_move.as_deref() {
                         None | Some("MOVE_UNAVAILABLE") | Some("MOVE_NONE") => (true, 0),
                         Some(battle::STRUGGLE) => (false, 0),
                         Some(m) => (false, move_of(data, m)?.move_type),
@@ -5692,7 +5692,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // more PP of IMPRISON (PressurePPLoseOnUsingImprison, battle_util.c 105-134), and IMPRISON is set when
             // the user shares a move with the other side, or it fails (generation 3).
             "tryimprison" => {
-                let other = 1 - actor;
+                let other = battle::opposite(actor);
                 if b.mons[actor].status3 & battle::STATUS3_IMPRISONED_OTHERS != 0 {
                     jump(&mut r, arg(0))?;
                 } else {
@@ -5843,13 +5843,13 @@ pub fn turn_starts(b: &mut Battle) -> Result<(), String> {
     let data = active().ok_or("The battle data (battle_all.json) could not be loaded.")?;
     // gProtectStructs' notFirstStrike, cleared with the turn's values.
     b.not_first_strike = [false; 4];
-    for side in 0..2 {
+    for side in b.battlers() {
         let loafing = b.mons[side].ability == 54 && b.truant[side];
         if b.chosen_move[side].as_deref() == Some("MOVE_FOCUS_PUNCH") && b.mons[side].status & 7 == 0 && !loafing && b.mons[side].hp != 0 {
             run_script(b, data, "BattleScript_FocusPunchSetUp", side, 0)?;
         }
     }
-    for side in 0..2 {
+    for side in b.battlers() {
         if b.mons[side].status2 & (1 << 23) != 0 && b.chosen_move[side].as_deref() != Some("MOVE_RAGE") {
             b.mons[side].status2 &= !(1 << 23);
         }
@@ -5923,7 +5923,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
     let order = end_turn_order(b, data);
     b.end_order = order;
     // D-374 ROOST: the FLYING type it set aside comes back as the turn ends.
-    for side in 0..2 {
+    for side in b.battlers() {
         if let Some(types) = b.roost_types[side].take() {
             b.mons[side].types = types;
         }
@@ -6133,7 +6133,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         // again after each); then a turn less: "is making an UPROAR!" while it lasts, "calmed down." at its end
         // or when its user could not move this turn (CancelMultiTurnMoves).
         if b.mons[side].status2 & 0x70 != 0 {
-            while let Some(sleeper) = (0..2).find(|&i| b.mons[i].status & 7 != 0 && b.mons[i].ability != 43) {
+            while let Some(sleeper) = b.battlers().find(|&i| b.mons[i].status & 7 != 0 && b.mons[i].ability != 43) {
                 b.mons[sleeper].status &= !7;
                 b.mons[sleeper].status2 &= !(1 << 27);
                 run_script(b, data, "BattleScript_MonWokeUpInUproar", sleeper, 0)?;
@@ -6245,7 +6245,7 @@ pub fn turn_end_wishes(b: &mut Battle, data: &BattleData) -> Result<(), String> 
     // HandleWishPerishSongOnTurnEnd's first part (battle_util.c 1070-1097), after every battler's end of the turn, by
     // battler: a FUTURE SIGHT or DOOM DESIRE coming counts down, and at 0, the target still standing, it hits with the
     // damage worked out at its use (BattleScript_MonTookFutureAttack: its line, the move's accuracy, the random factor).
-    for side in 0..2 {
+    for side in b.battlers() {
         if b.future_counter[side] != 0 {
             b.future_counter[side] -= 1;
             if b.future_counter[side] == 0 && b.mons[side].hp != 0 {
@@ -6402,7 +6402,7 @@ pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candi
         return Ok(None);
     }
     let table = type_table(data)?;
-    let (leaving, foe) = (&b.mons[side], &b.mons[1 - side]);
+    let (leaving, foe) = (&b.mons[side], &b.mons[battle::opposite(side)]);
     let moves = |c: &battle::Mon| c.moves.iter().take(4).filter(|m| m.as_str() != "MOVE_NONE").cloned().collect::<Vec<_>>();
     let mut invalid = vec![false; candidates.len()];
     loop {
@@ -6435,7 +6435,7 @@ pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candi
     // The damage pass: gCurrentMove's AI_CalcDmg, no dynamic power, no critical hit (538-541's resets).
     let current = if b.current_move.is_empty() || move_of(data, &b.current_move).is_err() { "MOVE_NONE" } else { b.current_move.as_str() };
     let weather = if weather_has_effect2(b) { b.weather } else { 0 };
-    let foe_side = 1 - side;
+    let foe_side = battle::opposite(side);
     let side_status = u32::from(b.reflect_turns[foe_side] != 0) | u32::from(b.light_screen_turns[foe_side] != 0) << 1;
     let (mut best_dmg, mut best_id) = (0u8, None);
     for (i, c) in candidates.iter().enumerate() {
@@ -6631,11 +6631,11 @@ const STATUS3_TRACE: u32 = 1 << 20;
 /// INTIMIDATE1 at the battle's start (battle_main.c 2890) and after each action (HandleFaintedMonActions, battle_util.c
 /// 1210), which is how one sent in acts; again while one takes.
 fn trace(b: &mut Battle, data: &BattleData) -> Result<(), String> {
-    while let Some(i) = (0..2).find(|&i| {
-        let t = i ^ 1;
+    while let Some(i) = b.battlers().find(|&i| {
+        let t = battle::opposite(i);
         b.mons[i].ability == 36 && b.mons[i].status3 & STATUS3_TRACE != 0 && b.mons[t].ability != 0 && b.mons[t].hp != 0
     }) {
-        let t = i ^ 1;
+        let t = battle::opposite(i);
         let ability = b.mons[t].ability;
         b.mons[i].ability = ability;
         b.mons[i].status3 &= !STATUS3_TRACE;
