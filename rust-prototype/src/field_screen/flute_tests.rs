@@ -15,6 +15,8 @@ const SCRIPT: &str = "Route12_EventScript_Snorlax";
 fn route12(flute: bool) -> (App, std::path::PathBuf, Cell) {
     let at = raw_npcs("route12").into_iter().find(|(s, _)| s == SCRIPT).expect("the SNORLAX sleeps on Route 12").1;
     let (mut app, dir) = rig("route12", Cell(at.0, at.1 + 1), false, &[]);
+    // The fanfare the script waits for runs on the sound player's clock.
+    app.add_systems(Update, super::super::sound_device::advance.before(update));
     if flute {
         app.world_mut().resource_mut::<Session>().state.events.flag_set(FLAG_GOT_POKE_FLUTE);
     }
