@@ -1778,6 +1778,7 @@ pub(super) const STORY_ENDS: [StoryEnd; 5] = [
     // cells in from the west edge, which a player holding HM01 (the S.S. ANNE's gift) and the CASCADEBADGE can cut: the way on is open, the story
     // after it is not in the game. The other way out, Route 11's east end onto Route 12, is FireRed's own blocked way (the
     // sleeping SNORLAX at its (14, 70), which only the POKe FLUTE of a later stretch wakes), so it needs no line.
+    StoryEnd { badge: 3, place: "route9", said: "FLAG_GAME_STORY_END_SAID_THUNDER", line: STORY_END_LINE, built: true },
     // 0.15.0 (R-11): the CASCADEBADGE's Route 5 row went the same way for the THUNDERBADGE; this stretch (the Pokemon Tower, Lavender Town,
     // Rock Tunnel, Mr. Fuji and the POKe FLUTE, then the RAINBOWBADGE) is in the game, so Route 9's row is no longer said. The
     // world of this stretch ends where the two sleeping SNORLAX stood: the first map past each is the next stretch's (the Cycling
