@@ -1729,6 +1729,12 @@ fn input(
             r.premier_bonus = Some(!r.premier_ball_bonus());
             session.state.rules = Some(r);
         }
+        // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
+        if pick == Some(KeyCode::F32) {
+            let mut r = session.state.rules();
+            r.mega = Some(!r.mega_evolution());
+            session.state.rules = Some(r);
+        }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
         session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {

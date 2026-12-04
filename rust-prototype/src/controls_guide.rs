@@ -47,6 +47,8 @@ pub enum Role {
     /// The battle's POKéMON (the team chooser) and BAG.
     BattleTeam,
     BattleBag,
+    /// Mega Evolving (MG-4), when the POKéMON in battle can.
+    BattleMega,
     /// Fullscreen.
     Fullscreen,
     /// Riding the BICYCLE (not built yet).
@@ -141,6 +143,7 @@ pub const PAGES: [Page; 7] = [
             c(Role::BattleRun, Words::Own("Runs from a wild POKéMON.")),
             c(Role::BattleTeam, Words::Own("Opens your team to send in another POKéMON.")),
             c(Role::BattleBag, Words::Own("Opens the BAG.")),
+            c(Role::BattleMega, Words::Own("Mega Evolves your POKéMON when it can: press it, then choose a move.")),
         ],
     },
     Page {

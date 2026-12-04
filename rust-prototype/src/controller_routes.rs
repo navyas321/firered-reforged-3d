@@ -95,6 +95,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(super::BATTLE_RUN_BUTTON))),
     ("battle_screen.rs", "the team chooser", &[K::Digit6], Key(FIGHT, b(B::RightTrigger2))),
     ("battle_screen.rs", "the BAG", &[K::Digit7], Key(FIGHT, b(B::LeftTrigger2))),
+    ("battle_screen.rs", "MEGA EVOLUTION", &[K::KeyM], Key(FIGHT, b(super::BATTLE_MEGA_BUTTON))),
     ("battle_screen.rs", "throw the selected ball", &[K::KeyC], Key(FIGHT, b(super::BATTLE_BALL_BUTTON))),
     ("battle_screen.rs", "step the selected ball", &[K::ArrowLeft, K::ArrowRight], Key(FIGHT, b(B::DPadLeft))),
     ("battle_screen.rs", "restart the practice battle (hidden runs only)", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),

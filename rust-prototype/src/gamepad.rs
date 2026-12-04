@@ -39,6 +39,9 @@ pub(super) const BATTLE_BALL_BUTTON: GamepadButton = GamepadButton::RightTrigger
 pub(super) const BATTLE_RUN_BUTTON: GamepadButton = GamepadButton::LeftTrigger;
 /// In the battle's team chooser, held with a Pokemon's button this shows that Pokemon's stats (BL-3266); the keyboard's I.
 pub(super) const STATS_BUTTON: GamepadButton = GamepadButton::LeftTrigger2;
+/// In battle, the MEGA EVOLUTION button (the keyboard's M): the D-pad's up, which the battle's row does nothing with (a stick's up is
+/// not it: a nudge must not light it).
+pub(super) const BATTLE_MEGA_BUTTON: GamepadButton = GamepadButton::DPadUp;
 pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
     [GamepadButton::South, GamepadButton::East, GamepadButton::West, GamepadButton::North];
 
@@ -307,6 +310,9 @@ pub(super) fn button_keys(ctx: Ctx, button: GamepadButton) -> Vec<KeyCode> {
 /// Keys a newly pressed controller input stands for on the current screen.
 fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Vec<KeyCode> {
     use GamepadButton as B;
+    if source == Source::Button(BATTLE_MEGA_BUTTON) && matches!(ctx, Ctx::Battle { over: false }) {
+        return vec![KeyCode::KeyM];
+    }
     if let Some(d) = dir_of(source) {
         return dir_keys(ctx, d, row);
     }
@@ -2018,7 +2024,7 @@ mod tests {
         assert!(row.ends_with(&want), "README says {row:?}, the binding {want:?}");
         assert_eq!(map(fight, B::RightThumb), [K::KeyR]);
         assert_eq!(map(fight, B::Select), [K::Escape]);
-        assert!(map(fight, B::DPadUp).is_empty());
+        assert_eq!(map(fight, B::DPadUp), [K::KeyM], "MEGA EVOLUTION");
         // RT opens the team chooser; in it the D-pad moves, A sends out, B goes back (D-42).
         assert_eq!(map(fight, B::RightTrigger2), [K::Digit6]);
         assert_eq!(map(Ctx::BattleTeam, B::South), [K::Space]);
@@ -2090,7 +2096,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("AUTOSAVE", KeyCode::F17), ("POISON IN THE FIELD", KeyCode::F28), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("MEGA EVOLUTION", KeyCode::F32), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             for button in [B::DPadRight, B::DPadLeft, B::South] {
                 let mut r = row;
@@ -2141,6 +2147,10 @@ mod tests {
         assert!(super::speed_hold(&mut since, &mut fired, true, 2.0 + super::SPEED_HOLD_SECS), "a half-second hold changes speed");
         assert!(!super::speed_hold(&mut since, &mut fired, true, 3.5), "once per hold");
         assert!(keys_for(Ctx::Battle { over: false }, Source::Button(B::LeftThumb), false, &mut cursor).is_empty());
+        // MG-4: the D-pad's up is the MEGA EVOLUTION button (M) while a battle waits for a choice; a stick's up is not it.
+        assert_eq!(keys_for(Ctx::Battle { over: false }, Source::Button(BATTLE_MEGA_BUTTON), false, &mut cursor), [KeyCode::KeyM]);
+        assert!(keys_for(Ctx::Battle { over: false }, Source::Stick(Dir::Up), false, &mut cursor).is_empty());
+        assert!(keys_for(Ctx::Battle { over: true }, Source::Button(BATTLE_MEGA_BUTTON), false, &mut cursor).is_empty());
         // A saved game speed is ignored and dropped on the next save (D-24).
         let dir = std::env::temp_dir().join(format!("fr3d-speed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
