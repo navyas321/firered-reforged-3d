@@ -916,6 +916,8 @@ impl Game {
     /// A new game, Story or Free play, where FireRed starts one (design BL-2859 V-8, 0.9.0 C-2): the map and tile of
     /// new_game.c WarpToPlayersRoom as the intro import holds them (the one source), facing south (overworld.c
     /// GetAdjustedInitialDirection: a warp with no direction onto plain floor); Pallet Town in a world without it.
+    /// A new game begins as FireRed's does: without the RUNNING SHOES (the aide gives them in Pewter City); the rules' own grant is
+    /// `Session::follow_shoes`, every frame.
     pub fn new_game(world: &World, intro: &intro::Intro) -> Self {
         match intro.start_in(world) {
             Some((map, cell)) => {
@@ -923,9 +925,14 @@ impl Game {
                 g.position = cell;
                 g.elevation = world.map(&map).elevation(cell);
                 g.facing = SOUTH;
+                g.running_shoes = false;
                 g
             }
-            None => Self::new(world, "pallet"),
+            None => {
+                let mut g = Self::new(world, "pallet");
+                g.running_shoes = false;
+                g
+            }
         }
     }
     pub fn new(world: &World, id: &str) -> Self {

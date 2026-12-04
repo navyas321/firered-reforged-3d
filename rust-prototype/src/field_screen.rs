@@ -607,15 +607,8 @@ impl Field {
         let cell = (map.clone(), simulation.game.position);
         if address.is_none() && self.coord_cell.as_ref() != Some(&cell) {
             self.coord_cell = Some(cell);
-            for coord in &self.actor_data.maps[&map].coords {
-                if coord.at == simulation.game.position
-                    && (coord.elevation == 0 || coord.elevation == simulation.game.elevation)
-                    && (coord.variable == 0
-                        || session.state.events.var_get(coord.variable)? == coord.value)
-                {
-                    address = Some(self.data.label(&coord.script)?);
-                    break;
-                }
+            if let Some(coord) = self.actor_data.maps[&map].coord_at(simulation.game.position, simulation.game.elevation, &session.state)? {
+                address = Some(self.data.label(&coord.script)?);
             }
             if address.is_none() {
                 if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
@@ -730,7 +723,7 @@ fn note_text_song(field: &mut Field, simulation: &Simulation, script_music: &mut
 /// bar never disagree (OW-3).
 pub(super) fn note_device(mut field: ResMut<Field>, pad: Res<super::gamepad::Pad>) {
     let named: std::collections::HashMap<String, String> =
-        super::field_hud::prompts(pad.shows_pad(), &pad, false, None).into_iter().map(|(glyph, action)| (action, glyph)).collect();
+        super::field_hud::prompts(pad.shows_pad(), &pad, false, None, true).into_iter().map(|(glyph, action)| (action, glyph)).collect();
     if field.buttons != named {
         field.buttons = named;
     }
