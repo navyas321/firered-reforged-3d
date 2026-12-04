@@ -41,3 +41,16 @@ def test_every_mega_is_its_kind_plus_a_hundred_and_has_a_pack():
         kind = ilp.personal_row(ROMFS, dex)
         assert sum(mega['base']) == sum(kind['base']) + 100, key
         assert os.path.exists(os.path.join(ROMFS, 'bin', 'archive', 'pokemon', 'pm%04d_%02d.gfpak' % (dex, form))), key
+
+
+def test_the_table_has_eighteen_alolan_forms_keyed_kind_alola():
+    assert len(ilp.ALOLAN) == 18 and len({a[0] for a in ilp.ALOLAN}) == 18
+    assert all(key == base + '_alola' for key, base, dex, row in ilp.ALOLAN)
+    assert len({a[1] for a in ilp.ALOLAN}) == 18 and len({a[3] for a in ilp.ALOLAN}) == 18
+
+
+@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+def test_every_alolan_form_has_a_pack_and_types_unlike_its_kinds():
+    for key, base, dex, row in ilp.ALOLAN:
+        assert os.path.exists(os.path.join(ROMFS, 'bin', 'archive', 'pokemon', 'pm%04d_61.gfpak' % dex)), key
+        assert ilp.personal_row(ROMFS, row)['types'] != ilp.personal_row(ROMFS, dex)['types'], key

@@ -36,6 +36,17 @@ MEGAS = [
     ('mewtwo_mega_x', 'mewtwo', 150, 51, 853, 'MEWTWONITE X'),
     ('mewtwo_mega_y', 'mewtwo', 150, 52, 854, 'MEWTWONITE Y'),
 ]
+# V1 (FORMS-regional-and-other-versions.md FV-1): the 18 Alolan forms (pack form 61). key = <kind>_alola; the manifest entry
+# carries form_of (the kind's key) and form 'alola'. key, kind, dex, personal-table row. Checked by test_mega_import.py
+# (the row is Let's Go's own: its types and stats are not the Kanto form's).
+ALOLAN = [
+    ('rattata_alola', 'rattata', 19, 916), ('raticate_alola', 'raticate', 20, 917), ('raichu_alola', 'raichu', 26, 919),
+    ('sandshrew_alola', 'sandshrew', 27, 920), ('sandslash_alola', 'sandslash', 28, 921), ('vulpix_alola', 'vulpix', 37, 922),
+    ('ninetales_alola', 'ninetales', 38, 923), ('diglett_alola', 'diglett', 50, 953), ('dugtrio_alola', 'dugtrio', 51, 954),
+    ('meowth_alola', 'meowth', 52, 924), ('persian_alola', 'persian', 53, 925), ('geodude_alola', 'geodude', 74, 926),
+    ('graveler_alola', 'graveler', 75, 927), ('golem_alola', 'golem', 76, 928), ('grimer_alola', 'grimer', 88, 929),
+    ('muk_alola', 'muk', 89, 930), ('exeggutor_alola', 'exeggutor', 103, 931), ('marowak_alola', 'marowak', 105, 932),
+]
 # Let's Go's type numbers (the same order as the later games, not FireRed's, which has a "???" at 9).
 LG_TYPES = ['NORMAL', 'FIGHTING', 'FLYING', 'POISON', 'GROUND', 'ROCK', 'BUG', 'GHOST', 'STEEL', 'FIRE', 'WATER', 'GRASS',
             'ELECTRIC', 'PSYCHIC', 'ICE', 'DRAGON', 'DARK', 'FAIRY']
@@ -51,6 +62,17 @@ def personal_row(romfs, row):
     t = [LG_TYPES[x[6]], LG_TYPES[x[7]]]
     return dict(base=list(x[:6]), types=t if t[0] != t[1] else t[:1], height_m=int.from_bytes(x[0x24:0x26], 'little') / 100,
                 weight_kg=int.from_bytes(x[0x26:0x28], 'little') / 10)
+
+
+def form_kinds(romfs):
+    """The Alolan forms as importer rows, like mega_kinds."""
+    out = []
+    for key, base, dex, row in ALOLAN:
+        p = personal_row(romfs, row)
+        out.append(dict(key=key, dex=dex, height_m=p['height_m'], weight_kg=p['weight_kg'], base_speed=p['base'][3],
+                        pack='bin/archive/pokemon/pm%04d_61.gfpak' % dex, form_of=base, form='alola',
+                        form_base=p['base'], form_types=p['types']))
+    return out
 
 
 def mega_kinds(romfs, base_kinds):
@@ -194,15 +216,16 @@ def main(romfs, only=None):
     except (OSError, KeyError, ValueError):
         player_key = 'red'
     base = kinds(root)
-    todo = [k for k in base + mega_kinds(romfs, base) if not only or k['key'] in only]
+    todo = [k for k in base + mega_kinds(romfs, base) + form_kinds(romfs) if not only or k['key'] in only]
     started, failed, sizes = time.time(), [], 0
     for n, k in enumerate(todo, 1):
         key = k['key']
         mega = 'mega_of' in k
+        other = mega or 'form_of' in k   # a Mega or an Alolan form: a model beside its kind's
         rel = k.get('pack') or 'bin/archive/pokemon/pm%04d_00.gfpak' % k['dex']
         pack = os.path.join(romfs, *rel.split('/'))
         try:
-            clips = clips_for(pack, ride=not mega)
+            clips = clips_for(pack, ride=not other)
             # A pack whose config names no battle or field wait: let the converter find Idle / Walk / Run by their
             # motion instead (battle clips then use Idle).
             by_motion = clips['Idle'] is None
@@ -243,11 +266,14 @@ def main(romfs, only=None):
                          weight_kg=k['weight_kg'], clips=info['clips'],
                          clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                          sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
-            if mega:
-                # The Mega's own numbers from Let's Go's personal table (stats in FireRed's order, type names), the stone that
+            if other:
+                # The Mega's (or Alolan form's) own numbers from Let's Go's personal table (stats in FireRed's order, type names), the stone that
                 # makes it, and the shiny model the pack holds (the same mesh and clips, the _rare textures): the file beside
                 # the model, for the shiny look to use.
-                entry.update(mega_of=k['mega_of'], stone=k['stone'], mega_base=k['mega_base'], mega_types=k['mega_types'])
+                if mega:
+                    entry.update(mega_of=k['mega_of'], stone=k['stone'], mega_base=k['mega_base'], mega_types=k['mega_types'])
+                else:
+                    entry.update(form_of=k['form_of'], form=k['form'], form_base=k['form_base'], form_types=k['form_types'])
                 sdst = os.path.join(models, key, key + '_shiny.glb')
                 stmp = sdst + '.new'
                 char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
@@ -279,7 +305,7 @@ def main(romfs, only=None):
             print('pokemon %d/%d %s: failed (%s)' % (n, len(todo), key, str(e)[:120] or type(e).__name__), flush=True)
     ride_rule.mark_rideable(manifest, player_key)
     for e in manifest:   # never rideable, whatever the pack holds
-        if e.get('mega_of'):
+        if e.get('mega_of') or e.get('form_of'):
             e['rideable'] = False
             e.pop('ride_medium', None)
     tmp = path + '.tmp'
@@ -293,8 +319,13 @@ def main(romfs, only=None):
     if megas:
         print('pokemon: %d of %d Mega Evolutions added%s' % (len(megas) - len(failed_megas), len(megas),
               (' (not added: ' + ', '.join(failed_megas) + ')') if failed_megas else ''), flush=True)
-    kinds_todo = [k for k in todo if 'mega_of' not in k]
-    kinds_failed = [x for x in failed if x not in {k['key'] for k in megas}]
+    forms = [k for k in todo if 'form_of' in k]
+    failed_forms = [x for x in failed if x in {k['key'] for k in forms}]
+    if forms:
+        print('pokemon: %d of %d Alolan forms added%s' % (len(forms) - len(failed_forms), len(forms),
+              (' (not added: ' + ', '.join(failed_forms) + ')') if failed_forms else ''), flush=True)
+    kinds_todo = [k for k in todo if 'mega_of' not in k and 'form_of' not in k]
+    kinds_failed = [x for x in failed if x not in {k['key'] for k in megas} | {k['key'] for k in forms}]
     print('pokemon: %d of %d Pokemon added%s; %.1f MB of models; %.0f s' % (
         len(kinds_todo) - len(kinds_failed), len(kinds_todo), (' (not added: ' + ', '.join(kinds_failed) + ')') if kinds_failed else '',
         sizes / 1e6, time.time() - started), flush=True)
