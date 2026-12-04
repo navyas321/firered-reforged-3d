@@ -44,6 +44,10 @@ enum Step {
     HoldUntilSeen(KeyCode, &'static str),
     /// The BAG, to the BICYCLE and USE.
     UseBicycle,
+    /// RD-7 (`FR3D_RIDE_SMOKE=bicycle`): a party of `PIDGEY` alone, or with the ARCANINE too, the BICYCLE in the bag, Story, Route 1.
+    SetupBicycle(bool),
+    /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
+    BikeAsk,
 }
 
 #[derive(Resource, Default)]
@@ -63,10 +67,15 @@ pub(super) struct RideSmoke {
     walked: Option<u64>,
     battle_seen: bool,
     done: bool,
+    /// Checks the script must have made to pass.
+    min_checks: usize,
 }
 
 impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
+            return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 8, ..default() };
+        }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
         let card = |slot: usize, pick: usize| [Step::OpenCard(slot), Step::Pick(pick)];
         // The ARCANINE (slot 1): RIDE; three steps; grass and a real wild battle; a ledge.
@@ -90,7 +99,7 @@ impl RideSmoke {
         // Last: ridden into a trainer's sight on Route 3.
         script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
-        Self { result: enabled.then_some(result), script, ..default() }
+        Self { result: enabled.then_some(result), script, min_checks: 14, ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -103,6 +112,20 @@ impl RideSmoke {
         self.t = 0;
         self.sub = 0;
     }
+}
+
+/// RD-7: RED on Let's Go's own bicycle, with no Pokemon to ride and then with one (R6's rule: the Pokemon first). Pictures bike-*.png.
+fn bicycle_script() -> Vec<Step> {
+    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(50), Step::Shot(name)];
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::BikeAsk, Step::Wait(40), Step::Check("on the bicycle"), Step::Shot("bike-00-on")];
+    v.extend(still("bike-01-idle-side", Cell(1, 0)));
+    v.extend(still("bike-02-idle-front", Cell(0, 1)));
+    v.extend(still("bike-03-idle-behind", Cell(0, -1)));
+    v.extend([Step::Place("route1", 12, 34, Cell(0, -1)), Step::Wait(30), Step::WalkThree(KeyCode::ArrowUp), Step::Check("three steps at the bicycle's ticks"), Step::Shot("bike-04-route1-riding")]);
+    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(60), Step::WalkThree(KeyCode::ArrowLeft), Step::Check("three steps at the bicycle's ticks"), Step::Shot("bike-05-cerulean-riding")]);
+    v.extend([Step::BikeAsk, Step::Wait(40), Step::Check("off the bicycle"), Step::Shot("bike-06-off")]);
+    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(40), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon")]);
+    v
 }
 
 fn member(session: &mut persistence::Session, species: &str) {
@@ -123,6 +146,7 @@ pub(super) fn drive(
     mut battle: ResMut<battle_screen::Screen>,
     (team, bag): (Res<team_screen::Team>, Res<bag_screen::BagScreen>),
     mut exit: MessageWriter<AppExit>,
+    mut ride: ResMut<ride_field::RideAsk>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -139,7 +163,7 @@ pub(super) fn drive(
         sm.shots.push(format!("{name}.png"));
     };
     let finish = |sm: &mut RideSmoke, exit: &mut MessageWriter<AppExit>, session: &persistence::Session| {
-        let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 14;
+        let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= sm.min_checks;
         let json = serde_json::json!({ "passed": passed, "checks": sm.checks, "pictures": sm.shots, "frames": sm.frames,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
@@ -175,6 +199,25 @@ pub(super) fn drive(
             let persistence::Session { data, state, .. } = &mut *session;
             let _ = state.bag.add(data, &mut state.events, bicycle, 1);
             s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::SetupBicycle(with_pokemon) => {
+            if with_pokemon {
+                member(&mut session, "SPECIES_ARCANINE");
+            } else {
+                session.state.play = Some(Play::Story);
+                p.wild_encounters = false;
+                p.roaming = false;
+                member(&mut session, "SPECIES_PIDGEY");
+                let bicycle = session.data.ids["ITEM_BICYCLE"];
+                let persistence::Session { data, state, .. } = &mut *session;
+                let _ = state.bag.add(data, &mut state.events, bicycle, 1);
+                s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            }
+            sm.next();
+        }
+        Step::BikeAsk => {
+            ride.0 = Some(ride_field::Ask::Bicycle);
             sm.next();
         }
         Step::Place(map, x, y, facing) => {
@@ -308,6 +351,9 @@ pub(super) fn drive(
                 "the ARCANINE's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 1, format!("{:?}", team.ride_entry)),
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
+                "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
+                "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
+                "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == species("SPECIES_ARCANINE") && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "three steps at the bicycle's ticks" => (sm.walked.is_some_and(|t| (21..=24).contains(&t)), format!("{:?} ticks, on foot it is 51", sm.walked)),
                 "a wild battle: the mount is still his" => (sm.battle_seen && s.game.mount.is_some() && battle.active, format!("battle {} mount {:?}", battle.active, s.game.mount)),
