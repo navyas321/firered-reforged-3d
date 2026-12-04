@@ -391,7 +391,8 @@ fn dense_spec_of(e: &Emitter, ramp: &[[f32; 3]; 3], height: f32, secs: f32, way:
     };
     spec.gravity = e.gravity * height;
     spec.additive = e.blend != "alpha";
-    spec.picture = Some(picture);
+    // The library's particles are small soft dots (the kit's own pictures are drawn for quads a hand wide).
+    let _ = picture;
     spec.direction = match e.aim {
         Aim::Path if way.length() > 0.01 => way.normalize(),
         Aim::Down => -Vec3::Y,
