@@ -15,7 +15,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
   gets a building as a scene of its own: its paired one, else one of its kind (the map's own models first, then the
   same area's, then any model of the table). A building keeps its shape (its door's parts and every building part
   touching them), its door on the entry, one scale on all axes within a quarter so no wall stands on a cell one walks
-  on; if none can, the first is scaled down as far as it must be and counted. A Let's Go building, door or sign
+  on; if none can, the kind's stand-in stays (never below a quarter). A Let's Go building, door or sign
   inside the map where FireRed has none is not drawn.
 - SF-5 / WR-4: a tree or prop whose middle stands on a cell one walks on is taken away, then the things that cover
   half of such a cell; a fence FireRed has no run for is taken away.
@@ -840,7 +840,7 @@ def fence_off(parts, keep, src, dst, k, ground, fm, free):
 
 def place_building(models, cands, entry, fm, ground, log=print):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
-    off every cell one walks on; if none can, the first scaled down as far as it must be (counted). A landmark
+    off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
     (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
     dropped (SF-5a). Returns dict(rec, door, keep, scale, dy, src, dst, cells, shrunk) or None."""
     own = bool(cands) and cands[0][2:3] == ('own',)
@@ -875,19 +875,11 @@ def place_building(models, cands, entry, fm, ground, log=print):
             # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
             # kept before any other building is tried: the kind's stand-in stood over the path itself.
             return best
-    if not tried or not landmark(entry):
-        # S-4: never smaller than the smallest scale of a quarter: a way in no building fits keeps the kind's
-        # stand-in (the game's own door), not a building scaled down to a toy.
-        return None
-    rec, d, keep, parts, src, dst = tried[0]
-    for k in area_rules.SHRINK_SCALES:
-        keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
-        kept = [p for p in parts if p['key'] in keep_k]
-        cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
-        log(f"landmark {rec['name']} at {entry['at']}, scale {k}: walls on walkable cells {cells[:6]}")
-        if not cells:
-            break
-    return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=True)
+    # S-4: never smaller than the smallest scale of a quarter (BUILDING_SCALES): a way in no building fits at that size, a
+    # landmark included (a Gym half its size, a Center at six tenths, was a toy), keeps the kind's stand-in, the game's own door.
+    return None
+
+
 def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, later=()):
     """Import one map; kept_by_model holds what every model read so far keeps standing ({model: (area, things,
     rocks)}), from which SF-6 fills a blocking cell in RC-3's order."""
@@ -1036,7 +1028,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         report['unmatched_tiles'] += fit['unmatched_tiles']
     # Pass 2, SF-4 / SF-4a: every entry gets a building: its paired one, else one of its kind; each keeps its shape,
     # its door on the entry, one scale within a quarter keeping its walls off every cell one walks on; if no candidate
-    # can, the first is scaled down as far as it must be (counted). Each is a scene of its own; the parts of every
+    # can, the entry keeps the kind's stand-in (never below a quarter). Each is a scene of its own; the parts of every
     # paired building leave their model's scene.
     ground_final = lambda x, z: terrain.sample(res, grid, x, z)
     report['buildings'] = []

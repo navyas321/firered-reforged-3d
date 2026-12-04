@@ -388,7 +388,6 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
 
 
 BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter
-SHRINK_SCALES = tuple(round(0.7 - 0.05 * i, 2) for i in range(11))  # then down to 0.2, counted
 
 
 def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
