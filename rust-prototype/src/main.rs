@@ -26,6 +26,7 @@ mod teleporter_screen;
 mod ss_anne_screen;
 mod battle_director;
 mod battle_flow_smoke;
+mod battle_strip;
 mod sound_proof;
 mod battle_screen;
 mod hand_back;
@@ -1323,6 +1324,7 @@ fn main() {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
         .init_resource::<pc_screen::PcDraw>()
@@ -1424,7 +1426,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::ghost_board, battle_stage::camera, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::backdrop, battle_stage::ghost_board, battle_stage::camera, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),

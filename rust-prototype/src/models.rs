@@ -1581,7 +1581,7 @@ pub(super) fn update(
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0
+                p.red_model && !close.0 && !(battle.active && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {
@@ -1634,6 +1634,9 @@ pub(super) fn update(
                     Some(_) => true,
                     None => p.trainer_models,
                 };
+                // A battle on the world draws the foe's person as its own (the stage's person stands where the strip puts it): the one
+                // the field draws is not drawn twice.
+                shown &= !(battle.active && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
                 // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
                 if let Some(f) = field.actors.cut_frames(id) {
                     let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
@@ -1708,7 +1711,7 @@ pub(super) fn update(
                 acting |= root.acting;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + Vec3::Z * director.player.lunge[i] } else { Vec3::ZERO };
+                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i]) } else { Vec3::ZERO };
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
@@ -2076,7 +2079,7 @@ pub(super) fn hands(
                 "RHand" if !located => hand = Some(at.translation()),
                 // The head's height above the trainer's feet (the stage stands at height 0), for the shots.
                 n if is_head_joint(n) => {
-                    tall[side].get_or_insert(at.translation().y - battle_stage::STAGE.y);
+                    tall[side].get_or_insert(at.translation().y - battle_stage::current_origin_y());
                 }
                 _ => {}
             }
