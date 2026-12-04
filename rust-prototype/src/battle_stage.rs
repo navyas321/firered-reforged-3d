@@ -1423,6 +1423,46 @@ pub(super) fn backdrop(
         }
     }
 }
+/// BS-2: the grass pressed flat under a battle on the world. The kit's grass tufts (and flowers: every piece that sways) that stand on the
+/// strip, from the camera's place to the foe's person and a little wider than the row, are hidden while the battle lasts and shown again
+/// after it; the finder keeps trees off the strip, so nothing else sways there.
+pub(super) fn clear_strip(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
+    (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
+) {
+    if !(screen.active && battle_strip::world_battle()) {
+        *done = false;
+        for e in hidden.drain(..) {
+            if let Ok(mut e) = c.get_entity(e) {
+                e.insert(Visibility::Inherited);
+            }
+        }
+        return;
+    }
+    if *done {
+        return;
+    }
+    *done = true;
+    let layout = Layout::of(&screen);
+    let (a, b) = (layout.eye(), layout.person(1));
+    let along = Vec2::new(b.x - a.x, b.z - a.z);
+    let len2 = along.length_squared().max(1e-4);
+    for (e, t, v) in &pieces {
+        if *v == Visibility::Hidden {
+            continue;
+        }
+        let rel = Vec2::new(t.translation.x - a.x, t.translation.z - a.z);
+        let u = (rel.dot(along) / len2).clamp(0., 1.);
+        if (rel - along * u).length() < STRIP_CLEAR_HALF_WIDTH {
+            c.entity(e).insert(Visibility::Hidden);
+            hidden.push(e);
+        }
+    }
+}
+/// Half the width of the strip the grass is cleared from, in metres (the row's own half width, with a little over).
+const STRIP_CLEAR_HALF_WIDTH: f32 = 1.8;
 /// How far round the far stage the versus set reaches (the camera stands 5.6 m from its middle, the foe's person 4.5 m the other way).
 const SET_RADIUS: f32 = 40.;
 
