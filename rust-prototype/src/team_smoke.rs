@@ -943,6 +943,12 @@ pub(super) fn drive(
         62 => {
             let b = &bag_shown.shown;
             sm.check("A on an item: USE, GIVE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            // USE, GIVE, TOSS, CANCEL (FireRed's sContextMenuItems_ItemsPocket; GIVE came with the held items): two to the right is TOSS.
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 58;
+            sm.wait = 6;
+        }
+        58 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;
