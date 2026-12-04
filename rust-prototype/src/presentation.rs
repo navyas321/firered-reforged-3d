@@ -1753,6 +1753,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let cave = !inside && m.map_type == "MAP_TYPE_UNDERGROUND";
     // The Vermilion Gym's beams stand where FireRed blocks the way: the beam is the obstacle, so no wall block hides it.
     let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
+    // A cave's stand-in floor is rock, not lawn: FireRed's own map type decides (MAP_TYPE_UNDERGROUND), never the map's name.
+    let cave = !inside && m.map_type == "MAP_TYPE_UNDERGROUND";
     let width = m.tiles[0].len() as f32;
     let depth = m.tiles.len() as f32;
     if !terrain {
@@ -2037,6 +2039,47 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             }
             _ => furniture(c, &a, p),
         }
+    }
+}
+/// The spinner floor's marks (spin_marks.rs): on each spin tile a gold arrow pointing the way it carries RED, on each stop tile a red
+/// pad, each on a dark square so it reads on the floor's one picture. Flat on the floor, over what the room or the map draws there.
+fn spawn_spin_marks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
+    use firered_native_prototype::spin_marks::{self, Mark};
+    const BACK: f32 = 0.03;
+    const FACE: f32 = 0.045;
+    let (mut back, mut arrows, mut pads) = (Quads::default(), Quads::default(), Quads::default());
+    let lay = |q: &mut Quads, cell: Cell, y: f32, pts: [[f32; 2]; 4]| {
+        let p = pts.map(|v| Vec3::new(cell.0 as f32 + v[0], y, cell.1 as f32 + v[1]));
+        q.quad(p, Vec3::Y, [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]);
+    };
+    for (cell, mark) in spin_marks::marks(m) {
+        lay(&mut back, cell, BACK, spin_marks::backing());
+        match mark {
+            Mark::Arrow(d) => {
+                lay(&mut arrows, cell, FACE, spin_marks::shaft(d));
+                let h = spin_marks::head(d);
+                lay(&mut arrows, cell, FACE, [h[0], h[1], h[2], h[2]]);
+            }
+            Mark::Stop => lay(&mut pads, cell, FACE, spin_marks::pad()),
+        }
+    }
+    back.spawn(c, meshes, a.colors[DARK].clone());
+    arrows.spawn(c, meshes, a.colors[GOLD].clone());
+    pads.spawn(c, meshes, a.colors[RED].clone());
+}
+/// The Game Corner's machines (slots::machines): our own stand-in, a box with a lit screen on the side the player uses it from, a
+/// coin tray under it and a lamp on top, on every cell FireRed's bg events make a slot machine, until the 0.16.0 look.
+fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map) {
+    for (at, toward) in firered_native_prototype::slots::machines(&m.signs) {
+        let (x, z) = (at.0 as f32, at.1 as f32);
+        let (tx, tz) = (toward.0 as f32, toward.1 as f32);
+        // The face's thin side is along the way the machine faces.
+        let (thin_x, thin_z) = if toward.0 != 0 { (0.06, 0.6) } else { (0.6, 0.06) };
+        block(c, a, Vec3::new(x, 0.55, z), Vec3::new(0.86, 1.1, 0.86), RED);
+        block(c, a, Vec3::new(x, 0.08, z), Vec3::new(0.92, 0.16, 0.92), DARK);
+        block(c, a, Vec3::new(x + tx * 0.44, 0.82, z + tz * 0.44), Vec3::new(thin_x, 0.36, thin_z), GLASS);
+        block(c, a, Vec3::new(x + tx * 0.46, 0.4, z + tz * 0.46), Vec3::new(if toward.0 != 0 { 0.12 } else { 0.4 }, 0.1, if toward.0 != 0 { 0.4 } else { 0.12 }), GOLD);
+        block(c, a, Vec3::new(x, 1.16, z), Vec3::new(0.5, 0.1, 0.5), GOLD);
     }
 }
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
@@ -2768,11 +2811,18 @@ pub(super) fn rebuild(
                     spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint);
                 }
                 // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
-                match rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor) {
+                let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
+                // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
+                let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
+                match built {
                     Some((look, plan)) => spawn_room(&mut c, &a, &mut meshes, map, look, &plan),
                     None => spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own),
                 }
+                if !panelled {
+                    spawn_spin_marks(&mut c, &a, &mut meshes, map);
+                }
             }
+            spawn_slot_machines(&mut c, &a, map);
             let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
             // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
             // a lip along the top of each south ledge's block (BL-3101, BL-3102).
@@ -3046,7 +3096,9 @@ pub(super) fn animate(
         if close.0 {
             close.0 = false;
         }
-        *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+        // The lift's ride shakes the picture a pixel up and down (Task_ElevatorShake's SetCameraPanning).
+        let shake = Vec3::Y * field.lift_shake();
+        *camera.0 = Transform::from_translation(eye + shake).looking_at(target + shake, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
             near: 0.05,
@@ -3072,7 +3124,8 @@ pub(super) fn animate(
         s.displayed + Vec3::Y * 0.4
     };
     let offset = Vec3::new(p.angle.sin() * 22., 24., p.angle.cos() * 22.);
-    *camera.0 = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
+    let shake = Vec3::Y * field.lift_shake();
+    *camera.0 = Transform::from_translation(target + offset + shake).looking_at(target + shake, Vec3::Y);
     if let Projection::Orthographic(o) = &mut *camera.1 {
         o.scaling_mode = ScalingMode::FixedVertical {
             viewport_height: if let Some((_, high)) = view.frame {

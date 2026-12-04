@@ -23,7 +23,7 @@ pub struct File {
 /// THE RESERVED RANGE, the one place it is written (own scenes and every later piece that needs a flag or a variable of the
 /// game's own take from here; a test fails a number outside it or taken twice).
 /// Flags: FireRed's unused 0x4A7 to 0x4AF (flags.h FLAG_UNUSED_0x4A7 to _0x4AF). Taken: the rows of game-flags.json, one list
-/// (0x4A7 to 0x4AC today); the rest are free (`free_flags`).
+/// (0x4A7 to 0x4AF today, the whole range: a new flag needs a wider range); the rest are free (`free_flags`).
 pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// Variables: FireRed's unused VAR_0x40BD to VAR_0x40C6 (vars.h), which no script of FireRed's reads or writes (a test scans the
 /// archive). Taken: `TAKEN_VARIABLES` (none today), every other number of the range is free (`free_variables`).
@@ -248,7 +248,7 @@ impl Asm<'_> {
         let want = |n: usize| if args.len() == n { Ok(()) } else { Err(format!("{cmd} takes {n} operands, not {}", args.len())) };
         use Access::*;
         match cmd {
-            "nop" | "end" | "return" | "lock" | "release" | "faceplayer" | "waitmessage" | "closemessage" | "waitbuttonpress" | "waitfanfare" => {
+            "nop" | "end" | "return" | "lock" | "release" | "lockall" | "releaseall" | "faceplayer" | "waitmessage" | "closemessage" | "waitbuttonpress" | "waitfanfare" => {
                 want(0)?;
                 self.op(cmd)?;
             }
@@ -270,6 +270,27 @@ impl Asm<'_> {
                 self.op("callstd")?;
                 let kind = term16(args.get(1).copied().unwrap_or("MSGBOX_DEFAULT"), &[Constant], "a message box type")?;
                 self.bytes.push(kind as u8);
+            }
+            // asm/macros/event.inc: textcolor color (a byte), applymovement id, movements (a halfword, an address), waitmovement id (a halfword).
+            "textcolor" => {
+                want(1)?;
+                self.op(cmd)?;
+                let color = term16(args[0], &[Constant], "a text colour")?;
+                self.bytes.push(color as u8);
+            }
+            "applymovement" => {
+                want(2)?;
+                self.op(cmd)?;
+                let id = term16(args[0], &[Constant], "an object's local id")?;
+                self.half(id);
+                let a = self.label(args[1])?;
+                self.word(a);
+            }
+            "waitmovement" => {
+                want(1)?;
+                self.op(cmd)?;
+                let id = term16(args[0], &[Constant], "an object's local id")?;
+                self.half(id);
             }
             "playfanfare" | "delay" => {
                 want(1)?;
@@ -592,7 +613,8 @@ mod tests {
         assert_eq!(free_flags().len() + crate::game_flags::all().len(), FLAGS.count());
         assert_eq!(free_variables().len() + TAKEN_VARIABLES.len(), VARIABLES.count());
         assert!(TAKEN_VARIABLES.iter().all(|(n, v)| n.starts_with("VAR_GAME_") && VARIABLES.contains(v)));
-        assert!(!free_flags().is_empty() && !free_variables().is_empty());
+        // R-11 took the last two free flags (0x4AE, 0x4AF); the next piece that needs one widens the range with a design's say-so.
+        assert!(!free_variables().is_empty());
         let scripts = Scripts::source();
         let firered = &scripts.bytes[..scripts.firered_len];
         // FireRed's variable commands: setvar addvar subvar copyvar (22-25) and compare_var_to_value / _var (33, 34), and its
