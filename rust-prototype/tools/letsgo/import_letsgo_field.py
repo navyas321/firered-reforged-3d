@@ -15,7 +15,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
   gets a building as a scene of its own: its paired one, else one of its kind (the map's own models first, then the
   same area's, then any model of the table). A building keeps its shape (its door's parts and every building part
   touching them), its door on the entry, one scale on all axes within a quarter so no wall stands on a cell one walks
-  on; if none can, the kind's stand-in stays (never below a quarter). A Let's Go building, door or sign
+  on; if none can, the kind's stand-in stays (a landmark: its own at the best scale of a quarter or more, its wall cells listed). A Let's Go building, door or sign
   inside the map where FireRed has none is not drawn.
 - SF-5 / WR-4: a tree or prop whose middle stands on a cell one walks on is taken away, then the things that cover
   half of such a cell; a fence FireRed has no run for is taken away.
@@ -875,8 +875,12 @@ def place_building(models, cands, entry, fm, ground, log=print):
             # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
             # kept before any other building is tried: the kind's stand-in stood over the path itself.
             return best
-    # S-4: never smaller than the smallest scale of a quarter (BUILDING_SCALES): a way in no building fits at that size, a
-    # landmark included (a Gym half its size, a Center at six tenths, was a toy), keeps the kind's stand-in, the game's own door.
+    # S-4: never smaller than the smallest scale of a quarter (BUILDING_SCALES). A landmark that fits at none of them keeps its
+    # own building at the scale of a quarter or more that leaves the fewest cells one walks on under its walls (the larger on a tie),
+    # those cells listed (`cells`); a Gym half its size, a Center at six tenths, was a toy. Any other way in no building fits
+    # keeps the kind's stand-in, the game's own door.
+    if landmark(entry) and best is not None:
+        return best
     return None
 
 
