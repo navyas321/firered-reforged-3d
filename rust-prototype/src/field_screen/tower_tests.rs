@@ -291,12 +291,19 @@ fn the_marowak_battle_is_a_ghost_without_the_scope_and_marowak_with_it() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The map's people as the import wrote them: World::load keeps only the ones free play places (no hide flag), and the Tower's
+/// grunts and MR. FUJI are hidden behind story flags.
+fn raw_npcs(map: &str) -> Vec<(String, Cell)> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+    let m = v["maps"].as_array().unwrap().iter().find(|m| m["id"] == map).expect("the map");
+    m["npcs"].as_array().unwrap().iter().map(|n| (n["script"].as_str().unwrap_or("").to_string(), Cell(n["at"][0].as_i64().unwrap() as i32, n["at"][1].as_i64().unwrap() as i32))).collect()
+}
+
 /// R-6, rule 5 (PokemonTower_7F_EventScript_Grunt1 to 3): each of the three ROCKET grunts battles the player, and the one who
 /// loses leaves the floor.
 #[test]
 fn the_three_grunts_battle_and_leave() {
-    let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-    let grunts: Vec<(String, Cell)> = world.map("pokemon_tower_7f").npcs.iter().filter(|n| n.script.contains("_EventScript_Grunt")).map(|n| (n.script.clone(), n.at)).collect();
+    let grunts: Vec<(String, Cell)> = raw_npcs("pokemon_tower_7f").into_iter().filter(|(s, _)| s.contains("_EventScript_Grunt")).collect();
     assert_eq!(grunts.len(), 3, "{grunts:?}");
     for (script, place) in grunts {
         let (mut app, dir) = rig("pokemon_tower_7f", Cell(place.0, place.1 + 1), false, &[script.as_str()]);
@@ -323,9 +330,8 @@ fn the_three_grunts_battle_and_leave() {
 /// taken to the volunteer house (4, 7). (The POKe FLUTE is the next piece's.)
 #[test]
 fn mr_fuji_is_rescued_and_the_player_is_taken_to_his_house() {
-    let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-    let fuji = world.map("pokemon_tower_7f").npcs.iter().find(|n| n.script == "PokemonTower_7F_EventScript_MrFuji").expect("MR. FUJI stands on 7F");
-    let (mut app, dir) = rig("pokemon_tower_7f", Cell(fuji.at.0, fuji.at.1 + 1), true, &[]);
+    let fuji = raw_npcs("pokemon_tower_7f").into_iter().find(|(s, _)| s == "PokemonTower_7F_EventScript_MrFuji").expect("MR. FUJI stands on 7F").1;
+    let (mut app, dir) = rig("pokemon_tower_7f", Cell(fuji.0, fuji.1 + 1), true, &[]);
     start(&mut app, "PokemonTower_7F_EventScript_MrFuji");
     let mut said = Vec::new();
     settle(&mut app, &mut said);
