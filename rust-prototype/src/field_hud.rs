@@ -29,6 +29,8 @@ pub(super) struct Shown {
     /// The prompt bar's items; empty while the text box has something to read.
     pub prompts: Vec<(String, String)>,
     pub hint: Option<String>,
+    /// The lift's current-floor window (DrawElevatorCurrentFloorWindow): the floor it names, at the top right as FireRed's is.
+    pub floor: Option<String>,
 }
 
 #[derive(Resource, Default)]
@@ -142,6 +144,7 @@ pub(super) fn draw(
         hint: hint(&s)
             .filter(|_| visible && free && !p.field_scripts && time.elapsed_secs() - hud.entered < HINT_SECS)
             .map(str::to_string),
+        floor: field.lift_floor.filter(|_| !screen_over).map(str::to_string),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let state = format!("{shown:?}");
@@ -153,7 +156,7 @@ pub(super) fn draw(
     }
     hud.drawn = Some(state);
     hud.shown = shown.clone();
-    if !shown.visible && shown.prompts.is_empty() {
+    if !shown.visible && shown.prompts.is_empty() && shown.floor.is_none() {
         return;
     }
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
@@ -166,6 +169,10 @@ pub(super) fn draw(
             if shown.visible && !shown.list {
                 root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
                     .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &shown.place, None));
+            }
+            if let Some(floor) = &shown.floor {
+                root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
+                    .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &format!("Now on: {floor}"), None));
             }
             if let Some(h) = &shown.hint {
                 parts::help_line(root, &kit, h);

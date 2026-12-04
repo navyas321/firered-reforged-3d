@@ -132,6 +132,9 @@ pub(super) struct Field {
     pub(super) money_box: bool,
     /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
     elevator_frames: u32,
+    /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
+    pub(super) elevator_elapsed: u32,
+    pub(super) lift_floor: Option<&'static str>,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
@@ -193,6 +196,14 @@ pub(super) struct Field {
     pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
 }
 impl Field {
+    /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
+    pub(super) fn lift_shake(&self) -> f32 {
+        if self.elevator_frames == 0 {
+            return 0.;
+        }
+        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16.
+    }
+
     /// A script applies the movement at `address` to the person `id`: the bows in it are counted for them (actors.rs).
     fn count_bows(&mut self, id: u16, address: u32) {
         self.actors.count_bows(&self.data, id, address);
@@ -277,6 +288,8 @@ impl Field {
             text_song: None,
             money_box: false,
             elevator_frames: 0,
+            elevator_elapsed: 0,
+            lift_floor: None,
             exhibit: None,
             sighting: None,
             encounter: None,
@@ -377,6 +390,8 @@ impl Field {
         self.vm = None;
         self.money_box = false;
         self.elevator_frames = 0;
+        self.elevator_elapsed = 0;
+        self.lift_floor = None;
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
@@ -2114,6 +2129,7 @@ pub(super) fn update(
             if field.elevator_frames == 1 {
                 lift_bell = true;
             }
+            field.elevator_elapsed = if field.elevator_frames > 1 { field.elevator_elapsed + 1 } else { 0 };
             field.elevator_frames = field.elevator_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
@@ -3054,12 +3070,15 @@ pub(super) fn update(
                             let map = simulation.game.dynamic_warp.as_ref().map(|(m, _)| m.as_str());
                             firered_native_prototype::lift::special(&name, destination, map, &mut session.state)?;
                         }
-                        // The floor window (DrawElevatorCurrentFloorWindow, CloseElevatorCurrentFloorWindow) is not drawn by the game
-                        // yet; the ride (AnimateElevator) lasts its frames and rings its bell, the screen does not shake.
-                        "DrawElevatorCurrentFloorWindow" | "CloseElevatorCurrentFloorWindow" => {}
+                        // The current-floor window (field_hud draws it while `lift_floor` is set): "Now on:" and the floor VAR_0x8005 names.
+                        "DrawElevatorCurrentFloorWindow" => {
+                            field.lift_floor = Some(firered_native_prototype::lift::floor_name(session.state.events.var_get(0x8005)?));
+                        }
+                        "CloseElevatorCurrentFloorWindow" => field.lift_floor = None,
                         "AnimateElevator" => {
                             let (from, to) = (session.state.events.var_get(0x8005)?, session.state.events.var_get(0x8006)?);
                             field.elevator_frames = firered_native_prototype::lift::ride_frames(from, to);
+                            field.elevator_elapsed = 0;
                             sound.sounds.effect("SE_ELEVATOR");
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());

@@ -1139,8 +1139,10 @@ impl Game {
         Some(SPIN_POSES[(at + usize::from(m.ticks / 2)) % SPIN_POSES.len()])
     }
     /// ForcedMovement_SpinRight .. Down (field_player_avatar.c): while the spinner floor carries him, the player takes his next step
-    /// the way it points, at the run's pace (MOVE_SPEED_FAST_1), whatever key is held. A wall, a person or a ledge ahead ends it
-    /// (DoForcedMovement: ForcedMovement_None) and his keys are read again. While a script runs or words are on screen no step is
+    /// the way it points, at the run's pace (MOVE_SPEED_FAST_1), whatever key is held. A wall or a person ahead ends it
+    /// (DoForcedMovement: ForcedMovement_None) and his keys are read again. (FireRed's DoForcedMovement would jump a ledge ahead and keep
+    /// the slide, and a bicycle spins as RED does, but no map with spinners has a ledge tile (0x38 to 0x3b), and all three, the Hideout's B2F and
+    /// B3F and the Viridian Gym, are indoor maps with allow_cycling off, where a ridden mount is put down on the way in: not built.) While a script runs or words are on screen no step is
     /// taken (overworld.c 1403-1414: player_step is not called while the field controls are locked, so a trainer who sees him
     /// mid-slide stops him where the step ended), and the slide goes on the way it was once the script is over
     /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
