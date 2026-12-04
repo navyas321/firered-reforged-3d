@@ -574,7 +574,10 @@ pub(super) fn draw(
                         }
                     }
                     None => {
-                        let spec = dense_spec_of(e, &ramp, height_of(e.on), secs, to - from, kit.picture(&e.picture));
+                        let mut spec = dense_spec_of(e, &ramp, height_of(e.on), secs, to - from, kit.picture(&e.picture));
+                        // Never smaller on the screen than the kit's own quad would be (a far or small Pokemon's particles are still seen).
+                        let least = floor(place, e.min_screen) * 0.6;
+                        spec.size = (spec.size.0.max(least), spec.size.1.max(least));
                         let anchor = c.spawn((LookDense, Transform::from_translation(place), GlobalTransform::default(), Visibility::Inherited)).id();
                         DENSE_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if let Some(emitter) = dense.spawn(&mut c, &spec, anchor) {
