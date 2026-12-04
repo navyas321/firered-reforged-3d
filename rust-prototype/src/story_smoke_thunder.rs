@@ -18,6 +18,10 @@ const SURGE: &str = "TRAINER_LEADER_LT_SURGE";
 /// The rival's team on the S.S. ANNE (his starter is the one the player's is strong against; all three teams end at 20).
 const RIVAL: &str = "TRAINER_RIVAL_SS_ANNE_CHARMANDER";
 
+/// The rival who waits north of Cerulean City before the Nugget Bridge (a script trigger, not a trainer who sees the player, so the
+/// way's trainers do not show him: the first run of this half lost to him again and again). The lead trains to his team's top.
+const CERULEAN_RIVAL: &str = "TRAINER_RIVAL_CERULEAN_CHARMANDER";
+
 /// Every trainer of the map (there are `n` of them) is beaten.
 fn all_beaten(w: &Seen, map: &str, n: usize) -> bool {
     let trainers = w.field.stands_on(map, &w.session.state);
@@ -39,7 +43,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "North over the bridge to Route 25",
         reached: |w| w.s.game.map == "route25",
-        acts: &[Act::Heal("cerulean_center"), Act::Train("route24", Goal::Way("route25_sea_cottage"), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route25", None)],
+        acts: &[Act::Heal("cerulean_center"), Act::Train("route24", Goal::Leader(CERULEAN_RIVAL), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route25", None)],
     },
     Beat { name: "BILL's sea cottage", reached: |w| w.s.game.map == "route25_sea_cottage", acts: &[Act::Go("route25_sea_cottage", None)] },
     // BILL the Pokémon asks for help (YES) and walks into the machine.
@@ -131,6 +135,7 @@ mod tests {
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         assert_eq!(leader_level(&session, SURGE), Some(24));
         assert_eq!(leader_level(&session, RIVAL), Some(20));
+        assert!(leader_level(&session, CERULEAN_RIVAL).is_some_and(|l| l >= 18));
         let second = story_smoke_cascade::BEATS;
         assert_eq!(second.last().map(|b| b.name), Some("MISTY's CASCADEBADGE"));
         assert_eq!(second.len(), 4, "the proof reads story-state-04.json");
