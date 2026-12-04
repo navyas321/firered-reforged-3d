@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The areas in story order, and which maps belong to each (the last one takes every other map).
-const AREAS: [(&str, &[&str]); 13] = [
+const AREAS: [(&str, &[&str]); 14] = [
     ("Pallet Town", &["pallet", "home", "bedroom", "rival_home", "lab"]),
     ("Route 1", &["route1"]),
     ("Viridian City", &["viridian", "viridian_*"]),
@@ -32,6 +32,7 @@ const AREAS: [(&str, &[&str]); 13] = [
     ("Route 4", &["route4", "route4_*"]),
     ("Cerulean City", &["cerulean", "cerulean_*"]),
     ("Route 24 and Route 25", &["route24", "route25", "route25_*"]),
+    ("Vermilion City, Route 5, Route 6 and Route 11", &["vermilion", "vermilion_*", "route5", "route5_*", "route6", "route6_*", "route11", "route11_*"]),
     ("The rest of Kanto", &[]),
 ];
 

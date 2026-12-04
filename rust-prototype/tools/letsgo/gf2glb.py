@@ -508,7 +508,7 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, place=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -525,7 +525,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
     leave_out(material): True for a material that is not drawn at all (MC-5: a cave's rock-edge cards).
     soft(name): True for a material that is blended by its vertex alpha, not cut out (MC-5: a cave's light cards).
-    root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
+    root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates.
+    place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
+    then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier)."""
     m = load_model(mdl_path)
     g = GLB()
     bones = m['bones']
@@ -802,6 +804,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         else:
             g.j['nodes'].append(dict(name='mesh%d' % mesh_i, mesh=mesh_i))
             g.j['scenes'][0]['nodes'].append(len(g.j['nodes']) - 1)
+    if place:
+        (px, py, pz), yaw = place
+        g.j['nodes'].append(dict(name='letsgo_place', translation=[px, py, pz], rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
+                                 children=g.j['scenes'][0]['nodes']))
+        g.j['scenes'][0]['nodes'] = [len(g.j['nodes']) - 1]
     if root:
         tx, tz, sc = root
         g.j['nodes'].append(dict(name='letsgo_root', translation=[tx, 0, tz], scale=[sc, sc, sc],

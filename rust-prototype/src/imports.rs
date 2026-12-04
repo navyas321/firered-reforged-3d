@@ -141,69 +141,74 @@ mod tests {
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one, Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one, Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 22 and Route 4, Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":4}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Viridian Forest and Route 3, Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Viridian City, Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Pewter City, Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 2, doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":8}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors that work everywhere, Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":9}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Viridian City's lamp posts on the ground and level ground without striped steps, signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":10}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add signs standing on the ground, flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":11}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add flowers drawn as flowers where flat green squares lay, Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":12}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's Mt. Moon, Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":13}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Cerulean City and Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Cerulean City, Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":14}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery on Route 24 and Route 25 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery on Route 24 and Route 25 and Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":16}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add Let's Go's scenery on Vermilion City, Route 5, Route 6 and Route 11 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":18}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.

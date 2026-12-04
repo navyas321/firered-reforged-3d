@@ -1282,13 +1282,17 @@ const OUTER_TO: f32 = 56.5;
 /// FILL tiles; the floor sheet under it is earth, never meant to be seen: past the fill it showed as brown striped faces and then the
 /// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
 /// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
-fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String]) {
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     // One strip: from the fill's end outward over the row or column `lo..hi` of the edge on one side.
     let mut strip = |along_x: bool, side: f32, lo: f32, hi: f32| {
         // side: -1 (west or north) or +1 (east or south): the edge line at -0.5 or the far edge at w - 0.5 / h - 0.5.
+        let name = match (along_x, side < 0.) { (true, true) => "left", (true, false) => "right", (false, true) => "up", (false, false) => "down" };
+        if sea.iter().any(|d| d == name) {
+            return;      // V-1: the sea (and a pier) lies there, drawn by the import
+        }
         let line = if along_x { if side < 0. { -0.5 } else { w - 0.5 } } else if side < 0. { -0.5 } else { h - 0.5 };
         let at = |d: f32, t: f32| if along_x { (line + side * d, t) } else { (t, line + side * d) };
         let mut reach = OUTER_TO;
@@ -1347,7 +1351,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
 }
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
-fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String]) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
@@ -1390,7 +1394,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
-        spawn_outer_ground(c, a, meshes, m, g, beyond);
+        spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea);
         return;
     }
     let y = g.lowest() - DEPTH;
@@ -1609,6 +1613,9 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
         let m = world.map(id);
         let (w, h) = (m.width() as i32, m.height() as i32);
         let (lx, lz) = cell.local;
+        if scenery.sea_edges.get(id).is_some_and(|ds| ds.iter().any(|d| match d.as_str() { "up" => lz < 0, "down" => lz >= h, "left" => lx < 0, "right" => lx >= w, _ => false })) {
+            continue;      // V-1: the sea lies past this edge
+        }
         let y = scenery.ground(preferences.letsgo_scenery, id, lx.clamp(0, w - 1) as f32, lz.clamp(0, h - 1) as f32);
         let modelled = modelled(id);
         let y = if modelled { y - 0.08 } else { y };
@@ -2380,6 +2387,15 @@ pub(super) fn effects(
 }
 #[derive(Component)]
 pub(super) struct LetsGoScene(pub String, pub usize);
+/// V-1: whether scene `i` of map `id` is one that is drawn only while a person of FireRed's is there, and that person is gone: its hide
+/// flag is set (Vermilion's S.S. ANNE, whose `removeobject` sets it when the ship leaves). With MAP SCENES off the fixture shows everyone.
+fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
+    let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
+    if !(p.actor_scenes && p.field_scripts) {
+        return false;
+    }
+    field.actor_data.maps.get(map.as_str()).is_some_and(|m| m.objects.iter().any(|o| &o.graphics == graphics && o.flag != 0 && session.state.events.flag_get(o.flag)))
+}
 /// (offset of the previous map in the current map's frame, previous map id)
 #[derive(Resource, Default)]
 pub(super) struct WorldShift(pub Vec3, pub String);
@@ -2587,6 +2603,7 @@ pub(super) fn rebuild(
     let mut kept = Vec::new();
     for (e, scene, mut transform) in &mut scenes {
         match maps.iter().find(|(id, _)| *id == scene.0) {
+            Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
             Some((_, o)) if preferences.letsgo_scenery => {
                 transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
                 kept.push((scene.0.clone(), scene.1));
@@ -2600,6 +2617,9 @@ pub(super) fn rebuild(
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
             for (i, h) in scenery.scenes[id.as_str()].iter().enumerate() {
+                if scene_gone(&scenery, &field, &session, &preferences, id, i) {
+                    continue;
+                }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
@@ -2648,7 +2668,7 @@ pub(super) fn rebuild(
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
                 if let Some(g) = ground {
-                    spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond);
+                    spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
                     spawn_ponds(&mut c, &a, &mut meshes, g);
                 }
                 if let (false, Some(g)) = (overlay, ground) {

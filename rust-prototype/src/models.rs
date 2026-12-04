@@ -537,6 +537,11 @@ pub(super) struct Scenery {
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
+    /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
+    /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
+    pub gone_with: HashMap<(String, usize), (String, String)>,
+    /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
+    pub sea_edges: HashMap<String, Vec<String>>,
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
@@ -893,10 +898,20 @@ fn scenery_from(path: &std::path::Path, scene: &dyn Fn(&str) -> Handle<Scene>) -
     let mut out = Scenery::default();
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         let scenes = entry["scenes"].as_array().into_iter().flatten()
-            .filter_map(|e| e["path"].as_str())
-            .map(scene)
+            .filter_map(|e| e["path"].as_str().map(|p| (e, p)))
+            .enumerate()
+            .map(|(i, (e, p))| {
+                if let (Some(m), Some(g)) = (e["gone_with"]["map"].as_str(), e["gone_with"]["graphics"].as_str()) {
+                    out.gone_with.insert((map.clone(), i), (m.to_string(), g.to_string()));
+                }
+                scene(p)
+            })
             .collect();
         out.scenes.insert(map.clone(), scenes);
+        let sea: Vec<String> = entry["sea_edges"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
+        if !sea.is_empty() {
+            out.sea_edges.insert(map.clone(), sea);
+        }
         if entry["overlay"].as_bool() == Some(true) {
             out.overlay.insert(map.clone());
         }

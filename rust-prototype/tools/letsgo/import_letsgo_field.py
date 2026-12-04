@@ -57,6 +57,10 @@ MAPS = {
     'cerulean': dict(),
     'route24': dict(north=True),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
     'route25': dict(north=True),
+    'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
+    'vermilion': dict(north=True),
+    'route6': dict(north=True),
+    'route11': dict(north=True),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -1421,6 +1425,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     heights['bare'] = len(bare)
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
+    if mid in SHIPS:
+        extra, ship = make_ship(mid, rows, models, out, models.work)
+        entries_out.extend(extra + [ship])
+    sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'],
@@ -1428,6 +1436,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                           no_building=report.get('no_building', [])),
                  models=[dict(model=md['row']['model'], area=md['area'], root=md['row']['root'], band=md['row']['band'],
                               how=md['row']['how']) for md in md_list])
+    if sea_edges:
+        entry['sea_edges'] = sea_edges      # V-1: past these edges lies the sea (the game lays no grass there)
     if firered:
         entry['ground'] = 'firered'
     if cave:
@@ -1439,6 +1449,50 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         f'entries without a door; {sum(1 for f in heights["fill"] if f["source"] is None)} blocking cell(s) with no thing '
         f'of their kind to fill them')
     return entry
+
+
+# V-1: the harbour's pier and the S.S. ANNE. The pier (field/area09/t006r0301_00: asphalt, bollards, containers, a truck, rocks and sea) lies
+# wholly past Vermilion's south edge (FireRed's map ends two rows short of it), so no band of the table can hold it: it is made as a scene
+# of its own at the root of the map's own model, the rules of a map not applied to it (nothing of FireRed lies there). Let's Go draws its ship in the demo of the ship's leaving (bin/demo/res/ev0440_ship/bg/model/ev0440_bg02_ship.gfbmdl: the
+# ship's own meshes `t006r0301_00_ship_*`, made in a frame of their own at the origin), NOT in field/area09/t006r0301_00, which is the
+# harbour's pier (asphalt, bollards, containers, a truck: the facts' "ship" was the pier). The ship is turned so its bow (-x of its model) points
+# south over the open water and moved to lie against the east side of the pier's walkway, its middle on the gap in the walkway's bollards (the
+# gangway): the pier's frame, model units. FireRed's own S.S. ANNE is an object (OBJ_EVENT_GFX_SS_ANNE of `ssanne_exterior`) whose hide flag
+# is set by the script's `removeobject` when the ship leaves; the manifest names that object, and the game draws this scene only while it is there.
+SHIPS = {
+    'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl', at=(1813.0, 0.0, 8756.0),
+                      yaw=math.pi / 2, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
+}
+
+
+def make_ship(mid, rows, models, out, work):
+    """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on."""
+    spec = SHIPS[mid]
+    row = rows[0]
+    root = (row['root'][0], row['root'][1], SCALE)
+    pier = models.get(spec['pier'][0], spec['pier'][1], root)
+    pier_dst = os.path.join(out, '%s_pier.glb' % mid)
+    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root)
+    sea = models.get(spec['sea'][0], spec['sea'][1], root)
+    sea_dst = os.path.join(out, '%s_sea.glb' % mid)
+    gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root)
+    romfs = os.path.dirname(os.path.dirname(os.path.dirname(models.field)))
+    folder = os.path.join(romfs, 'bin', *spec['demo'])
+    texdir = os.path.join(work, 'tex', 'ship')
+    if not os.path.isdir(texdir):
+        for f in sorted(os.listdir(folder)):
+            if f.endswith('.bntx'):
+                bntx.export(open(os.path.join(folder, f), 'rb').read(), texdir)
+    tmp = os.path.join(work, 'ship.gfbmdl')
+    open(tmp, 'wb').write(open(os.path.join(folder, spec['model']), 'rb').read())
+    dst = os.path.join(out, '%s_ship.glb' % mid)
+    gf2glb.convert(tmp, texdir, dst, root=root, place=(spec['at'], spec['yaw']))
+    return [dict(path='letsgo/%s' % os.path.basename(pier_dst), source='bin/archive/field/%s/%s.gfpak (the pier)' % spec['pier'], pier=True,
+                 sha256=hashlib.sha256(open(pier_dst, 'rb').read()).hexdigest()),
+            dict(path='letsgo/%s' % os.path.basename(sea_dst), source='bin/archive/field/%s/%s.gfpak (the harbour sea)' % spec['sea'], sea=True,
+                 sha256=hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest())], dict(path='letsgo/%s' % os.path.basename(dst), source='bin/demo/res/ev0440_ship (the S.S. ANNE)', ship=True,
+                gone_with=dict(map=spec['object'][0], graphics=spec['object'][1]),
+                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
 def main(romfs, out, work, only=None, log=print):
