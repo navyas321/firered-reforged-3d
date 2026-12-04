@@ -237,6 +237,8 @@ pub(super) fn drive(
         Step::Pick(n) => {
             // The card's row is walked by what the screen shows (a press the opening ate must not land the cursor elsewhere): Right
             // until the highlighted action is the n-th, then A.
+            // The row differs by Pokemon (a field move of its own comes before SWITCH): RIDE or GET OFF is found by its name.
+            let n = team.list().iter().position(|a| matches!(a, team_screen::Action::Ride | team_screen::Action::GetOff)).unwrap_or(n);
             if sm.sub == 0 {
                 if beat {
                     match team.mode {
