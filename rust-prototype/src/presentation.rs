@@ -2962,6 +2962,9 @@ pub(super) fn rebuild(
         }
         t_geo += t1.elapsed().as_secs_f32() * 1000.;
     }
+    if ring.deferred {
+        s.dirty = true;
+    }
     let t2 = std::time::Instant::now();
     if !inside {
         spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
@@ -3044,9 +3047,6 @@ pub(super) fn rebuild(
         character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
     }
     character(&mut c, &a, s.displayed, true, 0, None);
-    if ring.deferred {
-        s.dirty = true;
-    }
 }
 /// The stand-in block of a person or a placed Pokemon is drawn when there is no model for it, when its models are off, or when its
 /// load FAILED; never while the model is loading (nobody is seen as a block that turns into a person) and not once it is drawn.
