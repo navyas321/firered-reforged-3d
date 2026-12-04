@@ -93,6 +93,8 @@ pub enum ShowEvent {
     /// A GHOST dodges the thrown ball (Cmd_handleballthrow's BALL_GHOST_DODGE: Special_BallThrow's BallThrowGhostDodged): the
     /// ball (its item number) flies to it, the GHOST winds back and lunges, and the ball drops. Nothing is caught.
     BallDodged { ball: u16 },
+    /// The engine's own state: the side is away from the stage (semi-invulnerable: FLY, DIG, DIVE, BOUNCE) or back.
+    AwayChanged { side: u8, away: bool },
 }
 
 impl ShowEvent {
@@ -117,7 +119,7 @@ impl ShowEvent {
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
-            Self::ExpBar { .. } => return None,
+            Self::ExpBar { .. } | Self::AwayChanged { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } => return None,
         })
     }

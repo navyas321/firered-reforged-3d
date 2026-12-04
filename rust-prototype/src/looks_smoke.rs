@@ -9,7 +9,7 @@
 //! `--battle-looks-pictures MOVE_A,MOVE_B` instead takes six stills of each move's look (400 px a tile once strung) at set
 //! moments of it, with the game's time slowed: `--battle-looks-foe ONIX` (the foe's kind, default CATERPIE) and
 //! `--battle-looks-user 0|1` (which side uses the move). Pictures: looks-<move>-<n>.png next to the exe.
-use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, persistence};
+use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::move_looks;
@@ -79,6 +79,8 @@ pub(super) struct LooksSmoke {
     settle: u32,
     stills: usize,
     pictures: bool,
+    /// `--battle-looks-sheet`: every move once, ONE still at its hit, at the game's own pace (the per-type contact sheets).
+    sheet: bool,
     foe: String,
     /// The player's lead kind for a picture run (`--battle-looks-lead`): the pair of kinds is the lead and the foe.
     lead: Option<String>,
@@ -106,6 +108,11 @@ pub(super) struct LooksSmoke {
     /// Whether Setup's rendered sounds are installed here at all (a hidden run in a bare folder has none: then `missing` is 0).
     installed: bool,
     models_checked: u32,
+    /// The tasks the looks played, by kind (the director's count), and each side's rest scale before the case.
+    tasks_played: BTreeMap<String, u32>,
+    tasks_inexact: u32,
+    tasks_not_ours: u32,
+    rest_scale: [f32; 2],
     shots: Vec<String>,
     done: bool,
 }
@@ -115,6 +122,7 @@ impl LooksSmoke {
         let args: Vec<String> = std::env::args().collect();
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
         let named = after("--battle-looks-pictures");
+        let sheet = args.iter().any(|a| a == "--battle-looks-sheet");
         let table = firered_native_prototype::battle::modern_table();
         let class_of = |id: &str| match table["moves"].get(id).or_else(|| table["added_moves"].get(id)).and_then(|m| m["category"].as_str()) {
             Some("Physical") => AttackClass::Physical,
@@ -122,7 +130,9 @@ impl LooksSmoke {
             _ => AttackClass::Status,
         };
         let looks = move_looks::looks();
-        let ids: Vec<String> = match &named {
+        // `--battle-looks-only A,B`: just these moves, all their cases, no stills (the stall hunt).
+        let only = after("--battle-looks-only");
+        let ids: Vec<String> = match named.as_ref().filter(|_| !sheet).or(only.as_ref()) {
             Some(list) => list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
             None => {
                 let mut v: Vec<String> = looks_ids();
@@ -142,7 +152,8 @@ impl LooksSmoke {
         Self {
             result: enabled.then_some(result),
             moves,
-            pictures: named.is_some(),
+            pictures: named.is_some() || sheet,
+            sheet,
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
@@ -173,8 +184,9 @@ pub(super) fn drive(
     real: Res<Time<Real>>,
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
-    mats: Res<super::move_kit::Materials>,
-    characters: Query<(&models::Character, &Transform)>,
+    characters: Query<(&models::Character, &Transform, &Visibility)>,
+    tint: Query<&Visibility, With<move_screen::TintQuad>>,
+    (mats, draw): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -184,6 +196,9 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
+    sm.tasks_played = director.player.tasks_played.clone();
+    sm.tasks_inexact = director.player.tasks_inexact;
+    sm.tasks_not_ours = director.player.tasks_not_ours;
     sm.made_now = mats.made;
     sm.missing = sound.sounds.missing_sounds().len() as u32;
     sm.installed = sound.sounds.has_files();
@@ -214,6 +229,9 @@ pub(super) fn drive(
             "recipes": sm.recipes,
             "looks_drawn": sm.drawn,
             "sound_cues_asked": sm.cues_total,
+            "screen_tasks_played": sm.tasks_played,
+            "screen_tasks_inexact": sm.tasks_inexact,
+            "screen_tasks_not_ours": sm.tasks_not_ours,
             "sound_set_installed": sm.installed,
             "sound_files_missing": sm.missing,
             "cases_played": sm.kinds_played,
@@ -317,7 +335,7 @@ pub(super) fn drive(
                 finish(sm, &session, &mut exit);
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
-                time.set_relative_speed(if sm.pictures { 0.15 } else { 6. });
+                time.set_relative_speed(if sm.sheet { 1. } else if sm.pictures { 0.15 } else { 6. });
                 // From here no shared material may be made: the battle's start made every one the rows can ask for.
                 sm.made_start = mats.made;
                 sm.made_seen = mats.made;
@@ -341,6 +359,12 @@ pub(super) fn drive(
             // (one look for each hit the engine reports); a two-turn move's two turns; and, for one move in sixty-seven, a look
             // cut off by the battle ending. A picture run plays the plain look only.
             let mut kinds = vec![Kind::Plain];
+            // A picture run plays a two-turn move's two turns or a multi-hit move's hits (the stills are taken in each look), else the plain look.
+            if sm.pictures && row.two_turn {
+                kinds = vec![Kind::TwoTurn];
+            } else if sm.pictures && row.multi {
+                kinds = vec![Kind::Multi];
+            }
             if !sm.pictures {
                 kinds.push(Kind::NoEffect);
                 if row.multi {
@@ -381,6 +405,11 @@ pub(super) fn drive(
                 beats.retain(|b| !matches!(b, battle_director::Beat::Choose));
                 beats.push(battle_director::Beat::Choose);
                 director.player.chosen(beats);
+                for (ch, tr, _) in &characters {
+                    if let Some(i) = ch.battle_side().filter(|_| ch.ready) {
+                        sm.rest_scale[i] = tr.scale.x;
+                    }
+                }
                 sm.injected = true;
                 (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills, sm.move_worst, sm.look_frame) = (0, 0, 0., 0, 0, 0., 0);
                 sm.serials.clear();
@@ -388,6 +417,7 @@ pub(super) fn drive(
                 return;
             }
             sm.move_frames += 1;
+            let mut force_main = false;
             if director.player.look.is_some() {
                 let ms = real.delta_secs() * 1000.;
                 sm.move_worst = sm.move_worst.max(ms);
@@ -398,13 +428,17 @@ pub(super) fn drive(
                     // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
                     // built: the stall is outside the kit, reported and not failed.
                     let built = made > 0 || sm.look_frame == 1;
-                    let line = format!("{id} frame {} of its look: {ms:.0} ms ({made} shared materials made, {} parts; the look's first frame: {})", sm.look_frame, parts.iter().count(), sm.look_frame == 1);
+                    let line = format!(
+                        "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {})",
+                        sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
+                    );
                     if built { sm.slow.push(line) } else { sm.outside.push(line) }
                 }
             }
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {
                     sm.serials.push(l.serial);
+                    sm.stills = 0;
                     sm.charge_flags.push(l.charging);
                     // ML-6: every look asks for at least one of its move's own sounds.
                     sm.cues_total += director.player.look_cues as u32;
@@ -422,11 +456,14 @@ pub(super) fn drive(
                 sm.max_t = sm.max_t.max(l.t);
                 sm.parts_max = sm.parts_max.max(parts.iter().count());
                 if sm.pictures {
+                    // Both models in frame: the pictures are all taken from the main view.
+                    force_main = true;
                     let u = (l.t / l.length).clamp(0., 1.);
-                    let hit = row.hit as f32 / row.length as f32;
+                    let hit = l.hit_secs / l.length;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
-                    while sm.stills < STILLS.len() && u >= at(STILLS[sm.stills]) {
-                        let name = format!("looks-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.stills + 1);
+                    let plan: &[f32] = if sm.sheet { &[0.0] } else { &STILLS };
+                    while sm.stills < plan.len() && u >= at(plan[sm.stills]) {
+                        let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
                         sm.stills += 1;
@@ -438,6 +475,9 @@ pub(super) fn drive(
                     director.player.begin(vec![battle_director::Beat::Choose]);
                     return;
                 }
+            }
+            if force_main {
+                director.player.view = Some(battle_director::View::Main);
             }
             let expected = match kind {
                 Kind::Plain | Kind::Cut => 1,
@@ -486,14 +526,27 @@ pub(super) fn drive(
                 if director.player.body != [Vec3::ZERO; 4] {
                     sm.failures.push(format!("{name}: a body offset is left ({:?})", director.player.body));
                 }
-                for (ch, tr) in &characters {
+                for (ch, tr, vis) in &characters {
                     if let Some(i) = ch.battle_side().filter(|_| ch.ready) {
                         sm.models_checked += 1;
                         let off = (tr.translation - battle_stage::spot(i)).length();
                         if off > 1e-3 {
                             sm.failures.push(format!("{name}: side {i} stands {off:.3} m off its spot after the look"));
                         }
+                        // L4: every model is exactly at rest and in sight after every look, a cut one included.
+                        if (tr.scale.x - sm.rest_scale[i]).abs() > 1e-3 || (tr.rotation.angle_between(battle_stage::facing(i))) > 1e-3 {
+                            sm.failures.push(format!("{name}: side {i} is not at rest after the look (scale {:?}, rest {})", tr.scale, sm.rest_scale[i]));
+                        }
+                        if *vis == Visibility::Hidden {
+                            sm.failures.push(format!("{name}: side {i} is left hidden after the look"));
+                        }
                     }
+                }
+                if director.player.mon_pose != [firered_native_prototype::move_tasks::Pose::REST; 4] || director.player.screen_fx != battle_director::ScreenFx::default() || director.player.held_gone != [false; 4] {
+                    sm.failures.push(format!("{name}: a pose, tint, shake or hold is left after the look"));
+                }
+                if tint.iter().any(|v| *v == Visibility::Visible) {
+                    sm.failures.push(format!("{name}: the window's tint is left after the look"));
                 }
                 if kind == Kind::Plain {
                     sm.worst_ms.insert(id.clone(), sm.move_worst);

@@ -69,7 +69,7 @@ pub(super) struct Materials {
     cache: HashMap<(u8, u8, bool, u8, [u8; 3]), Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
-    /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it).
+    /// How many shared materials have been made (none may be made while a look plays: the hidden run asserts it; it is also logged beside a slow frame).
     pub made: u32,
 }
 
@@ -299,6 +299,7 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
         Aim::Path => Vec3::Y,
         Aim::Up => Vec3::Y * if e.rises { s.dir.signum() } else { 1. },
         Aim::Out => Vec3::Y,
+        Aim::Down => -Vec3::Y,
     };
     let spread = if e.aim == Aim::Out { 180f32 } else { e.spread }.to_radians();
     let cos = 1. - a1 * (1. - spread.cos());
@@ -310,8 +311,16 @@ pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particl
     let secs = (u - born) * s.secs;
     let prog = if e.t1 > e.t0 { ((born - e.t0) / (e.t1 - e.t0)).clamp(0., 1.) } else { 0. };
     let start = (s.origin)(prog);
+    // Light gathering in (`inward`) is the way out run backwards in time: it ends on the point.
+    let secs = if e.inward { e.life * s.secs - secs } else { secs };
+    let around = if e.area > 0. {
+        let (r, a) = (dice(s.serial, s.piece * 64 + k, 4).sqrt() * e.area * s.height, dice(s.serial, s.piece * 64 + k, 5) * std::f32::consts::TAU);
+        Vec3::new(a.cos() * r, 0., a.sin() * r)
+    } else {
+        Vec3::ZERO
+    };
     let throw = dir * e.speed * s.height * (0.6 + 0.8 * a3);
-    let pos = start + throw * secs - Vec3::Y * 0.5 * e.gravity * s.height * secs * secs;
+    let pos = start + around + throw * secs - Vec3::Y * 0.5 * e.gravity * s.height * secs * secs;
     let step = age_step(age);
     Some(Particle {
         pos,
@@ -347,12 +356,15 @@ mod tests {
             trail: false,
             white: 0.,
             rises: false,
+            inward: false,
+            area: 0.,
             path: PathKind::Straight,
             bend: 0.,
             dense: false,
             dense_kind: String::new(),
             blend: "add".into(),
             ramp: None,
+            min_screen: 0.02,
         }
     }
     fn scene<'a>(origin: &'a dyn Fn(f32) -> Vec3) -> Scene<'a> {
