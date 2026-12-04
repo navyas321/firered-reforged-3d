@@ -14,7 +14,10 @@
 //! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); a battle on Route 22 (the early rival);
 //! Route 2 (the old man stood aside); Pewter City; the BOULDERBADGE
 //! (FLAG_BADGE01_GET); then (0.12.0 G-1) Route 3's trainers, the Center under Mt. Moon, the cave's three floors by their ladders, a
-//! fossil, Route 4 and Cerulean City, and (story_smoke_cascade.rs) the gym's two trainers and MISTY's CASCADEBADGE with TM03. Result
+//! fossil, Route 4 and Cerulean City, and (story_smoke_cascade.rs) the gym's two trainers and MISTY's CASCADEBADGE with TM03; then
+//! (0.13.0 T-1, story_smoke_thunder.rs) BILL and the S.S. TICKET, the Rocket behind the robbed house (TM28), Route 5, the Underground
+//! Path, Route 6's trainers, Vermilion City, the ticket check, the ship's trainers and the rival, the captain's HM01, the ship leaving,
+//! CUT taught and used on the tree, the Gym's switches, its trainers, LT. SURGE, the THUNDERBADGE and TM34. Result
 //! story-smoke-result.json beside the exe, with a picture at each beat reached.
 //!
 //! The smoke trains by ONE rule (G-2, `Goal`), read from the game's own trainer data: before a gym leader, until the lead's level
@@ -22,7 +25,10 @@
 //! the smoke's own way there. A weak lead goes to the Center it last used, as a player does. The game is played in LEGS when it is
 //! long: the state after every beat is left beside the result, FR3D_STORY_FROM starts a run from one (FR3D_STORY_AFTER names the
 //! beat it was left after) and FR3D_STORY_LEG_SECONDS ends a run after that many seconds of wall time with its state saved.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, welcome_screen};
+//! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
+//! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
+//! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_thunder, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -49,6 +55,18 @@ pub(super) enum Act {
     /// Walk to and fro in the map's tall grass, fighting what comes, until the lead is the level the goal's rule gives
     /// (G-2); heal at the center whenever the lead is below half its HP or a Pokémon has fainted.
     Train(&'static str, Goal, &'static str),
+    /// Walk up to the person on the map whose script ends so, as they stand now (0.13.0 T-1): a person who has walked is where they
+    /// are, one who is not there (hidden, or gone) is not met, and of two with the one script the nearer is. Face them and press A.
+    Meet(&'static str, &'static str),
+    /// Walk up to the sign, machine or trash can on the map whose script ends so, to the side FireRed has it read from; face it, press A.
+    Read(&'static str, &'static str),
+    /// The Vermilion Gym's trash cans, read as a player reads them (0.13.0 T-5, T-1): can after can until a line says the first lock
+    /// opened, then the cans beside that one, and from the start again when a line says the locks were reset; done on the line that says
+    /// the second lock opened. Never a can read from the game's variables.
+    Cans,
+    /// Teach the lead CUT with the HM from the TM CASE, by the keys: START, BAG, the KEY ITEMS pocket, the TM CASE, USE, the first card,
+    /// and A through the questions (a full set of moves forgets the first), then every menu closed with B.
+    Teach,
 }
 
 /// What a training stop trains for: ONE rule, read from the game's own trainer data (0.12.0 G-2).
@@ -70,6 +88,10 @@ pub(super) struct Seen<'a> {
     pub field: &'a field_screen::Field,
     pub battles_in_lab: u32,
     pub battles_on_route22: u32,
+    /// Every line the game has said so far, lower case, a line break a space (a beat known from what the game said).
+    pub said: &'a [String],
+    /// The map of every trainer battle so far, in order (not the wild ones).
+    pub fought: &'a [String],
 }
 
 pub(super) struct Beat {
@@ -149,6 +171,12 @@ const MOMENT_FRAMES: [u32; 6] = [10, 6, 100, 30, 90, 20];
 
 fn pokedex(session: &persistence::Session) -> bool {
     session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)
+}
+
+/// Whether a Pokémon of the team knows the move (MOVE_CUT).
+pub(super) fn knows_move(session: &persistence::Session, name: &str) -> bool {
+    let Some(&id) = session.data.ids.get(name) else { return false };
+    session.state.party.iter().any(|m| m.moves.contains(&id))
 }
 
 pub(super) fn has_item(session: &persistence::Session, name: &str) -> bool {
@@ -287,6 +315,33 @@ pub(super) struct StorySmoke {
     after_naming: u32,
     /// The run was a picture run (FR3D_STORY_UNTIL) and has taken every picture it was asked for.
     pictured: bool,
+    /// Every line said (lower case, one line), the last of them as it was said, and the map of every trainer battle (0.13.0 T-1).
+    said: Vec<String>,
+    last_said: String,
+    fought: Vec<String>,
+    /// The trash cans read so far (Act::Cans) and where the keys for CUT's teaching (Act::Teach) stand.
+    cans: Cans,
+    teach: Teach,
+}
+
+#[derive(Default)]
+struct Cans {
+    /// The can the first lock was found under, and the cans read since the last start (a miss, or the first found).
+    first: Option<usize>,
+    tried: Vec<usize>,
+    /// The can just read, and how many lines had been said when it was.
+    pending: Option<usize>,
+    mark: usize,
+    done: bool,
+}
+
+#[derive(Default)]
+struct Teach {
+    wait: u32,
+    /// The last line the party card said (a note is said once).
+    note: String,
+    /// No TM CASE in the KEY ITEMS pocket was said once.
+    no_case: bool,
 }
 
 impl StorySmoke {
@@ -294,9 +349,12 @@ impl StorySmoke {
         // FR3D_STORY_FROM names the state a second-half run starts from; FR3D_STORY_HALF=first ends the run at Cerulean City.
         let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
-        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).collect();
+        let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
+        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).collect();
         if first_only {
             beats.truncate(BEATS.len());
+        } else if second_only {
+            beats.truncate(BEATS.len() + story_smoke_cascade::BEATS.len());
         }
         if from.is_some() {
             // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
@@ -366,6 +424,49 @@ fn best_move(battle: &battle_screen::Screen) -> KeyCode {
 /// True on the frame A is pressed.
 #[allow(clippy::too_many_arguments)]
 fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
+    talk_who(sm, s, at, map, Who::Listed(script), keys, p)
+}
+
+/// Who a walk-up is to (0.13.0 T-1): a person by their script as the map lists them, a person as they stand now, or a sign (a machine,
+/// a trash can) by its script.
+#[derive(Clone, Copy)]
+enum Who<'a> {
+    Listed(&'a str),
+    Now(&'a field_screen::Field, &'a str),
+    Sign(&'a str),
+}
+
+impl Who<'_> {
+    fn label(&self) -> &str {
+        match self {
+            Who::Listed(l) | Who::Now(_, l) | Who::Sign(l) => *l,
+        }
+    }
+}
+
+/// The cell of the person with a script ending so who stands on the map the player is on now (their hide flag clear), the nearer of
+/// two; where they have walked to, not where the map lists them.
+fn person_now(field: &field_screen::Field, map: &str, script: &str, from: Cell) -> Option<Cell> {
+    if field.actors.map != map {
+        return None;
+    }
+    field.actors.actors.iter().filter(|a| a.present && a.object.script.ends_with(script)).map(|a| a.at).min_by_key(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs())
+}
+
+/// The way a player faces to read a sign FireRed gives a side for ("north": facing north, from the cell below it).
+fn side(name: &str) -> Option<Cell> {
+    match name {
+        "north" => Some(firered_native_prototype::NORTH),
+        "south" => Some(firered_native_prototype::SOUTH),
+        "east" => Some(firered_native_prototype::EAST),
+        "west" => Some(firered_native_prototype::WEST),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
+    let script = who.label();
     if s.game.map != map {
         // On the way to the map: to the cell the person is talked to from when it was found on the map (the way may cross
         // other maps by ladders, and a way to "anywhere on the map" can end in a room cut off from them), else to the map.
@@ -376,9 +477,15 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
         return false;
     }
     let m = s.world.map(map);
-    let Some(person) = m.npcs.iter().find(|n| n.script.ends_with(script)).map(|n| n.at) else {
+    // Where the person (or sign) is, and the side the player must face when FireRed gives one.
+    let found: Option<(Cell, Option<Cell>)> = match who {
+        Who::Listed(l) => m.npcs.iter().find(|n| n.script.ends_with(l)).map(|n| (n.at, None)),
+        Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
+        Who::Sign(l) => m.signs.iter().find(|g| g.script.ends_with(l)).map(|g| (g.at, g.facing.as_deref().and_then(side))),
+    };
+    let Some((person, only_face)) = found else {
         if sm.act_t % 600 == 1 {
-            sm.note(format!("nobody with a script ending {script} on {map}"));
+            sm.note(format!("nobody (nothing) with a script ending {script} on {map}"));
         }
         return false;
     };
@@ -390,6 +497,7 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
                 let counter = m.behavior(person.offset(d)) == firered_native_prototype::MB_COUNTER;
                 std::iter::once((person.offset(d), face)).chain(counter.then_some((person.offset(Cell(2 * d.0, 2 * d.1)), face)))
             })
+            .filter(|(_, face)| only_face.is_none_or(|f| f == *face))
             .filter_map(|(spot, face)| route(&s.world, at, map, Some(spot)).map(|way| (way.len(), spot, face)))
             .min_by_key(|x| x.0)
             .map(|(_, spot, face)| (spot, face));
@@ -441,6 +549,7 @@ pub(super) fn drive(
     (field, battle, welcome, roamers, fade, team, evo): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
+    (menu, bag, bag_shown): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -448,6 +557,7 @@ pub(super) fn drive(
     for k in PRESSED {
         keys.release(k);
     }
+    keys.release(KeyCode::KeyE);
     if sm.done {
         return;
     }
@@ -558,6 +668,8 @@ pub(super) fn drive(
     let text = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i).cloned()).unwrap_or_default();
     if !text.is_empty() && text != sm.last_text {
         sm.note(format!("says: {}", text.replace('\n', " / ")));
+        sm.said.push(text.replace('\n', " ").to_lowercase());
+        sm.last_said = text.replace('\n', " / ");
     }
     sm.last_text = text.clone();
     if battle.active != sm.in_battle {
@@ -568,6 +680,9 @@ pub(super) fn drive(
             }
             if s.game.map == "route22" && !battle.battle.is_wild {
                 sm.battles_on_route22 += 1;
+            }
+            if !battle.battle.is_wild {
+                sm.fought.push(s.game.map.clone());
             }
             let foe = &battle.battle.mons[1];
             sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
@@ -607,11 +722,13 @@ pub(super) fn drive(
     }
     sm.prev = Some((s.game.map.clone(), s.game.position));
     let beat = sm.beats[sm.beat];
-    let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
+    let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
+    // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
+    let menus = menu.open || bag.open || team.open;
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through).
-    if !busy && fade.alpha() == 0. && (beat.reached)(&seen) {
+    if !busy && !menus && fade.alpha() == 0. && (beat.reached)(&seen) {
         let name = beat.name;
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
@@ -641,18 +758,25 @@ pub(super) fn drive(
     }
     if sm.beat_t > BEAT_FRAMES {
         // What holds it, part by part, so a stop says why (the field's wait, a script, the lock, a step, a battle).
+        let here = field.stands_on(&s.game.map, &session.state);
+        let act = beat.acts.get(sm.act).map(|a| format!("{a:?}")).unwrap_or_else(|| "none (all done, the beat is not seen)".into());
         let why = format!(
-            "not reached in {} frames: map {} {:?}, busy {busy} (field waits {}, script running {}, locked {}, stepping {}, battle {}, pending {:?}), last line {:?}",
+            "not reached in {} frames: map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
             BEAT_FRAMES,
             s.game.map,
             s.game.position,
+            sm.act + 1,
+            beat.acts.len(),
             field.waiting_on(),
             field.active(),
+            field.script_label,
             s.game.script_locked,
             s.game.motion.is_some(),
             battle.active,
             s.game.pending_script,
-            sm.last_text
+            here.len(),
+            here.iter().filter(|t| beaten(&session, t.trainer)).count(),
+            sm.last_said
         );
         sm.stopped_at = Some(format!("{}: {why}", beat.name));
         sm.note(format!("STOPPED at {}: {why}", beat.name));
@@ -723,7 +847,7 @@ pub(super) fn drive(
     }
     // A player who is weak (below half, a Pokémon down, the damaging moves nearly out of PP) goes to the Center before the next
     // fight, whatever he was doing: a battle is only won with moves that have PP left.
-    let weak = needs_heal(&session) && sm.center.is_some() && !matches!(act, Act::Heal(_) | Act::Train(..) | Act::Answer(_));
+    let weak = needs_heal(&session) && sm.center.is_some() && !matches!(act, Act::Heal(_) | Act::Train(..) | Act::Answer(_) | Act::Teach);
     if weak != sm.weak {
         sm.weak = weak;
         sm.talk_spot = None;
@@ -759,6 +883,26 @@ pub(super) fn drive(
         Act::Take(script) => {
             let map = sm.take_map.get_or_insert_with(|| s.game.map.clone()).clone();
             if talk(sm, &s, &at, &map, script, &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Meet(map, script) => {
+            if talk_who(sm, &s, &at, map, Who::Now(&field, script), &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Read(map, script) => {
+            if talk_who(sm, &s, &at, map, Who::Sign(script), &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Cans => {
+            if cans(sm, &s, &at, &mut keys, &p) {
+                next(sm);
+            }
+        }
+        Act::Teach => {
+            if teach(sm, &session, &menu, &bag, &bag_shown, &team, &mut keys) {
                 next(sm);
             }
         }
@@ -900,6 +1044,156 @@ pub(super) fn drive(
             }
         }
     }
+}
+
+/// The Vermilion Gym's switches as a player finds them (0.13.0 T-5, T-1): one trash can read at a time, what it says known from the
+/// lines the game said, never from its variables. Nothing says which can holds a switch, so the first is looked for can by can, nearest
+/// first; the second is always beside the first, so only the cans beside it are read; a miss resets both locks and the cans change, so
+/// the player starts again. True when a line said the second lock opened.
+fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
+    const GYM: &str = "vermilion_gym";
+    if s.game.map != GYM {
+        if let Some(d) = route(&s.world, at, GYM, None).and_then(|way| way.first().copied()) {
+            keys.press(arrow(d, p));
+        }
+        return false;
+    }
+    if let Some(n) = sm.cans.pending.take() {
+        let said = sm.said[sm.cans.mark.min(sm.said.len())..].join(" ");
+        if said.contains("second electric lock opened") {
+            sm.cans.done = true;
+            sm.note(format!("trash can {n}: the second lock opened"));
+        } else if said.contains("locks were reset") {
+            sm.cans.first = None;
+            sm.cans.tried.clear();
+            sm.note(format!("trash can {n}: only trash, the locks were reset (the cans have changed)"));
+        } else if said.contains("first electric lock opened") {
+            sm.cans.first = Some(n);
+            sm.cans.tried.clear();
+            sm.cans.tried.push(n);
+            sm.note(format!("trash can {n}: the first lock opened"));
+        } else {
+            sm.cans.tried.push(n);
+            sm.note(format!("trash can {n}: {}", if said.is_empty() { "nothing was said" } else { "only trash" }));
+        }
+    }
+    if sm.cans.done {
+        return true;
+    }
+    let cans: Vec<(usize, Cell)> = s
+        .world
+        .map(GYM)
+        .signs
+        .iter()
+        .filter_map(|g| g.script.rsplit_once("_TrashCan").and_then(|(_, n)| n.parse::<usize>().ok()).map(|n| (n, g.at)))
+        .collect();
+    let beside = |c: Cell| match sm.cans.first.and_then(|f| cans.iter().find(|(n, _)| *n == f)) {
+        Some((_, fc)) => (fc.0 - c.0).abs() + (fc.1 - c.1).abs() == 2,
+        None => true,
+    };
+    let mut open: Vec<(usize, Cell)> = cans.iter().copied().filter(|(n, c)| !sm.cans.tried.contains(n) && beside(*c)).collect();
+    open.sort_by_key(|(_, c)| (c.0 - at.cell.0).abs() + (c.1 - at.cell.1).abs());
+    let Some(&(n, _)) = open.first() else {
+        // Every can that could hold it was read and none did: read them again (a reading that said nothing is not a miss).
+        sm.cans.tried.clear();
+        if let Some(f) = sm.cans.first {
+            sm.cans.tried.push(f);
+        }
+        return false;
+    };
+    let label = format!("_TrashCan{n}");
+    if talk_who(sm, s, at, GYM, Who::Sign(&label), keys, p) {
+        sm.cans.pending = Some(n);
+        sm.cans.mark = sm.said.len();
+    }
+    false
+}
+
+/// CUT taught to the lead from the HM, as a player does it, by the keys (0.13.0 T-3, T-1): START opens the menu, the cursor goes to the
+/// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first), and A goes on
+/// through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT and every menu is shut.
+fn teach(
+    sm: &mut StorySmoke,
+    session: &persistence::Session,
+    menu: &super::start_menu::StartMenu,
+    bag: &super::bag_screen::BagScreen,
+    shown: &super::bag_draw::BagDraw,
+    team: &super::team_screen::Team,
+    keys: &mut ButtonInput<KeyCode>,
+) -> bool {
+    if let Some(note) = &team.note {
+        if *note != sm.teach.note {
+            sm.teach.note = note.clone();
+            sm.note(format!("teaching CUT: the party card says {note:?}"));
+        }
+    }
+    if sm.teach.wait > 0 {
+        sm.teach.wait -= 1;
+        return false;
+    }
+    let shut = !menu.open && !bag.open && !team.open;
+    if knows_move(session, "MOVE_CUT") {
+        if shut {
+            return true;
+        }
+        // B leaves a line, a list, a pocket and the menu in turn.
+        keys.press(KeyCode::Escape);
+        sm.teach.wait = 14;
+        return false;
+    }
+    if team.open {
+        // The chooser and the lines after it: A (the first card is where the cursor starts).
+        keys.press(KeyCode::Space);
+        sm.teach.wait = 14;
+    } else if bag.open {
+        if shown.shown.pocket == "TM CASE" {
+            // The HM is the first row: A, then USE.
+            keys.press(KeyCode::Space);
+            sm.teach.wait = 14;
+        } else if bag.pocket != 1 {
+            keys.press(KeyCode::KeyE);
+            sm.teach.wait = 8;
+        } else {
+            let case = session.data.ids.get("ITEM_TM_CASE").copied();
+            let want = super::bag_screen::items(session, 1).iter().position(|(id, _)| Some(*id) == case);
+            match want {
+                None => {
+                    if !sm.teach.no_case {
+                        sm.teach.no_case = true;
+                        sm.note("teaching CUT: no TM CASE in the KEY ITEMS pocket".to_string());
+                    }
+                    keys.press(KeyCode::Escape);
+                    sm.teach.wait = 14;
+                }
+                Some(w) if bag.cursors[1] < w => {
+                    keys.press(KeyCode::ArrowDown);
+                    sm.teach.wait = 6;
+                }
+                Some(w) if bag.cursors[1] > w => {
+                    keys.press(KeyCode::ArrowUp);
+                    sm.teach.wait = 6;
+                }
+                Some(_) => {
+                    // A on the TM CASE opens its choices, A on USE opens its list.
+                    keys.press(KeyCode::Space);
+                    sm.teach.wait = 14;
+                }
+            }
+        }
+    } else if menu.open {
+        let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+        if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::Bag) {
+            keys.press(KeyCode::Space);
+            sm.teach.wait = 20;
+        } else {
+            keys.press(KeyCode::ArrowDown);
+            sm.teach.wait = 8;
+        }
+    } else {
+        keys.press(KeyCode::Enter);
+        sm.teach.wait = 20;
+    }
+    false
 }
 
 fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {

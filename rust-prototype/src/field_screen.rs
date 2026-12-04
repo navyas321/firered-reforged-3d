@@ -6768,6 +6768,12 @@ mod gym_leader_text_tests {
         talk_to("cerulean_gym", "CeruleanCity_Gym_EventScript_Misty", "TRAINER_LEADER_MISTY");
     }
 
+    /// 0.13.0 T-1: the third leader, with his own intro (and his song), is fought the same way.
+    #[test]
+    fn lt_surge_can_be_fought() {
+        talk_to("vermilion_gym", "VermilionCity_Gym_EventScript_LtSurge", "TRAINER_LEADER_LT_SURGE");
+    }
+
     /// Every text of the maps from Pallet Town to Cerulean City and Routes 24 and 25 (their buildings, and the shared texts the
     /// scripts call) decodes as the game shows it: with no placeholder or control left that the game does not know.
     #[test]
