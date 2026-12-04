@@ -851,7 +851,9 @@ pub(super) fn stage(
         // FV-7, FV-10: the form is drawn: an evolved Pokémon keeps it where the next kind has it; a trade's is the one that comes.
         let from_form = session.state.party.get(run.slot).map_or(0, |m| m.form);
         let into_form = run.trade.as_ref().map_or_else(|| if session.data.forms.has(run.into, from_form) { from_form } else { 0 }, |t| t.into_form);
-        let (from_key, into_key) = (models::species_form_key(&session.data, from, from_form), models::species_form_key(&session.data, run.into, into_form));
+        // SH-3: a shiny Pokemon evolves into its shiny colours too.
+        let shiny = session.state.party.get(run.slot).is_some_and(|m| m.is_shiny());
+        let (from_key, into_key) = (models::worn_key(models::species_form_key(&session.data, from, from_form), shiny), models::worn_key(models::species_form_key(&session.data, run.into, into_form), shiny));
         let aspect = window.single().map_or(16. / 9., |w| (w.width() / w.height().max(1.)).clamp(1., 3.));
         let (h_px, w_px) = (720u32, ((720. * aspect).round() as u32).clamp(720, 2160));
         let image = images.add(Image::new_target_texture(w_px, h_px, TextureFormat::Rgba8UnormSrgb));

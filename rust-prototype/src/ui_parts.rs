@@ -278,6 +278,16 @@ pub fn gender_chip(p: &mut ChildSpawnerCommands, kit: &Kit, g: Gender) {
     .with_child(icon_image(kit, icon, t::SMALL_CHIP_H - t::SMALL_CHIP_PAD, t::ON_ACCENT));
 }
 
+/// SH-6: the shiny mark beside a Pokemon's name: a small red disc with a white star, in the gender chip's size.
+pub fn shiny_chip(p: &mut ChildSpawnerCommands, kit: &Kit) {
+    p.spawn((
+        Node { width: px(t::SMALL_CHIP_H), height: px(t::SMALL_CHIP_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        BackgroundColor(t::NATURE_UP),
+        round(t::SMALL_CHIP_H / 2.),
+    ))
+    .with_child(icon_image(kit, Icon::Star, t::SMALL_CHIP_H - t::SMALL_CHIP_PAD + 2., t::ON_ACCENT));
+}
+
 /// FV-11: the word of a form beside the name ("ALOLAN"), in the type chips' shape.
 pub fn form_chip(p: &mut ChildSpawnerCommands, kit: &Kit, word: &str) {
     p.spawn((

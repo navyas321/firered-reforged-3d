@@ -1445,6 +1445,8 @@ pub(super) fn follow_shoes(mut session: ResMut<Session>, mut simulation: ResMut<
 
 /// Each frame: the session's base stats follow its rules (Session::follow_rules); nothing is touched while they agree.
 pub(super) fn follow_rules(mut session: ResMut<Session>) {
+    // SH-1: the shiny odds follow the rules (the one test, core::is_shiny, reads them).
+    firered_native_prototype::core::set_shiny_odds(session.state.rules().shiny_odds());
     let modern = session.state.rules().split;
     if modern != session.data.modern_numbers || modern != session.state.pp_modern {
         session.follow_rules();

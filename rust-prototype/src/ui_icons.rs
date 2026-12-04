@@ -34,13 +34,15 @@ pub enum Icon {
     /// A place marker (the location chip) and a coin (the money chip).
     Place,
     Coin,
+    /// SH-6: the shiny mark by a Pokemon's name (a five-pointed star).
+    Star,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 18] = [
+    pub const ALL: [Icon; 19] = [
         Icon::Pointer, Icon::Male, Icon::Female, Icon::Pokedex, Icon::Pokemon, Icon::Bag, Icon::Trainer, Icon::Save,
         Icon::Options, Icon::Exit, Icon::Potion, Icon::Ball, Icon::KeyItem, Icon::Berry, Icon::Tm, Icon::Item,
-        Icon::Place, Icon::Coin,
+        Icon::Place, Icon::Coin, Icon::Star,
     ];
 }
 
@@ -260,6 +262,21 @@ fn shapes(icon: Icon) -> Vec<(Shape, Option<[u8; 4]>)> {
             (Shape::Ring { c: v(0.5, 0.5), r: 0.3, w: 0.05 }, Some([255, 255, 255, 170])),
             (Shape::Line { a: v(0.5, 0.3), b: v(0.5, 0.7), w: 0.08 }, Some(W)),
         ],
+        // Five spikes (outer points on a circle of 0.46, their feet on one of 0.18, each 36 degrees to a side) round a filled middle.
+        Icon::Star => {
+            let at = |r: f32, deg: f32| {
+                let a = deg.to_radians();
+                v(0.5 + r * a.sin(), 0.54 - r * a.cos())
+            };
+            let mut layers: Vec<(Shape, Option<[u8; 4]>)> = (0..5)
+                .map(|k| {
+                    let tip = k as f32 * 72.;
+                    (Shape::Triangle { a: at(0.46, tip), b: at(0.18, tip - 36.), c: at(0.18, tip + 36.) }, Some(W))
+                })
+                .collect();
+            layers.push((Shape::Circle { c: v(0.5, 0.54), r: 0.2 }, Some(W)));
+            layers
+        }
     }
 }
 

@@ -624,7 +624,8 @@ impl Mon {
             badges: 0,
             flash_fire: false,
             mega: None,
-            ot_id: 0,
+            // SH-2: a Pokemon made for a battle (a trainer's) is never shiny, as OT_ID_RANDOM_NO_SHINY makes it (pokemon.c 1775-1800).
+            ot_id: if crate::core::shiny_value(0, personality) >= crate::core::SHINY_ODDS_MODERN { 0 } else { 0x8000_0000 },
             ot_name: None,
         })
     }

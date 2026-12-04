@@ -101,6 +101,9 @@ pub(super) enum Beat {
     /// light closes round it, its model changes inside the sphere to the form's `key`, the sphere breaks, it cries, the Mega mark
     /// shines). With the scenes off (`Player::scenes`) it is the model changing at once. `shiny`: the form's shiny model.
     Mega { side: usize, key: String, shiny: bool },
+    /// SH-4: the sparkle of the shiny Pokemon that came out just now, on the battlers of `mask` (bit n: battler n), FireRed's
+    /// TryShinyAnimation (battle_anim_special.c 2040-2200): the opening waits for it (Intro_WaitForShinyAnimAndHealthbox).
+    Sparkle(u8),
     /// Waits for what the stage started (waitanimation, waitstate).
     WaitAct,
     /// The health bar of a side runs from `from` to `to` (FireRed's pace); the number follows.
@@ -482,6 +485,10 @@ pub(super) struct BoxMon {
 }
 
 impl BoxMon {
+    /// SH-3: it wears a shiny model (its form key ends with the shiny suffix, `Mon::form_key`).
+    pub fn shiny(&self) -> bool {
+        self.form.as_deref().is_some_and(|f| f.ends_with(firered_native_prototype::mega::SHINY))
+    }
     /// The kind's key by the one rule (battle::kind_key_of), never the name the box shows.
     pub fn kind_key(&self) -> String {
         firered_native_prototype::battle::kind_key_of(&self.species)
@@ -585,6 +592,9 @@ pub(super) fn unveil_squeeze(t: f32) -> (f32, bool) {
 /// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts is what its clip lasts.
 pub(super) const ABSORB_SECS: f32 = 20. / 60.;
 pub(super) const OPEN_SECS: f32 = 21. / 60.;
+/// SH-4: the seconds a sparkle waits once the Pokemon stands: AnimTask_ShinySparkles' 60 frames count from the moment its sprite is
+/// visible (as its ball opens), which the send-out has already spent.
+const SPARKLE_WAIT_SECS: f32 = firered_native_prototype::shiny::WAIT_FRAMES / firered_native_prototype::shiny::FPS - OPEN_SECS;
 pub(super) const FALL_SECS: f32 = 85. / 60.;
 pub(super) const ROCK_SECS: [f32; 3] = [65. / 60., 71. / 60., 79. / 60.];
 pub(super) const CLICK_SECS: f32 = 25. / 60.;
@@ -1105,6 +1115,9 @@ pub(super) struct Player {
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
     pub body: [Vec3; 4],
+    /// SH-4: the sparkle playing: the battlers it is on (bit n) and how many frames it is past AnimTask_ShinySparkles' own 60-frame
+    /// wait (negative while it waits); None when none plays. The stage draws the stars from it (shiny_sparkle.rs).
+    pub sparkle: Option<(u8, f32)>,
     /// FireRed's screen tasks as our own (ML-7, L4): each Pokemon's pose (its own movement, shake, leaving), the window's tint, the
     /// camera's and the ground's shake and the backdrop, set by move_screen.rs every frame and exactly at rest outside a look.
     pub mon_pose: [firered_native_prototype::move_tasks::Pose; 4],
@@ -1415,6 +1428,14 @@ impl Player {
         }
     }
     /// A send-out that ends: the ball's sound and the cry still come, and the Pokemon stand.
+    /// SH-4: the sparkle of the shiny Pokemon among `battlers` (their box wears a shiny model) plays next; nothing is queued for a
+    /// battle with none, so every other opening is the beats it always was.
+    fn queue_sparkle(&mut self, battlers: &[usize]) {
+        let mask = battlers.iter().filter(|b| self.boxes[**b].as_ref().is_some_and(BoxMon::shiny)).fold(0u8, |m, b| m | (1u8 << *b));
+        if mask != 0 {
+            self.queue.push_front(Beat::Sparkle(mask));
+        }
+    }
     fn finish_send_out(&mut self, battlers: &[usize]) {
         let total = battlers.iter().map(|b| self.send_out_secs(*b)).fold(0., f32::max);
         if self.t < total {
@@ -1518,6 +1539,10 @@ impl Player {
                 }
             }
             Beat::Cry(side, mode) => {
+                // The wild Pokemon of the opening (its one normal cry, SpriteCB_MoveWildMonToRight) sparkles when it is shiny.
+                if matches!(mode, CryMode::Normal) && !self.turns_begun {
+                    self.queue_sparkle(&[side]);
+                }
                 if let Some(b) = self.boxes[side].as_ref() {
                     // FireRed plays the real kind's cry whatever picture the GHOST has (SpriteCB_MoveWildMonToRight, data[2]).
                     let species = self.ghost_cry.clone().filter(|_| side == 1).unwrap_or_else(|| b.species.clone());
@@ -1712,6 +1737,19 @@ impl Player {
                         done
                     }
                 }
+            }
+            // SH-4: AnimTask_ShinySparkles' 60 frames (less the ball's opening), then the stars; SE_SHINY plays once with the second
+            // line's first star, panned to the Pokemon's side (battle_anim_special.c 2128-2137). The battle waits for it all.
+            Beat::Sparkle(mask) => {
+                use firered_native_prototype::shiny;
+                let frame = (self.t - SPARKLE_WAIT_SECS) * shiny::FPS;
+                if before < SPARKLE_WAIT_SECS && self.t >= SPARKLE_WAIT_SECS {
+                    let side = (0..4usize).find(|b| *mask & (1u8 << *b) != 0).unwrap_or(0);
+                    self.sounds.push(Ask::HookAt("shiny", side_pan(side)));
+                }
+                let over = frame >= shiny::effect_frames();
+                self.sparkle = if over { None } else { Some((*mask, frame)) };
+                over
             }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
@@ -2056,11 +2094,15 @@ impl Player {
             match &beat {
                 Beat::LineOut(_, side) => {
                     self.finish_send_out(self.out_with(*side));
+                    self.queue_sparkle(self.out_with(*side));
                     if *side == 1 && self.staged {
                         self.view = Some(View::Main);
                     }
                 }
-                Beat::SendOut(b, _) => self.finish_send_out(&[b.side]),
+                Beat::SendOut(b, _) => {
+                    self.finish_send_out(&[b.side]);
+                    self.queue_sparkle(&[b.side]);
+                }
                 // The catch is over (the ball clicked shut or broke open): the wide view again for the next line.
                 Beat::Click | Beat::BreakOut => self.view = Some(View::Main),
                 _ => {}
@@ -2455,6 +2497,50 @@ fainted!".into(), id: None },
         }
         assert!(p.choosing());
         asked
+    }
+
+    /// SH-7 (SH-1, SH-4): a wild Pokemon made as the game makes one (core's `Pokemon::create` with the player as OT), its personality
+    /// passing FireRed's shiny test, goes into a battle (`Battle::wild`) and the director's boxes (`snap`): its model is the shiny one, the
+    /// opening plays FireRed's sparkle (60 frames from the sprite, less the ball's 21, then the 38 frames of stars) with SE_SHINY once at
+    /// the foe's pan, and "A wild ... appeared!" waits for it. The same Pokemon with any other personality plays no sparkle.
+    #[test]
+    fn a_shiny_wild_pokemon_sparkles_as_it_appears_and_the_battle_waits() {
+        use firered_native_prototype::{battle::{Battle, Mon}, core, shiny};
+        let (core_data, bd) = (core::Data::source(), firered_native_prototype::battle::Data::source());
+        let trainer = 0x1234_5678u32;
+        let personality_of = |value: u32| ((trainer >> 16) ^ (trainer & 0xFFFF) ^ value) << 16;
+        let play = |personality: u32| {
+            let mut rng = core::Rng { state: 3, calls: 0 };
+            let make = |species: u16, personality: Option<u32>, rng: &mut core::Rng| core::Pokemon::create(&core_data, rng, species, 5, 32, personality, core::OtId::Player, trainer).unwrap();
+            let foe = Mon::from_pokemon(&bd, &core_data, &make(16, Some(personality), &mut rng)).unwrap();
+            let own = Mon::from_pokemon(&bd, &core_data, &make(1, Some(personality_of(0x4000)), &mut rng)).unwrap();
+            let battle = Battle::wild(&bd, own, foe, 255, 1);
+            let mut p = Player::default();
+            p.snap_with(&battle, false);
+            let key = p.boxes[1].as_ref().map(BoxMon::model_key);
+            p.queue.extend(start_beats_from(&opening_lines(None, &battle.mons[1].name), "BULBASAUR", &[]));
+            let (mut frames, mut asked, mut lines_during) = (0, Vec::new(), 0);
+            for _ in 0..3000 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                if p.sparkle.is_some() {
+                    frames += 1;
+                    lines_during += p.shown.len();
+                }
+                asked.extend(std::mem::take(&mut p.sounds));
+                if p.choosing() {
+                    break;
+                }
+            }
+            assert!(p.choosing(), "the opening played to its end");
+            (key, frames, lines_during, asked.iter().filter(|a| matches!(a, Ask::HookAt("shiny", _))).count(), asked.contains(&Ask::HookAt("shiny", 25)))
+        };
+        let (key, frames, lines_during, sounds, at_foe) = play(personality_of(5));
+        assert_eq!(key.as_deref(), Some("pidgey_shiny"));
+        let want = shiny::WAIT_FRAMES - OPEN_SECS * shiny::FPS + shiny::effect_frames();
+        assert!((frames as f32 - want).abs() <= 1., "{frames} frames of sparkle, FireRed's are {want}");
+        assert_eq!((lines_during, sounds, at_foe), (0, 1, true), "no line is shown while it plays; SE_SHINY once, at the foe's pan");
+        let (key, frames, _, sounds, _) = play(personality_of(0x8000));
+        assert_eq!((key.as_deref(), frames, sounds), (Some("pidgey"), 0, 0), "a Pokemon that is not shiny plays no sparkle");
     }
 
     /// (a) A wild Pokemon cries NORMAL as it slides into place, before "Wild X appeared!" (SpriteCB_MoveWildMonToRight);
