@@ -7438,6 +7438,8 @@ mod tests {
         run(&mut b, 0, false);
         assert_eq!((said(&b, "avoided"), (1..4).map(|i| lost(&b, i)).sum::<u16>()), (2, 0), "{:?}", b.log);
         let mut b = build(false);
+        // (EARTHQUAKE's accuracy is 100, which a told miss of 100 does not beat: its user's accuracy stage goes to the bottom.)
+        b.mons[0].stages[5] = 0;
         run(&mut b, 1, false);
         assert_eq!((said(&b, "avoided"), (1..4).map(|i| lost(&b, i)).sum::<u16>()), (3, 0), "{:?}", b.log);
         // MODERN's formula: 0.75 for each of two foes, and for EARTHQUAKE's three; a single target left (the other foe and the partner
