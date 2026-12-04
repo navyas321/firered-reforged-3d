@@ -553,7 +553,9 @@ pub(super) fn drive(
                     sm.esc.line = lines[*i].clone();
                 }
                 sm.esc.wait = sm.esc.wait.saturating_sub(1);
-                if sm.esc.step == 6 && s.game.dialogue.is_some() && sm.esc.wait == 0 {
+                // With pictures asked for, the line stays up until its own picture is taken (the Mt. Moon arrival's dark may still hold).
+                let line_shot_done = esc_args().is_none() || sm.esc.taken & 1 == 1 || sm.esc.since > 6.;
+                if sm.esc.step == 6 && s.game.dialogue.is_some() && sm.esc.wait == 0 && line_shot_done {
                     tap(KeyCode::Space);
                     sm.esc.step = 7;
                 } else if sm.esc.step == 7 && s.game.map == "route4" {
@@ -1038,24 +1040,25 @@ pub(super) fn check(
             sm.esc.came_down |= phase == Phase::Land && lift == 0.;
             // A picture is taken once the screen is not under a dark of a map load (the fade draws over everything).
             let clear = fade.alpha() < 0.05;
-            let due = clear && match sm.esc.taken {
-                0 => phase == Phase::Line && since > 0.3,
-                1 => phase == Phase::Spin && since > 0.45,
-                2 => phase == Phase::Lift && lift > 3.5,
-                3 => phase == Phase::Land && lift > 3.0,
-                4 => phase == Phase::Land && lift == 0. && since > 0.1,
-                5 => phase == Phase::Idle && sm.esc.came_down && since > 0.8,
-                _ => false,
-            };
-            if due {
+            // `taken` is a mask: a picture that never comes (its moment under a dark) does not hold the others back.
+            let moments = [
+                phase == Phase::Line && since > 0.3,
+                phase == Phase::Spin && since > 0.45,
+                phase == Phase::Lift && lift > 3.5,
+                phase == Phase::Land && lift > 3.0,
+                phase == Phase::Land && lift == 0. && since > 0.1,
+                phase == Phase::Idle && sm.esc.came_down && since > 0.8,
+            ];
+            let due = moments.iter().enumerate().find(|(i, m)| clear && **m && sm.esc.taken & (1 << i) == 0).map(|(i, _)| i);
+            if let Some(i) = due {
                 if let Some(dir) = esc_args().clone() {
                     let _ = std::fs::create_dir_all(&dir);
-                    let file = format!("escape-{:02}-{}.png", sm.esc.taken + 1, ESC_STILLS[sm.esc.taken]);
+                    let file = format!("escape-{:02}-{}.png", i + 1, ESC_STILLS[i]);
                     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
                     sm.esc.hold = 20;
                     vtime.pause();
                 }
-                sm.esc.taken += 1;
+                sm.esc.taken |= 1 << i;
             }
             if sm.esc.phase == 3 || sm.frame > 40_000 || error.is_some() {
                 let e = &sm.esc;
@@ -1069,8 +1072,8 @@ pub(super) fn check(
                     && e.came_down
                     && e.ropes_end == Some(e.ropes_before);
                 let note = format!(
-                    "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; free four seconds after landing {:?}; end state map {} at {:?}, locked {}, battle {}",
-                    e.refusal, e.refused, e.ropes_end, e.line, e.ropes_before, e.ropes_after, e.facings.len(), e.landed, e.free_after, s.game.map, s.game.position, s.game.script_locked, battle.active
+                    "escape: the CENTER's answer {:?} (refused {}), ropes after it {:?}; then in Mt. Moon: line {:?}; ropes {} -> {:?}; {} facings in the spin; landed {:?}; free four seconds after landing {:?}; peak lift {:.2}, came down {}, pictures {:#b}; end state map {} at {:?}, locked {}, battle {}",
+                    e.refusal, e.refused, e.ropes_end, e.line, e.ropes_before, e.ropes_after, e.facings.len(), e.landed, e.free_after, e.peak_lift, e.came_down, e.taken, s.game.map, s.game.position, s.game.script_locked, battle.active
                 );
                 sm.notes.push(note);
                 finish = Some(error.is_none() && ok);

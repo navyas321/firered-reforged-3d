@@ -68,7 +68,6 @@ pub(super) struct RideSmoke {
 impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
-        let card = |slot: usize, pick: usize| [Step::OpenCard(slot), Step::Pick(pick)];
         // The ARCANINE (slot 1): RIDE; three steps; grass and a real wild battle; a ledge.
         script.extend([Step::OpenCard(0), Step::Check("the PIDGEY's list has no RIDE"), Step::Back(3), Step::Wait(20)]);
         script.extend([Step::OpenCard(1), Step::Check("the ARCANINE's list reads RIDE"), Step::Shot("ride-01-card-ride")]);
@@ -80,10 +79,10 @@ impl RideSmoke {
         // The big and the small mounts, in the game's own camera.
         // One at a time: the card of a Pokemon offers RIDE only while nobody is ridden, so the one before is got off first.
         script.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::Check("off the ARCANINE")]);
-        for (slot, name, check) in [(2, "ride-06-onix", "on the ONIX"), (3, "ride-07-aerodactyl", "on the AERODACTYL"), (4, "ride-08-rhyhorn", "on the RHYHORN")] {
+        for (slot, name, check, listed) in [(2, "ride-06-onix", "on the ONIX", "the ONIX's list reads RIDE"), (3, "ride-07-aerodactyl", "on the AERODACTYL", "the AERODACTYL's list reads RIDE"), (4, "ride-08-rhyhorn", "on the RHYHORN", "the RHYHORN's list reads RIDE")] {
             // Where he stands when the card is opened is where RIDE is asked: open ground of Route 1.
             script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(120)]);
-            script.extend(card(slot, 3));
+            script.extend([Step::OpenCard(slot), Step::Check(listed), Step::Pick(3)]);
             script.extend([Step::Wait(90), Step::Check(check), Step::Shot(name)]);
             if slot < 4 {
                 script.extend([Step::OpenCard(slot), Step::Pick(3), Step::Wait(40)]);
@@ -336,6 +335,9 @@ pub(super) fn drive(
                 "the ARCANINE's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 1, format!("{:?}", team.ride_entry)),
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
+                "the ONIX's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 2, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
+                "the AERODACTYL's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 3, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
+                "the RHYHORN's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 4, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
                 "off the ARCANINE" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
                 "on the ONIX" => (s.game.mount.is_some_and(|m| m.slot == 2) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "on the AERODACTYL" => (s.game.mount.is_some_and(|m| m.slot == 3) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
