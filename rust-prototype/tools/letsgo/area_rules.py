@@ -242,6 +242,12 @@ def stacked(props):
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
 
 
+def seam_cuts(kind, beyond_seam):
+    """CE-10: whether a triangle past the seam between two models of one frame is left to the other model: a bridge's piece never is
+    (Let's Go's Nugget Bridge is two models' pieces that join at 31.25, the seam between their bands is at 30: the deck had a gap)."""
+    return bool(beyond_seam) and kind != 'bridge'
+
+
 KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws of a carried model past its own cells
 
 
