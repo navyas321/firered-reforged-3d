@@ -603,7 +603,7 @@ pub(super) fn drive(
         // story game has by Vermilion; the keys are the player's: A, then YES, then the scene, and the strip of pictures.
         Stage::Cut => {
             // The frames of the scene (sixtieths) the strip's six pictures are taken at (a picture lands a few frames later).
-            const STRIP: [u32; 6] = [4, 20, 38, 56, 72, 100];
+            const STRIP: [u32; 4] = [4, 20, 38, 56];
             // The pictures are the game's own camera behind RED (third-person, set in main.rs for --cut-only): the tree ahead of him,
             // the Pokemon that comes out and the cut, not the fixed top-down view of the heal strip.
             view.frame = None;
@@ -640,6 +640,17 @@ pub(super) fn drive(
                         p.hud_hidden = false;
                         for (i, at) in STRIP.iter().enumerate() {
                             if f >= *at && sm.cut_shots & (1 << i) == 0 {
+                                sm.cut_shots |= 1 << i;
+                                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("cut-{i}.png"))));
+                                sm.shots.push(format!("cut-{i}.png"));
+                            }
+                        }
+                    }
+                    // The tree's own cut (its split and fall, then the blinking) once the Pokemon has done its move: the last two pictures.
+                    let tree_frames = field.actors.actors.iter().find(|a| a.at == Cell(19, 24) && a.object.script == "EventScript_CutTree").and_then(|a| field.actors.cut_frames(a.object.local_id));
+                    if let Some(tf) = tree_frames {
+                        for (i, at) in [(4usize, 8u16), (5, 40)] {
+                            if tf >= at && sm.cut_shots & (1 << i) == 0 {
                                 sm.cut_shots |= 1 << i;
                                 c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("cut-{i}.png"))));
                                 sm.shots.push(format!("cut-{i}.png"));
