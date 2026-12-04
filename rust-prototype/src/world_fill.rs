@@ -1065,7 +1065,8 @@ mod tests {
         let tree = 0x0e | 1 << 10;
         let m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
         let none = |_: i32, _: i32| 0.;
-        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(3, 0), Filler::Bush)]);
+        // D-260: the tree stands over the block's middle; the block's cell (1, 0) has an open side its crown leaves bare, so it gets undergrowth too.
+        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);
         // A Let's Go tree beside the block: no kit tree there, and nothing of the Let's Go tree counted here.
         let near = [Vec2::new(0.5, 0.5)];
         assert_eq!(fillers(&m, &none, true, &near, false, 3).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
@@ -1076,7 +1077,7 @@ mod tests {
         assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
         // The area covers (3, 0) well enough: nothing to fill.
         let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
-        assert!(fillers(&m, &area, true, &[], false, 3).is_empty());
+        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush)]);
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false, 3).len(), 4);
     }
@@ -1111,7 +1112,7 @@ mod tests {
     fn fence_cells_take_the_fence_along_their_run() {
         let fence = 0x284 | 1 << 10;
         let m = map(&["XXX", "..X", "..X"], vec![fence, fence, fence, 1, 1, fence, 1, 1, fence]);
-        let f = fillers(&m, &|_, _| 0., false, &[], false);
+        let f = fillers(&m, &|_, _| 0., false, &[], false, 3);
         assert_eq!(f[0], (Cell(0, 0), Filler::Fence { along_x: true }));
         assert_eq!(f.last().copied(), Some((Cell(2, 2), Filler::Fence { along_x: false })));
     }

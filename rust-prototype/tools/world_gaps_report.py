@@ -354,6 +354,9 @@ def _kit_tree_kind(x, z, kinds):
     return (seed // 7 + abs(x // 2 * 3 + z // 2)) % max(kinds, 1)
 
 
+FACE_RULE = True    # D-260's filler for a kit tree that leaves a side bare (world_fill.rs bare_face); off to measure the game before it
+
+
 def kit_tree_spots(m, lg_trees, centred, kinds):
     """world_fill.rs kit_tree_spots: [((x, z), reach)] of the kit trees the game stands."""
     out = []
@@ -398,7 +401,7 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
                 continue
             if kit_pass and kit_covers(m, x, z, lg_trees, centred):
                 on_prop = any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
-                if not (is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop and bare_face(m, x, z, spots)):
+                if not (FACE_RULE and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop and bare_face(m, x, z, spots)):
                     continue
             if cover(x, z) >= 0.5:
                 continue
@@ -598,8 +601,11 @@ def main(argv=None):
     ap.add_argument('--assets', required=True, help='the output/assets folder that holds letsgo/scenery.json')
     ap.add_argument('--out', required=True)
     ap.add_argument('--json')
+    ap.add_argument('--without-face-rule', action='store_true', help='measure as the game was before D-260: no filler for a kit tree that leaves a side bare')
     ap.add_argument('--maps', help='only these maps (comma separated); no seams are measured then')
     a = ap.parse_args(argv)
+    global FACE_RULE
+    FACE_RULE = not a.without_face_rule
     old = scenery_kinds.older_import(os.path.join(a.assets, 'letsgo'))
     if old:
         raise SystemExit(old)
@@ -632,6 +638,7 @@ def main(argv=None):
         kit_pass = i not in lg or (bool(scenery[i].get('overlay')) and not fills)
         centred = kit_pass  # a map dressed with kit pieces (on Let's Go's ground since W1, on the kit's own since W2)
         samples = kit_cover(m, trees, centred, a.assets) if kit_pass else set()
+        kit_samples, pieces = set(samples), set()
         # D-260 (b): what stands between HIGH and head height over a cell one walks on is a wall one walks through.
         low = kit_cover(m, trees, centred, a.assets, low=True) if kit_pass else set()
         if i in lg:
@@ -668,9 +675,19 @@ def main(argv=None):
                 piece = rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
             samples |= piece
             open_samples |= piece
+            pieces |= piece
         blocked, looks = blocked_lists(m, samples, open_samples)
         # D-260: the blocked cells with a side one meets them from that nothing drawn covers (wall_faces.py): invisible walls.
-        faces = [dict(tile=[x, z], side=[dx, dz], covered=round(c, 2)) for x, z, dx, dz, c in wall_faces.sides(m, samples) if c < wall_faces.FACE_SHOWN]
+        face_samples = samples
+        if i in lg:
+            # The importer's own measure of what the area draws (wall_faces.map_samples: the same function that wrote <map>_walls.json),
+            # with the kit pieces and the fillers the game adds.
+            import import_letsgo_field, area_rules
+            fm = area_rules.with_closed_ledges_as_wall(m)[0] if scenery[i].get('cave') else m
+            hj = heights_of[i]
+            face_samples = wall_faces.map_samples(os.path.join(a.assets, 'letsgo'), scenery[i], fm, lambda x, z, hj=hj: hj.sample(x, z),
+                                                  import_letsgo_field.bridge_cover) | kit_samples | pieces
+        faces = [dict(tile=[x, z], side=[dx, dz], covered=round(c, 2)) for x, z, dx, dz, c in wall_faces.sides(fm if i in lg else m, face_samples) if c < wall_faces.FACE_SHOWN]
         door_cells = {tuple(c) for e in world_fit.entries(m, maps) for c in e['cells']}
         held = share_by_tile(low)
         through = [dict(tile=[x, z], covered=round(held[(x, z)], 2)) for (x, z) in sorted(held) if 0 <= z < len(m['tiles']) and 0 <= x < len(m['tiles'][0])

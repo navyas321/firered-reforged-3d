@@ -1530,7 +1530,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         if heights['cover'][z][x] >= 0.5:
             lowered[(x, z)] = heights['cover'][z][x]
             heights['cover'][z][x] = 0.49
-    log(f'{mid}: blocked cells with a side nothing shows (D-260): {len(lowered)} more get a thing of the area's own')
+    log(f'{mid}: blocked cells with a side nothing shows (D-260): {len(lowered)} more get a thing of the area own')
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list}
     mine = {md['row']['model'] for md in md_list}
@@ -1733,7 +1733,7 @@ def write_walls(out, mids=None, log=print):
         if manifest[mid].get('cave'):
             fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
         cells = wall_faces.write_walls(out, mid, manifest[mid], fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)
-        log(f'{mid}: blocked cells with a side nothing shows, left to the game's own filler (D-260): {len(cells)}')
+        log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
 
 
 def main(romfs, out, work, only=None, log=print):
