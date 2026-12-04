@@ -49,6 +49,9 @@ struct Frame {
     /// the present: the screen's side).
     update_ms: f32,
     post_ms: f32,
+    /// `rebuild` and the commands it queued, applied; and the Let's Go scenes made in the SpawnScene schedule.
+    rebuild_ms: f32,
+    scene_ms: f32,
     map: u16,
     counted: bool,
 }
@@ -72,6 +75,10 @@ pub(super) struct StutterSmoke {
     last_frame: Option<Instant>,
     post_at: Option<Instant>,
     last_at: Option<Instant>,
+    rebuild_from: Option<Instant>,
+    rebuild_to: Option<Instant>,
+    scene_from: Option<Instant>,
+    scene_to: Option<Instant>,
     settle_until: Option<Instant>,
     live: bool,
     maps: Vec<String>,
@@ -171,11 +178,12 @@ fn summarize(sm: &StutterSmoke) -> Summary {
         all_met &= met;
         crossings.push(serde_json::json!({ "label": c.label, "from": c.from, "to": c.to, "t_s": c.t, "frames": window.len(),
             "slowest_ms": max_ms, "slowest_update_ms": worst.map_or(0., |f| f.update_ms), "slowest_post_ms": worst.map_or(0., |f| f.post_ms),
+            "slowest_rebuild_ms": worst.map_or(0., |f| f.rebuild_ms), "slowest_scene_ms": worst.map_or(0., |f| f.scene_ms),
             "slowest_at_ms_from_crossing": at_ms, "frames_over_limit": over, "within_rule": met, "frame": c.row }));
     }
     let mut spikes: Vec<serde_json::Value> = counted.iter().filter(|f| f.ms > limit).map(|f| {
         let near = sm.crossings.iter().find(|c| f.t >= c.t - BEFORE_S && f.t <= c.t + AFTER_S);
-        serde_json::json!({ "t_s": f.t, "ms": f.ms, "update_ms": f.update_ms, "post_ms": f.post_ms, "map": sm.maps[f.map as usize],
+        serde_json::json!({ "t_s": f.t, "ms": f.ms, "update_ms": f.update_ms, "post_ms": f.post_ms, "rebuild_ms": f.rebuild_ms, "scene_ms": f.scene_ms, "map": sm.maps[f.map as usize],
             "crossing": near.map_or("", |c| c.label), "ms_from_crossing": near.map(|c| (f.t - c.t) * 1000.) })
     }).collect();
     spikes.truncate(200);
@@ -208,7 +216,8 @@ pub(super) fn drive(
             _ => 0.,
         };
         let (update_ms, post_ms) = (part(Some(last), sm.post_at), part(sm.post_at, sm.last_at));
-        sm.frames.push(Frame { t, ms: (now - last).as_secs_f32() * 1000., update_ms, post_ms, map, counted: sm.live && !settling });
+        let (rebuild_ms, scene_ms) = (part(sm.rebuild_from, sm.rebuild_to), part(sm.scene_from, sm.scene_to));
+        sm.frames.push(Frame { t, ms: (now - last).as_secs_f32() * 1000., update_ms, post_ms, rebuild_ms, scene_ms, map, counted: sm.live && !settling });
     }
     // A change of the player's map is a crossing, unless the script itself put him there.
     let here = s.game.map.clone();
@@ -242,9 +251,9 @@ pub(super) fn drive(
             "p99_ms": sum.p99_ms, "slowest_ms": sum.slowest_ms, "frames_counted": sum.counted, "frames_all": sm.frames.len(),
             "crossings": sum.crossings, "spikes_over_average_plus_allowed": sum.spikes, "checks": sm.checks, "pictures": sm.shots,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
-        let mut csv = String::from("t_s,ms,update_ms,post_ms,map,counted\n");
+        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted\n");
         for f in &sm.frames {
-            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, sm.maps[f.map as usize], u8::from(f.counted)));
+            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted)));
         }
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
@@ -328,5 +337,28 @@ pub(super) fn mark_post(mut sm: ResMut<StutterSmoke>) {
 pub(super) fn mark_last(mut sm: ResMut<StutterSmoke>) {
     if sm.result.is_some() {
         sm.last_at = Some(Instant::now());
+    }
+}
+
+/// Around `presentation::rebuild`: the time it takes with the commands it queued applied (the sync point before the next mark).
+pub(super) fn mark_rebuild_start(mut sm: ResMut<StutterSmoke>) {
+    if sm.result.is_some() {
+        sm.rebuild_from = Some(Instant::now());
+    }
+}
+pub(super) fn mark_rebuild_end(mut sm: ResMut<StutterSmoke>) {
+    if sm.result.is_some() {
+        sm.rebuild_to = Some(Instant::now());
+    }
+}
+/// Around the scene spawner, which makes the entities of every Let's Go scene spawned this frame.
+pub(super) fn mark_scene_start(mut sm: ResMut<StutterSmoke>) {
+    if sm.result.is_some() {
+        sm.scene_from = Some(Instant::now());
+    }
+}
+pub(super) fn mark_scene_end(mut sm: ResMut<StutterSmoke>) {
+    if sm.result.is_some() {
+        sm.scene_to = Some(Instant::now());
     }
 }

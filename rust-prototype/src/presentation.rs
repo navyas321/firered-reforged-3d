@@ -2738,6 +2738,42 @@ pub(super) fn keep_scenes(
     }
     held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
 }
+/// The maps of the ring around the player that are not in view, nearest first, with their offsets in the player's map's frame
+/// (set by `rebuild` at every border): the maps whose Let's Go scenes `keep_instances` makes ready before they are needed.
+#[derive(Resource, Default)]
+pub(super) struct RingScenes {
+    pub list: Vec<(String, Vec3)>,
+}
+/// SW-3: makes the Let's Go scenes of the ring's maps ready, hidden, one map a frame, once their files have loaded (a scene's
+/// entities are made in the frame it is spawned: all the ring's at the border was the hitch). Runs after `rebuild`, which
+/// shows them (and moves them with the origin) when a border brings them into view.
+pub(super) fn keep_instances(
+    mut c: Commands,
+    ring: Res<RingScenes>,
+    residency: Res<models::SceneResidency>,
+    scenery: Res<models::Scenery>,
+    preferences: Res<Preferences>,
+    server: Res<AssetServer>,
+    existing: Query<&LetsGoScene>,
+    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
+) {
+    if !preferences.letsgo_scenery {
+        return;
+    }
+    for (id, o) in &ring.list {
+        let Some(handles) = residency.handles.get(id.as_str()) else { continue };
+        let missing: Vec<usize> = (0..handles.len())
+            .filter(|i| !scene_gone(&scenery, &field, &session, &preferences, id, *i) && !existing.iter().any(|e| e.0 == *id && e.1 == *i))
+            .collect();
+        if missing.is_empty() || !missing.iter().all(|i| server.is_loaded_with_dependencies(&handles[*i])) {
+            continue;
+        }
+        for i in missing {
+            c.spawn((SceneRoot(handles[i].clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), Visibility::Hidden, LetsGoScene(id.clone(), i)));
+        }
+        return;
+    }
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
@@ -2748,12 +2784,12 @@ pub(super) fn rebuild(
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
-    mut scenes: Query<(Entity, &LetsGoScene, &mut Transform)>,
+    mut scenes: Query<(Entity, &LetsGoScene, &mut Transform, &mut Visibility)>,
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
-    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
+    (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
 ) {
     if !s.dirty {
         return;
@@ -2790,12 +2826,23 @@ pub(super) fn rebuild(
             _ => c.entity(e).despawn(),
         }
     }
+    // SW-3: a map's Let's Go scenes are made once and kept while the map is in the ring around the player (RESIDENT_RING
+    // connections out), not thrown away when it leaves the view and made again at the next border: making a scene (the whole
+    // model's entities) and throwing one away each cost frames. The ring's maps beyond the view are made a map a frame
+    // (`keep_instances`), hidden, and shown by the crossing that brings them into view.
+    ring.list = if inside || !preferences.letsgo_scenery {
+        Vec::new()
+    } else {
+        neighbourhood(&s.world, &m.id, RESIDENT_RING).into_iter().filter(|(id, _)| !maps.iter().any(|(k, _)| k == id)).collect()
+    };
     let mut kept = Vec::new();
-    for (e, scene, mut transform) in &mut scenes {
-        match maps.iter().find(|(id, _)| *id == scene.0) {
+    for (e, scene, mut transform, mut visibility) in &mut scenes {
+        let place = maps.iter().map(|x| (x, true)).chain(ring.list.iter().map(|x| (x, false))).find(|((id, _), _)| *id == scene.0);
+        match place {
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
-            Some((_, o)) if preferences.letsgo_scenery => {
+            Some(((_, o), in_view)) if preferences.letsgo_scenery => {
                 transform.translation = *o + Vec3::Y * scenery.level(&scene.0);
+                *visibility = if in_view { Visibility::Inherited } else { Visibility::Hidden };
                 kept.push((scene.0.clone(), scene.1));
             }
             _ => c.entity(e).despawn(),
