@@ -858,3 +858,46 @@ pub(super) fn fade_diag(
     }
     eprintln!("FADE-LOG t={:.1} third_person={} letsgo={} eye={:?} near4m={:?}", time.elapsed_secs(), p.third_person, p.letsgo_scenery, eye, kinds);
 }
+
+/// Scenery that is NOT drawn with the field material (a standard material: the kit's pieces, the stand-ins, whatever the import
+/// gave no Let's Go extras) cannot take the shader's dither, so the same rule is kept here, wherever it is drawn: a piece that
+/// reaches the camera's height (or higher), is not a whole map's ground or wall (under 6 m each way), and either holds the eye
+/// (within CLEAR_EYE) or stands on the line from the eye to RED's head (up to a metre short of it) is hidden while it does.
+const CLEAR_EYE: f32 = 1.2;
+pub(super) fn clear_near_eye(
+    p: Res<Preferences>,
+    s: Res<Simulation>,
+    battle: Res<battle_screen::Screen>,
+    camera: Query<&GlobalTransform, With<SceneCamera>>,
+    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
+    mut hidden: Local<HashSet<Entity>>,
+) {
+    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor && std::env::var_os("FR3D_NO_FADE").is_none();
+    if !outdoors && hidden.is_empty() {
+        return;
+    }
+    let eye = camera.iter().next().map(|t| t.translation());
+    let head = s.displayed + Vec3::Y * 1.15;
+    for (e, g, aabb, mut vis) in &mut pieces {
+        let mut hide = false;
+        if let (true, Some(eye)) = (outdoors, eye) {
+            let m = g.affine().matrix3.abs();
+            let centre = g.affine().transform_point3a(aabb.center);
+            let half = m * aabb.half_extents;
+            let (lo, hi) = (Vec3::from(centre - half), Vec3::from(centre + half));
+            if hi.y > eye.y - 0.3 && (hi - lo).max_element() < 12. {
+                let inside = |q: Vec3, grow: f32| q.cmpge(lo - Vec3::splat(grow)).all() && q.cmple(hi + Vec3::splat(grow)).all();
+                let line = (head - eye).length();
+                let on_line = line > 1.5 && (1..=12).any(|i| inside(eye + (head - eye).normalize() * ((line - 1.) * i as f32 / 12.), 0.15));
+                hide = inside(eye, CLEAR_EYE) || on_line;
+            }
+        }
+        if hide {
+            if hidden.insert(e) {
+                *vis = Visibility::Hidden;
+            }
+        } else if hidden.remove(&e) {
+            *vis = Visibility::Inherited;
+        }
+    }
+}
