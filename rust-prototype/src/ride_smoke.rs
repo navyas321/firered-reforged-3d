@@ -235,10 +235,20 @@ pub(super) fn drive(
             }
         }
         Step::Pick(n) => {
-            if beat && (sm.sub as usize) < n + 1 {
-                keys.press(if (sm.sub as usize) < n { KeyCode::ArrowRight } else { KeyCode::Space });
-                sm.sub += 1;
-            } else if sm.sub as usize > n && sm.t % 6 == 3 {
+            // The card's row is walked by what the screen shows (a press the opening ate must not land the cursor elsewhere): Right
+            // until the highlighted action is the n-th, then A.
+            if sm.sub == 0 {
+                if beat {
+                    match team.mode {
+                        team_screen::Mode::Actions(i) if i == n => {
+                            keys.press(KeyCode::Space);
+                            sm.sub = 1;
+                        }
+                        team_screen::Mode::Actions(i) if i < n => keys.press(KeyCode::ArrowRight),
+                        _ => {}
+                    }
+                }
+            } else if sm.t % 6 == 3 {
                 sm.next();
             }
         }
