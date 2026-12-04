@@ -57,7 +57,8 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "rock_tunnel_1f",
         acts: &[Act::Heal("cerulean_center"), Act::Train("route9", Goal::Way("lavender"), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("rock_tunnel_1f", None)],
     },
-    into!("Lavender Town", "lavender"),
+    // A battle lost in the tunnel sends the player back to train on Route 9 (by battles, two levels past the lead's), then through again.
+    Beat { name: "Lavender Town", reached: |w| w.s.game.map == "lavender", acts: &[Act::Train("route9", Goal::Way("lavender"), "cerulean_center"), Act::Go("lavender", None)] },
     Beat { name: "Healed at Lavender's Center", reached: |w| w.s.game.map == "lavender_center" && healthy(w.session), acts: &[Act::Go("lavender_center", None), Act::Heal("lavender_center")] },
     // ---- Celadon City: Route 8 (its trainers, the TWINS), the Underground Path, Route 7.
     Beat {
