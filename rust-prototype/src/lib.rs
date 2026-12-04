@@ -34,6 +34,7 @@ pub mod move_looks;
 pub mod move_sounds;
 pub mod roam;
 pub mod shops;
+pub mod slot_art;
 pub mod slots;
 pub mod talk;
 pub mod tm_case;

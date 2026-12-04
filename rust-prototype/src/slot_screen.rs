@@ -15,13 +15,21 @@ use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::Preferences;
 use bevy::prelude::*;
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use firered_native_prototype::slot_art::{self, Art, Scene};
 use firered_native_prototype::slots::{self, Clefairy, Keys, Sound, Task};
+use std::sync::Arc;
 
 /// The reel window's cell: the icons are 24 pixels apart on the GBA's 160 pixel screen; here a square this many design pixels.
 const CELL: f32 = 92.;
 /// Gaps between the parts.
 const GAP: f32 = 18.;
 const CELL_PAD: f32 = 6.;
+/// The GBA's picture is drawn this many screen pixels to one of its own, and this far from the top (the 1280 by 720 screen).
+const PICTURE_SCALE: f32 = 4.;
+const PICTURE_TOP: f32 = 14.;
 /// How far the Clefairy discs are across.
 const FAIRY: f32 = 120.;
 
@@ -31,6 +39,15 @@ pub(super) struct SlotDraw {
     drawn: Option<String>,
     /// The QUIT? question's cursor: YES to start with.
     quit_yes: bool,
+    /// FireRed's slot machine pictures (assets/battle/slot_machine.json, made by Setup from the player's own file); None until looked
+    /// for, and when Setup has not made them the screen is the words box below.
+    art: Option<Arc<Art>>,
+    art_tried: bool,
+    /// The machine's frames run so far (the GBA's tasks count in frames: the win's flash and CLEFAIRY's animation start from here).
+    frames: u32,
+    flash_from: Option<u32>,
+    clefairy_from: u32,
+    clefairy_mood: Option<Clefairy>,
 }
 
 /// The keys of a frame as the machine reads them (the first frame of an update gets the new presses, the rest only the held A).
@@ -118,6 +135,7 @@ pub(super) fn controls(
         }
         first = false;
         game.step(frame, &mut session.state);
+        screen.frames += 1;
         if game.asking_quit && !asked_before {
             screen.quit_yes = true;
         }
@@ -228,7 +246,7 @@ fn combos() -> Vec<(String, u16)> {
 }
 
 /// Draws the machine over the field; builds again only when what it shows changes.
-pub(super) fn draw(mut c: Commands, mut d: ResMut<SlotDraw>, field: Res<Field>, session: Res<Session>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, time: Res<Time<Real>>) {
+pub(super) fn draw(mut c: Commands, mut d: ResMut<SlotDraw>, mut images: ResMut<Assets<Image>>, field: Res<Field>, session: Res<Session>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, time: Res<Time<Real>>) {
     let Some(game) = field.slots.as_ref() else {
         if let Some(root) = d.root.take() {
             c.entity(root).despawn();
@@ -255,7 +273,35 @@ pub(super) fn draw(mut c: Commands, mut d: ResMut<SlotDraw>, field: Res<Field>, 
         pressed: game.pressed,
         task: game.task,
     };
-    let signature = format!("{view:?}");
+    if !d.art_tried {
+        d.art_tried = true;
+        d.art = Art::load(&super::models::asset_root()).map(Arc::new);
+    }
+    // The animations start when the machine starts them: a win's flash, CLEFAIRY's mood.
+    let frames = d.frames;
+    match (game.flashing, d.flash_from) {
+        (true, None) => d.flash_from = Some(frames),
+        (false, Some(_)) => d.flash_from = None,
+        _ => {}
+    }
+    if d.clefairy_mood != Some(game.clefairy) {
+        d.clefairy_mood = Some(game.clefairy);
+        d.clefairy_from = frames;
+    }
+    let scene = Scene {
+        reel_pos: m.reel_pos,
+        reel_sub: m.reel_subpixel,
+        coins: session.state.coins,
+        payout: m.payout,
+        lit: game.lit_lines(),
+        won: m.win_flags,
+        flash: d.flash_from.map(|from| frames - from),
+        pressed: game.pressed,
+        clefairy: game.clefairy,
+        clefairy_frames: frames - d.clefairy_from,
+        help: game.help,
+    };
+    let signature = if d.art.is_some() { format!("{scene:?} {:?} {} {:?}", view.quit, view.out_of_coins, view.task) } else { format!("{view:?}") };
     if d.drawn.as_ref() == Some(&signature) {
         return;
     }
@@ -264,10 +310,27 @@ pub(super) fn draw(mut c: Commands, mut d: ResMut<SlotDraw>, field: Res<Field>, 
     }
     d.drawn = Some(signature);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    // The GBA's own picture (slot_art.rs), whole to the screen: each of its pixels a whole number of the screen's, sharp.
+    let picture = d.art.as_ref().map(|art| {
+        let mut image = Image::new(
+            Extent3d { width: slot_art::W as u32, height: slot_art::H as u32, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            slot_art::render(art, &scene),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::nearest();
+        images.add(image)
+    });
     let root = c
         .spawn((Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() }, GlobalZIndex(t::MENU_Z)))
         .with_children(|root| {
             parts::screen_backdrop(root);
+            if let Some(handle) = &picture {
+                root.spawn(Node { position_type: PositionType::Absolute, top: px(PICTURE_TOP), width: percent(100.), justify_content: JustifyContent::Center, ..default() }).with_children(|row| {
+                    row.spawn((ImageNode::new(handle.clone()), Node { width: px(slot_art::W as f32 * PICTURE_SCALE), height: px(slot_art::H as f32 * PICTURE_SCALE), ..default() }));
+                });
+            } else {
             parts::header(root, &kit, Accent::Flame, Icon::Coin, "SLOT MACHINE", |r| {
                 parts::info_chip(r, &kit, Icon::Coin, &format!("{} COINS", view.coins), None);
                 parts::info_chip(r, &kit, Icon::Coin, &format!("PAYOUT {}", view.payout), None);
@@ -332,6 +395,7 @@ pub(super) fn draw(mut c: Commands, mut d: ResMut<SlotDraw>, field: Res<Field>, 
                             p.spawn(kit.text(t::BODY_SMALL, "Per line. A bet of 2 plays the top and bottom rows, 3 the diagonals.", t::INK_SOFT));
                         });
                     });
+            }
             }
             // The question and the lines FireRed's machine says (gString_QuitPlaying, gString_OutOfCoins).
             if let Some(yes) = view.quit {

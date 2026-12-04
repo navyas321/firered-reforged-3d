@@ -100,6 +100,27 @@ pub fn test_icon(attr: usize, icon: u8) -> bool {
     }
 }
 
+/// The machines standing on the Game Corner's floor: every bg event whose script starts a slot machine (SlotMachine0 to 21; three are
+/// the broken ones, UnusableSlotMachine), with the side the machine's face points to: toward the player, who stands on the side the
+/// bg event says he must face the machine from (`player_facing_dir`: facing west, he stands east of it, so its face points east).
+pub fn machines(signs: &[crate::Sign]) -> Vec<(crate::Cell, crate::Cell)> {
+    use crate::{EAST, NORTH, SOUTH, WEST};
+    signs
+        .iter()
+        .filter(|s| s.script.contains("SlotMachine"))
+        .map(|s| {
+            let toward = match s.facing.as_deref() {
+                Some("west") => EAST,
+                Some("east") => WEST,
+                Some("north") => SOUTH,
+                Some("south") => NORTH,
+                _ => SOUTH,
+            };
+            (s.at, toward)
+        })
+        .collect()
+}
+
 /// ReelIconToPayoutRank.
 fn icon_rank(icon: u8) -> usize {
     match icon {
@@ -861,6 +882,28 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_corner_floor_has_its_twenty_two_machines_each_facing_the_player() {
+        let world = crate::World::load(std::path::Path::new("data/world.json")).expect("the world");
+        let map = world.map("celadon_game_corner");
+        let found = machines(&map.signs);
+        // SlotMachine0 to SlotMachine21 of the decomp's CeladonCity_GameCorner map (three of them the broken ones).
+        assert_eq!(found.len(), 22, "{found:?}");
+        let mut cells: Vec<_> = found.iter().map(|(c, _)| (c.0, c.1)).collect();
+        cells.sort_unstable();
+        cells.dedup();
+        assert_eq!(cells.len(), 22, "two machines on one cell");
+        // The west wall's three machines (x 0) face east, into the room; the first room-side one at (5, 6) faces west, to the aisle.
+        for (c, toward) in &found {
+            assert!(toward.0 != 0 || toward.1 != 0);
+            if c.0 == 0 {
+                assert_eq!(*toward, crate::EAST, "{c:?}");
+            }
+        }
+        assert!(found.iter().any(|(c, t)| *c == crate::Cell(5, 6) && *t == crate::WEST));
+    }
+
 
     fn state() -> State {
         State::new(&crate::core::Data::source(), 7, 1234)
