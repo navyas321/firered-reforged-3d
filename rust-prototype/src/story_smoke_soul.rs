@@ -64,4 +64,20 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Talk("fuchsia_gym", "Koga")],
     },
     into!("Out of the gym into Fuchsia City", "fuchsia"),
+    // ---- The Safari Zone's story items (the Safari game itself is another piece's): the entrance's counter asks 500 and gives the balls
+    // and the steps (the smoke answers YES), the West area holds the GOLD TEETH on the ground and the door of the Secret House (HM03).
+    // The warden, his teeth in the BAG, gives HM04 when the player walks out and speaks to him.
+    Beat {
+        name: "Into the Safari Zone",
+        reached: |w| w.s.game.map == "safari_zone_center",
+        acts: &[Act::Answer(true), Act::Go("safari_zone_entrance", None), Act::Go("safari_zone_center", None)],
+    },
+    Beat { name: "The Safari Zone's West area", reached: |w| w.s.game.map == "safari_zone_west", acts: &[Act::Go("safari_zone_west", None)] },
+    Beat { name: "The GOLD TEETH on the ground", reached: |w| has_item(w.session, "ITEM_GOLD_TEETH"), acts: &[Act::Take("ItemGoldTeeth")] },
+    Beat { name: "The Secret House's HM03 (SURF)", reached: |w| has_item(w.session, "ITEM_HM03"), acts: &[Act::Go("safari_secret_house", None), Act::Talk("safari_secret_house", "Attendant")] },
+    Beat {
+        name: "The warden's HM04 (STRENGTH) for the GOLD TEETH",
+        reached: |w| has_item(w.session, "ITEM_HM04") && !has_item(w.session, "ITEM_GOLD_TEETH"),
+        acts: &[Act::Go("fuchsia", None), Act::Go("safari_wardens_house", None), Act::Talk("safari_wardens_house", "Warden")],
+    },
 ];
