@@ -344,7 +344,7 @@ impl BattleFlowSmoke {
 
 /// R-2 D-9: a hidden run of the double stage reports what it holds every half second (`[growth]` lines in the errors log: the process's
 /// memory, how many entities, meshes, images and materials, and the opening's view), and stops itself, saying so, when the process
-/// passes 6 GB, so a runaway shows what grew and when instead of taking the PC's memory.
+/// passes 18 GB (a normal run holds about 12 GB: the guard measured 12 GB at its first sample in every variant), so a runaway shows what grew and when instead of taking the PC's memory.
 pub(super) fn watch_growth(
     sm: Res<BattleFlowSmoke>,
     director: Res<battle_director::Director>,
@@ -367,8 +367,8 @@ pub(super) fn watch_growth(
         *frames, sm.stage, director.player.view, director.player.fx.map(|(f, _)| f), entities.iter().count(), meshes.len(), images.len(), materials.len()
     );
     eprintln!("{line}");
-    if private > 6000. {
-        eprintln!("[growth] RUNAWAY: the process holds over 6 GB, stopped here");
+    if private > 18000. {
+        eprintln!("[growth] RUNAWAY: the process holds over 18 GB, stopped here");
         std::process::exit(4);
     }
 }
