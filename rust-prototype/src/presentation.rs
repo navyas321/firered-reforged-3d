@@ -1475,7 +1475,7 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     // map's fills scene) it marks those cells covered, so no kit piece stands there; a blocking cell that no fill fits
     // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
-    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass);
+    let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass, 1 + a.kit_trees_more.len());
     // BL-3264: and the game's signpost on every FireRed signpost nothing else draws (the cells are drawn where kit_pass).
     let posts = super::world_fill::bare_signposts(m, model_signs, kit_pass, &filled);
     for (cell, kind) in filled.into_iter().chain(posts.into_iter().map(|c| (c, Filler::Sign))) {
