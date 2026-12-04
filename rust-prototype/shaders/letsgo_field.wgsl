@@ -98,6 +98,8 @@ fn stat_stripes(uv: vec2<f32>, down: bool) -> vec3<f32> {
 struct FadeData {
     a: vec4<f32>, // xyz the camera's eye, w the fade's strength
     b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
+    c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
+    d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -126,6 +128,7 @@ const F_CLASSIC_COLOUR: u32 = 32768u;
 const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
 const F_PAINTED_DARKS: u32 = 262144u;
+const F_GRASS: u32 = 524288u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -392,6 +395,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // depth passes (which use the base material's shaders) cut the same pixels.
     if (lg.alpha_cut > 0.0 && pbr_input.material.base_color.a < lg.alpha_cut) {
         discard;
+    }
+    // BS-2: on a battle's strip (from the camera's place to the foe's person) the encounter grass is cleared above the ground, and what
+    // stands between the camera and the battlers (a rail, a plank, a bush: above a third of a metre over the strip's ground) is
+    // cleared in a wider way, wide near the camera and narrowing towards the foe.
+    if (fade_data.d.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
+        let a = fade_data.c.xyz;
+        let seg = fade_data.d.xyz - a;
+        let flat = vec2<f32>(seg.x, seg.z);
+        let t = dot(vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z), flat) / max(dot(flat, flat), 1e-4);
+        let u = clamp(t, 0.0, 1.0);
+        let on = a + seg * u;
+        let side = length(vec2<f32>(in.world_position.x - on.x, in.world_position.z - on.z));
+        let above = in.world_position.y - on.y;
+        if ((lg.flags & F_GRASS) != 0u && side < fade_data.c.w && above > 0.12) {
+            discard;
+        }
+        if (t > 0.02 && t < 0.8 && above > 0.3 && side < 3.2 - 1.6 * t) {
+            discard;
+        }
+        // And whatever stands up in front of the lens, to the sides as well (a rail or a plank across the corner of the picture): within
+        // four metres of the camera's place, ahead of it, above the strip's ground by a fifth of a metre.
+        let toward = normalize(flat);
+        let rel = vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z);
+        if (dot(rel, toward) > -0.5 && length(rel) < 4.2 && in.world_position.y - a.y > 0.2) {
+            discard;
+        }
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {

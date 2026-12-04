@@ -255,6 +255,8 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     saved.state.storage.firered_box_names();
     // A save from before this version: its Pokemon are owed the moves they passed in 0.4.0 (once).
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
+    // A save from before the FAME CHECKER: what its story flags say it holds (fame_checker.rs, once).
+    firered_native_prototype::fame_checker::catch_up_save(data, &mut saved.state);
     let actor_data = firered_native_prototype::actors::Data::source();
     // A save from before 0.7.4: the starter choice it never recorded is worked out, and its lab put right (BL-3113).
     // It can never refuse the save: on any failure the save loads as it was read, with one line in the log.
