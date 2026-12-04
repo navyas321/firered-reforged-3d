@@ -64,6 +64,34 @@ struct LgParams {
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
     white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
+    // A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show, y how far they have scrolled
+    // (metres), z one tile's length (metres), w 1 for the downward arrows; then the field, the arrows' edge and their middle.
+    stripe: vec4<f32>,
+    stripe_field: vec4<f32>,
+    stripe_edge: vec4<f32>,
+    stripe_middle: vec4<f32>,
+}
+
+// The tile of FireRed's stat stripes (graphics/battle_anims/masks/stat.png, 32 by 32 pixels, two arrows across): a field with
+// arrows pointing up (or down), an edge round each and a lighter middle. Drawn here as the arrow shape, in the palette's own colours.
+fn stat_stripes(uv: vec2<f32>, down: bool) -> vec3<f32> {
+    let x = fract(uv.x * 2.0) * 16.0;
+    var y = fract(uv.y) * 32.0;
+    if (down) {
+        y = 32.0 - y;
+    }
+    let d = abs(x - 8.0);
+    var m = -1.0;
+    if (d <= 8.0) {
+        let line = 4.0 + 1.1 * d;
+        m = min(y - line, line + 8.0 - y);
+    }
+    m = max(m, min(2.5 - d, min(y - 4.0, 26.0 - y)));
+    var col = lg.stripe_field.rgb;
+    if (m > 0.0) {
+        col = mix(lg.stripe_edge.rgb, lg.stripe_middle.rgb, smoothstep(0.0, 3.0, m));
+    }
+    return col;
 }
 
 // S-12: ONE buffer shared by every field material (letsgo_material::fade writes it once a frame, no material changes).
@@ -101,6 +129,9 @@ const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
 const F_PAINTED_DARKS: u32 = 262144u;
 const F_GRASS: u32 = 524288u;
+// The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
+// the colour-pop rule below is theirs.
+const F_POKEMON: u32 = 262144u;
 const KIND_TREE: u32 = 3u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
@@ -182,17 +213,55 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
 // Classic with coloured shade (BL-2954): the classic colour `c` keeps its brightness (luminance) at
 // every pixel and takes its hue and saturation from the colour texture, richer where the surface turns
 // from the sun.
-fn classic_colour(c: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
+fn classic_colour(c: vec3<f32>, in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
-    let shade = smoothstep(0.35, 0.6, char_light(pbr_input).turn);
-    let grey = dot(col, LUMA);
-    let rich = max(vec3<f32>(grey) + (col - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
-    let tint = mix(col, rich, shade);
+    let turn = char_light(pbr_input).turn;
+    var tint: vec3<f32>;
+    if ((lg.flags & F_POKEMON) != 0u) {
+        tint = pokemon_colour(col, in, turn);
+    } else {
+        let shade = smoothstep(0.35, 0.6, turn);
+        let grey = dot(col, LUMA);
+        let rich = max(vec3<f32>(grey) + (col - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
+        tint = mix(col, rich, shade);
+    }
     let t = dot(tint, LUMA);
     if (t < 1e-4) {
         return c;
     }
-    return tint * (dot(c, LUMA) / t);
+    let out = tint * (dot(c, LUMA) / t);
+    if ((lg.flags & F_POKEMON) != 0u) {
+        // A bright, saturated colour must not clip channel by channel (an orange's red past 1.0 while its green keeps
+        // rising turns it salmon, a yellow lemon): over 1.0 the whole colour scales down, its hue and saturation kept.
+        return out / max(1.0, max(out.r, max(out.g, out.b)));
+    }
+    return out;
+}
+
+// A Pokemon's colour where it stands (colour pop): Let's Go's own mix of its two pictures. The colour picture alone is the
+// pastel of the sun-lit band; Let's Go draws a surface from the colour picture where it faces the light and from the
+// shadow-colour picture (a richer colour of the same hue, 1.33 times the saturation at the median of 501 materials) as it
+// turns away, by the light table, read over the visible half of the turn (the surface's N.L from 1 to 0 is the table's
+// whole width). The brightness stays the classic lighting's (classic_colour), so the shadows fall as they always did.
+fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
+    var uv = vec2<f32>(0.0);
+#ifdef VERTEX_UVS_A
+    uv = in.uv;
+#endif
+    var sdw: vec3<f32>;
+    if ((lg.flags & F_T1) != 0u) {
+        sdw = textureSample(t1_tex, t1_smp, uv).rgb;
+    } else {
+        let dark = col * DERIVED_DARK;
+        let grey = dot(dark, LUMA);
+        sdw = max(vec3<f32>(grey) + (dark - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
+    }
+    let across = clamp(2.0 * turn, 0.0, 1.0);
+    var lit = 1.0 - smoothstep(0.2, 1.0, across);
+    if ((lg.flags & F_T3) != 0u) {
+        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(clamp(across, 0.002, 0.998), 0.5), 0.0).rgb).r;
+    }
+    return mix(sdw, col, lit);
 }
 
 // Foliage (BL-3047 LS-14a): Let's Go's trees and tall grass shade as one soft mass. The importer gave
@@ -410,7 +479,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var lit = out.color.rgb;
         var edge = rim;
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
-            lit = classic_colour(lit, pbr_input);
+            lit = classic_colour(lit, in, pbr_input);
             // The rim keeps classic's brightness and takes the texture's own colour, without the shaded
             // side's saturation boost (boosted, a yellow rim turned a saturated green-yellow fringe).
             let col = pbr_input.material.base_color.rgb;
@@ -424,6 +493,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The evolution scene's white: the lit colour drawn all white (alpha kept).
     if (lg.white.x > 0.0) {
         out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0), clamp(lg.white.x, 0.0, 1.0)), out.color.a);
+    }
+    // A stat change's stripes: FireRed blends the stripes over the Pokemon (the field and arrows in the stat's colours, running up or down).
+    if (lg.kind == KIND_CHAR && lg.stripe.x > 0.0) {
+        let right = normalize(view_bindings::view.world_from_view[0].xyz);
+        let tile = lg.stripe.z;
+        let uv = vec2<f32>(dot(in.world_position.xyz, right) / tile, (lg.stripe.y - in.world_position.y) / tile);
+        out.color = vec4<f32>(mix(out.color.rgb, stat_stripes(uv, lg.stripe.w > 0.5), lg.stripe.x), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif

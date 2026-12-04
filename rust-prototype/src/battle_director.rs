@@ -270,7 +270,7 @@ fn stats_change_goes_down(arg: u8) -> Option<bool> {
 }
 
 /// A stat stage change's look on the Pokemon whose stat moved, at the moment FireRed plays it (with its sound, which `event_sounds` gives
-/// the same event): the arrows rise or fall over the Pokemon's own model, bigger for two stages. PlayStatChangeAnimation (the command
+/// the same event): FireRed's stripes run up or down over the Pokemon (the stat's own colours; fuller for two stages). PlayStatChangeAnimation (the command
 /// that checks whether the stat can move: `plays` false shows nothing) and PlayAnimation B_ANIM_STATS_CHANGE (one stat's script) are
 /// the two ways the engine launches it. Every source of a stat change (a move, an ability, an item) goes through them.
 fn stat_look_of(e: &ShowEvent) -> Option<Beat> {
@@ -442,6 +442,18 @@ pub(super) struct ScreenFx {
     pub camera: [f32; 3],
     pub ground: [f32; 3],
     pub backdrop: Option<firered_native_prototype::move_tasks::Backdrop>,
+    /// A stat change's stripes over one Pokemon (FireRed's StatsChangeAnimation): which side, as the stage draws them now.
+    pub stripe: Option<Stripe>,
+}
+
+/// The stripes of a stat change look as they show this frame: the Pokemon's side, the colours and direction, how much they show
+/// (0 to 1: FireRed's blend out of 16) and how far they have run in FireRed's pixels (three a frame, up or down).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Stripe {
+    pub side: usize,
+    pub stripe: firered_native_prototype::move_looks::StatStripe,
+    pub alpha: f32,
+    pub scroll_px: f32,
 }
 
 /// A status condition's row playing (the same drawing as a move's look, on the one afflicted Pokemon).
