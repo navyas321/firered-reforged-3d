@@ -141,18 +141,37 @@ pub(super) fn delete(base: &Path, slot: Slot) -> Result<(), String> {
 /// The folder the copies older versions kept were moved into (V3-6); the game deletes it at start.
 pub(super) const OLD_SAVES: &str = "old saves";
 
-/// Owner's decision 2026-12-04 (review row 51, A-131/A-132 changed): the game deletes the folder `old saves`
-/// (what the old recycle bin held) itself. Only that folder goes: the saves and each save's previous file (the
-/// guard against a failed write, V3-5) are never touched. Returns how many entries it held (0 when there was no
-/// such folder, so a later start does nothing and says nothing).
+/// Whether a file in the saves' folder is a copy an older version kept (removed, overwritten, put back, reset,
+/// unreadable, autosave and update copies, all `native-state*.bak`). Not one: a save's own previous file (V3-5).
+fn is_old_copy(name: &str) -> bool {
+    let guard = (1..=MANUAL).any(|n| path(Path::new(""), Slot::Manual(n)).with_extension("bak").to_str() == Some(name));
+    name.starts_with("native-state") && name.ends_with(".bak") && !guard
+}
+
+/// Owner's decision 2026-12-04 (review row 51, A-131/A-132 changed): the game deletes the old recycle bin's copies itself:
+/// the folder `old saves` and the loose old copies beside the saves (what a player updating from before V3-6 still has).
+/// The saves and each save's previous file (the guard against a failed write, V3-5) are never touched. Returns how many
+/// things it deleted (0 when there were none, so a later start does nothing and says nothing).
 pub(super) fn delete_old_saves(base: &Path) -> Result<usize, String> {
-    let folder = base.join(OLD_SAVES);
-    if !folder.is_dir() {
-        return Ok(0);
+    let mut deleted = 0;
+    if let Ok(entries) = std::fs::read_dir(base) {
+        let loose: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_old_copy(&e.file_name().to_string_lossy()))
+            .map(|e| e.path())
+            .collect();
+        for f in loose {
+            std::fs::remove_file(&f).map_err(|e| format!("could not delete {}: {e}", f.display()))?;
+            deleted += 1;
+        }
     }
-    let held = std::fs::read_dir(&folder).map(|d| d.count()).unwrap_or(0);
-    std::fs::remove_dir_all(&folder).map_err(|e| format!("could not delete the folder '{OLD_SAVES}': {e}"))?;
-    Ok(held.max(1))
+    let folder = base.join(OLD_SAVES);
+    if folder.is_dir() {
+        let held = std::fs::read_dir(&folder).map(|d| d.count()).unwrap_or(0);
+        std::fs::remove_dir_all(&folder).map_err(|e| format!("could not delete the folder '{OLD_SAVES}': {e}"))?;
+        deleted += held.max(1);
+    }
+    Ok(deleted)
 }
 
 /// V3-4: the AUTOSAVE's game when no SAVE holds that game (by its trainer ID), so a new game's first autosave
@@ -273,8 +292,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Review row 51: the folder `old saves` is deleted at start, once; the saves, their previous files and every other
-    /// file beside them stay.
+    /// Review row 51: the folder `old saves` and the loose old copies are deleted at start, once; the saves, their previous
+    /// files and every other file beside them stay.
     #[test]
     fn old_saves_folder_is_deleted_once() {
         let world = world();
@@ -286,10 +305,16 @@ mod tests {
         std::fs::write(old.join("native-state.removed-1700000000.bak"), b"copy 0").unwrap();
         std::fs::write(old.join("inner").join("x.bak"), b"copy 1").unwrap();
         std::fs::write(base.join("native-integration-1.json"), b"not ours").unwrap();
+        // Loose copies of a player who updates from before V3-6.
+        let loose = ["native-state.removed-1700000000.bak", "native-state-2.overwritten-1700000001.bak", "native-state.format1.bak"];
+        for n in loose {
+            std::fs::write(base.join(n), b"loose").unwrap();
+        }
         let save = std::fs::read(path(&base, Slot::Manual(1))).unwrap();
         let prev = std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap();
-        assert_eq!(delete_old_saves(&base).unwrap(), 2);
+        assert_eq!(delete_old_saves(&base).unwrap(), 2 + loose.len());
         assert!(!old.exists(), "the folder is gone");
+        assert!(loose.iter().all(|n| !base.join(n).exists()), "the loose old copies are gone");
         assert_eq!(std::fs::read(path(&base, Slot::Manual(1))).unwrap(), save);
         assert_eq!(std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap(), prev, "the guard stays");
         assert!(base.join("native-integration-1.json").exists());
@@ -301,7 +326,7 @@ mod tests {
 
     /// The Workhorse's review: the copy 0.7.3 kept on every save is `native-state-2.json` -> `native-state-2.bak`
     /// (its persistence.rs:461, path.with_extension("bak")), which is this version's previous file. After an
-    /// update it stays beside the save (it is not the old folder) and a damaged save loads from it at once.
+    /// update it stays beside the save (only the other old copies go) and a damaged save loads from it at once.
     #[test]
     fn the_copy_0_7_3_kept_is_the_previous_file_after_an_update() {
         let world = world();
@@ -313,7 +338,7 @@ mod tests {
         std::fs::write(base.join("native-state-2.overwritten-1700000000.bak"), b"old").unwrap();
         std::fs::write(path(&base, Slot::Manual(2)), b"{ damaged").unwrap();
         assert_eq!(previous(&base, Slot::Manual(2)), Some(base.join("native-state-2.bak")));
-        assert_eq!(delete_old_saves(&base).unwrap(), 0, "no folder, nothing deleted");
+        assert_eq!(delete_old_saves(&base).unwrap(), 1, "only the bin copy goes");
         assert_eq!(std::fs::read(base.join("native-state-2.bak")).unwrap(), good, "0.7.3's copy stays, untouched");
         assert!(matches!(card(&base, Slot::Manual(2), &world), Card::Damaged(_)), "and the damaged save loads from it");
         let _ = std::fs::remove_dir_all(&base);

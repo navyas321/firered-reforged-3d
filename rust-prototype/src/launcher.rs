@@ -266,7 +266,7 @@ impl Launcher {
         // and logged. The saves and their previous files are never touched.
         match files::delete_old_saves(&self.base) {
             Ok(0) => {}
-            Ok(n) => eprintln!("deleted the folder 'old saves' ({n} old copies)"),
+            Ok(n) => eprintln!("deleted old saves deleted ({n} old copies)"),
             Err(e) => eprintln!("{e}"),
         }
     }
