@@ -61,7 +61,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 22] = [
+pub const VM_SPECIALS: [&str; 35] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -84,6 +84,19 @@ pub const VM_SPECIALS: [&str; 22] = [
     "HasEnoughMonsForDoubleBattle",
     "ShowTrainerCantBattleSpeech",
     "GetTrainerBattleMode",
+    "IsThereMonInRoute5Daycare",
+    "CountPartyNonEggMons",
+    "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot",
+    "GetSelectedMonNicknameAndSpecies",
+    "PutMonInRoute5Daycare",
+    "GetNumLevelsGainedForRoute5DaycareMon",
+    "GetCostToWithdrawRoute5DaycareMon",
+    "IsEnoughForCostInVar0x8005",
+    "SubtractMoneyFromVar0x8005",
+    "IsSelectedMonEgg",
+    "GetNumMovesSelectedMonHas",
+    "BufferMoveDeleterNicknameAndMove",
+    "MoveDeleterForgetMove",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1083,6 +1096,26 @@ impl Vm {
                         let took = state.take_berry_powder(cost);
                         if destination.is_some() {
                             state.events.var_set(result, u16::from(took))?;
+                        }
+                        return Ok(None);
+                    }
+                    // The Route 5 Day Care man's specials and the Move Deleter's (day_care.rs; daycare.c, party_menu_specials.c): they read and
+                    // change the save and fill the script's string buffers.
+                    "IsThereMonInRoute5Daycare"
+                    | "CountPartyNonEggMons"
+                    | "CountPartyAliveNonEggMons_IgnoreVar0x8004Slot"
+                    | "GetSelectedMonNicknameAndSpecies"
+                    | "PutMonInRoute5Daycare"
+                    | "GetNumLevelsGainedForRoute5DaycareMon"
+                    | "GetCostToWithdrawRoute5DaycareMon"
+                    | "IsEnoughForCostInVar0x8005"
+                    | "SubtractMoneyFromVar0x8005"
+                    | "IsSelectedMonEgg"
+                    | "GetNumMovesSelectedMonHas"
+                    | "BufferMoveDeleterNicknameAndMove"
+                    | "MoveDeleterForgetMove" => {
+                        if let Some(answer) = crate::day_care::special(&name, core, state, &mut self.strings)? {
+                            state.events.var_set(result, answer)?;
                         }
                         return Ok(None);
                     }

@@ -211,6 +211,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Summary(2) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "MOVE"), p(b, "BACK")],
         Mode::Summary(_) => vec![p(&tab_keys(pad_ui, lb, rb), "PAGE"), p(updown, "POKéMON"), p(b, "BACK")],
         Mode::MovesMenu(_) => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::Forget(_) if team.deleter => vec![p(a, "CHOOSE"), p(b, "CANCEL")],
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
