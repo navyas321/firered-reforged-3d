@@ -5566,6 +5566,47 @@ mod tests {
         assert_eq!(fire.catch(4).unwrap(), again.catch(4).unwrap());
         assert_eq!(fire.rng.calls, again.rng.calls);
     }
+    /// Catch fairness (LEFT-OUT row 22): FireRed's catch formula (Cmd_handleballthrow: odds = catch rate * ball / 10 * (3 max - 2 hp)
+    /// / (3 max), doubled asleep or frozen and half as much again poisoned, burned or paralysed; a shake passes when a draw is below
+    /// 1048560 / sqrt(sqrt(16711680 / odds)); four shakes catch) thrown 10,000 times for each case, every throw its own seed. The
+    /// rates asked of it are worked by hand from those lines (the first: odds 255 / 3 = 85, a shake passes 49931 of 65536 times, a catch
+    /// is that to the fourth power, 33.69%), never read back from the code; a throw may stray from them by five standard deviations.
+    #[test]
+    fn ten_thousand_throws_catch_as_often_as_firereds_formula_says() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        // (what, catch rate, ball, the foe's HP of 100, its status, the catch's chance worked by hand)
+        let cases: [(&str, u16, u16, u16, u32, f64); 6] = [
+            ("rate 255, POKe BALL, full HP", 255, 4, 100, 0, 0.3369),
+            ("rate 45, POKe BALL, full HP", 45, 4, 100, 0, 0.0625),
+            ("rate 45, GREAT BALL, full HP", 45, 3, 100, 0, 0.0927),
+            ("rate 45, ULTRA BALL, full HP", 45, 2, 100, 0, 0.1233),
+            ("rate 45, POKe BALL, 1 HP", 45, 4, 1, 0, 0.1975),
+            ("rate 45, POKe BALL, full HP, asleep", 45, 4, 100, 2, 0.1233),
+        ];
+        const THROWS: u32 = 10_000;
+        for (what, rate, ball, hp, status, expected) in cases {
+            let mut target = foe.clone();
+            (target.stats[0], target.hp, target.status) = (100, hp, status);
+            let caught = (0..THROWS)
+                .filter(|i| {
+                    let mut b = Battle::wild(&d, me.clone(), target.clone(), rate, i.wrapping_mul(2_654_435_761).wrapping_add(12_345));
+                    b.catch(ball).unwrap()
+                })
+                .count() as f64;
+            let seen = caught / f64::from(THROWS);
+            let sigma = (expected * (1.0 - expected) / f64::from(THROWS)).sqrt();
+            assert!((seen - expected).abs() < 5.0 * sigma + 0.0005, "{what}: caught {seen:.4} of {THROWS}, FireRed's formula says {expected:.4} (5 sigma = {:.4})", 5.0 * sigma);
+        }
+        // Weaker is never easier: the same foe at full HP, then at half, then at 1, is caught more and more often.
+        let rate_at = |hp: u16| {
+            let mut target = foe.clone();
+            (target.stats[0], target.hp) = (100, hp);
+            (0..2_000u32).filter(|i| Battle::wild(&d, me.clone(), target.clone(), 45, i.wrapping_mul(2_654_435_761).wrapping_add(99)).catch(4).unwrap()).count()
+        };
+        assert!(rate_at(100) < rate_at(50) && rate_at(50) < rate_at(1));
+    }
     #[test]
     fn run_attempts_and_basic_ball_rng_follow_source_order() {
         let d = Data::source();
