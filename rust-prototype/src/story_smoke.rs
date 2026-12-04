@@ -1182,6 +1182,7 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
     let label = format!("_TrashCan{n}");
     if talk_who(sm, s, at, GYM, Who::Sign(&label), keys, p) {
         sm.cans.pending = Some(n);
+        sm.talk_spot = None; // the next can is another person: its own spot, not the last one's
         sm.cans.mark = sm.said.len();
         sm.cans.wait = 0;
     }
