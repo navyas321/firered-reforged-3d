@@ -1044,10 +1044,10 @@ pub(super) fn card_geometry(stage: bool, double: bool) -> CardGeometry {
         (true, true) => CardGeometry { half_width: px(360), gap: 6., pad: 10., image: DOUBLE_IMAGE },
     }
 }
-/// A card by battler is shown when the battle has that battler and its place is not left empty (B-8: nobody left for it; the cards
-/// of a battle the director is playing show what it plays, so a place stays until its faint has been seen).
-pub(super) fn card_shown(battle: &Battle, battler: usize, directing: bool) -> bool {
-    battler < battle.mons.len() && (directing || !battle.absent.get(battler).copied().unwrap_or(false))
+/// A card by battler is shown when the battle has that battler and its place is not left empty (B-8: nobody left for it; while the
+/// director is playing a turn (`playing`) the cards show what it plays, so a place stays until its faint has been seen).
+pub(super) fn card_shown(battle: &Battle, battler: usize, playing: bool) -> bool {
+    battler < battle.mons.len() && (playing || !battle.absent.get(battler).copied().unwrap_or(false))
 }
 /// Each card's display and outline (R-2 D-8): the places in use show their card, the battler choosing has its card outlined, and the
 /// card the target marker is on has the marker's outline.
@@ -1062,7 +1062,9 @@ pub(super) fn cards(
     let (actor, marked) = (screen.acting(), screen.marked());
     for (part, mut node, mut outline) in &mut cards {
         let CardPart::Card(b) = *part else { continue };
-        let display = if card_shown(&screen.battle, b, director.directing()) { Display::Flex } else { Display::None };
+        // (The director plays a turn while it is directing and the buttons are not up.)
+        let playing = director.directing() && !director.choosing();
+        let display = if card_shown(&screen.battle, b, playing) { Display::Flex } else { Display::None };
         if node.display != display {
             node.display = display;
         }
