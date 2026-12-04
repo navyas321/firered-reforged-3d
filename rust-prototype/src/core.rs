@@ -153,6 +153,13 @@ pub struct Data {
     /// word. A kind with no bit has no entry.
     #[serde(default)]
     pub tmhm_learnsets: HashMap<u16, [u32; 2]>,
+    /// Which move tutors a kind can learn from (sTutorLearnsets, tutor_learnsets.h): a bit per tutor number (the order of `tutor_moves`).
+    /// A kind with no bit has no entry.
+    #[serde(default)]
+    pub tutor_learnsets: HashMap<u16, u16>,
+    /// The move each tutor number teaches (sTutorMoves, tutor_learnsets.h): MEGA PUNCH 0, SWORDS DANCE 1 ... SUBSTITUTE 14.
+    #[serde(default)]
+    pub tutor_moves: Vec<u16>,
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
@@ -239,6 +246,14 @@ impl Data {
     pub fn can_learn_tmhm(&self, species: u16, tm: usize) -> bool {
         let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
         tm < 64 && words[tm / 32] & (1 << (tm % 32)) != 0
+    }
+    /// CanLearnTutorMove (party_menu.c 1907): whether the kind can learn the move of tutor number `tutor` (0 is MEGA PUNCH, 9 SOFTBOILED).
+    pub fn can_learn_tutor(&self, species: u16, tutor: usize) -> bool {
+        self.tutor_learnsets.get(&species).is_some_and(|bits| tutor < 16 && bits & (1 << tutor) != 0)
+    }
+    /// GetTutorMove (party_menu.c 1895): the move tutor number `tutor` teaches.
+    pub fn tutor_move(&self, tutor: usize) -> Option<u16> {
+        self.tutor_moves.get(tutor).copied()
     }
     /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
     pub fn tm_hm_move(&self, item: u16) -> Option<u16> {

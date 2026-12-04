@@ -51,7 +51,6 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
 # specials by their FireRed names; a movement action as `movement:` and its name in asm/macros/movement.inc.
 NOT_YET_GROUPS = {
     'move tutors': {
-        'ChooseMonForMoveTutor': 'the move tutors (PEWTER Museum, Route 4): the team chooser for a tutor',
     },
     'Cable Club': {
         'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",

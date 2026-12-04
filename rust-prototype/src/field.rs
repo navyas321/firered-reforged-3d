@@ -61,10 +61,11 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 11] = [
+pub const VM_SPECIALS: [&str; 12] = [
     "Script_HasTrainerBeenFought",
     "GetProfOaksRatingMessage",
     "HasAllMons",
+    "HasAllKantoMons",
     "ShouldTryRematchBattle",
     "CalculatePlayerPartyCount",
     "ValidateSavedWonderCard",
@@ -896,6 +897,12 @@ impl Vm {
                     // HasAllMons (pokedex.c 123-150).
                     "HasAllMons" => {
                         state.events.var_set(result, u16::from(has_all_mons(|n| state.pokedex.caught_national(n))))?;
+                        return Ok(None);
+                    }
+                    // HasAllKantoMons (pokedex.c 110-121): every Pokemon of the Kanto Dex caught but MEW (the Condominiums' designer,
+                    // the trainer card's star).
+                    "HasAllKantoMons" => {
+                        state.events.var_set(result, u16::from((1..KANTO_DEX_COUNT).all(|n| state.pokedex.caught_national(n))))?;
                         return Ok(None);
                     }
                     // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
@@ -2179,5 +2186,56 @@ mod tests {
         storage.names[4] = "Box 9".into();
         storage.firered_box_names();
         assert_eq!((storage.names[2].as_str(), storage.names[3].as_str(), storage.names[4].as_str()), ("BOX3", "FISH", "Box 9"));
+    }
+    /// R-4: the Department Store's roof, as the scripts run on the runner. The vending machine sells FRESH WATER (200), SODA POP (300) and
+    /// LEMONADE (350) for the money, one can for each A, and says so when the money is short; the THIRSTY girl takes a drink the player has
+    /// for the TM that is hers (FRESH WATER for TM16, SODA POP for TM20, LEMONADE for TM33), once each, and the TM kept in her flag.
+    #[test]
+    fn the_roof_s_vending_machine_sells_and_the_thirsty_girl_pays_a_tm_for_each_drink() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let id = |name: &str| core.ids[name];
+        // Runs a script, answering every list with the next of `answers` (the row; YES is 1 for the question, row numbers for a list).
+        let run = |state: &mut State, label: &str, answers: &[u16]| {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut answers = answers.iter();
+            for _ in 0..400 {
+                match vm.run(&field, &core, state, 32).unwrap() {
+                    Step::End => return,
+                    Step::Host(Host::Choice(_)) => state.events.var_set(0x800D, *answers.next().expect("the script asked a list the test has no answer for")).unwrap(),
+                    // As the field answers it while no quest log plays back (field_screen.rs).
+                    Step::Host(Host::Special { name, .. }) if name == "GetQuestLogState" => state.events.var_set(0x800D, 0).unwrap(),
+                    _ => {}
+                }
+            }
+            panic!("{label} did not end");
+        };
+        let machine = "CeladonCity_DepartmentStore_Roof_EventScript_VendingMachine";
+        let girl = "CeladonCity_DepartmentStore_Roof_EventScript_ThirstyGirl";
+        state.money = 1000;
+        // FRESH WATER, SODA POP, LEMONADE (rows 0, 1, 2), then CANCEL (row 3).
+        run(&mut state, machine, &[0, 1, 2, 3]);
+        assert_eq!(state.money, 1000 - 200 - 300 - 350);
+        for drink in ["ITEM_FRESH_WATER", "ITEM_SODA_POP", "ITEM_LEMONADE"] {
+            assert!(state.bag.has(&core, id(drink), 1) && !state.bag.has(&core, id(drink), 2), "{drink}");
+        }
+        // 150 is short for a LEMONADE (350): nothing is sold, the money stays.
+        run(&mut state, machine, &[2]);
+        assert_eq!((state.money, state.bag.has(&core, id("ITEM_LEMONADE"), 2)), (150, false));
+        // With all three drinks the first list has FRESH WATER, SODA POP, LEMONADE and the way out: she asks (YES), FRESH WATER (row 0)
+        // pays TM16 and the drink is gone; the next time the list is SODA POP and LEMONADE.
+        run(&mut state, girl, &[1, 0]);
+        assert!(state.bag.has(&core, id("ITEM_TM16"), 1) && !state.bag.has(&core, id("ITEM_FRESH_WATER"), 1));
+        assert!(state.events.flag_get(0x296));
+        run(&mut state, girl, &[1, 1]);
+        assert!(state.bag.has(&core, id("ITEM_TM33"), 1) && !state.bag.has(&core, id("ITEM_LEMONADE"), 1) && state.bag.has(&core, id("ITEM_SODA_POP"), 1));
+        run(&mut state, girl, &[1, 0]);
+        assert!(state.bag.has(&core, id("ITEM_TM20"), 1) && !state.bag.has(&core, id("ITEM_SODA_POP"), 1));
+        // A drink she was paid for already is not paid again: she is not thirsty after all, the drink stays.
+        state.money = 1000;
+        run(&mut state, machine, &[0, 3]);
+        run(&mut state, girl, &[1, 0]);
+        assert!(state.bag.has(&core, id("ITEM_FRESH_WATER"), 1) && state.bag.has(&core, id("ITEM_TM16"), 1) && !state.bag.has(&core, id("ITEM_TM16"), 2));
     }
 }

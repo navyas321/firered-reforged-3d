@@ -117,6 +117,9 @@ pub(super) struct Team {
     pub note: Option<String>,
     /// The item from the BAG being used (the screen is its chooser: item_flow.rs), if any.
     pub item: Option<u16>,
+    /// A move tutor's lesson (`special ChooseMonForMoveTutor`): the tutor number (0 MEGA PUNCH ... 14 SUBSTITUTE). The screen is then
+    /// the item flow's with `TUTOR_ITEM` as its item: the same chooser, the same "Forget which move?", no item used up.
+    pub tutor: Option<usize>,
     /// The lines after the one in `note`, said one by one with A.
     pub pages: std::collections::VecDeque<String>,
     /// Moves waiting on "Forget which move?": (party slot, move).
@@ -218,6 +221,9 @@ pub(super) enum Effect {
     Ride(usize),
 }
 
+/// The item a move tutor's lesson stands in for in the item flow (no item has this number).
+pub(super) const TUTOR_ITEM: u16 = u16::MAX;
+
 /// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
 /// HandleChooseMonCancel (1252) puts in gSpecialVar_0x8004; the scripts test it with `goto_if_ge VAR_0x8004, PARTY_SIZE`.
 pub(super) const CHOOSE_CANCEL: u16 = 7;
@@ -255,6 +261,12 @@ impl Team {
     pub fn open_for_choice(&mut self) {
         self.open_at(false);
         self.mode = Mode::Choose;
+    }
+    /// A script's move tutor (`special ChooseMonForMoveTutor`, party_menu.c 5793: PARTY_ACTION_MOVE_TUTOR, "Teach which POKéMON?"):
+    /// the item flow's chooser, taught the tutor's move. The script's answer is VAR_RESULT: FALSE until a move is learned.
+    pub fn open_for_tutor(&mut self, tutor: usize) {
+        self.open_for_item(TUTOR_ITEM);
+        self.tutor = Some(tutor);
     }
     /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
     pub fn open_for_item(&mut self, item: u16) {
