@@ -130,6 +130,8 @@ pub(super) struct Field {
     text_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
+    /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
+    pub(super) coins_box: bool,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
@@ -274,6 +276,7 @@ impl Field {
             ended_because: String::new(),
             text_song: None,
             money_box: false,
+            coins_box: false,
             exhibit: None,
             sighting: None,
             encounter: None,
@@ -373,6 +376,7 @@ impl Field {
         self.transition = false;
         self.vm = None;
         self.money_box = false;
+        self.coins_box = false;
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
@@ -2865,6 +2869,14 @@ pub(super) fn update(
                     }
                     Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
+                    Host::CoinsBox(shown) => field.coins_box = shown,
+                    // The slot machines are not played yet: each says it is out of order for maintenance (A-53, D-336).
+                    Host::PlaySlotMachine(_) => {
+                        simulation.game.dialogue = Some((String::new(), vec!["This machine is out of order for maintenance.".to_string()], 0));
+                        field.message_ack = false;
+                        field.waiting = Some(Host::WaitButton);
+                        return Ok(());
+                    }
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
                         if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {

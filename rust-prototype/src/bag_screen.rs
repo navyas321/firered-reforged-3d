@@ -238,11 +238,22 @@ pub(super) fn repel_line(used: firered_native_prototype::item_use::RepelUse, pla
 /// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
 pub(super) const NOT_YET: &str = "This can't be used yet.";
 
+/// What the COIN CASE says when used (FieldUseFunc_CoinCase, item_use.c 337-346; gText_CoinCase, strings.c 193): the coins held.
+/// The wait for a button (PAUSE_UNTIL_PRESS) is the message's own here.
+pub(super) fn coin_case_line(coins: u16) -> String {
+    format!("Your COINS:
+{coins}")
+}
+
 /// What USE says for an item (D-98): FireRed's own refusal where FireRed refuses it in the field (no field
 /// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
     // The BICYCLE (FieldUseFunc_Bike) is used on the field itself: no line here, the riding answers (ride_field.rs).
     if data.ids.get("ITEM_BICYCLE") == Some(&id) {
+        return String::new();
+    }
+    // The COIN CASE shows the coins held (coin_case_line), said where the state is known: no line here.
+    if data.ids.get("ITEM_COIN_CASE") == Some(&id) {
         return String::new();
     }
     // An item for a Pokemon (medicine, PP, RARE CANDY, stones, SACRED ASH) opens the chooser: no line (item_flow.rs).
@@ -426,6 +437,13 @@ pub(super) fn controls(
                 }
             }
         }
+        // The COIN CASE (FieldUseFunc_CoinCase): the coins the player holds, said in the BAG, which stays open.
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
+            if current.is_some_and(|(id, _)| session.data.ids.get("ITEM_COIN_CASE") == Some(&id)) {
+                bag.mode = Mode::Message(coin_case_line(session.state.coins));
+                break;
+            }
+        }
         // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             let row = current.and_then(|(id, _)| {
@@ -557,8 +575,10 @@ mod tests {
         let data = Data::source();
         assert_eq!(use_line(&data, data.ids["ITEM_POKE_BALL"], "RED"), "OAK: RED! This isn't the time to use that!");
         assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), "", "a POTION opens the POKéMON screen to choose who");
-        // A REPEL is built (repel_line; the BAG's own branch before this line is asked): the COIN CASE is still to come.
-        assert_eq!(use_line(&data, data.ids["ITEM_COIN_CASE"], "RED"), NOT_YET);
+        // A REPEL is built (repel_line; the BAG's own branch before this line is asked); the COIN CASE says the coins (coin_case_line).
+        assert_eq!(use_line(&data, data.ids["ITEM_COIN_CASE"], "RED"), "");
+        assert_eq!(coin_case_line(1250), "Your COINS:
+1250");
         use firered_native_prototype::item_use::RepelUse;
         assert_eq!(repel_line(RepelUse::Used { steps: 100 }, "RED", "REPEL"), "RED used the\nREPEL.\nWild POK\u{e9}MON will be repelled.");
         assert_eq!(repel_line(RepelUse::Lingered, "RED", "REPEL"), "But the effects of a REPEL\nlingered from earlier.");
