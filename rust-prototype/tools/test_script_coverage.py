@@ -1,6 +1,6 @@
 """Every script of the built story's maps (the first part, Pallet Town to Route 4 with Mt. Moon, 0.12.0's stretch: Cerulean City,
 Routes 24 and 25 with Bill's house, and the stretch to the THUNDERBADGE: Route 5 and the Day Care, the Underground Path,
-Route 6, Vermilion with its buildings, the S.S. ANNE, Route 11 and its gate, Diglett's Cave) uses only commands, specials and
+Route 6, Vermilion with its buildings, the S.S. ANNE, Route 11 and its gate, Diglett's Cave, and 0.15.0's Pokemon Tower, 1F to 7F) uses only commands, specials and
 movement actions the game's script runner has: the next gap is a red test, not a player's dead end. What is not built waits on
 NOT_YET by name, grouped by the piece that will build it; what the runner answers with a stand-in that is not FireRed's
 behaviour waits on STUBS.
@@ -33,6 +33,9 @@ FIRST_PART = re.compile(r'^(PalletTown|Route1|ViridianCity|Route22|Route2|Viridi
 # Underground Path, Route 6 (with its gate and the unused house), Vermilion (with the Centers' two floors, the Gym, the Fan Club),
 # the S.S. ANNE, Route 11 (with its gate) and Diglett's Cave: 53.
 STRETCH = re.compile(r'^(Route5|UndergroundPath|Route6|VermilionCity|SSAnne|Route11|DiglettsCave)(_|$)')
+# The Pokemon Tower (0.15.0, R-6): the decompilation's seven floors, 1F to 7F (the ghosts, the purified zone, the MAROWAK battle, the
+# three ROCKET grunts, MR. FUJI).
+TOWER = re.compile(r'^PokemonTower(_|$)')
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
@@ -51,7 +54,6 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
 # specials by their FireRed names; a movement action as `movement:` and its name in asm/macros/movement.inc.
 NOT_YET_GROUPS = {
     'move tutors': {
-        'ChooseMonForMoveTutor': 'the move tutors (PEWTER Museum, Route 4): the team chooser for a tutor',
     },
     'Cable Club': {
         'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
@@ -60,7 +62,6 @@ NOT_YET_GROUPS = {
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
         'Field_AskSaveTheGame': "the Centers' Cable Club rooms (link play): saving before a link",
-        'HasEnoughMonsForDoubleBattle': "the Centers' Cable Club rooms (link play)",
         'LoadPlayerBag': "the Centers' Cable Club rooms (link play)",
         'SavePlayerParty': "the Centers' Cable Club rooms (link play)",
         'SetCableClubWarp': "the Centers' Cable Club rooms (link play)",
@@ -107,15 +108,7 @@ NOT_YET_GROUPS = {
         'RockSmashWildEncounter': 'EventScript_FldEffRockSmash (data/scripts/field_moves.inc), started by the engine for a smashed rock: the wild encounter roll',
         'movement:rock_smash_break': 'EventScript_FldEffRockSmash / EventScript_RockSmash: the rock breaking (MOVEMENT_ACTION_ROCK_SMASH_BREAK)',
     },
-    'Game Corner coins': {
-        'checkcoins': 'EventScript_HiddenItemScript (the engine starts it for a hidden item): the branch that finds coins',
-        'CheckAddCoins': 'EventScript_HiddenItemScript: room for the coins',
-        'addcoins': 'EventScript_HiddenItemScript: the coins given',
-    },
     'the PCs (the engine script EventScript_PC)': {
-    },
-    'the town map (wall maps)': {
-        'ShowTownMap': 'EventScript_WallTownMap (the engine starts it at a wall map): the TOWN MAP screen',
     },
     'Seagallop (the Sevii ferry)': {
         'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
@@ -458,7 +451,7 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH)):
+def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -504,8 +497,10 @@ class Coverage(unittest.TestCase):
     def test_every_script_of_the_covered_maps_runs_on_the_runner(self):
         first = [m for m in self.maps if FIRST_PART.match(m)]
         stretch = [m for m in self.maps if STRETCH.match(m)]
+        tower = [m for m in self.maps if TOWER.match(m)]
         self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
         self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
+        self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a covered map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertGreater(len(self.c['starts']), 1400, 'their scripts: the table entries, objects, signs, triggers, labels and the engine\'s')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
@@ -514,6 +509,20 @@ class Coverage(unittest.TestCase):
         self.assertEqual(new, {}, 'commands, specials or movement actions the runner lacks (port them, or list them in NOT_YET with the script that uses them)')
         gone = sorted(k for k in NOT_YET if k not in self.gaps)
         self.assertEqual(gone, [], 'listed in NOT_YET but no longer missing: take them off the list')
+
+    def test_every_label_of_every_map_script_file_is_in_the_data(self):
+        # R-0: the assembler silently dropped every label starting with a capital L (Lavender Town's 94, three Saffron Fan Club
+        # movements named LilycoveCity_...), so no script of a whole map was in data/field.json and nothing said so. Every label
+        # a map's scripts.inc defines must be in the archive; a map with none of its labels there is named first.
+        absent, whole = [], []
+        for path in sorted((REF / 'data/maps').glob('*/scripts.inc')):
+            names = set(re.findall(r'^(\w+)::?', path.read_text(encoding='utf-8'), re.M))
+            lost = sorted(n for n in names if n not in self.labels)
+            if names and len(lost) == len(names):
+                whole.append(path.parent.name)
+            absent += lost
+        self.assertEqual(whole, [], 'maps none of whose script labels are in data/field.json')
+        self.assertEqual(absent, [], 'script labels of a map the archive lacks')
 
     def test_a_shared_script_an_object_starts_is_walked_whatever_its_label(self):
         # EventScript_CutTree has no map prefix: the trees of Cerulean (26,32) and Vermilion (19,24) start it. Its four commands

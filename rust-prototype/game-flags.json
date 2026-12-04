@@ -7,6 +7,8 @@
     {"name": "FLAG_GAME_GIFT_BULBASAUR_CERULEAN", "number": "0x4AA", "firered": "FLAG_UNUSED_0x4AA", "meaning": "The girl in Cerulean City gave the player her BULBASAUR (once)", "design": "0.12.0 own scenes OS-3, D-457 ST-6"},
     {"name": "FLAG_GAME_GIFT_CHARMANDER_ROUTE24", "number": "0x4AB", "firered": "FLAG_UNUSED_0x4AB", "meaning": "The boy on Route 24 gave the player his CHARMANDER (once)", "design": "0.12.0 own scenes OS-3, D-457 ST-6"},
     {"name": "FLAG_GAME_GIFT_SQUIRTLE_VERMILION", "number": "0x4AC", "firered": "FLAG_UNUSED_0x4AC", "meaning": "The woman in Vermilion City gave the player her SQUIRTLE (once)", "design": "0.12.0 own scenes OS-3, D-457 ST-6 (not built yet: Vermilion's story is a later release)"},
-    {"name": "FLAG_GAME_STORY_END_SAID_THUNDER", "number": "0x4AD", "firered": "FLAG_UNUSED_0x4AD", "meaning": "The story's end-for-now line after the THUNDERBADGE was said on Route 9 (said once)", "design": "0.13.0 T-8"}
+    {"name": "FLAG_GAME_STORY_END_SAID_THUNDER", "number": "0x4AD", "firered": "FLAG_UNUSED_0x4AD", "meaning": "The story's end-for-now line after the THUNDERBADGE was said on Route 9 (said once)", "design": "0.13.0 T-8"},
+    {"name": "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13", "number": "0x4AE", "firered": "FLAG_UNUSED_0x4AE", "meaning": "The story's end-for-now line after the RAINBOWBADGE and the POKe FLUTE was said on Route 13, past the Route 12 SNORLAX (said once)", "design": "0.15.0 R-11"},
+    {"name": "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17", "number": "0x4AF", "firered": "FLAG_UNUSED_0x4AF", "meaning": "The story's end-for-now line after the RAINBOWBADGE and the POKe FLUTE was said on Route 17, past the Route 16 SNORLAX (said once)", "design": "0.15.0 R-11"}
   ]
 }

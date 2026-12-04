@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod escape;
+pub mod town_map;
+pub mod lift;
+pub mod spin_marks;
 pub mod fishing;
 pub mod added_moves;
 pub mod battle;
@@ -18,12 +21,14 @@ pub mod core;
 pub mod encounter;
 pub mod field;
 pub mod field_move;
+pub mod flash;
 pub mod free;
 pub mod gait;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod intro;
 pub mod item_use;
+pub mod itemfinder;
 pub mod learn;
 pub mod list_move;
 pub mod own_scenes;
@@ -34,6 +39,8 @@ pub mod move_looks;
 pub mod move_sounds;
 pub mod roam;
 pub mod shops;
+pub mod slot_art;
+pub mod slots;
 pub mod talk;
 pub mod tm_case;
 pub mod riding;
@@ -148,6 +155,21 @@ pub const MB_COUNTER: u16 = 0x80;
 pub const MB_PC: u16 = 0x83;
 /// A signpost (metatile_behaviors.h MB_SIGNPOST): a blocked cell that shows a sign (BL-3264, `world_fill::bare_signposts`).
 pub const MB_SIGNPOST: u16 = 0x84;
+/// The Rocket Hideout's spinner floor (metatile_behaviors.h MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING).
+pub const MB_SPIN_RIGHT: u16 = 0x54;
+pub const MB_STOP_SPINNING: u16 = 0x58;
+/// The way a spinner tile pushes the player (MetatileBehavior_IsSpinRight, _Left, _Up, _Down); None for any other tile.
+pub fn spin_direction(behavior: u16) -> Option<Cell> {
+    match behavior {
+        0x54 => Some(EAST),
+        0x55 => Some(WEST),
+        0x56 => Some(NORTH),
+        0x57 => Some(SOUTH),
+        _ => None,
+    }
+}
+/// The four poses of RED's spin, in the order the spin animation turns him (sAnim_SpinSouth: south, east, north, west).
+const SPIN_POSES: [Cell; 4] = [SOUTH, EAST, NORTH, WEST];
 
 /// How a way through inside a building is marked (BL-3015, design BL-2859 V-2): FireRed's own warp tiles
 /// (metatile_behaviors.h), drawn by the game because today's rooms only paint them on the floor.
@@ -326,6 +348,10 @@ pub struct Map {
     /// are allowed here. False for an import from before riding.
     #[serde(default)]
     pub allow_cycling: bool,
+    /// FireRed's `requires_flash` (the map header's `cave` byte, gMapHeader.cave): the map is dark, a pool of light round the player
+    /// until FLASH lights it (flash.rs), and FLASH can be used here (SetUpFieldMove_Flash). False for an import from before darkness.
+    #[serde(default)]
+    pub requires_flash: bool,
     /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
     #[serde(default)]
     pub region_section: String,
@@ -341,6 +367,11 @@ pub struct Map {
     pub hidden: Vec<HiddenItem>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
+    /// The cells of this map's warp events that FireRed sends to its DYNAMIC warp (MAP_DYNAMIC: a lift's doors), by cell. The
+    /// destination is whatever `setdynamicwarp`, or the way into the lift, last set ([`Game::dynamic_warp`]). An import from
+    /// before them has none.
+    #[serde(default)]
+    pub dynamic_warps: Vec<Cell>,
     pub source: String,
     /// FireRed's border pattern, 2x2 metatiles in row order, drawn outside the map (S2, SW-5). Empty for an
     /// import from before 0.7.1.
@@ -362,12 +393,22 @@ pub struct World {
     /// None where this game does not have that map yet.
     #[serde(default)]
     pub respawns: Vec<Respawn>,
+    /// The Kanto town map and what FLY needs of it (town_map.rs).
+    #[serde(default)]
+    pub town_map: Option<town_map::TownMap>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Respawn {
     pub map: Option<String>,
     pub x: i32,
     pub y: i32,
+    /// The heal location itself, where FLY lands (heal_locations.json "map", "x", "y").
+    #[serde(default)]
+    pub fly_map: Option<String>,
+    #[serde(default)]
+    pub fly_x: i32,
+    #[serde(default)]
+    pub fly_y: i32,
 }
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
@@ -647,6 +688,7 @@ impl Map {
             allow_running: true,
             allow_escaping: false,
             allow_cycling: false,
+            requires_flash: false,
             region_section: String::new(),
             music: 0,
             props: vec![],
@@ -659,6 +701,7 @@ impl Map {
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
+            dynamic_warps: Vec::new(),
         }
     }
 }
@@ -848,6 +891,15 @@ pub struct Game {
     pub mount: Option<riding::Mount>,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
     pub body: Option<[f32; 2]>,
+    /// FireRed's dynamic warp (gSaveBlock1Ptr->dynamicWarp): where the doors of a lift ([`Map::dynamic_warps`]) lead. Set by the
+    /// way into a lift (the cell the player stood on, SetupWarp: the floor he came from) and by the lift's script
+    /// (`setdynamicwarp`: the floor he chose). The save keeps it (core::State::dynamic_warp).
+    pub dynamic_warp: Option<(String, Cell)>,
+    /// The way the spinner floor is carrying the player (FireRed's PLAYER_AVATAR_FLAG_FORCED with its lastSpinTile): set when a
+    /// step ends on a spinner tile, kept over the plain floor between, ended by a stopping tile or a wall.
+    spin: Option<Cell>,
+    /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
+    pub spun: bool,
     turn_ticks: u8,
     continuous: bool,
     pending_potion: bool,
@@ -872,6 +924,9 @@ impl Game {
         let position = world.map(id).spawn;
         Self {
             escape_warp: None,
+            dynamic_warp: None,
+            spin: None,
+            spun: false,
             map: id.into(),
             position,
             facing: SOUTH,
@@ -941,6 +996,10 @@ impl Game {
         }
         if self.turn_ticks > 0 {
             self.turn_ticks -= 1;
+            return;
+        }
+        // The spinner floor carries him on: no key is read while it does (TryUpdatePlayerSpinDirection comes before the keypad).
+        if self.spin_step(world) {
             return;
         }
         if input.interact {
@@ -1035,15 +1094,20 @@ impl Game {
         }
     }
     fn arrive(&mut self, world: &World) {
-        if let Some(w) = world
-            .map(&self.map)
-            .warps
-            .iter()
-            .find(|w| w.at == self.position)
-        {
-            self.update_escape_warp(world, &w.map);
-            self.map = w.map.clone();
-            self.position = w.to;
+        let here = world.map(&self.map);
+        // A lift's door (a warp of FireRed's to MAP_DYNAMIC) goes where the dynamic warp says; the other warps go where they go.
+        let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
+        let ordinary = here.warps.iter().find(|w| w.at == self.position).map(|w| (w.map.clone(), w.to));
+        if let Some((to_map, to)) = dynamic.or(ordinary) {
+            // SetupWarp (field_control_avatar.c 982-983): a warp into a lift's door remembers the cell it was taken from, on the
+            // map it was taken from, as the lift's dynamic warp: the way out of the lift goes back to the floor it came from.
+            if world.map(&to_map).dynamic_warps.contains(&to) {
+                self.dynamic_warp = Some((self.map.clone(), self.position));
+            }
+            self.update_escape_warp(world, &to_map);
+            self.map = to_map;
+            self.position = to;
+            self.spin = None;
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let m = world.map(&self.map);
@@ -1063,7 +1127,68 @@ impl Game {
             }
             self.update_elevation(world);
             self.continuous = false;
+        } else {
+            self.entered_cell(world);
         }
+    }
+    /// A step has ended on this cell. A spinner tile starts the spin the way it points, a stopping tile ends it, and any other
+    /// floor leaves it as it is (TryUpdatePlayerSpinDirection: lastSpinTile is only replaced by another spinner tile).
+    pub fn entered_cell(&mut self, world: &World) {
+        let behavior = world.map(&self.map).behavior(self.position);
+        if let Some(d) = spin_direction(behavior) {
+            self.spin = Some(d);
+        } else if behavior == MB_STOP_SPINNING {
+            self.spin = None;
+        }
+    }
+    /// Whether the spinner floor is carrying the player on.
+    pub fn spinning(&self) -> bool {
+        self.spin.is_some()
+    }
+    /// The pose RED has in the spin step under way (sAnim_Spin*: four poses, two ticks each, counter-clockwise from above),
+    /// None when no spin step is.
+    pub fn spin_facing(&self) -> Option<Cell> {
+        let (m, d) = (self.motion.as_ref()?, self.spin?);
+        let start = match d {
+            // The animations begin on the way he goes for south and north, and on the opposite pose for east and west
+            // (sAnim_SpinWest starts facing east, sAnim_SpinEast facing west).
+            WEST => EAST,
+            EAST => WEST,
+            other => other,
+        };
+        let at = SPIN_POSES.iter().position(|p| *p == start)?;
+        Some(SPIN_POSES[(at + usize::from(m.ticks / 2)) % SPIN_POSES.len()])
+    }
+    /// ForcedMovement_SpinRight .. Down (field_player_avatar.c): while the spinner floor carries him, the player takes his next step
+    /// the way it points, at the run's pace (MOVE_SPEED_FAST_1), whatever key is held. A wall or a person ahead ends it
+    /// (DoForcedMovement: ForcedMovement_None) and his keys are read again. (FireRed's DoForcedMovement would jump a ledge ahead and keep
+    /// the slide, and a bicycle spins as RED does, but no map with spinners has a ledge tile (0x38 to 0x3b), and all three, the Hideout's B2F and
+    /// B3F and the Viridian Gym, are indoor maps with allow_cycling off, where a ridden mount is put down on the way in: not built.) While a script runs or words are on screen no step is
+    /// taken (overworld.c 1403-1414: player_step is not called while the field controls are locked, so a trainer who sees him
+    /// mid-slide stops him where the step ended), and the slide goes on the way it was once the script is over
+    /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
+    /// step began.
+    pub fn spin_step(&mut self, world: &World) -> bool {
+        let Some(d) = self.spin else {
+            return false;
+        };
+        if self.motion.is_some() {
+            return false;
+        }
+        if self.script_locked || self.dialogue.is_some() {
+            return false;
+        }
+        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        let ahead = world.destination(&self.map, self.position.offset(d));
+        let Some((target, to)) = ahead.filter(|_| self.last_collision == Collision::None) else {
+            self.spin = None;
+            return false;
+        };
+        self.facing = d;
+        self.continuous = true;
+        self.spun = true;
+        self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: 8, jump: false });
+        true
     }
     /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into
     /// one that is not (and not out of VIRIDIAN FOREST), the escape warp is the warp's own cell, one cell south of it unless
@@ -1827,5 +1952,175 @@ mod tests {
         assert_eq!(camera_direction(0, 0, 1., true), None);
         let d = camera_direction(1, -1, 0., false).unwrap();
         assert!([NORTH, SOUTH, EAST, WEST].contains(&d));
+    }
+
+    /// R-5: the Rocket Hideout's spinner floor from the data. RED comes down B1F's stairs and, pressing only the four keys through
+    /// the game's own step (Game::tick: the spin, the slide over plain floor, the stopping tiles, the walls), finds the way down
+    /// on B2F and then on B3F. The tile counts are the data's (B2F 42 arrows and 12 stops, B3F 16 and 6).
+    #[test]
+    fn the_hideouts_spinners_are_solved_from_the_data() {
+        let world = world();
+        let count = |id: &str| {
+            let m = world.map(id);
+            let arrows = m.behaviors.iter().filter(|b| (0x54..=0x57).contains(*b)).count();
+            (arrows, m.behaviors.iter().filter(|b| **b == MB_STOP_SPINNING).count())
+        };
+        assert_eq!((count("rocket_hideout_b2f"), count("rocket_hideout_b3f")), ((42, 12), (16, 6)));
+        // One key press, settled: the step, and every step the spinner floor adds, until he is his own again.
+        fn press(world: &World, game: &Game, d: Cell) -> Option<Game> {
+            let mut g = game.clone();
+            g.facing = d;
+            g.continuous = true;
+            g.tick(world, Input { direction: Some(d), run: false, interact: false });
+            let mut ticks = 0;
+            while g.motion.is_some() || g.spin.is_some() {
+                g.tick(world, Input::default());
+                ticks += 1;
+                assert!(ticks < 4000, "the spinner floor never lets him go from {:?} {:?}", game.map, game.position);
+            }
+            (g.map != game.map || g.position != game.position).then_some(g)
+        }
+        // The shortest run of key presses from `start` to a way onto `goal`; the other ways on are not taken.
+        fn solve(world: &World, start: &Game, goal: &str) -> (Game, Vec<Cell>) {
+            let mut seen: HashMap<(String, Cell), ()> = HashMap::new();
+            seen.insert((start.map.clone(), start.position), ());
+            let mut queue = std::collections::VecDeque::from([(start.clone(), Vec::<Cell>::new())]);
+            while let Some((game, path)) = queue.pop_front() {
+                for d in [NORTH, SOUTH, EAST, WEST] {
+                    let Some(next) = press(world, &game, d) else { continue };
+                    let mut path = path.clone();
+                    path.push(d);
+                    if next.map == goal {
+                        return (next, path);
+                    }
+                    if next.map == game.map && seen.insert((next.map.clone(), next.position), ()).is_none() {
+                        queue.push_back((next, path));
+                    }
+                }
+            }
+            panic!("no way from {} {:?} to {goal} in {} places", start.map, start.position, seen.len());
+        }
+        let mut game = Game::new(&world, "rocket_hideout_b1f");
+        game.position = world.map("rocket_hideout_b1f").warps.iter().find(|w| w.map == "rocket_hideout_b2f").unwrap().at;
+        game.arrive(&world);
+        assert_eq!(game.map, "rocket_hideout_b2f");
+        // B2F's way down to B3F stands a few cells from where B1F's stairs come out (FireRed's own layout: the arrows guard the
+        // rooms to the west and south, not this stairway), so this solve needs no slide; the named slides below are the proof of the floor.
+        let (b3f, path) = solve(&world, &game, "rocket_hideout_b3f");
+        eprintln!("B2F: {} presses", path.len());
+        let (b4f, path) = solve(&world, &b3f, "rocket_hideout_b4f");
+        eprintln!("B3F: {} presses", path.len());
+        assert_eq!(b4f.map, "rocket_hideout_b4f");
+
+        // Named slides, worked out from the data and FireRed's rule (field_player_avatar.c): the key pressed on `from` steps on the
+        // arrow, which carries him the way it points, over plain floor, on to the next arrow (`second`, if there is one), until a
+        // stopping tile (0x58) holds him. (map, from cell, key, first arrow and its behaviour, second arrow, the stopping cell.)
+        let cases: [(&str, Cell, Cell, (Cell, u16), Option<(Cell, u16)>, Cell); 5] = [
+            // One west arrow: east onto it, back west over (2, 4), held at the stop (1, 4).
+            ("rocket_hideout_b2f", Cell(2, 4), EAST, (Cell(3, 4), 0x55), None, Cell(1, 4)),
+            // The chain of two (both west arrows): from (6, 4) east onto (7, 4), west over plain floor, on over (3, 4), held at (1, 4).
+            ("rocket_hideout_b2f", Cell(6, 4), EAST, (Cell(7, 4), 0x55), Some((Cell(3, 4), 0x55)), Cell(1, 4)),
+            // The chain that turns: south onto (12, 5) (a south arrow), and (12, 7) (an east arrow) turns him to the stop (13, 7).
+            ("rocket_hideout_b2f", Cell(12, 4), SOUTH, (Cell(12, 5), 0x57), Some((Cell(12, 7), 0x54)), Cell(13, 7)),
+            // B3F: south onto (6, 9), an east arrow, over (7, 9), held at (8, 9).
+            ("rocket_hideout_b3f", Cell(6, 8), SOUTH, (Cell(6, 9), 0x54), None, Cell(8, 9)),
+            // B3F's chain: south onto (4, 15) (east), over (5, 15), north at (6, 15) (a north arrow), east again at (6, 13), held at (10, 13).
+            ("rocket_hideout_b3f", Cell(4, 14), SOUTH, (Cell(4, 15), 0x54), Some((Cell(6, 15), 0x56)), Cell(10, 13)),
+        ];
+        for (map, from, key, (arrow, behavior), second, stop) in cases {
+            let m = world.map(map);
+            assert_eq!(m.behavior(arrow), behavior, "{map} {arrow:?}");
+            if let Some((cell, b)) = second {
+                assert_eq!(m.behavior(cell), b, "{map} {cell:?}");
+            }
+            assert_eq!(m.behavior(stop), MB_STOP_SPINNING, "{map} {stop:?}");
+            assert_eq!(from.offset(key), arrow, "{map}: the key from {from:?} steps on the arrow");
+            let mut g = Game::new(&world, map);
+            g.position = from;
+            g.elevation = m.elevation(from);
+            let g = press(&world, &g, key).unwrap_or_else(|| panic!("{map} {from:?} {key:?} did not move"));
+            assert_eq!((g.map.as_str(), g.position), (map, stop), "{map}: {key:?} from {from:?}");
+            assert!(!g.spinning());
+        }
+    }
+
+    /// R-4: the lifts, one mechanism, through the scripts of FireRed. From a floor of the store the way into the lift remembers the
+    /// floor; the lift's script (the specials of lift.rs and `setdynamicwarp`) sends the doors to the floor chosen; the doors
+    /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
+    #[test]
+    fn the_stores_lift_and_the_hideouts_lift_ride_the_one_mechanism() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let world = world();
+        let (field, core, actors) = (FieldData::source(), crate::core::Data::source(), crate::actors::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        // A script as the field runs it: the lift's specials and `setdynamicwarp` as the field answers them, the list answered by `row`.
+        // Returns how many lists were asked.
+        let run = |game: &mut Game, state: &mut crate::core::State, label: &str, row: u16| -> usize {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut asked = 0;
+            for _ in 0..4096 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => return asked,
+                    Step::Budget => {}
+                    Step::Host(Host::Choice(_)) => {
+                        asked += 1;
+                        state.events.var_set(crate::choice_list::VAR_RESULT, row).unwrap();
+                    }
+                    Step::Host(Host::DynamicWarp { map, x, y }) => {
+                        game.dynamic_warp = Some((actors.map_id(map).unwrap().to_string(), Cell(i32::from(x), i32::from(y))));
+                    }
+                    Step::Host(Host::Special { name, destination }) => {
+                        let map = game.dynamic_warp.as_ref().map(|(m, _)| m.as_str());
+                        crate::lift::special(&name, destination, map, state).unwrap();
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            panic!("{label} did not end")
+        };
+        // Into the lift from `floor`'s door.
+        let enter = |floor: &str, lift: &str| -> Game {
+            let mut game = Game::new(&world, floor);
+            let door = world.map(floor).warps.iter().find(|w| w.map == lift).unwrap_or_else(|| panic!("{floor} has no way into {lift}")).at;
+            game.position = door;
+            game.arrive(&world);
+            assert_eq!(game.map, lift);
+            assert_eq!(game.dynamic_warp, Some((floor.to_string(), door)), "the way in remembers the floor it was taken from");
+            game
+        };
+        // Out through the lift's doors.
+        let leave = |game: &mut Game| {
+            let door = world.map(&game.map).dynamic_warps[0];
+            game.position = door;
+            game.arrive(&world);
+        };
+
+        // The store: from 4F up to 5F (row 0), then back down to 1F (row 4).
+        let store = "celadon_dept_store_elevator";
+        let mut game = enter("celadon_dept_store_4f", store);
+        assert!(world.map(store).warps.is_empty() && world.map(store).dynamic_warps.len() == 2, "the lift's two doors are dynamic warps");
+        assert_eq!(run(&mut game, &mut state, "CeladonCity_DepartmentStore_Elevator_EventScript_FloorSelect", 0), 1);
+        assert_eq!(game.dynamic_warp.as_ref().map(|(m, _)| m.as_str()), Some("celadon_dept_store_5f"));
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 8);
+        leave(&mut game);
+        assert_eq!(game.map, "celadon_dept_store_5f");
+        let mut game = enter("celadon_dept_store_5f", store);
+        assert_eq!(run(&mut game, &mut state, "CeladonCity_DepartmentStore_Elevator_EventScript_FloorSelect", 4), 1);
+        leave(&mut game);
+        assert_eq!(game.map, "celadon_dept_store_1f");
+
+        // The Hideout: shut without the key (no list, the doors stay as the way in set them), open with it.
+        let hideout = "rocket_hideout_elevator";
+        let mut game = enter("rocket_hideout_b2f", hideout);
+        let before = game.dynamic_warp.clone();
+        assert_eq!(run(&mut game, &mut state, "RocketHideout_Elevator_EventScript_FloorSelect", 2), 0, "no key: no list");
+        assert_eq!(game.dynamic_warp, before);
+        assert!(!state.events.flag_get(crate::lift::FLAG_CAN_USE_ROCKET_HIDEOUT_LIFT));
+        run(&mut game, &mut state, "RocketHideout_B4F_EventScript_LiftKey", 0);
+        assert!(state.events.flag_get(crate::lift::FLAG_CAN_USE_ROCKET_HIDEOUT_LIFT), "the LIFT KEY's script sets its flag");
+        state.events.flag_clear(0x02); // FLAG_TEMP_2 is a map's: the lift asks the floor again on a new visit
+        assert_eq!(run(&mut game, &mut state, "RocketHideout_Elevator_EventScript_FloorSelect", 2), 1);
+        leave(&mut game);
+        assert_eq!(game.map, "rocket_hideout_b4f");
     }
 }

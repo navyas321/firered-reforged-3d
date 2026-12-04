@@ -18,8 +18,8 @@ pub(super) enum Role {
     Battle(usize),
     /// A wild Pokémon roaming the grass (roaming.rs).
     Wild(u32),
-    /// A side's trainer (0 the player's RED, 1 the person the battle is with) standing behind its Pokemon on the 3D
-    /// battle stage.
+    /// A person standing behind its Pokemon on the 3D battle stage: 0 the player's RED, 1 the person the battle is with, 2 a double
+    /// battle's second foe person.
     Trainer(usize),
     /// Drawn alone for the look report (`--model-sheet`), on its own render layer.
     Sheet,
@@ -1519,10 +1519,14 @@ pub(super) fn update(
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
-    let mut trainers = [false; 2];
-    let mut previews = [false; 2];
+    let mut trainers = [false; 3];
+    let mut previews = [false; 4];
+    // Where this battle's Pokemon and people stand (a double battle's four and three).
+    let layout = battle_stage::Layout::of(&battle);
     // The model of the person a trainer's battle is with (the one the field draws, else its class's), if the player has it.
     let foe_trainer: Option<&str> = foe_trainer_key(&catalog, &battle.foe_specs());
+    // A double battle's second foe person (the other person on the map of the same trainer), if the player has its model.
+    let foe_trainer2: Option<&str> = foe_trainer_key(&catalog, &battle.foe2_specs());
     // The player's own trainer on the stage: RED, or in the old man's lesson the old man (never RED).
     let own_trainer: Option<&str> = match &battle.demo {
         Some(lesson) => lesson.man,
@@ -1559,6 +1563,13 @@ pub(super) fn update(
                 let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
                 transform.translation = at + Vec3::Y * 0.025;
                 transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                // FLY: under RED as the bird that carries him, up and away and back down at the landing; the Pokemon's own walking
+                // clip plays while it rises (the imported motions hold no flying clip), so its model is what rises.
+                if let Some(h) = fx.bird {
+                    transform.translation = s.displayed + Vec3::Y * (0.025 + h);
+                    transform.rotation = Quat::from_rotation_y(face.x.atan2(face.z));
+                    root.action = Some((1, now + 1.));
+                }
                 transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
                 if pose.attack && !root.attacked && root.ready {
                     root.attacked = true;
@@ -1619,6 +1630,11 @@ pub(super) fn update(
             Role::Battle(i) => {
                 // The Pokemon the director shows on this side (a switch changes it where the ball opens, not before), by
                 // its kind, never the name shown: a nicknamed Pokémon (SKY) has its kind's model.
+                // (A double battle's second pair is gone with it: a single battle after it has two battlers.)
+                if i >= battle.battle.mons.len() {
+                    c.entity(entity).despawn();
+                    continue;
+                }
                 let key = director.player.kind_on(i, directed, &battle.battle);
                 if root.key != key {
                     c.entity(entity).despawn();
@@ -1656,15 +1672,17 @@ pub(super) fn update(
                 if !director.player.gone[i] && root.action.is_some_and(|(m, _)| m == 5) && !root.acting {
                     root.action = None;
                 }
-                acting |= root.acting && i < 2;
+                acting |= root.acting;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO };
+                    transform.translation = layout.battler(i) + if directed { director.player.body[i] + Vec3::Z * director.player.lunge[i] } else { Vec3::ZERO };
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001));
+                    // Pinched narrow while the SILPH SCOPE's transform runs (battle_director Beat::Unveil).
+                    let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001)) * Vec3::new(width, 1., 1.);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
@@ -1678,16 +1696,19 @@ pub(super) fn update(
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => true,
             Role::Trainer(side) => {
                 // RED stands behind the player's Pokemon; the person the battle is with behind the foe's, from the battle's
-                // opening to its end (a wild battle has none: no key).
-                let wanted = if side == 0 { own_trainer } else { foe_trainer.filter(|_| p.trainer_models) };
+                // opening to its end (a wild battle has none: no key); a double's second foe person behind the foe's right one.
+                let wanted = match side {
+                    0 => own_trainer,
+                    1 => foe_trainer.filter(|_| p.trainer_models),
+                    _ => foe_trainer2.filter(|_| p.trainer_models && battle.battle.double),
+                };
                 if !(battle.active && stage) || wanted != Some(root.key.as_str()) {
                     c.entity(entity).despawn();
                     continue;
                 }
                 trainers[side] = true;
-                let at = battle_stage::trainer_spot(side);
-                transform.translation = battle_stage::spot(at);
-                transform.rotation = battle_stage::facing(at);
+                transform.translation = layout.person(side);
+                transform.rotation = battle_stage::person_facing(side);
                 if directed {
                     // Each send-out is a throw: the Throw clip plays once (a model without one stands as it is). The
                     // foe's trainer slumps when its defeat line is reached.
@@ -1706,7 +1727,7 @@ pub(super) fn update(
                         }
                     }
                     // The foe's trainer stands in its pose from the wipe until its throw begins (the throw sets its own clip).
-                    if side == 1 {
+                    if side >= 1 {
                         let posing = director.player.pose;
                         if posing && root.action.is_none() {
                             root.action = Some((POSE, f32::MAX));
@@ -1714,7 +1735,7 @@ pub(super) fn update(
                             root.action = None;
                         }
                     }
-                    if side == 1 && director.player.beaten && !root.beaten_shown {
+                    if side >= 1 && director.player.beaten && !root.beaten_shown {
                         root.beaten_shown = true;
                         root.action = Some((LOSE_START, f32::MAX));
                     }
@@ -1811,13 +1832,16 @@ pub(super) fn update(
         }
     }
     if let Some(key) = own_trainer.filter(|k| battle.active && stage && !trainers[0] && catalog.0.contains_key(*k)) {
-        spawn(&mut c, &catalog, key, Role::Trainer(0), battle_stage::spot(2));
+        spawn(&mut c, &catalog, key, Role::Trainer(0), layout.person(0));
     }
     if let Some(key) = foe_trainer.filter(|_| battle.active && stage && p.trainer_models && !trainers[1]) {
-        spawn(&mut c, &catalog, key, Role::Trainer(1), battle_stage::spot(3));
+        spawn(&mut c, &catalog, key, Role::Trainer(1), layout.person(1));
+    }
+    if let Some(key) = foe_trainer2.filter(|_| battle.active && stage && p.trainer_models && battle.battle.double && !trainers[2]) {
+        spawn(&mut c, &catalog, key, Role::Trainer(2), layout.person(2));
     }
     if battle.active && p.pokemon_models {
-        for (i, present) in previews.into_iter().enumerate() {
+        for (i, present) in previews.into_iter().enumerate().take(battle.battle.mons.len()) {
             let key = director.player.kind_on(i, directed, &battle.battle);
             if !present && catalog.0.contains_key(&key) {
                 spawn(&mut c, &catalog, &key, Role::Battle(i), preview_origin(i));
@@ -2000,8 +2024,8 @@ pub(super) fn hands(
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
 ) {
-    let mut found = [None; 2];
-    let mut tall = [None; 2];
+    let mut found = [None; 3];
+    let mut tall = [None; 3];
     for (entity, root) in &roots {
         let Role::Trainer(side) = root.role else { continue };
         if !root.ready {

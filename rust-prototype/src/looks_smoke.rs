@@ -416,7 +416,7 @@ pub(super) fn drive(
                     sm.failures.push(format!("{id}: the director played {}", l.move_id));
                 }
                 // A charge turn leaves the user on its spot.
-                if l.charging && director.player.body != [Vec3::ZERO; 2] {
+                if l.charging && director.player.body != [Vec3::ZERO; 4] {
                     sm.failures.push(format!("{id}: the charge turn moved a Pokemon ({:?})", director.player.body));
                 }
                 sm.max_t = sm.max_t.max(l.t);
@@ -483,7 +483,7 @@ pub(super) fn drive(
                 if left > 0 {
                     sm.failures.push(format!("{name}: {left} parts left on the stage"));
                 }
-                if director.player.body != [Vec3::ZERO; 2] {
+                if director.player.body != [Vec3::ZERO; 4] {
                     sm.failures.push(format!("{name}: a body offset is left ({:?})", director.player.body));
                 }
                 for (ch, tr) in &characters {

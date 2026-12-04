@@ -223,7 +223,7 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let name = party.get(team.cursor).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
-        Mode::UseItem if team.item.is_some_and(|i| data.tm_hm_move(i).is_some()) => words("gText_TeachWhichPokemon"),
+        Mode::UseItem if team.tutor.is_some() || team.item.is_some_and(|i| data.tm_hm_move(i).is_some()) => words("gText_TeachWhichPokemon"),
         Mode::UseItem => words("gText_UseOnWhichPokemon"),
         Mode::TeachAsk(_) | Mode::TeachStop(_) => {
             let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
@@ -389,7 +389,11 @@ pub(super) fn draw(
                 gender: start_menu::gender(data, p),
                 status: if p.hp == 0 { Some("FNT") } else { start_menu::status_word(p.status) },
                 portrait: Some(portraits.picture(i)),
-                tag: (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+                // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
+                tag: match team.tutor {
+                    Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
+                    None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+                },
             };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp

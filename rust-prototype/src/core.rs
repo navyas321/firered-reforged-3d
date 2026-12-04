@@ -153,6 +153,13 @@ pub struct Data {
     /// word. A kind with no bit has no entry.
     #[serde(default)]
     pub tmhm_learnsets: HashMap<u16, [u32; 2]>,
+    /// Which move tutors a kind can learn from (sTutorLearnsets, tutor_learnsets.h): a bit per tutor number (the order of `tutor_moves`).
+    /// A kind with no bit has no entry.
+    #[serde(default)]
+    pub tutor_learnsets: HashMap<u16, u16>,
+    /// The move each tutor number teaches (sTutorMoves, tutor_learnsets.h): MEGA PUNCH 0, SWORDS DANCE 1 ... SUBSTITUTE 14.
+    #[serde(default)]
+    pub tutor_moves: Vec<u16>,
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
@@ -239,6 +246,14 @@ impl Data {
     pub fn can_learn_tmhm(&self, species: u16, tm: usize) -> bool {
         let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
         tm < 64 && words[tm / 32] & (1 << (tm % 32)) != 0
+    }
+    /// CanLearnTutorMove (party_menu.c 1907): whether the kind can learn the move of tutor number `tutor` (0 is MEGA PUNCH, 9 SOFTBOILED).
+    pub fn can_learn_tutor(&self, species: u16, tutor: usize) -> bool {
+        self.tutor_learnsets.get(&species).is_some_and(|bits| tutor < 16 && bits & (1 << tutor) != 0)
+    }
+    /// GetTutorMove (party_menu.c 1895): the move tutor number `tutor` teaches.
+    pub fn tutor_move(&self, tutor: usize) -> Option<u16> {
+        self.tutor_moves.get(tutor).copied()
     }
     /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
     pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
@@ -1219,6 +1234,8 @@ impl Events {
         Ok(true)
     }
 }
+/// MAX_COINS (constants/coins.h): the COIN CASE holds up to 9999.
+pub const MAX_COINS: u16 = 9999;
 /// NUM_TEMP_FLAGS and NUM_TEMP_VARS (event_data.c 11-14; constants/flags.h 10-, vars.h 7-): flags 0x00 to 0x1F, vars 0x4000 to 0x400F.
 const TEMP_FLAGS: usize = 0x20;
 const TEMP_VARS: usize = 0x10;
@@ -1248,6 +1265,9 @@ pub struct State {
     /// then takes the player to the last healing place (escape::destination).
     #[serde(default)]
     pub escape_warp: Option<EscapeWarp>,
+    /// FireRed's dynamic warp (see lib.rs Game::dynamic_warp): where a lift's doors lead. Absent in an older save: None.
+    #[serde(default)]
+    pub dynamic_warp: Option<EscapeWarp>,
     /// The moves Pokemon passed in a version that taught none (0.4.0) are owed (learn::catch_up). Absent
     /// in older saves, so the catch-up runs once when one loads; a new game starts with it done.
     #[serde(default)]
@@ -1292,6 +1312,9 @@ pub struct State {
     /// gSaveBlock1Ptr->registeredItem (item_menu.c): the key item the BAG's REGISTER put on SELECT; 0 none. Absent in an older save.
     #[serde(default)]
     pub registered_item: u16,
+    /// gSaveBlock1Ptr->coins (coins.c; the Game Corner's COINS). Absent in a save made before the Game Corner: 0 coins.
+    #[serde(default)]
+    pub coins: u16,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1645,6 +1668,25 @@ impl State {
     pub fn remove_money(&mut self, amount: u32) {
         self.money = self.money.saturating_sub(amount);
     }
+    /// AddCoins (coins.c 21-37): FALSE, and nothing added, when the case already holds MAX_COINS; else the amount is added
+    /// and the total stops at MAX_COINS. The sum is a 16 bit one as FireRed's `coins += toAdd` is (its overflow check compares
+    /// ints, so it never sees a wrap): no script adds enough for it to matter.
+    pub fn add_coins(&mut self, amount: u16) -> bool {
+        if self.coins >= MAX_COINS {
+            return false;
+        }
+        self.coins = self.coins.wrapping_add(amount).min(MAX_COINS);
+        true
+    }
+    /// RemoveCoins (coins.c 39-47): TRUE and the coins taken when the case holds at least that many; else FALSE and no change.
+    pub fn remove_coins(&mut self, amount: u16) -> bool {
+        if self.coins >= amount {
+            self.coins -= amount;
+            true
+        } else {
+            false
+        }
+    }
     /// field_specials.c RunMassageCooldownStepCounter, run on every step the player takes (field_control_avatar.c
     /// :220): Daisy's grooming cooldown (VAR_MASSAGE_COOLDOWN_STEP_COUNTER, 0x4025) counts up to 500.
     pub fn massage_step(&mut self) -> Result<(), String> {
@@ -1698,6 +1740,8 @@ impl State {
     pub fn whiteout(&mut self, data: &Data) -> Result<u32, String> {
         let loss = self.whiteout_money_loss();
         self.remove_money(loss);
+        // Overworld_ResetStateAfterWhitingOut: the light FLASH made is put out.
+        crate::flash::reset(self);
         self.heal_party(data)?;
         Ok(loss)
     }
@@ -1773,6 +1817,7 @@ impl State {
             moves_caught_up: true,
             respawn: default_respawn(),
             escape_warp: None,
+            dynamic_warp: None,
             met_here: Default::default(),
             rules: Some(Rules::modern()),
             play: None,
@@ -1783,6 +1828,7 @@ impl State {
             pc_items: starting_pc_items(),
             saved_music: 0,
             registered_item: 0,
+            coins: 0,
             pc_box_to_send_mon: 0,
         }
     }
@@ -2321,6 +2367,27 @@ mod repel_tests {
         let loaded: Rules = serde_json::from_value(saved).unwrap();
         assert_eq!(loaded.catch_formula, None);
     }
+    /// The COIN CASE's coins are saved, and a save made before the Game Corner (no `coins` in it) loads with none; AddCoins stops at
+    /// 9999 and refuses a full case, RemoveCoins refuses more than the case holds.
+    #[test]
+    fn coins_are_saved_an_older_save_loads_with_none_and_the_case_stops_at_9999() {
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        assert_eq!(state.coins, 0);
+        assert!(state.add_coins(9990));
+        assert!(state.add_coins(50), "room for some: the total stops at the top");
+        assert_eq!(state.coins, super::MAX_COINS);
+        assert!(!state.add_coins(1), "a full case takes nothing");
+        assert!(state.remove_coins(9999) && state.coins == 0);
+        assert!(!state.remove_coins(1) && state.coins == 0);
+        state.coins = 123;
+        let mut json: serde_json::Value = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["coins"], 123);
+        json.as_object_mut().unwrap().remove("coins");
+        let old: State = serde_json::from_value(json).unwrap();
+        assert_eq!(old.coins, 0, "an older save has no coins");
+    }
+
     #[test]
     fn whiteout_uses_badges_top_level_money_cap_and_heals() {
         let data = Data::source();

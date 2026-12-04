@@ -48,6 +48,7 @@ fn leave(team: &mut Team) {
     team.open = false;
     team.just_closed = true;
     team.item = None;
+    team.tutor = None;
     team.mode = Mode::List;
     team.note = None;
     team.pages.clear();
@@ -187,6 +188,11 @@ fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
     if state.party.get(slot).is_none_or(|m| m.species == 0) {
         return Then::Stay;
     }
+    // A move tutor's lesson (TryTutorSelectedMon): the tutor's move, taught as a TM's is.
+    if let Some(tutor) = team.tutor {
+        tutor_begin(team, state, data, runnable, tutor, slot);
+        return Then::Stay;
+    }
     // A TM or HM is taught (ItemUseCB_TMHM), not worked out by the effect table.
     if data.tm_hm_move(item).is_some() {
         teach_begin(team, state, data, runnable, item, slot);
@@ -268,6 +274,34 @@ fn teach_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
     }
 }
 
+/// TryTutorSelectedMon (party_menu.c 5391): not compatible (CanLearnTutorMove), knows it already, learns it at once into a free slot, or
+/// asks. The screen closes after the first two lines, as after a TM's.
+fn tutor_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, tutor: usize, slot: usize) {
+    let Some(mv) = data.tutor_move(tutor) else { return };
+    let mon = &state.party[slot];
+    let name = name_of(data, mon);
+    let move_name = super::pokemon_screen::move_name(data, mv);
+    if !data.can_learn_tutor(mon.species, tutor) {
+        say(team, words(data, "gText_PkmnCantLearnMove", &name, &move_name));
+    } else if mon.moves.contains(&mv) {
+        say(team, words(data, "gText_PkmnAlreadyKnows", &name, &move_name));
+    } else if !runnable.contains(&mv) {
+        // A move the battles cannot run yet is not learned (learn.rs): said, and the lesson is not taken.
+        say(team, vec![format!("{name} can't learn {move_name} in this version yet.")]);
+    } else {
+        team.teaching = Some((slot, super::team_screen::TUTOR_ITEM, mv));
+        if mon.moves.contains(&0) {
+            finish_teach(team, state, data, None);
+        } else {
+            // "{1} wants to learn the move {2}. However, {1} already knows four moves." and then the question.
+            let mut pages = replace_pages(team, state, data);
+            pages.pop();
+            team.after_note = Some(Mode::TeachAsk(true));
+            say(team, pages);
+        }
+    }
+}
+
 /// The three pages of gText_PkmnNeedsToReplaceMove: the first two are said, the last is the question, asked on YES / NO.
 fn replace_pages(team: &Team, state: &State, data: &Data) -> Vec<String> {
     let Some((slot, _, mv)) = team.teaching else { return Vec::new() };
@@ -293,9 +327,14 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
             lines.extend(words(data, "gText_12PoofForgotMove", &name, &old).into_iter().map(|p| p.replace("{STR_VAR_1}", &name)));
         }
     }
-    mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LearnTmhm);
-    if !tm_case::is_hm_item(data, item) {
-        state.bag.remove(data, item, 1);
+    if item == super::team_screen::TUTOR_ITEM {
+        // A tutor's lesson (Task_LearnNextMoveOrClosePartyMenu, LEARN_VIA_TUTOR): no friendship, no item, and the script's answer is TRUE.
+        let _ = state.events.var_set(0x800d, 1);
+    } else {
+        mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LearnTmhm);
+        if !tm_case::is_hm_item(data, item) {
+            state.bag.remove(data, item, 1);
+        }
     }
     lines.push(iu::expand(iu::word(data, "gText_PkmnLearnedMove3"), &name, &move_name));
     team.mode = Mode::UseItem;
@@ -668,5 +707,53 @@ mod tests {
         press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert_eq!(lines(&team), vec!["GEODUDE did not learn the move ROCK TOMB.".to_string()]);
         assert!(state.bag.has(&data, tm, 1) && state.party[slot].moves[0] == data.ids["MOVE_TACKLE"]);
+    }
+    /// A move tutor's lesson (the Celadon SOFTBOILED tutor: tutor number 9), through the chooser the script opens: a kind that is not
+    /// on the tutor's list (PIDGEY) and one that knows the move are told so and the screen closes with the script's answer FALSE; a CHANSEY
+    /// learns it into a free slot with no friendship change and no item used, the answer is TRUE and the screen closes. A four-move
+    /// Pokemon takes the TM's question (shared code); a cancel leaves FALSE.
+    #[test]
+    fn a_move_tutor_teaches_his_move_to_a_kind_on_his_list_and_answers_true() {
+        let (data, mut state, run) = setup();
+        let soft_boiled = data.ids["MOVE_SOFT_BOILED"];
+        assert_eq!(data.tutor_move(9), Some(soft_boiled));
+        let mut rng = firered_native_prototype::core::Rng { state: 5, calls: 0 };
+        let mut chansey = Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHANSEY"], 5, 15, Some(9), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        chansey.moves = [data.ids["MOVE_POUND"], 0, 0, 0];
+        chansey.friendship = 70;
+        state.party.push(chansey);
+        let slot = state.party.len() - 1;
+        assert!(data.can_learn_tutor(data.ids["SPECIES_CHANSEY"], 9) && !data.can_learn_tutor(data.ids["SPECIES_PIDGEY"], 9));
+        let open = |team: &mut Team, state: &mut State, cursor: usize| {
+            state.events.var_set(0x800d, 0).unwrap();
+            team.open_for_tutor(9);
+            team.cursor = cursor;
+        };
+        // PIDGEY (slot 1) is not on his list: FireRed's words, the screen closes, FALSE.
+        let mut team = Team::default();
+        open(&mut team, &mut state, 1);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &run), Then::Stay);
+        assert_eq!(lines(&team), vec!["PIDGEY and SOFTBOILED are not compatible.".to_string(), "SOFTBOILED can't be learned.".to_string()]);
+        let mut left = Then::Stay;
+        while team.open {
+            left = press(&mut team, Press::Confirm, &mut state, &data, &run);
+        }
+        assert_eq!((left, state.events.var_get(0x800d).unwrap(), team.tutor), (Then::Left, 0, None));
+        // B at the chooser: nothing taught, FALSE.
+        open(&mut team, &mut state, slot);
+        assert_eq!(press(&mut team, Press::Back, &mut state, &data, &run), Then::Left);
+        assert_eq!(state.events.var_get(0x800d).unwrap(), 0);
+        // CHANSEY learns it: no friendship change, the answer TRUE, the screen closes after the line.
+        open(&mut team, &mut state, slot);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["CHANSEY learned SOFTBOILED!".to_string()]);
+        assert_eq!((state.party[slot].moves[1], state.party[slot].friendship, state.events.var_get(0x800d).unwrap()), (soft_boiled, 70, 1));
+        dismiss(&mut team, &mut state, &data, &run);
+        assert!(!team.open && team.tutor.is_none() && team.item.is_none());
+        // Knowing it already: FireRed's line, FALSE.
+        open(&mut team, &mut state, slot);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(lines(&team), vec!["CHANSEY already knows SOFTBOILED.".to_string()]);
+        assert_eq!(state.events.var_get(0x800d).unwrap(), 0);
     }
 }

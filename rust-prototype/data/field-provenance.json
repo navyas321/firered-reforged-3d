@@ -1271,7 +1271,7 @@
   },
   "status": "Original macro-assembled field data. Native text adapter; new VM behaviour unverified.",
   "bytes": 128252,
-  "labels": 9731,
-  "texts": 4580,
+  "labels": 9832,
+  "texts": 4625,
   "handlers": 213
 }
