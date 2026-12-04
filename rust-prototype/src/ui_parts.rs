@@ -38,8 +38,7 @@ fn round(r: f32) -> BorderRadius {
 
 /// A shadow list with the move halo as its last entry (`pulse_move_halos` keeps that entry the one it moves).
 fn with_halo(mut base: BoxShadow, alpha: f32) -> BoxShadow {
-    let (r, g, b) = t::MOVE_HALO;
-    base.0.push(ShadowStyle { color: Color::srgba_u8(r, g, b, (alpha * 255.) as u8), x_offset: px(0.), y_offset: px(0.), spread_radius: px(t::MOVE_HALO_SPREAD), blur_radius: px(t::MOVE_HALO_BLUR) });
+    base.0.push(ShadowStyle { color: t::move_halo(alpha), x_offset: px(0.), y_offset: px(0.), spread_radius: px(t::MOVE_HALO_SPREAD), blur_radius: px(t::MOVE_HALO_BLUR) });
     base
 }
 
@@ -55,8 +54,7 @@ pub fn halo_alpha(secs: f32) -> f32 {
 
 /// The halo's soft pulse: only its colour's alpha changes (the layout never moves).
 pub fn pulse_move_halos(time: Res<Time<Real>>, mut halos: Query<&mut BoxShadow, With<MoveHalo>>) {
-    let (r, g, b) = t::MOVE_HALO;
-    let want = Color::srgba_u8(r, g, b, (halo_alpha(time.elapsed_secs()) * 255.) as u8);
+    let want = t::move_halo(halo_alpha(time.elapsed_secs()));
     for mut s in &mut halos {
         if let Some(last) = s.0.last_mut() {
             if last.color != want {
