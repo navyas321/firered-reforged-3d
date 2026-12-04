@@ -229,6 +229,7 @@ pub(super) struct BattleFlowSmoke {
     timed_case: Option<usize>,
     case_began: u32,
     stage_frames: u32,
+    said_at: u64,
     /// The failed catch or run has shown its line; now leave by running.
     then_run: bool,
     shots: Vec<String>,
@@ -663,8 +664,9 @@ pub(super) fn drive(
         }
     }
     // Where the run stands every ten seconds or so, so a run that stops names the step it stood at (the errors log).
-    if sm.frames % 600 == 0 {
-        eprintln!("[battle-flow] frame {} stage {:?} case {} battle active {} waiting for a button {} last line {:?}", sm.frames, sm.stage, tag, battle.active, director.waiting_for_button(), director.player.shown.last());
+    if sm.frames % 600 == 0 || sm.frames == 1 || sm.frames == 30 || sm.frames % 10 == 0 && clocks.0.elapsed_secs() as u64 / 10 != sm.said_at {
+        sm.said_at = clocks.0.elapsed_secs() as u64 / 10;
+        eprintln!("[battle-flow] {:.1}s frame {} stage {:?} case {} battle active {} waiting for a button {} last line {:?}", clocks.0.elapsed_secs(), sm.frames, sm.stage, tag, battle.active, director.waiting_for_button(), director.player.shown.last());
     }
     match sm.stage {
         Stage::Starter => {
