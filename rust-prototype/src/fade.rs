@@ -8,6 +8,13 @@ use bevy::prelude::*;
 pub const HOLD_MAX: f32 = 0.6;
 /// How long the lift takes (s), at game speed 1x.
 pub const LIFT: f32 = 0.25;
+/// The longest the screen stays dark for the arriving people's models and the arriving map's Let's Go scenes (s, from the arrival). The code cannot tell a disk's speed:
+/// what it knows is that the place itself is held 0.6 s at most, that a model of a person is one small file, and that a model that
+/// cannot load is marked failed (`models::watch_loads`) so nothing waits for it. Two seconds covers a cold disk, and a slow
+/// one never traps the player: the lift starts, and the person appears when ready (no block stands in for it).
+pub const MODELS_HOLD_MAX: f32 = 2.0;
+/// Outdoors, the people this near the player (cells) are in the picture and held for; indoors every person is.
+const VIEW_CELLS: f32 = 14.;
 /// A frame slower than this is still the new place being built.
 const SLOW_FRAME: f32 = 0.025;
 /// Frames drawn at a normal pace before the lift starts.
@@ -27,6 +34,10 @@ pub(super) struct Fade {
 }
 
 impl Fade {
+    /// No fade is on the screen (its darkness was removed).
+    pub fn lifted(&self) -> bool {
+        self.root.is_none()
+    }
     /// The darkness now, 0 to 1 (0 when no fade is running).
     pub fn alpha(&self) -> f32 {
         match (self.root, self.lift) {
@@ -39,7 +50,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server): (Res<super::models::SceneResidency>, Res<AssetServer>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -65,7 +76,10 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         None => {
             fade.dark += dt;
             fade.calm = if dt < SLOW_FRAME { fade.calm + 1 } else { 0 };
-            if fade.calm >= CALM_FRAMES || fade.dark >= HOLD_MAX {
+            // The arriving map's Let's Go scenes count like a person's model: waited for, no longer than the same hold.
+            let scenes = if p.letsgo_scenery && !s.world.map(&s.game.map).indoor { residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) } else { 0 };
+            let waiting = people_waiting(&people, &s, VIEW_CELLS) + scenes;
+            if lifts(fade.calm, fade.dark, waiting) {
                 fade.lift = Some(0.);
             }
         }
@@ -85,6 +99,21 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
     if let Ok(mut fill) = fills.get_mut(root) {
         fill.0 = (if fade.white { Color::WHITE } else { Color::BLACK }).with_alpha(a);
     }
+}
+
+/// The people of the arriving map in the picture whose models are still loading: indoors all of them, outdoors those within
+/// `view` cells of the player.
+fn people_waiting(people: &Query<(&super::models::Character, &Transform)>, s: &super::Simulation, view: f32) -> usize {
+    let indoors = s.world.map(&s.game.map).indoor;
+    people
+        .iter()
+        .filter(|(c, t)| c.person_pending() && (indoors || t.translation.xz().distance(s.displayed.xz()) <= view))
+        .count()
+}
+/// When the dark lifts: the place has drawn two frames at a normal pace, or it was held its longest; and the people in the
+/// picture are loaded (`waiting` 0), or the people's own longest hold has passed.
+pub(super) fn lifts(calm: u32, dark: f32, waiting: usize) -> bool {
+    (calm >= CALM_FRAMES || dark >= HOLD_MAX) && (waiting == 0 || dark >= MODELS_HOLD_MAX)
 }
 
 #[cfg(test)]

@@ -152,7 +152,7 @@
     "TOWN_MAP": {"kind": "thing", "flat": "map", "room_has": "town map", "why": "A thing lying on a table, not a person (BL-3184, THINGS-not-people). Where the built room already has a town map on that cell or beside it, nothing is drawn; else a flat picture lying on what the cell holds: the room's table at its height, or the floor."},
     "FOSSIL": {"kind": "thing", "object": "fossil", "why": "Let's Go's own fossil (field/buildmodel obj_fossil01, 0.64 m across, a little under a cell); the DOME and the HELIX are one picture in FireRed and are one model here (BL-3184)."},
     "OLD_AMBER": {"kind": "thing", "object": "amber", "why": "Let's Go's own amber (field/buildmodel obj_amber01, 0.29 m long); drawn lying on what the cell holds (BL-3184)."},
-    "SS_ANNE": {"kind": "thing", "with": "area"},
+    "SS_ANNE": {"kind": "thing", "with": "area", "why": "The ship of Vermilion's harbour is drawn by ss_anne_screen.rs, not by the people's update: Let's Go's own ship (t006r0301_00, named once there as LETS_GO_SHIP) when the player's models hold it, else a plain hull the game builds until scenery reaches Vermilion. It slides out on FireRed's frames (ss_anne_scene.rs). 0.13.0 T-4."},
     "VAR_0": {"kind": "person", "variable": "VAR_OBJ_GFX_ID_0"},
     "PIDGEY": {"kind": "pokemon", "pokemon": "SPECIES_PIDGEY"},
     "CLEFAIRY": {"kind": "pokemon", "pokemon": "SPECIES_CLEFAIRY"},

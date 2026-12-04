@@ -128,7 +128,8 @@ pub(super) fn update(
             _ => None,
         };
         let rate_factor = table.map_or(1., |t| {
-            let modified = RateModifiers::from_party(&session.data, &session.state).threshold(t.rate, false).max(1);
+            let modifiers = RateModifiers { cycling: s.game.mount.is_some(), ..RateModifiers::from_party(&session.data, &session.state) };
+            let modified = modifiers.threshold(t.rate, false).max(1);
             f32::from(t.rate) * 16. / f32::from(modified)
         });
         // Walk / hop / static and speed from the imported model; a kind without one (drawn as a

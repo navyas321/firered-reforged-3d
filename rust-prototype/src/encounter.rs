@@ -98,7 +98,7 @@ impl RateModifiers {
                 Some(35) => 2,
                 _ => 0,
             },
-            // Cycling has no native avatar state yet; running is not cycling.
+            // Cycling is the player's avatar state (Game::mount): the callers set it; running is not cycling.
             ..Self::default()
         }
     }

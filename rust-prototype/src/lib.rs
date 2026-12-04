@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod escape;
 pub mod fishing;
 pub mod added_moves;
 pub mod battle;
@@ -16,9 +17,11 @@ pub mod controls_guide;
 pub mod core;
 pub mod encounter;
 pub mod field;
+pub mod field_move;
 pub mod free;
 pub mod gait;
 pub mod game_flags;
+pub mod gym_beams;
 pub mod intro;
 pub mod item_use;
 pub mod learn;
@@ -33,14 +36,17 @@ pub mod roam;
 pub mod shops;
 pub mod talk;
 pub mod tm_case;
+pub mod riding;
 pub mod route;
 pub mod show;
 pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;
 pub mod heal_scene;
+pub mod item_pc;
 pub mod pc_menu;
 pub mod teleporter_scene;
+pub mod ss_anne_scene;
 pub mod rooms;
 #[cfg(test)]
 mod water_rule;
@@ -312,6 +318,17 @@ pub struct Map {
     #[serde(default)]
     pub map_type: String,
     pub allow_running: bool,
+    /// FireRed's `allow_escaping` (the map header's allowEscaping bit: "Escape Rope and Dig"): the ESCAPE ROPE and DIG work
+    /// here. Read from each map's own data by the import; an import from before it has false everywhere.
+    #[serde(default)]
+    pub allow_escaping: bool,
+    /// FireRed's `allow_cycling` (the map header's bikingAllowed, Overworld_IsBikingAllowed): the BICYCLE and a ridden Pokemon
+    /// are allowed here. False for an import from before riding.
+    #[serde(default)]
+    pub allow_cycling: bool,
+    /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
+    #[serde(default)]
+    pub region_section: String,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
     pub music: u16,
@@ -469,6 +486,14 @@ pub fn surfable_behavior(b: u16) -> bool {
 pub const MB_WATERFALL: u16 = 0x13;
 
 impl Map {
+    /// IsMapTypeOutdoors (overworld.c 1228): a route, a town, a city, the sea route and underwater. An import with no map
+    /// types reads its indoor flag.
+    pub fn outdoors(&self) -> bool {
+        if self.map_type.is_empty() {
+            return !self.indoor;
+        }
+        matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
+    }
     /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
     /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
     pub fn water(&self, p: Cell) -> bool {
@@ -620,6 +645,9 @@ impl Map {
             indoor: false,
             map_type: String::new(),
             allow_running: true,
+            allow_escaping: false,
+            allow_cycling: false,
+            region_section: String::new(),
             music: 0,
             props: vec![],
             npcs: vec![],
@@ -784,6 +812,10 @@ impl Motion {
 }
 #[derive(Clone, Debug)]
 pub struct Game {
+    /// FireRed's escape warp (gSaveBlock1Ptr->escapeWarp): the outdoor cell in front of the door last entered from the
+    /// outdoors into a place that is not (UpdateEscapeWarp). The ESCAPE ROPE and DIG take the player there. The save keeps
+    /// it (core::State::escape_warp); None until a door has been taken.
+    pub escape_warp: Option<(String, Cell)>,
     /// The player's name for the lines the Game says itself (the scripts-off Route 1 POTION); the field keeps it the
     /// save's (core::State::player_name).
     pub player_name: String,
@@ -811,6 +843,9 @@ pub struct Game {
     pub inventory: HashMap<String, u16>,
     pub ticks: u64,
     pub last_collision: Collision,
+    /// The Pokemon the player rides (FireRed's bike avatar state, riding.rs): set by the BICYCLE or RIDE, cleared by the same use
+    /// again or by a warp into a map that does not allow cycling; it moves at the mount's speed.
+    pub mount: Option<riding::Mount>,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
     pub body: Option<[f32; 2]>,
     turn_ticks: u8,
@@ -836,6 +871,7 @@ impl Game {
     pub fn new(world: &World, id: &str) -> Self {
         let position = world.map(id).spawn;
         Self {
+            escape_warp: None,
             map: id.into(),
             position,
             facing: SOUTH,
@@ -855,6 +891,7 @@ impl Game {
             inventory: HashMap::new(),
             ticks: 0,
             last_collision: Collision::None,
+            mount: None,
             turn_ticks: 0,
             continuous: false,
             pending_potion: false,
@@ -870,9 +907,27 @@ impl Game {
     pub fn body_pos(&self) -> [f32; 2] {
         self.body.filter(|b| free::cell(*b) == self.position).unwrap_or([self.position.0 as f32, self.position.1 as f32])
     }
+    /// Riding is allowed where the player stands: the map's header allows cycling and the tile does not forbid it
+    /// (FieldUseFunc_Bike: Overworld_IsBikingAllowed and IsBikingDisallowedByPlayer; MB_RUNNING_DISALLOWED).
+    pub fn can_ride_here(&self, world: &World) -> bool {
+        let m = world.map(&self.map);
+        m.allow_cycling && riding::bike_tile(m.behavior(self.position)) != riding::BikeTile::Forbidden
+    }
+    /// GetOnOffBike, getting on: false (nothing changes) where riding is not allowed.
+    pub fn get_on(&mut self, world: &World, mount: riding::Mount) -> bool {
+        if !self.can_ride_here(world) {
+            return false;
+        }
+        self.mount = Some(mount);
+        true
+    }
     pub fn tick(&mut self, world: &World, input: Input) {
         self.body = None;
         self.ticks += 1;
+        // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
+        if self.mount.is_some() && !world.map(&self.map).allow_cycling {
+            self.mount = None;
+        }
         if let Some(m) = &mut self.motion {
             m.ticks += 1;
             if m.ticks >= m.duration {
@@ -906,14 +961,23 @@ impl Game {
         if ![NORTH, SOUTH, EAST, WEST].contains(&d) && !(self.allow_diagonal && diagonal) {
             return;
         }
-        // CheckMovementInputNotOnBike: a fresh direction turns in place; continuous movement can turn directly.
+        // CheckMovementInputNotOnBike: a fresh direction turns in place; continuous movement can turn directly. On the bike
+        // (BikeInputHandler_Normal, _Turning) the same input is BikeTransition_TurnDirection = PlayerFaceDirection, one frame
+        // with no wait: he faces it and moves on the next tick.
         if d != self.facing && !self.continuous {
             self.facing = d;
-            self.turn_ticks = 7;
+            self.turn_ticks = if self.mount.is_some() { 0 } else { 7 };
             return;
         }
         self.facing = d;
         self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        // GetBikeCollisionAt: the bike rides onto cracked ice whatever else the tile's collision says.
+        if self.mount.is_some() {
+            let ahead = world.destination(&self.map, self.position.offset(d));
+            if ahead.is_some_and(|(m, c)| riding::bike_tile(world.map(&m).behavior(c)) == riding::BikeTile::Passes) {
+                self.last_collision = Collision::None;
+            }
+        }
         let distance = if self.last_collision == Collision::Ledge {
             2
         } else {
@@ -932,10 +996,18 @@ impl Game {
         if distance == 2 && !world.map(&target).walkable(to) {
             return;
         }
+        // GetBikeCollisionAt: a tile that forbids biking is impassable for the bike.
+        if self.mount.is_some() && riding::bike_tile(world.map(&target).behavior(to)) == riding::BikeTile::Forbidden {
+            self.continuous = false;
+            return;
+        }
         let running = input.run
             && self.running_shoes
             && world.map(&self.map).allow_running
             && world.map(&self.map).behavior(self.position) != 0x0a;
+        // Riding moves at the mount's own speed (PlayerWalkFast at the bicycle's, the run's below the line), whatever the B button
+        // says; a ledge is jumped as on foot.
+        let ridden = self.mount.map(riding::Mount::ticks_per_tile);
         self.motion = Some(Motion {
             from: self.position,
             to,
@@ -943,6 +1015,8 @@ impl Game {
             ticks: 0,
             duration: if distance == 2 {
                 32
+            } else if let Some(t) = ridden {
+                if diagonal { u8::try_from(u16::from(t) * 23 / 16).unwrap_or(u8::MAX) } else { t }
             } else if diagonal {
                 if running { 11 } else { 23 }
             } else if running {
@@ -967,6 +1041,7 @@ impl Game {
             .iter()
             .find(|w| w.at == self.position)
         {
+            self.update_escape_warp(world, &w.map);
             self.map = w.map.clone();
             self.position = w.to;
             self.warps = self.warps.wrapping_add(1);
@@ -988,6 +1063,15 @@ impl Game {
             }
             self.update_elevation(world);
             self.continuous = false;
+        }
+    }
+    /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into
+    /// one that is not (and not out of VIRIDIAN FOREST), the escape warp is the warp's own cell, one cell south of it unless
+    /// the player faces south as he takes it (the cell in front of a door).
+    fn update_escape_warp(&mut self, world: &World, to: &str) {
+        if world.map(&self.map).outdoors() && !world.map(to).outdoors() && self.map != "viridian_forest" {
+            let delta = i32::from(self.facing != SOUTH);
+            self.escape_warp = Some((self.map.clone(), Cell(self.position.0, self.position.1 + delta)));
         }
     }
     pub fn interact(&mut self, world: &World) {
