@@ -82,8 +82,23 @@ pub(super) fn height_weight(data: &Data, species: u16) -> (String, String) {
 }
 /// `height_weight` for a kind's form.
 pub(super) fn height_weight_of(data: &Data, species: u16, form: u8) -> (String, String) {
+    if let Some(mega) = mega_look(form) {
+        return height_weight_dm_hg((mega.height_m * 10.0).round() as u32, mega.weight_hg() as u32);
+    }
     let Some(s) = data.kind_row(species, form) else { return ("?'??\"".into(), "????.? lbs.".into()) };
-    let (dm, hg) = (u32::from(s.height_dm), u32::from(s.weight_hg));
+    height_weight_dm_hg(u32::from(s.height_dm), u32::from(s.weight_hg))
+}
+
+/// The look codes from here up are Mega Evolutions: `MEGA_LOOK` + the form's place in the table (MG-14); below it the regional forms (FV-8).
+pub(super) const MEGA_LOOK: u8 = 100;
+
+/// The Mega form a look code stands for, when it is one.
+pub(super) fn mega_look(code: u8) -> Option<&'static firered_native_prototype::mega::Form> {
+    code.checked_sub(MEGA_LOOK).and_then(|i| firered_native_prototype::mega::forms().get(usize::from(i)))
+}
+
+/// Height (decimetres) and weight (hectograms) as the page writes them.
+fn height_weight_dm_hg(dm: u32, hg: u32) -> (String, String) {
     // pokedex.c: inches = height * 10000 / 254 and pounds = weight * 100000 / 4536, rounded at the last digit.
     let round = |v: u32| if v % 10 >= 5 { v / 10 + 1 } else { v / 10 };
     let inches = round(dm * 10000 / 254);
@@ -162,7 +177,22 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
 pub(super) fn forms_shown(session: &persistence::Session, species: u16) -> Vec<u8> {
     let mut forms = vec![0];
     forms.extend(session.state.pokedex.forms_seen(species).into_iter().filter(|f| session.data.forms.has(species, *f)));
+    // MG-14: a Mega Evolution seen is a look of its kind's page too, after the regional forms, in the table's order.
+    let kind = super::models::species_key(&session.data, species);
+    for (i, f) in firered_native_prototype::mega::forms().iter().enumerate() {
+        if f.kind_key == kind && session.state.pokedex.has_look(&f.key) {
+            forms.push(MEGA_LOOK + i as u8);
+        }
+    }
     forms
+}
+
+/// The model key of a kind's look: a Mega's own (its kind's while that model is missing), else the regional form's.
+pub(super) fn form_model_key(data: &Data, species: u16, form: u8) -> String {
+    match mega_look(form) {
+        Some(f) => super::models::drawn_key(&f.key, &super::models::species_key(data, species)),
+        None => super::models::species_form_key(data, species, form),
+    }
 }
 
 /// What the screen shows now.
@@ -190,9 +220,17 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
     let panel = if seen || caught {
         let (h, w) = height_weight_of(data, id, form);
         let category = data.text.dex_categories.get(&number.to_string()).cloned().unwrap_or_default();
+        // A Mega Evolution's page: its own name and types (MG-14) where the kind's category stands.
+        let (title, line) = match mega_look(form) {
+            Some(f) => {
+                let types: Vec<&str> = if f.types[0] == f.types[1] { vec![firered_native_prototype::move_looks::type_name_of(f.types[0])] } else { vec![firered_native_prototype::move_looks::type_name_of(f.types[0]), firered_native_prototype::move_looks::type_name_of(f.types[1])] };
+                (f.shown_name(&name(id)), format!("TYPE {}", types.join(" / ")))
+            }
+            None => (firered_native_prototype::forms::full_name(&name(id), form), format!("{category} POKéMON")),
+        };
         vec![
-            firered_native_prototype::forms::full_name(&name(id), form),
-            format!("{category} POKéMON"),
+            title,
+            line,
             format!("HT {h}"),
             format!("WT {w}"),
             if caught { data.text.dex_descriptions.get(&number.to_string()).cloned().unwrap_or_default() } else { String::new() },
@@ -253,7 +291,7 @@ pub(super) fn draw(
     let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
     // The highlighted kind, when caught: its live model (BL-3025 point 5) once it is framed.
     let highlighted = dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
-    dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| super::models::species_form_key(&session.data, id, shown.form));
+    dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| form_model_key(&session.data, id, shown.form));
     let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
     let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
     if dex.drawn.as_ref() == Some(&state) {
@@ -268,7 +306,7 @@ pub(super) fn draw(
     let data = &session.data;
     let list = dex_list(data, session.state.national_pokedex_enabled());
     let highlighted = list.iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
-    let picture = model.or_else(|| highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_form_key(data, id, shown.form))));
+    let picture = model.or_else(|| highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &form_model_key(data, id, shown.form))));
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
@@ -357,6 +395,29 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MG-14, FV-8: a Mega Evolution seen is a look on its kind's page (never a number of its own), after the regional forms, in the
+    /// table's order, with its own height and weight written as the page writes them; a save from before it loads unchanged.
+    #[test]
+    fn a_seen_mega_is_a_look_on_its_kinds_page_and_an_old_save_loads_unchanged() {
+        let data = Data::source();
+        let mut st = State::new(&data, 1, 1);
+        st.pokedex.see_look("charizard_mega_y");
+        st.pokedex.see_look("charizard_mega_x");
+        st.pokedex.see_look("charizard_mega_x");
+        assert_eq!(st.pokedex.looks.len(), 2, "seen once");
+        let codes: Vec<u8> = firered_native_prototype::mega::forms().iter().enumerate().filter(|(_, f)| f.kind_key == "charizard" && st.pokedex.has_look(&f.key)).map(|(i, _)| MEGA_LOOK + i as u8).collect();
+        let keys: Vec<&str> = codes.iter().map(|c| mega_look(*c).unwrap().key.as_str()).collect();
+        assert_eq!(keys, ["charizard_mega_x", "charizard_mega_y"], "in the table's order");
+        assert!(mega_look(0).is_none() && mega_look(1).is_none());
+        // Charizard X is 1.7 m and 110.5 kg: 5'07" and 243.6 lbs.
+        let (h, w) = height_weight_of(&data, data.ids["SPECIES_CHARIZARD"], codes[0]);
+        assert_eq!((h.as_str(), w.as_str()), ("5'07\"", "243.6 lbs."));
+        let mut json = serde_json::to_value(&st.pokedex).unwrap();
+        json.as_object_mut().unwrap().remove("looks");
+        let old: firered_native_prototype::core::Pokedex = serde_json::from_value(json).unwrap();
+        assert!(old.looks.is_empty() && old.seen(1) == st.pokedex.seen(1));
+    }
 
     #[test]
     fn the_kanto_list_and_firered_s_units() {

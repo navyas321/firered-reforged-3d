@@ -14,6 +14,77 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, char2glb, anim_names, stride_speed, ride_rule
 
 LAST_DEX = 151
+
+# G1 (MEGA-evolution.md MG-2): the 15 Mega Evolutions Let's Go has. key, the kind it comes from, the pack's form number
+# (pm<dex>_<form>.gfpak: 51 the first Mega form, 52 the second of a kind with two), the row of
+# bin/pokelib/personal/personal_total.bin that holds its stats, types, height and weight, and the stone that makes it.
+# Which pack and which row is which is checked by test_mega_import.py (a Mega's total is its kind's plus 100).
+MEGAS = [
+    ('venusaur_mega', 'venusaur', 3, 51, 850, 'VENUSAURITE'),
+    ('charizard_mega_x', 'charizard', 6, 51, 851, 'CHARIZARDITE X'),
+    ('charizard_mega_y', 'charizard', 6, 52, 852, 'CHARIZARDITE Y'),
+    ('blastoise_mega', 'blastoise', 9, 51, 867, 'BLASTOISINITE'),
+    ('beedrill_mega', 'beedrill', 15, 51, 909, 'BEEDRILLITE'),
+    ('pidgeot_mega', 'pidgeot', 18, 51, 898, 'PIDGEOTITE'),
+    ('alakazam_mega', 'alakazam', 65, 51, 871, 'ALAKAZITE'),
+    ('slowbro_mega', 'slowbro', 80, 51, 896, 'SLOWBRONITE'),
+    ('gengar_mega', 'gengar', 94, 51, 837, 'GENGARITE'),
+    ('kangaskhan_mega', 'kangaskhan', 115, 51, 868, 'KANGASKHANITE'),
+    ('pinsir_mega', 'pinsir', 127, 51, 862, 'PINSIRITE'),
+    ('gyarados_mega', 'gyarados', 130, 51, 869, 'GYARADOSITE'),
+    ('aerodactyl_mega', 'aerodactyl', 142, 51, 863, 'AERODACTYLITE'),
+    ('mewtwo_mega_x', 'mewtwo', 150, 51, 853, 'MEWTWONITE X'),
+    ('mewtwo_mega_y', 'mewtwo', 150, 52, 854, 'MEWTWONITE Y'),
+]
+# V1 (FORMS-regional-and-other-versions.md FV-1): the 18 Alolan forms (pack form 61). key = <kind>_alola; the manifest entry
+# carries form_of (the kind's key) and form 'alola'. key, kind, dex, personal-table row. Checked by test_mega_import.py
+# (the row is Let's Go's own: its types and stats are not the Kanto form's).
+ALOLAN = [
+    ('rattata_alola', 'rattata', 19, 916), ('raticate_alola', 'raticate', 20, 917), ('raichu_alola', 'raichu', 26, 919),
+    ('sandshrew_alola', 'sandshrew', 27, 920), ('sandslash_alola', 'sandslash', 28, 921), ('vulpix_alola', 'vulpix', 37, 922),
+    ('ninetales_alola', 'ninetales', 38, 923), ('diglett_alola', 'diglett', 50, 953), ('dugtrio_alola', 'dugtrio', 51, 954),
+    ('meowth_alola', 'meowth', 52, 924), ('persian_alola', 'persian', 53, 925), ('geodude_alola', 'geodude', 74, 926),
+    ('graveler_alola', 'graveler', 75, 927), ('golem_alola', 'golem', 76, 928), ('grimer_alola', 'grimer', 88, 929),
+    ('muk_alola', 'muk', 89, 930), ('exeggutor_alola', 'exeggutor', 103, 931), ('marowak_alola', 'marowak', 105, 932),
+]
+# Let's Go's type numbers (the same order as the later games, not FireRed's, which has a "???" at 9).
+LG_TYPES = ['NORMAL', 'FIGHTING', 'FLYING', 'POISON', 'GROUND', 'ROCK', 'BUG', 'GHOST', 'STEEL', 'FIRE', 'WATER', 'GRASS',
+            'ELECTRIC', 'PSYCHIC', 'ICE', 'DRAGON', 'DARK', 'FAIRY']
+PERSONAL = 'bin/pokelib/personal/personal_total.bin'
+PERSONAL_SIZE = 84
+
+
+def personal_row(romfs, row):
+    """What Let's Go's personal table says of one row: base stats (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def: the order
+    FireRed's tables use), type names, height in metres (centimetres at 0x24) and weight in kg (hectograms at 0x26)."""
+    d = open(os.path.join(romfs, *PERSONAL.split('/')), 'rb').read()
+    x = d[row * PERSONAL_SIZE:(row + 1) * PERSONAL_SIZE]
+    t = [LG_TYPES[x[6]], LG_TYPES[x[7]]]
+    return dict(base=list(x[:6]), types=t if t[0] != t[1] else t[:1], height_m=int.from_bytes(x[0x24:0x26], 'little') / 100,
+                weight_kg=int.from_bytes(x[0x26:0x28], 'little') / 10)
+
+
+def form_kinds(romfs):
+    """The Alolan forms as importer rows, like mega_kinds."""
+    out = []
+    for key, base, dex, row in ALOLAN:
+        p = personal_row(romfs, row)
+        out.append(dict(key=key, dex=dex, height_m=p['height_m'], weight_kg=p['weight_kg'], base_speed=p['base'][3],
+                        pack='bin/archive/pokemon/pm%04d_61.gfpak' % dex, form_of=base, form='alola',
+                        form_base=p['base'], form_types=p['types']))
+    return out
+
+
+def mega_kinds(romfs, base_kinds):
+    """The Mega Evolutions as importer rows: the kind's own row (dex, speed from the Mega's own base stats) with the
+    Mega's pack, key and the numbers Let's Go lists for it."""
+    out = []
+    for key, base, dex, form, row, stone in MEGAS:
+        p = personal_row(romfs, row)
+        out.append(dict(key=key, dex=dex, height_m=p['height_m'], weight_kg=p['weight_kg'], base_speed=p['base'][3],
+                        pack='bin/archive/pokemon/pm%04d_%02d.gfpak' % (dex, form), mega_of=base, stone=stone,
+                        mega_base=p['base'], mega_types=p['types']))
+    return out
 def drawn_height(native_m):
     """Drawn height in metres (decisions D-16 and D-33). The base is the model's own height as Let's Go
     authored it (first Idle frame, whole body, the same 0.01 scale as the people, so Red is 1.47 m):
@@ -33,6 +104,14 @@ WALK_FLOOR = {
     # D-38: the field walk moves its slime-drip bones FeelerI and FeelerD2 about 1 m down, putting 1-3%
     # of its vertices under the floor (Let's Go hides the drips there); 97% stay on the ground.
     'grimer': (3, 'D-38: drips hidden under the floor while walking (bones FeelerI, FeelerD2)'),
+}
+
+
+# A kind raised onto the floor by more than the usual 10 cm (char2glb.convert, max_raise_m), with the reason. Mega Gengar's
+# own animation sinks its whole lower body 48 cm into the plane its floor shadow pool (the pack's "Yuka" material, left out of
+# the model: char2glb.is_floor_pool) lies on; with the pool gone it is raised to stand on the floor like every kind (D-318).
+MAX_RAISE_M = {
+    'gengar_mega': 0.60,
 }
 
 
@@ -69,13 +148,14 @@ def kinds(root):
     return out
 
 
-def clips_for(pack):
+def clips_for(pack, ride=True):
     """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124), and the
     Pokemon's riding motions where its config has a ride state (RideIdle, RideWalk, RideJump: ride_rule)."""
     files = gfpak.read(pack)
     named = anim_names.resolve(files, gfpak.name_hashes(pack))
     clips = clips_from_named(named)
-    clips.update(ride_rule.pokemon_ride_clips(files, named, int(os.path.basename(pack)[2:6])))
+    if ride:  # a Mega Evolution is a state of a battle: it is never ridden
+        clips.update(ride_rule.pokemon_ride_clips(files, named, int(os.path.basename(pack)[2:6])))
     return clips
 
 
@@ -135,14 +215,17 @@ def main(romfs, only=None):
         player_key = json.load(open(os.path.join(root, 'people-models.json'), encoding='utf-8'))['player']['key']
     except (OSError, KeyError, ValueError):
         player_key = 'red'
-    todo = [k for k in kinds(root) if not only or k['key'] in only]
+    base = kinds(root)
+    todo = [k for k in base + mega_kinds(romfs, base) + form_kinds(romfs) if not only or k['key'] in only]
     started, failed, sizes = time.time(), [], 0
     for n, k in enumerate(todo, 1):
         key = k['key']
-        rel = 'bin/archive/pokemon/pm%04d_00.gfpak' % k['dex']
+        mega = 'mega_of' in k
+        other = mega or 'form_of' in k   # a Mega or an Alolan form: a model beside its kind's
+        rel = k.get('pack') or 'bin/archive/pokemon/pm%04d_00.gfpak' % k['dex']
         pack = os.path.join(romfs, *rel.split('/'))
         try:
-            clips = clips_for(pack)
+            clips = clips_for(pack, ride=not other)
             # A pack whose config names no battle or field wait: let the converter find Idle / Walk / Run by their
             # motion instead (battle clips then use Idle).
             by_motion = clips['Idle'] is None
@@ -150,7 +233,7 @@ def main(romfs, only=None):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + '.new'
             info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
-                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0])
+                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10))
             height = info['height']
             if 'Idle' not in info['clips']:
                 os.remove(tmp)
@@ -183,6 +266,22 @@ def main(romfs, only=None):
                          weight_kg=k['weight_kg'], clips=info['clips'],
                          clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                          sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+            if other:
+                # The Mega's (or Alolan form's) own numbers from Let's Go's personal table (stats in FireRed's order, type names), the stone that
+                # makes it, and the shiny model the pack holds (the same mesh and clips, the _rare textures): the file beside
+                # the model, for the shiny look to use.
+                if mega:
+                    entry.update(mega_of=k['mega_of'], stone=k['stone'], mega_base=k['mega_base'], mega_types=k['mega_types'])
+                else:
+                    entry.update(form_of=k['form_of'], form=k['form'], form_base=k['form_base'], form_types=k['form_types'])
+                sdst = os.path.join(models, key, key + '_shiny.glb')
+                stmp = sdst + '.new'
+                char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
+                              max_raise_m=MAX_RAISE_M.get(key, 0.10))
+                os.replace(stmp, sdst)
+                entry.update(shiny_file='models/%s/%s_shiny.glb' % (key, key),
+                             shiny_sha256=hashlib.sha256(open(sdst, 'rb').read()).hexdigest())
+                sizes += os.path.getsize(sdst)
             # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts,
             # measured from the made clips (stride_speed.py); a flier or a crawler has none and keeps clip_speed.
             entry.pop('stride_speed', None)
@@ -205,13 +304,30 @@ def main(romfs, only=None):
             failed.append(key)
             print('pokemon %d/%d %s: failed (%s)' % (n, len(todo), key, str(e)[:120] or type(e).__name__), flush=True)
     ride_rule.mark_rideable(manifest, player_key)
+    for e in manifest:   # never rideable, whatever the pack holds
+        if e.get('mega_of') or e.get('form_of'):
+            e['rideable'] = False
+            e.pop('ride_medium', None)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=2)
     os.replace(tmp, path)
     # The line Setup shows at the end (D-21): the count in plain words; failures by name.
+    # The Mega Evolutions are counted on a line of their own (Setup's line above counts the kinds only).
+    megas = [k for k in todo if 'mega_of' in k]
+    failed_megas = [x for x in failed if x in {k['key'] for k in megas}]
+    if megas:
+        print('pokemon: %d of %d Mega Evolutions added%s' % (len(megas) - len(failed_megas), len(megas),
+              (' (not added: ' + ', '.join(failed_megas) + ')') if failed_megas else ''), flush=True)
+    forms = [k for k in todo if 'form_of' in k]
+    failed_forms = [x for x in failed if x in {k['key'] for k in forms}]
+    if forms:
+        print('pokemon: %d of %d Alolan forms added%s' % (len(forms) - len(failed_forms), len(forms),
+              (' (not added: ' + ', '.join(failed_forms) + ')') if failed_forms else ''), flush=True)
+    kinds_todo = [k for k in todo if 'mega_of' not in k and 'form_of' not in k]
+    kinds_failed = [x for x in failed if x not in {k['key'] for k in megas} | {k['key'] for k in forms}]
     print('pokemon: %d of %d Pokemon added%s; %.1f MB of models; %.0f s' % (
-        len(todo) - len(failed), len(todo), (' (not added: ' + ', '.join(failed) + ')') if failed else '',
+        len(kinds_todo) - len(kinds_failed), len(kinds_todo), (' (not added: ' + ', '.join(kinds_failed) + ')') if kinds_failed else '',
         sizes / 1e6, time.time() - started), flush=True)
     # The fine-tune step's rows, by kind of correction (D-278, FT-5).
     import model_tuning
@@ -219,7 +335,7 @@ def main(romfs, only=None):
     # The unpacked Pokemon textures are inside the models now; the other importers' textures stay.
     work = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex')
     for k in todo:
-        shutil.rmtree(os.path.join(work, 'pm%04d_00' % k['dex']), ignore_errors=True)
+        shutil.rmtree(os.path.join(work, os.path.basename(k.get('pack') or 'pm%04d_00.gfpak' % k['dex'])[:-6]), ignore_errors=True)
 
 
 if __name__ == '__main__':

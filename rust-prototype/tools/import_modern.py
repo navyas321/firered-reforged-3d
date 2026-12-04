@@ -184,6 +184,40 @@ def added_moves(src, dex, species):
     return out
 
 
+# The 15 Mega Evolutions Let's Go has (MG-2); the pinned source holds newer ones (Z-A's) the game has no model for.
+MEGA_KEYS = ('venusaur_mega', 'charizard_mega_x', 'charizard_mega_y', 'blastoise_mega', 'beedrill_mega', 'pidgeot_mega',
+             'alakazam_mega', 'slowbro_mega', 'gengar_mega', 'kangaskhan_mega', 'pinsir_mega', 'gyarados_mega',
+             'aerodactyl_mega', 'mewtwo_mega_x', 'mewtwo_mega_y')
+
+
+def mega_forms(dex, species):
+    """MG-2, MG-6, MG-7 (design MEGA-evolution.md): the 15 Mega Evolutions of the kinds numbered 1 to 151 by the simulator's own
+    rows: the form's key as the game keys models (venusaur_mega, charizard_mega_x), the kind it comes from, the stone that
+    makes it (requiredItem, as an ITEM_ constant), types (TYPES numbers, one written twice), base stats in FireRed's order,
+    its ability's name (the number is the game's: Battle data's abilities table), height in metres and weight in kilograms."""
+    by_sid = {v['showdown']: k for k, v in species.items()}
+    out = {}
+    for sid, row in dex.items():
+        forme = (field(row, 'forme') or '').strip('"')
+        if not forme.startswith('Mega') or not 1 <= int(field(row, 'num') or 0) <= 151:
+            continue
+        base = field(row, 'baseSpecies').strip('"').lower().replace(' ', '').replace('.', '').replace("'", '')
+        kind = by_sid[base]
+        stats = re.search(r'baseStats: \{ hp: (\d+), atk: (\d+), def: (\d+), spa: (\d+), spd: (\d+), spe: (\d+) \}', row)
+        hp, atk, de, spa, spd, spe = map(int, stats.groups())
+        tnames = re.search(r'types: \[([^\]]*)\]', row).group(1).replace('"', '').replace(' ', '').split(',')
+        types = [TYPES.index(t) for t in tnames]
+        ability = re.search(r'abilities: \{ 0: "([^"]+)" \}', row).group(1)
+        item = field(row, 'requiredItem').strip('"')
+        key = kind[8:].lower() + '_' + forme.lower().replace('-', '_')
+        out[key] = {'showdown': sid, 'kind': kind, 'forme': forme, 'name': field(row, 'name').strip('"'),
+                    'stone': 'ITEM_' + re.sub(r'[^A-Z0-9]+', '_', item.upper()), 'stone_name': item.upper(),
+                    'types': (types * 2)[:2], 'base_stats': [hp, atk, de, spe, spa, spd], 'ability': ability,
+                    'height_m': float(field(row, 'heightm')), 'weight_kg': float(field(row, 'weightkg'))}
+    assert sorted(out) == sorted(MEGA_KEYS) or set(MEGA_KEYS) <= set(out), sorted(out)
+    return {k: out[k] for k in MEGA_KEYS}
+
+
 def added_abilities(src):
     """The added abilities (ADDED_ABILITIES) by the simulator's rows: id -> its number and name."""
     rows_ = rows((src / 'data/abilities.ts').read_text(encoding='utf-8'))
@@ -427,13 +461,14 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     write(out / 'modern-class-a.json', document(class_rows, class_left).rstrip('\n'))
     abilities = added_abilities(src)
+    megas = mega_forms(dex, species)
     forms, forms_left_out = alolan_forms(src, dex, species, fr['moves'], added)
     write(out / 'modern.json', json.dumps({'commit': COMMIT, 'moves': moves, 'species': species, 'type_chart': chart, 'added_moves': added,
-                                           'added_abilities': abilities, 'alolan_forms': forms}, indent=1, sort_keys=True))
+                                           'added_abilities': abilities, 'alolan_forms': forms, 'mega_forms': megas}, indent=1, sort_keys=True))
     write(out / 'modern-provenance.json', json.dumps({
         'source': 'https://github.com/smogon/pokemon-showdown', 'commit': COMMIT, 'licence': 'MIT', 'files': hashes,
         'counts': {'moves': len(moves), 'species': len(species), 'type_chart_rows': len(chart), 'added_moves': len(added),
-                   'added_abilities': len(abilities),
+                   'added_abilities': len(abilities), 'mega_forms': len(megas),
                    'added_with_code': sum(1 for a in added.values() if a['code']),
                    'letsgo_level_up_kinds': sum(1 for s in species.values() if 'letsgo_level_up' in s),
                    'newest_level_up_kinds': len(newest), 'newest_level_up_left_out': left_out,
