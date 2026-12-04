@@ -132,14 +132,16 @@ class GLB:
             self.j['textures'].append(dict(source=self.j['textures'][texture]['source'], sampler=si))
             self.img_index[key] = len(self.j['textures']) - 1
         return self.img_index[key]
-    def material(self, key, texpath, mask, double, color=None, extras=None, cutoff=0.5):
+    def material(self, key, texpath, mask, double, color=None, extras=None, cutoff=0.5, blend=False):
         if key not in self.mat_index:
             pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
             if color: pbr['baseColorFactor'] = list(color)
             if texpath and os.path.exists(texpath):
                 pbr['baseColorTexture'] = dict(index=self.image(texpath))
             mat = dict(name=key, pbrMetallicRoughness=pbr, doubleSided=double)
-            if mask:
+            if blend:
+                mat['alphaMode'] = 'BLEND'                     # MC-5: a light card's soft edge is its vertex alpha, not a cut
+            elif mask:
                 mat['alphaMode'] = 'MASK'; mat['alphaCutoff'] = cutoff
             if extras:
                 mat['extras'] = dict(lg=extras)
@@ -495,7 +497,7 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, seat=None, seat_keys=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, seat=None, seat_keys=None, soft=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -508,6 +510,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
+    soft(name): True for a material that is blended by its vertex alpha, not cut out (MC-5: a cave's light cards).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
     m = load_model(mdl_path)
     g = GLB()
@@ -764,7 +767,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             shader = mat['shader'] or ''
             ex = lg_extras(g, m, mat, shader, texdir, tn) if not s == 'TREE' or True else None
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
-            mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask, double, color, ex, min(cutoff, 0.6))
+            blend = bool(mask and soft and soft(mat['name'] or ''))
+            mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)
             ia = g.acc(idx, 'SCALAR', comp=5125, target=34963)
             attrs = dict(POSITION=pa, NORMAL=na, TEXCOORD_0=uva(4 if decor and 4 in cols else (3 if ex and ex['kind'] != KIND_PLAIN else uvt)))
             if u1 is not None: attrs['TEXCOORD_1'] = u1

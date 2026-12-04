@@ -58,6 +58,13 @@ def with_closed_ledges_as_wall(fm):
 LADDER_REACH = 1.0   # MC-3: a ladder whose foot is within a cell of a FireRed warp is that warp's ladder
 
 
+def cave_holes(holes, res, standable):
+    """A cave has no ground to draw beyond its rock: of the samples the model has no ground on, only those whose FireRed
+    cell the player can stand on stay for the game to fill (`standable(x, z)` by cell); the rest stay black, as the area
+    over the walls does. Returns a new grid."""
+    return [[bool(v) and standable(i // res, j // res) for i, v in enumerate(row)] for j, row in enumerate(holes)]
+
+
 def ladder_moves(ladders, warps, reach=LADDER_REACH):
     """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired, nearest first and one to one, with a FireRed warp
     (`warps`: [(cell, destination map)], the ones to another floor of the same cave) within `reach`. Returns

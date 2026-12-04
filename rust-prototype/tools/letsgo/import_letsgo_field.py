@@ -960,7 +960,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
         info = gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
-                              flat=flat, seat=seat, seat_keys=seat_keys,
+                              flat=flat, seat=seat, seat_keys=seat_keys, soft=scenery_kinds.is_soft_card if md['cave'] else None,
                               thing_lift=thing_lift, is_ground=(lambda n, cave=md['cave']: terrain.is_ground(n, cave)) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
@@ -1009,6 +1009,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 for i in range(w * res):
                     if holes[j][i] and (i // res, j // res) in ladder_cells:
                         holes[j][i] = False
+            # MC-1: no ground drawn by the game beyond the rock: the fill stays on cells one can stand on (never grass over the walls).
+            holes = area_rules.cave_holes(holes, res, lambda x, z: area_rules.walkable(fm, x, z))
     # S-17: FireRed's water cells, one pond per group of them (four neighbours): its level is one rim below the lowest ground
     # beside it; the ground under it goes down to a bed under the level, so its banks are faces. The game draws one surface.
     ponds = area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered else []   # (a model-ground map keeps its model's water)

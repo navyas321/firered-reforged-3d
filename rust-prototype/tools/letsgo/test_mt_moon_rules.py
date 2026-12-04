@@ -100,6 +100,22 @@ def test_an_up_facing_rock_triangle_is_a_caves_floor_and_a_steep_one_is_wall():
     assert scenery_kinds.is_ground(cliff, False) and scenery_kinds.is_floor_face('greenblend01_com', 0.0, True)
 
 
+def test_a_cave_leaves_no_game_ground_over_cells_one_cannot_stand_on():
+    holes = [[True, True, True, True], [True, False, True, True]]       # res 2: cells 0 and 1 side by side
+    kept = area_rules.cave_holes(holes, 2, lambda x, z: x == 0)         # only cell 0 is walkable
+    assert kept == [[True, True, False, False], [True, False, False, False]]
+    assert area_rules.cave_holes(holes, 2, lambda x, z: False) == [[False] * 4, [False] * 4]
+
+
+def test_a_light_card_is_blended_not_cut():
+    import gf2glb
+    assert scenery_kinds.is_soft_card('bm_comlight01_01') and not scenery_kinds.is_soft_card('bm_rock01')
+    g = gf2glb.GLB()
+    g.material('a', None, False, True, None, None, 0.5, True)
+    g.material('b', None, True, True)
+    assert g.j['materials'][0]['alphaMode'] == 'BLEND' and g.j['materials'][1]['alphaMode'] == 'MASK'
+
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):
