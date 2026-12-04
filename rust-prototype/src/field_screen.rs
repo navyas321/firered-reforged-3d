@@ -827,7 +827,7 @@ pub(super) fn practice_rival(
     battle.flags = 0;
     battle.first_battle = true;
     battle.party_order = [order, rival];
-    battle.party_active = [slot, 0];
+    battle.party_active = [slot, 0, 0, 0];
     Ok(battle)
 }
 /// RB-3's line: no team Pokémon can battle, so no practice battle opens.

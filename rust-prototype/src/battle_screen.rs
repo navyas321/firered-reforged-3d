@@ -2151,9 +2151,9 @@ mod tests {
         let b = &screen.battle;
         assert_eq!(b.party_order[0].len(), 2);
         assert_eq!(b.party_order[0][1].species.to_ascii_uppercase(), "PIKACHU");
-        assert_eq!(b.party_active, [0, 0]);
+        assert_eq!(b.party_active, [0, 0, 0, 0]);
         assert!(!b.party_order[1].is_empty(), "the rival's party");
-        assert_eq!(b.forced_switch, [None, None]);
+        assert_eq!(b.forced_switch, [None, None, None, None]);
     }
 
     /// E-1b BATON PASS on the screen: in a world battle the team chooser opens in the middle of the move (BL-3150:
