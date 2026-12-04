@@ -282,6 +282,20 @@ impl Row {
     pub fn hit_secs(&self) -> f32 {
         self.hit as f32 / FRAMES_PER_SEC
     }
+    /// Where in the row (seconds) its effect first LEAVES the attacker: the first piece that starts at the user and goes
+    /// somewhere else (a projectile, a beam, a wave). None for a row whose effect never leaves (a strike, a glow on the user).
+    pub fn launch_secs(&self) -> Option<f32> {
+        let t0 = self
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Emitter(e) if e.from == Place::Start && e.to != Place::Start && !e.inward => Some(e.t0),
+                Piece::Mesh(m) if m.from == Place::Start && m.to != Place::Start => Some(m.t0),
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        t0.is_finite().then(|| t0 * self.length_secs())
+    }
 }
 
 /// A joint of one of the two Pokemon: whose model, and the word the chain is looked up by.
@@ -357,6 +371,9 @@ impl Looks {
     /// The row a look plays: the move's own, or on the FIRST turn of a two-turn move (`charging`, which the engine's event
     /// says: its effect takes two turns and the user is not yet charged) a charge on the user.
     pub fn row_for(&self, move_id: &str, charging: bool) -> Option<Row> {
+        if is_stat_look(move_id) {
+            return self.stat_row(move_id);
+        }
         let mut row = self.moves.get(move_id)?.clone();
         if charging {
             let c = &self.charge_turn;
@@ -364,6 +381,90 @@ impl Looks {
         }
         Some(row)
     }
+}
+
+/// The seven stats a stage change names, in FireRed's order (STAT_ATK to STAT_EVASION), by the word their looks' ids carry.
+pub const STAT_WORDS: [&str; 7] = ["ATK", "DEF", "SPD", "SPA", "SPE", "ACC", "EVA"];
+
+/// The id of a stat stage change's look: `STAT_UP_ATK`, `STAT_DOWN2_SPD` (two stages), `STAT_UP_ALL` (several stats at once).
+pub fn stat_look_id(down: bool, by_two: bool, stat: Option<usize>) -> String {
+    format!("STAT_{}{}_{}", if down { "DOWN" } else { "UP" }, if by_two { "2" } else { "" }, stat.and_then(|s| STAT_WORDS.get(s)).copied().unwrap_or("ALL"))
+}
+
+/// Whether a look id is a stat change's (it has no move: no attack clip, no row of the moves).
+pub fn is_stat_look(id: &str) -> bool {
+    id.starts_with("STAT_")
+}
+
+/// The colours of each stat's arrows (hot, own, dark): ours, one colour for each stat so the arrows say which stat moved.
+const STAT_RAMPS: [[[u8; 3]; 3]; 8] = [
+    [[255, 200, 170], [240, 70, 50], [110, 20, 20]],
+    [[200, 225, 255], [70, 130, 235], [20, 40, 110]],
+    [[255, 250, 180], [245, 205, 40], [120, 90, 10]],
+    [[255, 200, 235], [225, 80, 190], [100, 20, 90]],
+    [[200, 255, 200], [70, 200, 90], [15, 90, 30]],
+    [[255, 255, 255], [215, 225, 235], [90, 100, 120]],
+    [[225, 205, 255], [140, 90, 230], [50, 25, 110]],
+    [[255, 255, 255], [255, 230, 150], [160, 110, 40]],
+];
+
+impl Looks {
+    /// The row of a stat change's look (`stat_look_id`): coloured arrows rising (or falling) over the Pokemon's own model, bigger
+    /// for two stages. Built on the row of a stat-raising move for its place in the kit.
+    pub fn stat_row(&self, id: &str) -> Option<Row> {
+        let rest = id.strip_prefix("STAT_")?;
+        let (way, stat) = rest.split_once('_')?;
+        let (down, big) = match way {
+            "UP" => (false, false),
+            "UP2" => (false, true),
+            "DOWN" => (true, false),
+            "DOWN2" => (true, true),
+            _ => return None,
+        };
+        let ramp = match STAT_WORDS.iter().position(|w| *w == stat) {
+            Some(i) => STAT_RAMPS[i],
+            None if stat == "ALL" => STAT_RAMPS[7],
+            None => return None,
+        };
+        let mut row = self.moves.get("MOVE_SWORDS_DANCE")?.clone();
+        row.recipe = "stat_change".into();
+        row.kind = "NORMAL".into();
+        row.size = if big { "medium".into() } else { "small".into() };
+        row.start = if down { "user.over".into() } else { "user.feet".into() };
+        row.end = if down { "user.feet".into() } else { "user.over".into() };
+        row.body = "spot".into();
+        row.motion = "plain".into();
+        (row.fast, row.hit, row.length, row.dir, row.multi, row.two_turn) = (false, 30, if big { 78 } else { 66 }, if down { -1 } else { 1 }, false, false);
+        row.sound = Vec::new();
+        row.why = "a stat stage changed".into();
+        row.view = "user".into();
+        row.push = 0.;
+        let picture = if down { "arrow_down" } else { "arrow_up" };
+        let (count, size) = if big { (30, 0.3) } else { (18, 0.22) };
+        let emitter = |picture: &str, count: u32, size: [f32; 2], t0: f32, life: f32, speed: f32| {
+            serde_json::json!({"kind": "emitter", "from": "start", "to": "start", "t0": t0, "t1": 0.85, "count": count, "life": life, "speed": speed,
+                "spread": 8, "size": size, "alpha": [1.0, 0.0], "ref": "user", "aim": "up", "gravity": 0.0, "picture": picture, "frames": 1,
+                "trail": false, "white": 0.1, "rises": true, "dense": false, "inward": false, "area": 0.4, "min_screen": 0.03,
+                "dense_kind": "sparks", "blend": "add", "ramp": ramp})
+        };
+        let parts = serde_json::json!([emitter(picture, count, [size, size * 0.8], 0.0, 0.42, 0.9), emitter("spark", count / 2, [0.08, 0.02], 0.1, 0.35, 0.6)]);
+        row.parts = serde_json::from_value(parts).ok()?;
+        Some(row)
+    }
+}
+
+/// Every stat change look's row (for the kit's warm-up: the materials it will ask for are made before the look plays).
+pub fn stat_rows() -> Vec<Row> {
+    let looks = looks();
+    let mut rows = Vec::new();
+    for down in [false, true] {
+        for by_two in [false, true] {
+            for stat in (0..STAT_WORDS.len()).map(Some).chain([None]) {
+                rows.extend(looks.stat_row(&stat_look_id(down, by_two, stat)));
+            }
+        }
+    }
+    rows
 }
 
 /// Every piece's times are inside the look, in order, and an emitter makes a sensible number of particles.

@@ -265,6 +265,34 @@ fn stats_change_goes_down(arg: u8) -> Option<bool> {
     }
 }
 
+/// A stat stage change's look on the Pokemon whose stat moved, at the moment FireRed plays it (with its sound, which `event_sounds` gives
+/// the same event): the arrows rise or fall over the Pokemon's own model, bigger for two stages. PlayStatChangeAnimation (the command
+/// that checks whether the stat can move: `plays` false shows nothing) and PlayAnimation B_ANIM_STATS_CHANGE (one stat's script) are
+/// the two ways the engine launches it. Every source of a stat change (a move, an ability, an item) goes through them.
+fn stat_look_of(e: &ShowEvent) -> Option<Beat> {
+    let (side, id) = match e {
+        ShowEvent::PlayStatChangeAnimation { side, stats, down, by_two, multiple, plays: true } => {
+            let stat = if *multiple || stats.len() != 1 { None } else { stats.first().and_then(|s| usize::from(*s).checked_sub(1)).filter(|s| *s < 7) };
+            (*side, firered_native_prototype::move_looks::stat_look_id(*down, *by_two, stat))
+        }
+        ShowEvent::PlayAnimation { side, anim, arg, .. } if anim == "B_ANIM_STATS_CHANGE" => {
+            let down = stats_change_goes_down(*arg)?;
+            let (by_two, stat) = match *arg {
+                15..=21 => (false, Some(usize::from(*arg - 15))),
+                22..=28 => (false, Some(usize::from(*arg - 22))),
+                39..=45 => (true, Some(usize::from(*arg - 39))),
+                46..=52 => (true, Some(usize::from(*arg - 46))),
+                56 | 58 => (true, None),
+                _ => (false, None),
+            };
+            (*side, firered_native_prototype::move_looks::stat_look_id(down, by_two, stat))
+        }
+        _ => return None,
+    };
+    let side = usize::from(side);
+    Some(Beat::MoveLook { side, target: side, move_id: id, class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0 })
+}
+
 /// The status condition's animation of a show event, as the look of its own row (ML-13): the bits are FireRed's own
 /// (battle_gfx_sfx_util.c 174-201, the order of InitAndLaunchChosenStatusAnimation): freeze, poison (or toxic), burn, sleep,
 /// paralysis; then infatuation, confusion, curse, nightmare.
@@ -393,6 +421,9 @@ pub(super) struct Look {
     pub row_length: f32,
     /// Where the row's hit is, in seconds: the engine's HitAnimation starts here (ML-12).
     pub hit_secs: f32,
+    /// Seconds still to wait before the look's own clock starts: the attacker's own clip is playing and its effect leaves it only
+    /// when that clip lets the move go (`Player::attack_release`). Nothing of the look (parts, screen tasks, sounds) shows before.
+    pub delay: f32,
 }
 
 /// What the screen tasks show beyond the Pokemon's poses (move_tasks.rs `Out`): all zero outside a look.
@@ -478,6 +509,8 @@ impl View {
 
 /// The ball's flight; then the ball's own fall clip (85 frames of 60 a second) settles it on the ground.
 const THROW_SECS: f32 = 0.7;
+/// The longest a look waits for its attacker's clip to let the move go.
+const MAX_LAUNCH_WAIT_SECS: f32 = 1.5;
 /// The SILPH SCOPE's unveiling (General_SilphScoped, battle_anim_scripts.s): SE_M_TELEPORT as it starts, SE_M_MINIMIZE 48 frames in
 /// as the GHOST begins to be pinched narrow (AnimTask_TransformMon), the picture swapped at the narrowest and drawn out again.
 const UNVEIL_PINCH_AT: f32 = 48. / 60.;
@@ -716,6 +749,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     for (i, e) in events.iter().enumerate() {
         beats.extend(event_sounds(e));
         beats.extend(status_look_of(e));
+        beats.extend(stat_look_of(e));
         match e {
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
@@ -988,6 +1022,9 @@ pub(super) struct Player {
     /// Seconds into a person's Throw clip (0 RED, 1 the person the battle is with, 2 a double's second foe person) at which its hand lets the ball go, from the trainer's model (the game
     /// sets it every frame; a model without a Throw clip takes RED's, and none at all lets go at once).
     pub release: [f32; 3],
+    /// Where each kind's own attack clips let the move go, seconds into the clip (physical, special): the game fills it from the
+    /// models. A move whose effect leaves the attacker starts that effect no sooner (`Look::delay`).
+    pub attack_release: std::collections::HashMap<String, [f32; 2]>,
     /// Counts up each time a side's trainer starts a send-out (its Throw clip plays once), and the seconds into that
     /// send-out while it plays (the stage poses the clip at them, so the hand and the ball agree).
     pub throw_serial: [u32; 3],
@@ -1344,7 +1381,10 @@ impl Player {
                 if self.look_view.is_none() {
                     self.look_view = Some(self.view);
                 }
-                self.apply(Beat::Act(Act::Attack { side, class, at_self, move_id: move_id.clone() }));
+                // A stat change's look is no attack: its Pokemon plays no attack clip.
+                if !firered_native_prototype::move_looks::is_stat_look(&move_id) {
+                    self.apply(Beat::Act(Act::Attack { side, class, at_self, move_id: move_id.clone() }));
+                }
                 let row = firered_native_prototype::move_looks::looks().row_for(&move_id, charging);
                 // The camera is the row's (ML-5): a look on the user alone keeps the view the attack had on its side; one that
                 // travels to or lands on the target uses the view that holds both.
@@ -1352,12 +1392,18 @@ impl Player {
                     self.view = Some(View::Main);
                 }
                 self.look_serial = self.look_serial.wrapping_add(1);
-                self.start_cues(&move_id, turn, side, if at_self { side } else { target });
+                // The effect leaves the attacker only when the attacker's own clip lets the move go (never at the move's start).
+                let release = self.model_kind(side).and_then(|k| self.attack_release.get(&k).copied()).map_or(0., |r| if matches!(class, AttackClass::Physical) { r[0] } else { r[1] });
+                let delay = match row.as_ref().and_then(|r| r.launch_secs()) {
+                    Some(launch) if release > launch => (release - launch).min(MAX_LAUNCH_WAIT_SECS),
+                    _ => 0.,
+                };
+                self.start_cues(&move_id, turn, side, if at_self { side } else { target }, delay);
                 let row_length = firered_native_prototype::move_looks::length_secs(&move_id, charging);
                 let fire_red = firered_native_prototype::move_tasks::turn_secs(&move_id, firered_native_prototype::move_tasks::turn_index(&move_id, turn));
                 let length = row_length.max(fire_red).min(firered_native_prototype::move_looks::MAX_LOOK_SECS);
                 let hit_secs = row.map_or(0., |r| r.hit_secs()).min(length);
-                self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs });
+                self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
             }
             Beat::Away { side, away } => self.held_gone[side] = away,
             Beat::Act(act) => {
@@ -1434,7 +1480,7 @@ impl Player {
     /// seconds a look does. They are asked as their time comes even after the look has ended (a cue later than the look's length
     /// is not cut). The turn is the engine's own (the animation's sB_ANIM_TURN, carried by its event): the charge turn is 0, a
     /// two-turn move's release 1, a multi-hit move's hits 0, 1, 2.
-    fn start_cues(&mut self, move_id: &str, turn: u8, side: usize, target: usize) {
+    fn start_cues(&mut self, move_id: &str, turn: u8, side: usize, target: usize, delay: f32) {
         use firered_native_prototype::move_sounds::{self, Sound};
         let turn = move_sounds::turn_index(move_id, turn);
         let line = move_sounds::timeline(move_id, turn, side, target);
@@ -1448,10 +1494,10 @@ impl Player {
                     None => continue,
                 },
             };
-            if t.frame == 0 {
+            if t.frame == 0 && delay <= 0. {
                 self.sounds.push(ask);
             } else {
-                self.later.push((t.frame as f32 / firered_native_prototype::move_sounds::FRAMES_PER_SEC, ask));
+                self.later.push((delay + t.frame as f32 / firered_native_prototype::move_sounds::FRAMES_PER_SEC, ask));
             }
         }
     }
@@ -1493,7 +1539,11 @@ impl Player {
         }
         // The look's own clock runs on whatever beat is playing; the sounds' `later` counts the same game seconds.
         if let Some(l) = self.look.as_mut() {
-            l.t += dt;
+            if l.delay > 0. {
+                l.delay -= dt;
+            } else {
+                l.t += dt;
+            }
             if l.t >= l.length {
                 self.look = None;
             }
@@ -2122,6 +2172,9 @@ pub(super) fn run(
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
         d.player.release = release_times(&catalog, &screen, on, lesson.flatten());
+        if d.player.attack_release.is_empty() {
+            d.player.attack_release = catalog.attack_releases();
+        }
         d.player.second_person = screen.second_person() && on[2];
         let dt = time.delta_secs().min(0.1) * d.player.speed;
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
@@ -2504,6 +2557,82 @@ fainted!".into(), id: None },
     }
     fn play_look(p: &mut Player, side: usize, move_id: &str, frames: u32) -> Vec<(u32, Ask)> {
         play_look_at(p, side, move_id, 0, 1, frames)
+    }
+
+    /// An effect that LEAVES the attacker (EMBER's flame, WATER GUN's jet) leaves it only when the attacker's own clip lets the move
+    /// go (Let's Go's own mark of the clip), never at the move's start: the look waits, its clock at 0 and nothing of it shown, for the
+    /// release minus the moment the effect starts. Played through the real beats, for two moves.
+    #[test]
+    fn an_effect_that_leaves_the_attacker_starts_at_its_clips_release_not_at_the_moves_start() {
+        let release = 0.7;
+        for id in ["MOVE_EMBER", "MOVE_WATER_GUN"] {
+            let mut p = player_with_boxes();
+            p.attack_release.insert("charmander".into(), [release, release]);
+            let launch = firered_native_prototype::move_looks::looks().row_for(id, false).and_then(|r| r.launch_secs()).expect("a projectile leaves its user");
+            let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: id.into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0 };
+            let beats = turn_beats(&[event], false, "", true);
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
+            }
+            p.chosen(beats);
+            let (mut t, mut began, mut shown_early) = (0., None, false);
+            for _ in 0..600 {
+                p.step(1. / 60., false, false);
+                t += 1. / 60.;
+                if let Some(l) = &p.look {
+                    if l.delay > 0. && l.t > 0. {
+                        shown_early = true;
+                    }
+                    if l.delay <= 0. && began.is_none() {
+                        began = Some(t);
+                    }
+                }
+            }
+            let began = began.expect("the look plays");
+            assert!(!shown_early, "{id}: the look's clock ran while it waited");
+            let leaves = began + launch;
+            assert!(leaves >= release - 0.03, "{id}: the effect left at {leaves} s, before the clip lets go at {release} s");
+            assert!(leaves <= release.max(launch) + 0.05, "{id}: the effect left at {leaves} s, long after the release");
+        }
+    }
+
+    /// A stat stage change shows its look on the Pokemon whose stat moved, in the line's place (before the line, which waits for it);
+    /// a stat that cannot move (`plays` false) shows nothing but its line.
+    #[test]
+    fn a_stat_change_shows_its_look_on_that_pokemon_before_its_line() {
+        let line = ShowEvent::Line { text: "Wild PIDGEY's ATTACK fell!".into(), id: None };
+        let growl = |plays: bool| [ShowEvent::PlayStatChangeAnimation { side: 1, stats: vec![1], down: true, by_two: false, multiple: false, plays }, line.clone()];
+        let beats = turn_beats(&growl(true), false, "", true);
+        let at_look = beats.iter().position(|b| matches!(b, Beat::MoveLook { side: 1, move_id, at_self: true, .. } if move_id == "STAT_DOWN_ATK")).expect("the fall look on the target");
+        let at_line = beats.iter().position(|b| matches!(b, Beat::Line(_) | Beat::Page(_))).unwrap();
+        assert!(at_look < at_line && beats[at_look..at_line].iter().any(|b| matches!(b, Beat::UntilLookEnd)));
+        assert!(!turn_beats(&growl(false), false, "", true).iter().any(|b| matches!(b, Beat::MoveLook { .. })), "a stat that cannot move shows no look");
+        // The two-stage rise of one stat by the script's own animation (SWORDS DANCE: B_ANIM_STATS_CHANGE, STAT_ANIM_PLUS2 + ATK).
+        let up2 = turn_beats(&[ShowEvent::PlayAnimation { side: 0, anim: "B_ANIM_STATS_CHANGE".into(), arg: 39 }], false, "", true);
+        assert!(up2.iter().any(|b| matches!(b, Beat::MoveLook { side: 0, move_id, .. } if move_id == "STAT_UP2_ATK")));
+        // Played: the look runs on the target's side and its Pokemon plays no attack clip.
+        let mut p = player_with_boxes();
+        for _ in 0..3000 {
+            if p.choosing() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        let acts = p.act_serial;
+        p.chosen(beats);
+        let mut seen = None;
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            if let Some(l) = &p.look {
+                seen = Some((l.side, l.move_id.clone()));
+                break;
+            }
+        }
+        assert_eq!(seen, Some((1, "STAT_DOWN_ATK".to_string())));
+        assert_eq!(p.act_serial, acts, "no attack clip for a stat change");
     }
 
     /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: loadspritegfx's 3 frames, its loop at 3 and 8, the flame at 33), panned by who

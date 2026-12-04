@@ -64,7 +64,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let looks = move_looks::looks();
         let mut variants: Vec<(Option<Shape>, Option<String>, bool)> = Vec::new();
         let mut keys: std::collections::HashSet<move_kit::Key> = std::collections::HashSet::new();
-        let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
+        let stats = move_looks::stat_rows();
+        let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
         // The charge turn is worn by a move of any type: its parts take that move's type's colour.
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
         for kind in kinds {
@@ -219,7 +220,7 @@ pub(super) fn body(
     roots: Query<&models::Character>,
     mut last: Local<[f32; 4]>,
 ) {
-    let look = director.player.look.clone().filter(|_| screen.active);
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let (Some(look), Some(row)) = (look, row) else {
         if director.player.body != [Vec3::ZERO; 4] {
@@ -443,7 +444,7 @@ pub(super) fn draw(
     let dense_on = dense.on();
     // `--battle-looks-kit-off` (the hidden run's control: the same frames with no piece drawn at all).
     let kit_off = *off.get_or_insert_with(|| std::env::args().any(|a| a == "--battle-looks-kit-off"));
-    let look = director.player.look.clone().filter(|_| screen.active && !kit_off);
+    let look = director.player.look.clone().filter(|l| screen.active && !kit_off && l.delay <= 0.);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     stats.spawned = false;
     stats.drawn = 0;
@@ -791,7 +792,7 @@ mod spawn_tests {
         let quads = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();
         let anchors = |world: &mut bevy::ecs::world::World| world.query::<&LookDense>().iter(world).count();
         let finishing = |world: &mut bevy::ecs::world::World| world.query::<&dense::DenseEnding>().iter(world).count();
-        let look = |serial: u32, t: f32| battle_director::Look { serial, side: 0, target: 1, move_id: "MOVE_EMBER".into(), at_self: false, charging: false, t, length: 1., turn: 0, row_length: 1., hit_secs: 0. };
+        let look = |serial: u32, t: f32| battle_director::Look { serial, side: 0, target: 1, move_id: "MOVE_EMBER".into(), at_self: false, charging: false, t, length: 1., turn: 0, row_length: 1., hit_secs: 0., delay: 0. };
         let row = move_looks::looks().row("MOVE_EMBER").unwrap();
         let all: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum();
         let dense_quads: usize = row.parts.iter().map(|p| match p { Piece::Emitter(e) if e.dense => e.count as usize, _ => 0 }).sum();
@@ -900,7 +901,7 @@ mod spawn_tests {
         let mut schedule = Schedule::default();
         schedule.add_systems((body, draw).chain());
         let pieces = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();
-        let look = |serial: u32, id: &str| battle_director::Look { serial, side: 0, target: 1, move_id: id.into(), at_self: false, charging: false, t: 0.2, length: 1., turn: 0, row_length: 1., hit_secs: 0. };
+        let look = |serial: u32, id: &str| battle_director::Look { serial, side: 0, target: 1, move_id: id.into(), at_self: false, charging: false, t: 0.2, length: 1., turn: 0, row_length: 1., hit_secs: 0., delay: 0. };
         let counts = |id: &str| {
             let row = move_looks::looks().row(id).unwrap();
             row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum::<usize>()

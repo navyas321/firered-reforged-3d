@@ -119,6 +119,11 @@ pub(super) struct LooksSmoke {
     /// `--battle-looks-late`: the one still of `--battle-looks-when hit` is taken a little after the hit (a library emitter made at
     /// the hit has drawn nothing yet at the hit itself).
     late: bool,
+    /// `--battle-looks-times 0.1,0.4,0.7`: stills at these game seconds after the move began (not at the look's own moments: a look
+    /// that waits for its attacker's clip shows nothing at its own start), at the game's own pace.
+    times: Vec<f32>,
+    since: f32,
+    times_done: usize,
     /// `--battle-looks-double`: the battle is a double battle (four battlers); the user is battler 0 (or `--battle-looks-user`).
     double: bool,
     /// Real milliseconds of every frame while a look played: the frame-time counts of a run (DENSE PARTICLES on or off).
@@ -154,7 +159,7 @@ impl LooksSmoke {
             .into_iter()
             .map(|id| {
                 // On itself: the row's end is the user's own (an aura, the user's own stat arrows).
-                let at_self = looks.row(&id).and_then(|r| move_looks::anchor(&r.end)).is_some_and(|a| a.user);
+                let at_self = looks.row(&id).and_then(|r| move_looks::anchor(&r.end)).is_some_and(|a| a.user) || move_looks::is_stat_look(&id);
                 let class = class_of(&id);
                 (id, class, at_self)
             })
@@ -170,6 +175,9 @@ impl LooksSmoke {
             when: after("--battle-looks-when").unwrap_or_default(),
             double: args.iter().any(|a| a == "--battle-looks-double"),
             late: args.iter().any(|a| a == "--battle-looks-late"),
+            times: after("--battle-looks-times").map(|l| l.split(',').filter_map(|s| s.trim().parse().ok()).collect()).unwrap_or_default(),
+            since: 0.,
+            times_done: 0,
             ..default()
         }
     }
@@ -395,7 +403,7 @@ pub(super) fn drive(
                     // A double battle's choices take two commands and a target each: its look is played from its events, as the
                     // moves are (the single battle's real turn already proved the path from the key).
                     sm.real_look = Some("(a double battle: events only)".into());
-                    time.set_relative_speed(if sm.sheet || !sm.when.is_empty() { 1. } else if sm.pictures { 0.15 } else { 6. });
+                    time.set_relative_speed(if sm.sheet || !sm.when.is_empty() || !sm.times.is_empty() { 1. } else if sm.pictures { 0.15 } else { 6. });
                     sm.made_start = mats.made;
                     sm.made_seen = mats.made;
                     sm.phase = Phase::Moves;
@@ -416,7 +424,7 @@ pub(super) fn drive(
                 finish(sm, &session, &mut exit);
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
-                time.set_relative_speed(if sm.sheet || !sm.when.is_empty() { 1. } else if sm.pictures { 0.15 } else { 6. });
+                time.set_relative_speed(if sm.sheet || !sm.when.is_empty() || !sm.times.is_empty() { 1. } else if sm.pictures { 0.15 } else { 6. });
                 // From here no shared material may be made: the battle's start made every one the rows can ask for.
                 sm.made_start = mats.made;
                 sm.made_seen = mats.made;
@@ -483,7 +491,7 @@ pub(super) fn drive(
                 }
                 return;
             }
-            let Some(row) = move_looks::looks().row(&id) else {
+            let Some(row) = move_looks::looks().row_for(&id, false) else {
                 sm.failures.push(format!("{id}: no row"));
                 sm.at += 1;
                 return;
@@ -522,7 +530,20 @@ pub(super) fn drive(
                 if row.length_secs() > move_looks::MAX_LOOK_SECS {
                     sm.failures.push(format!("{id}: its look runs {:.2} s", row.length_secs()));
                 }
-                let event = |charging: bool, plays: bool, turn: u8| ShowEvent::AttackAnimation { side: side as u8, target: (side ^ 1) as u8, move_id: id.clone(), class, at_self, plays, charging, turn };
+                // A stat change's look (`STAT_UP_ATK`, `STAT_DOWN2_SPD`, `STAT_UP_ALL`): the engine's own event for it, played on the side.
+                let stat_event = || {
+                    let rest = id.strip_prefix("STAT_").unwrap_or("");
+                    let (way, word) = rest.split_once('_').unwrap_or(("UP", "ALL"));
+                    let stat = move_looks::STAT_WORDS.iter().position(|w| *w == word);
+                    ShowEvent::PlayStatChangeAnimation { side: side as u8, stats: stat.map_or(vec![1, 2], |s| vec![s as u8 + 1]), down: way.starts_with("DOWN"), by_two: way.ends_with('2'), multiple: stat.is_none(), plays: true }
+                };
+                let event = |charging: bool, plays: bool, turn: u8| {
+                    if move_looks::is_stat_look(&id) {
+                        stat_event()
+                    } else {
+                        ShowEvent::AttackAnimation { side: side as u8, target: (side ^ 1) as u8, move_id: id.clone(), class, at_self, plays, charging, turn }
+                    }
+                };
                 let events = match kind {
                     Kind::Plain | Kind::Cut => vec![event(false, true, 0)],
                     Kind::NoEffect => vec![event(false, false, 0)],
@@ -547,9 +568,11 @@ pub(super) fn drive(
                 (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills, sm.move_worst, sm.look_frame) = (0, 0, 0., 0, 0, 0., 0);
                 sm.serials.clear();
                 sm.charge_flags.clear();
+                (sm.since, sm.times_done) = (0., 0);
                 return;
             }
             sm.move_frames += 1;
+            sm.since += time.delta_secs();
             let mut force_main = false;
             if director.player.look.is_some() {
                 let ms = real.delta_secs() * 1000.;
@@ -576,7 +599,7 @@ pub(super) fn drive(
                     sm.charge_flags.push(l.charging);
                     // ML-6: every look asks for at least one of its move's own sounds.
                     sm.cues_total += director.player.look_cues as u32;
-                    if director.player.look_cues == 0 {
+                    if director.player.look_cues == 0 && !move_looks::is_stat_look(&id) {
                         sm.failures.push(format!("{id}: a look asked for no sound cue"));
                     }
                 }
@@ -595,7 +618,13 @@ pub(super) fn drive(
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = l.hit_secs / l.length;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
-                    let plan: &[f32] = if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
+                    while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
+                        let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
+                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        sm.shots.push(name);
+                        sm.times_done += 1;
+                    }
+                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
                     // `--battle-looks-when`: the one still is taken when the asked screen task shows (or, if it never does, near the end).
                     let fx = &director.player.screen_fx;
                     let shaking = fx.camera != [0.; 3] || fx.ground != [0.; 3] || director.player.mon_pose.iter().any(|p| p.offset.iter().any(|v| v.abs() > 0.05));

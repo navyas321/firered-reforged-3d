@@ -140,6 +140,9 @@ pub(super) struct Model {
     turn: Option<(f32, f32, f32)>,
     /// A person with a Throw clip: the moment of it (seconds) at which the hand lets the ball go, from the importer.
     throw_release: Option<f32>,
+    /// Seconds into the physical and the special attack clip (the `Attack` and `Special` clips: the first of each kind the import holds)
+    /// at which the attacker lets its move go (Let's Go's own mark: ButuriStart or EffectStart); 0 where the import has no mark.
+    attack_release: [f32; 2],
     /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
     /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
     rideable: bool,
@@ -286,6 +289,10 @@ impl Catalog {
     /// Where the model's Throw clip lets the ball go (seconds into it); None for a model with no Throw clip.
     pub(super) fn throw_release(&self, key: &str) -> Option<f32> {
         self.entry(key).and_then(|m| m.throw_release)
+    }
+    /// Every kind's attack release (physical, special) in seconds, for the director: only the kinds that have a mark.
+    pub(super) fn attack_releases(&self) -> HashMap<String, [f32; 2]> {
+        self.0.iter().filter(|(_, m)| m.attack_release != [0.; 2]).map(|(k, m)| (k.clone(), m.attack_release)).collect()
     }
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
@@ -1336,6 +1343,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         portrait_s: portrait_moment(entry),
         turn: turn_envelope(entry),
         throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
+        attack_release: attack_release_of(entry),
         extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
         size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         rideable: entry["rideable"].as_bool().unwrap_or(false),
@@ -1347,6 +1355,26 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
     }
+}
+/// The manifest's `attacks`: where the first physical and the first special attack clip let the move go (seconds into the clip).
+fn attack_release_of(entry: &serde_json::Value) -> [f32; 2] {
+    let mut out = [0.; 2];
+    let mut seen = [false; 2];
+    for a in entry["attacks"].as_array().into_iter().flatten() {
+        let i = usize::from(a["kind"].as_str() == Some("special"));
+        if !seen[i] {
+            seen[i] = true;
+            out[i] = a["hit_s"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32;
+        }
+    }
+    // A model with only one kind of attack clip plays it for both (the class clips fall back the same way).
+    if out[0] == 0. {
+        out[0] = out[1];
+    }
+    if out[1] == 0. {
+        out[1] = out[0];
+    }
+    out
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {

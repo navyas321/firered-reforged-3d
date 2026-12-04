@@ -75,7 +75,7 @@ fn ctx_for(side: usize, target: usize, heights: [f32; move_tasks::SIDES], m: Mea
 /// user hidden (a charge turn) holds the user gone until the engine says it is back. Returns what to put on the stage this frame.
 /// This is the whole rule of the restore (the system below only draws it), so a test drives it through the real beats.
 pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights: [f32; move_tasks::SIDES], m: Measure, last: &mut Last) -> move_tasks::Out {
-    let look = player.look.clone().filter(|_| active);
+    let look = player.look.clone().filter(|l| active && l.delay <= 0.);
     let status = player.status_look.clone().filter(|_| active);
     let rest_out = |player: &mut battle_director::Player| {
         let held = player.held_gone;

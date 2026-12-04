@@ -30,7 +30,7 @@ pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
-pub(super) const PICTURES: [(&str, u32); 8] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1)];
+pub(super) const PICTURES: [(&str, u32); 10] = [("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1)];
 const N: usize = 64;
 
 /// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
@@ -209,6 +209,12 @@ fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
         }
         // A diamond.
         "shard" => (1. - (u.abs() * 1.5 + v.abs() * 0.8)).max(0.).powf(0.6),
+        // Two stacked chevrons, the stat change's arrow (pointing up; the other one is the same turned over).
+        "arrow_up" | "arrow_down" => {
+            let v = if name == "arrow_up" { v } else { -v };
+            let chevron = |shift: f32| (1. - (v - (-0.75 + u.abs() * 1.0 + shift)).abs() / 0.26).max(0.);
+            ((chevron(0.) + chevron(0.7) * 0.7) * (1. - u.abs() * 1.05).max(0.)).min(1.)
+        }
         // A leaf: a pointed ellipse.
         "leaf" => (1. - (u * u * 4. + v * v * 0.9)).max(0.).powf(0.6),
         _ => (1. - d).max(0.).powi(2),
