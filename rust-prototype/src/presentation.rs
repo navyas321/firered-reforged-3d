@@ -3009,7 +3009,7 @@ pub(super) fn animate(
     // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
     // on foot they are the game's own.
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
-        s.game.mount.and_then(|m| catalog.land_mount(m.species)).map_or(0., |r| r.top),
+        catalog.carrier(&s.game).map_or(0., |(_, r)| r.top),
     );
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
