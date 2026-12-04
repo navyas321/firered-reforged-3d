@@ -137,7 +137,7 @@ Remove-Item $mine -Force
     # it would be an ordinary, visible game (2026-11-29). The stand-in must never have been started.
     $mark = Join-Path $top 'started.txt'
     $would = @('-NoProfile', '-Command', "Set-Content -Path '$mark' -Value 1")
-    foreach ($case in @(@{ Name = 'no test flag'; Extra = @('--pad-prompts') }, @{ Name = 'fullscreen'; Extra = @('--launcher-smoke', '--fullscreen') })) {
+    foreach ($case in @(@{ Name = 'no test flag'; Extra = @('--pad-prompts') }, @{ Name = 'fullscreen'; Extra = @('--launcher-smoke', '--fullscreen') }, @{ Name = 'joined flags'; Extra = @('--battle-flow-smoke,refused') })) {
         $refused = $false
         try { & $runner -Mode launcher-smoke -Exe $shell -Arguments ($case.Extra + $would) -Commit $stamp -Quick -TimeoutSeconds 30 | Out-Null } catch { $refused = $_.Exception.Message -match 'names no test mode|shows the window' }
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
