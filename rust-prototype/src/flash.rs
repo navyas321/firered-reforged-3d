@@ -218,6 +218,22 @@ mod tests {
         assert_eq!(crate::field_move::listed(&core, &mon), vec![crate::field_move::FLASH]);
     }
 
+    /// The exits that stay marked in the dark are the cells of the map's own warps (FireRed's header, in data/world.json) and nothing
+    /// else: Rock Tunnel 1F's two ways to Route 10 and its four ladders down, none of them the player's cell; a lit map's list is the
+    /// same data (the picture marks them only while it is dark).
+    #[test]
+    fn the_marked_exits_are_the_warps_of_the_map_and_nothing_else() {
+        let world = world();
+        let floor = world.map("rock_tunnel_1f");
+        let mut marked = exits(&world, floor);
+        marked.sort_by_key(|c| (c.1, c.0));
+        let from_header = [(17, 2), (4, 2), (20, 13), (45, 2), (45, 21), (18, 37)];
+        let mut want: Vec<crate::Cell> = from_header.iter().map(|&(x, y)| crate::Cell(x, y)).collect();
+        want.sort_by_key(|c| (c.1, c.0));
+        assert_eq!(marked, want, "FireRed's six warps of RockTunnel_1F: x,y of its map.json");
+        assert!(exits(&world, world.map("route10")).len() > 0 && marked.len() <= 8, "the picture marks up to eight");
+    }
+
     /// The circle: FireRed's five radii, the darkest 24 pixels; FLASH opens it from 24 to 200 two pixels on every second frame
     /// (UpdateFlashLevelEffect), 178 frames and then one more call that ends it, and nothing is drawn once it is over.
     #[test]

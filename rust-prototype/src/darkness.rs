@@ -147,15 +147,20 @@ pub(super) struct Pool {
     pub squash: f32,
 }
 
-/// The pool for a circle of `radius_px` of FireRed's picture round a point seen at `centre`, given where one cell along the
-/// camera's right and along its forward (on the ground) lands relative to the point (picture coordinates) on a window of
-/// `aspect` (width over height).
-pub(super) fn pool(centre: Vec2, one_cell_right: Vec2, one_cell_forward: Vec2, aspect: f32, radius_px: i32) -> Pool {
-    let in_heights = |v: Vec2| Vec2::new(v.x * aspect, v.y).length();
-    let (wide, high) = (in_heights(one_cell_right), in_heights(one_cell_forward));
-    let squash = if wide > 1e-6 { (high / wide).clamp(0.2, 1.5) } else { 1. };
-    Pool { centre, radius: radius_px as f32 / flash::PICTURE_HEIGHT, squash }
+/// RED's height (cells) the pool is centred on: from his feet to the top of his head.
+const BODY_HEIGHT: f32 = 1.3;
+
+/// The pool: a round circle on the picture centred on RED's body (FireRed's circle is centred on the player), of FireRed's
+/// radius for the level (`radius_px` of its 160-pixel-high picture), and never smaller than RED himself seen from this camera,
+/// so that he and whoever stands in the pool are whole. `feet` and `head` are where those two points land (picture coordinates)
+/// on a window of `aspect` (width over height).
+pub(super) fn pool(feet: Vec2, head: Vec2, aspect: f32, radius_px: i32) -> Pool {
+    let body = head - feet;
+    let half_body = Vec2::new(body.x * aspect, body.y).length() / 2. * BODY_MARGIN;
+    Pool { centre: (feet + head) / 2., radius: (radius_px as f32 / flash::PICTURE_HEIGHT).max(half_body), squash: 1. }
 }
+/// A little more than RED's own half height, so the edge's softness does not touch him.
+const BODY_MARGIN: f32 = 1.3;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn update(
@@ -187,13 +192,9 @@ pub(super) fn update(
     let Ok((cam, gt)) = camera.single() else { return };
     let aspect = window.map_or(16. / 9., |w| w.width() / w.height().max(1.));
     let to_uv = |world: Vec3| cam.world_to_ndc(gt, world).map(|n| Vec2::new((n.x + 1.) * 0.5, (1. - n.y) * 0.5));
-    let ground = |d: Vec3| Vec3::new(d.x, 0., d.z).try_normalize();
     let red = s.displayed;
     let Some(mut material) = materials.get_mut(&dark.material) else { return };
-    let drawn = to_uv(red).zip(ground(*gt.right())).zip(ground(*gt.forward())).and_then(|((centre, right), forward)| {
-        let (r, f) = to_uv(red + right).zip(to_uv(red + forward))?;
-        Some(pool(centre, r - centre, f - centre, aspect, radius_px))
-    });
+    let drawn = to_uv(red).zip(to_uv(red + Vec3::Y * BODY_HEIGHT)).map(|(feet, head)| pool(feet, head, aspect, radius_px));
     // The pool round RED; if the camera cannot say where he is this frame, all is dark (never a lit cave by a failed frame).
     let p = drawn.unwrap_or(Pool { centre: Vec2::splat(0.5), radius: 0., squash: 1. });
     material.pool = Vec4::new(p.centre.x, p.centre.y, p.radius, p.squash);
@@ -216,16 +217,40 @@ pub(super) fn update(
 mod tests {
     use super::*;
 
-    /// The pool's size is FireRed's: 24 of the 160 pixels of the picture at the darkest level; and a camera looking down from
-    /// the side draws a circle on the ground lower than wide.
+    /// Where a point lands on the picture (0 to 1 across and down) for a camera's view and projection.
+    fn land(view: Mat4, proj: Mat4, p: Vec3) -> Vec2 {
+        let n = proj * view * p.extend(1.);
+        Vec2::new((n.x / n.w + 1.) * 0.5, (1. - n.y / n.w) * 0.5)
+    }
+
+    /// RED is whole in the pool, from both cameras the field has, at every level of the circle: his feet, his head and his
+    /// middle all land inside it (the pool is centred on his body, not on the ground under him), and its radius is FireRed's
+    /// 24 of 160 pixels at the darkest wherever that is larger than he is.
     #[test]
-    fn the_pool_is_the_size_firered_draws_and_lower_than_wide_from_a_tilted_camera() {
-        // One cell along the right is 0.05 of the picture's width (0.1 of its height on a 2:1 window); one cell forward is 0.04 of
-        // its height: a tilt that draws the ground at 0.4 of its width.
-        let p = pool(Vec2::new(0.5, 0.5), Vec2::new(0.05, 0.), Vec2::new(0., -0.04), 2., flash::radius_of(flash::MAX_LEVEL));
-        assert!((p.radius - 0.15).abs() < 1e-6, "24 of 160");
-        assert!((p.squash - 0.4).abs() < 1e-6, "{p:?}");
-        let level = pool(Vec2::splat(0.5), Vec2::new(0.05, 0.), Vec2::new(0., -0.1), 2., 200);
-        assert!((level.squash - 1.).abs() < 1e-6 && level.radius > 1.2, "straight down: round, and 200 covers the whole picture");
+    fn red_is_whole_in_the_pool_from_both_cameras() {
+        let aspect = 16. / 9.;
+        let red = Vec3::new(10., 0., 10.);
+        // The field's top-down camera (presentation.rs animate): 19 cells high, from (0, 24, 22) above and behind.
+        let target = red + Vec3::Y * 0.4;
+        let top = Mat4::look_at_rh(target + Vec3::new(0., 24., 22.), target, Vec3::Y);
+        let ortho = Mat4::orthographic_rh(-9.5 * aspect, 9.5 * aspect, -9.5, 9.5, 0.1, 200.);
+        // The third-person camera: 60 degrees, 4.6 cells behind and above (pitch 0.42), looking at RED's middle.
+        let look = red + Vec3::Y * 1.1;
+        let eye = look + Vec3::new(0., 0.42_f32.sin(), 0.42_f32.cos()) * 4.6;
+        let third = Mat4::look_at_rh(eye, look, Vec3::Y);
+        let persp = Mat4::perspective_rh(60_f32.to_radians(), aspect, 0.05, 200.);
+        for (view, proj) in [(top, ortho), (third, persp)] {
+            let (feet, head) = (land(view, proj, red), land(view, proj, red + Vec3::Y * BODY_HEIGHT));
+            for px in flash::RADII {
+                let p = pool(feet, head, aspect, px);
+                assert!(p.radius >= px as f32 / flash::PICTURE_HEIGHT, "never smaller than FireRed's");
+                for y in [0., BODY_HEIGHT / 2., BODY_HEIGHT] {
+                    let at = land(view, proj, red + Vec3::Y * y);
+                    let d = Vec2::new((at.x - p.centre.x) * aspect, at.y - p.centre.y).length();
+                    assert!(d <= p.radius, "level radius {px}: the point at height {y} is {d} from the centre, the radius {}", p.radius);
+                }
+            }
+            assert!((pool(feet, head, aspect, flash::radius_of(flash::MAX_LEVEL)).radius - 0.15).abs() < 0.1, "about FireRed's 24 of 160");
+        }
     }
 }
