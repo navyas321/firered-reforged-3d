@@ -64,6 +64,8 @@ pub(super) struct RideSmoke {
     shots: Vec<String>,
     walked: Option<u64>,
     battle_seen: bool,
+    /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
+    sighted: bool,
     done: bool,
 }
 
@@ -146,6 +148,10 @@ pub(super) fn drive(
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
         sm.shots.push(format!("{name}.png"));
     };
+    if field.sighting() && !sm.sighted && p.field_scripts {
+        sm.sighted = true;
+        shot(sm, &mut c, "ride-12-trainer");
+    }
     let finish = |sm: &mut RideSmoke, exit: &mut MessageWriter<AppExit>, session: &persistence::Session| {
         let passed = sm.checks.iter().all(|c| c["passed"] == true) && sm.checks.len() >= 14;
         let json = serde_json::json!({ "passed": passed, "checks": sm.checks, "pictures": sm.shots, "frames": sm.frames,
@@ -310,8 +316,8 @@ pub(super) fn drive(
             sm.next();
         }
         Step::HoldUntilSeen(k, name) => {
-            if field.sighting() {
-                shot(sm, &mut c, name);
+            let _ = name;
+            if sm.sighted {
                 sm.check("a trainer sees him while he rides", true, "sighting".into());
                 sm.next();
             } else if sm.t > 900 {
