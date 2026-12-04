@@ -820,6 +820,12 @@ pub(super) fn drive(
             if sm.sprint_from != Some(m.from) && s.world.map(&s.game.map).allow_running {
                 sm.sprint_from = Some(m.from);
                 sm.sprint.push(m.duration);
+                // The picture of the way he moves, taken in the middle of the sprint.
+                if sm.sprint.len() == SPRINT_STEPS / 2 {
+                    let shot = format!("story-sprint-{:02}.png", sm.beat + 1);
+                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+                    sm.shots.push(shot);
+                }
             }
         }
     }
@@ -856,7 +862,8 @@ pub(super) fn drive(
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map) = (0, 0, 0, None, None, None);
         if sm.beat == sm.beats.len() {
-            finish(sm, &path, &session, &mut exit);
+            // A few frames more, so the last beat's picture is saved before the run ends.
+            sm.finish_at = Some(sm.frames + 30);
         }
         return;
     }
