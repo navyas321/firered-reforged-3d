@@ -706,6 +706,20 @@ pub(super) struct RoomPiece {
     /// box: the importer's measure of the piece's own surface. None for an import from before: the box's top.
     pub rest: Option<f32>,
     pub tops: Option<firered_native_prototype::rooms::Tops>,
+    /// 0.12.0: a part the import cut out of the piece to move by itself (the Sea Cottage machine's door), made on the
+    /// piece's own origin so it lies where it was cut from.
+    pub door: Option<RoomDoor>,
+    /// 0.12.0: the box of the lamp the import left out of the piece (the machine's dome), in the piece's own frame, in cells: the game
+    /// draws it lit in the scene's colour.
+    pub lamp: Option<(Vec3, Vec3)>,
+}
+/// A door cut from its piece: its scene, and its box in the piece's own frame (made facing south, floor at y=0,
+/// centred on x and z), in cells.
+#[derive(Clone)]
+pub(super) struct RoomDoor {
+    pub scene: Handle<Scene>,
+    pub lo: Vec3,
+    pub hi: Vec3,
 }
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
@@ -721,6 +735,14 @@ impl RoomArt {
         // RC-19: a room holding a piece below the squeeze bound is not built.
         (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind)) && (!look.pieces.values().any(|p| p.unbound) || rooms::room(map).is_some_and(|r| r.released))).then_some((look, plan))
     }
+}
+/// A box written by the room import: `lo` and `hi`, in cells, in the piece's own frame.
+fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
+    let v3 = |k: &str| {
+        let a = v[k].as_array().filter(|a| a.len() == 3)?;
+        Some(Vec3::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32))
+    };
+    Some((v3("lo")?, v3("hi")?))
 }
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -758,7 +780,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -776,6 +798,11 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     repeat: p["repeat"].as_bool().unwrap_or(false),
                     rest: p["rest"].as_f64().map(|r| r as f32),
                     tops: firered_native_prototype::rooms::Tops::from_json(&p["tops"]),
+                    door: p["door"]["path"].as_str().and_then(|f| {
+                        let a = box_of(&p["door"])?;
+                        Some(RoomDoor { scene: server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), lo: a.0, hi: a.1 })
+                    }),
+                    lamp: box_of(&p["lamp"]),
                 }))
             })
             .collect();
@@ -2274,14 +2301,17 @@ mod tests {
                 "pallet" => Box::new(move |_, z| 0.4 * (z + 0.5) / h),
                 "route1" => Box::new(move |_, z| 3.0 * (1. - (z + 0.5) / h)),
                 "route22" => Box::new(move |x, z| 0.77 + 1.2 * (1. - (x + 0.5) / w) * (1. + (z + 0.5) / h) / 2.),
+                // Cerulean City meets four maps made later (route4 is not made when only this one is): a level plain, so every border it
+                // shares with a map that is not made has one height along it.
+                "cerulean" => Box::new(|_, _| 3.0),
                 _ => Box::new(move |x, z| 7. * (1. - (x + 0.5) / 8.).max(0.) * (1. - 0.3 * (z + 0.5) / h)),
             }
         };
-        let known = ["pallet", "route1", "route22", "route4"];
+        let known = ["pallet", "route1", "route22", "route4", "cerulean"];
         let mut checked = std::collections::BTreeSet::new();
-        // The installed import's four maps, each alone, and every pair of them.
+        // The installed import's maps, each alone, and every pair of them.
         let mut sets: Vec<Vec<&str>> = known.iter().map(|k| vec![*k]).collect();
-        sets.extend((0..4).flat_map(|i| (i + 1..4).map(move |j| vec![known[i], known[j]])));
+        sets.extend((0..known.len()).flat_map(|i| (i + 1..known.len()).map(move |j| vec![known[i], known[j]])));
         sets.push(known.to_vec());
         for set in sets {
             let mut scenery = Scenery::default();
@@ -2303,7 +2333,7 @@ mod tests {
                 }
             }
         }
-        for pair in [("viridian", "route1"), ("route1", "viridian"), ("viridian", "route22"), ("route2", "viridian"), ("pewter", "route2"), ("route2", "pewter"), ("pewter", "route3"), ("route3", "route4"), ("pallet", "route1")] {
+        for pair in [("viridian", "route1"), ("route1", "viridian"), ("viridian", "route22"), ("route2", "viridian"), ("pewter", "route2"), ("route2", "pewter"), ("pewter", "route3"), ("route3", "route4"), ("pallet", "route1"), ("cerulean", "route4"), ("route4", "cerulean"), ("cerulean", "route24")] {
             assert!(checked.contains(&(pair.0.to_string(), pair.1.to_string())), "{pair:?} was not checked");
         }
         assert!(checked.len() > 40, "{} pairs", checked.len());

@@ -4,16 +4,19 @@
 //! camera leaves the player and pans to the machines, the lamps and doors of both machines change, the cable's ball runs,
 //! BILL steps out of the left machine as himself, the camera comes back); the player talks to him and is given the
 //! S.S. TICKET. Where the player stands is set between the three parts (the way there is a walk of the map's own, which
-//! other smokes walk); nothing the scene does is set by hand.
+//! other smokes walk); nothing the scene does is set by hand. The cottage is entered through Route 25's door (FireRed's own
+//! warp, so the map's OnTransition runs) with the CASCADEBADGE won: no end line is said in the cottage (G-4). After the ticket the
+//! player is put in Cerulean City at (27, 30) with it held and walks south through (27, 31), the cell only the ticket frees,
+//! onto Route 5, where the end-for-now line is said once.
 //!
 //! Pictures bill-1-pokemon.png (BILL the Pokemon), bill-2-machine.png (him at the machine, its door sliding open),
-//! bill-3-cable.png (the cable's ball), bill-4-housing.png (a machine's housing pulsing), bill-5-man.png (BILL the man)
-//! and bill-6-ticket.png (the ticket's line); the result to bill-smoke-result.json; exit 1 on failure.
+//! bill-3-cable.png (the cable's ball), bill-4-housing.png (a machine's housing pulsing), bill-5-man.png (BILL the man),
+//! bill-6-ticket.png (the ticket's line) and bill-7-route5.png (the end line); the result to bill-smoke-result.json; exit 1 on failure.
 use super::{field_screen, persistence, Simulation};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use firered_native_prototype::teleporter_scene::{DoorGlow, Lamp, LOCALID_CAMERA};
-use firered_native_prototype::{Cell, EAST, NORTH};
+use firered_native_prototype::{Cell, EAST, NORTH, SOUTH};
 use std::path::PathBuf;
 
 const MAP: &str = "route25_sea_cottage";
@@ -21,6 +24,13 @@ const MAP: &str = "route25_sea_cottage";
 const BY_CLEFAIRY: Cell = Cell(9, 6);
 const AT_COMPUTER: Cell = Cell(4, 6);
 const BY_BILL: Cell = Cell(7, 7);
+/// Route 25's door to the cottage is the cell (51, 4): the player stands below it and walks north onto it.
+const BELOW_DOOR: Cell = Cell(51, 5);
+/// Cerulean City: the cell north of the one the S.S. TICKET frees (FireRed puts SLOWBRO and the girl on (26, 31) and (27, 31) without it).
+const CERULEAN_NORTH: Cell = Cell(26, 30);
+/// Below Cerulean's wall (the only gap in it holds a CUT tree) the road to Route 5: the player is set down there to walk on.
+const CERULEAN_SOUTH: Cell = Cell(30, 36);
+const BLOCKED: [Cell; 2] = [Cell(26, 31), Cell(27, 31)];
 /// The two people (the map's own local ids).
 const BILL_MAN: u16 = 1;
 const BILL_POKEMON: u16 = 2;
@@ -33,6 +43,7 @@ enum Stage {
     Computer,
     Man,
     Ticket,
+    South,
     Done,
 }
 
@@ -52,11 +63,17 @@ pub(super) struct BillSmoke {
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
     /// The pictures asked for (index into SHOTS) and the frame of each.
-    taken: [bool; 6],
+    taken: [bool; 7],
     camera_cells: Vec<[f32; 2]>,
+    /// The player was seen on Route 25 before the cottage (the door's warp brought him in).
+    via_door: bool,
 }
 
-const SHOTS: [&str; 6] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket"];
+const SHOTS: [&str; 7] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket", "bill-7-route5"];
+/// FLAG_HIDE_NUGGET_BRIDGE_ROCKET (include/constants/flags.h: 0x031), which the ticket's script sets.
+const HIDE_NUGGET_BRIDGE_ROCKET: u16 = 0x031;
+/// The story's end line (field_screen STORY_END_LINE), as the smoke reads it (lower case).
+const END_LINE: &str = "as far as the story goes";
 
 impl BillSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
@@ -87,8 +104,9 @@ pub(super) fn drive(
     mut sm: ResMut<BillSmoke>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
+    prefs: Res<super::Preferences>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -114,7 +132,7 @@ pub(super) fn drive(
     };
     if sm.t > STAGE_FRAMES {
         let stage = sm.stage;
-        sm.check("each part finishes in time", false, format!("stopped in {stage:?}: waiting {} {:?}", field.waiting_on(), sm.lines.last()));
+        sm.check("each part finishes in time", false, format!("stopped in {stage:?} on {} at {:?}: waiting {} {:?}", s.game.map, s.game.position, field.waiting_on(), sm.lines.last()));
         finish(sm, &path, &session, &mut exit);
         return;
     }
@@ -136,18 +154,43 @@ pub(super) fn drive(
     match sm.stage {
         // The cottage, entered as a player enters it: BILL the Pokemon by the machines.
         Stage::Enter => {
+            // A Story game with the CASCADEBADGE (and the BOULDERBADGE before it): the end line must still not be said here.
+            if sm.t == 5 {
+                session.state.play = Some(firered_native_prototype::core::Play::Story);
+                for badge in 0..2 {
+                    session.state.events.flag_set(super::trainer_card::FIRST_BADGE_FLAG + badge);
+                }
+            }
+            // Through Route 25's door: the player stands below it and walks north onto the door's cell (FireRed's own warp, so
+            // the cottage's OnTransition runs).
             if sm.t == 20 {
-                s.place(MAP, BY_CLEFAIRY, Some(EAST));
+                s.place("route25", BELOW_DOOR, Some(NORTH));
+            }
+            sm.via_door |= sm.t > 22 && s.game.map == "route25";
+            if sm.t > 20 && s.game.map != MAP {
+                keys.press(super::story_smoke::arrow(NORTH, &prefs));
+            } else {
+                keys.release(super::story_smoke::arrow(NORTH, &prefs));
+            }
+            if sm.t == 21 + 600 && s.game.map != MAP {
+                sm.check("the player walked in through Route 25's door", false, format!("on {} at {:?}", s.game.map, s.game.position));
+                finish(sm, &path, &session, &mut exit);
+                return;
             }
             // The Pokemon's model is loaded by then (a plain block stands in until it is).
             if sm.t > 700 && idle {
+                sm.check("the player came in through Route 25's door", sm.via_door, format!("{:?}", s.game.position));
+                sm.check("no end line is said in the cottage", !sm.lines.iter().any(|l| l.contains(END_LINE)), format!("{:?}", sm.lines));
                 sm.check("BILL the Pokemon is in the cottage and BILL the man is not", person(BILL_POKEMON).is_some_and(|a| a.present) && person(BILL_MAN).is_some_and(|a| !a.present), String::new());
-                shot(sm, &mut c, 0);
+                s.place(MAP, BY_CLEFAIRY, Some(EAST));
                 sm.next(Stage::Talk);
             }
         }
         // The first talk: yes, help me out; he walks to the machine, the door slides, he steps in and is gone.
         Stage::Talk => {
+            if sm.t == 30 {
+                shot(sm, &mut c, 0);
+            }
             if sm.t < 60 {
                 return;
             }
@@ -235,8 +278,49 @@ pub(super) fn drive(
                 sm.check("the S.S. TICKET is in the BAG", in_key_items, String::new());
                 sm.check("the ticket's flags are set", [0x234, 0x235, 0x031].iter().all(|f| session.state.events.flag_get(*f)), String::new());
                 sm.check("his line says the ticket", sm.lines.iter().any(|l| l.contains("s.s. ticket")), format!("{:?}", sm.lines));
-                sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
-                finish(sm, &path, &session, &mut exit);
+                sm.check("no end line was said in the cottage", !sm.lines.iter().any(|l| l.contains(END_LINE)), format!("{:?}", sm.lines));
+                sm.next(Stage::South);
+            }
+        }
+        // With the ticket: Cerulean City's south way, then Route 5, where the end line is said once.
+        Stage::South => {
+            if sm.t == 20 {
+                s.place("cerulean", CERULEAN_NORTH, Some(SOUTH));
+            }
+            if sm.t == 400 {
+                // The blockers FireRed places without the ticket are not there (its OnTransition ran with the flag set).
+                let blocked = field.actors.actors.iter().filter(|a| a.present && BLOCKED.contains(&a.at)).count();
+                sm.check("SLOWBRO and the girl are not on (26, 31) and (27, 31)", s.game.map == "cerulean" && blocked == 0, format!("{} on {:?}, {blocked} there", s.game.map, BLOCKED));
+            }
+            // BILL's last words (the cruise ship) may still be open as the player is set down: read them on first.
+            if ready && reading && s.game.map != "route5" {
+                press(sm, &mut keys);
+            }
+            if sm.t == 401 {
+                s.place("cerulean", CERULEAN_SOUTH, Some(SOUTH));
+            }
+            if sm.t > 401 && s.game.map == "cerulean" {
+                keys.press(super::story_smoke::arrow(SOUTH, &prefs));
+            } else {
+                keys.release(super::story_smoke::arrow(SOUTH, &prefs));
+            }
+            if s.game.map == "route5" {
+                let quiet = !field.active() && !field.entering() && s.game.dialogue.is_none() && !s.game.script_locked && s.game.pending_script.is_none();
+                // The end line, held a moment for its picture, then read on.
+                if !sm.taken[6] && text.as_deref().is_some_and(|l| l.contains(END_LINE)) {
+                    shot(sm, &mut c, 6);
+                    sm.last_press = sm.frames + 40;
+                }
+                if ready && reading {
+                    press(sm, &mut keys);
+                }
+                if quiet && sm.taken[6] {
+                    let said = sm.lines.iter().filter(|l| l.contains(END_LINE)).count();
+                    sm.check("the end line is said once, on Route 5", said == 1, format!("{said} times: {:?}", sm.lines));
+                    sm.check("FLAG_HIDE_NUGGET_BRIDGE_ROCKET is set", session.state.events.flag_get(HIDE_NUGGET_BRIDGE_ROCKET), String::new());
+                    sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
+                    finish(sm, &path, &session, &mut exit);
+                }
             }
         }
         Stage::Done => {}
