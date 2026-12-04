@@ -178,8 +178,8 @@ fn surf_script() -> Vec<Step> {
     v.extend([Step::SurfStep(KeyCode::ArrowDown), Step::Check("the water's speed"), Step::Shot("ride-surf-04-out-on-the-pond")]);
     v.extend([Step::HoldUntilLand(KeyCode::ArrowUp), Step::Wait(30), Step::Check("walking at the land takes him off"), Step::Shot("ride-surf-05-back-on-land")]);
     // STRENGTH: the Warden's house, a boulder one cell west of him.
-    v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::Shot("ride-strength-01-before")]);
-    v.extend([Step::PushBoulder(KeyCode::ArrowLeft, "ride-strength-02-pushing"), Step::Wait(20), Step::Check("the boulder moved one cell"), Step::Shot("ride-strength-03-after"), Step::Wait(20)]);
+    v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(240), Step::Shot("ride-strength-01-before")]);
+    v.extend([Step::PushBoulder(KeyCode::ArrowLeft, "ride-strength-02-pushing"), Step::Wait(20), Step::Check("the boulder moved one cell"), Step::Wait(40), Step::Shot("ride-strength-03-after"), Step::Wait(20)]);
     v
 }
 
@@ -347,7 +347,7 @@ pub(super) fn drive(
             }
             if s.game.pushing > 0 {
                 sm.push_seen = true;
-                if s.game.pushing <= 16 && sm.sub == 0 {
+                if s.game.pushing <= 22 && sm.sub == 0 {
                     sm.sub = 1;
                     shot(sm, &mut c, name);
                 }
