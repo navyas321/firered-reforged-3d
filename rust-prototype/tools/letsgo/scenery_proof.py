@@ -87,6 +87,8 @@ def counts(out, mid, entry, maps):
             mats.add(mat)
             if not scenery_kinds.is_standing(mat, cave):
                 continue
+            if cave and scenery_kinds.is_floor_face(mat, terrain.tri_normal_y(tri), cave):
+                continue        # MC-2: an up-facing rock triangle is a cave's floor, not a wall standing on it
             cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
             g = ground(cx, cz)
             # SF-5a: what stands on a cell is what lies below head height there; a crown above it stands on nothing.
@@ -115,7 +117,8 @@ def counts(out, mid, entry, maps):
                 standing_cells=[(c, max(what[c], key=what[c].get)) for c in standing],
                 no_door=[e['at'] for e in entries if tuple(e['at']) not in doored],
                 cliff_faces=cliff_face_cells(out, entry, fm), floating_props=floating_props(out, entry, hj, ground),
-                risers=risers(fm, hj))
+                risers=risers(fm, hj), hole_cells=hj.get('hole_cells', []), ladders=fit.get('ladders', []),
+                warps_without_ladder=fit.get('warps_without_ladder', []), cave=cave)
 
 
 def risers(fm, hj):
@@ -128,7 +131,7 @@ def risers(fm, hj):
 # The README's areas (tests/readme_facts.rs AREAS): which rows a map's scenery answers for.
 AREAS = [('Pallet Town', ['pallet']), ('Route 1', ['route1']), ('Viridian City', ['viridian']), ('Route 22', ['route22']),
          ('Route 2', ['route2']), ('Viridian Forest', ['viridian_forest']), ('Pewter City', ['pewter']),
-         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4'])]
+         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f']), ('Route 4', ['route4'])]
 
 
 def readme_rows():
@@ -183,6 +186,15 @@ def main(argv):
         for a, b2, d in c['risers'][:8]:
             detail.append(f'- {mid} cells {list(a)} and {list(b2)}: a riser of {d} between two walkable cells')
         bad |= bool(c['risers'])
+        if c['cave']:
+            # MC-2: no walkable cell's floor is the game's hole fill; MC-3: every ladder warp of the floor has its ladder.
+            for cell in c['hole_cells']:
+                detail.append(f'- {mid} cell {list(cell)}: its floor is the hole fill of the game, not the one of Lets Go (MC-2)')
+            for l in c['ladders']:
+                detail.append(f"- {mid} ladder kept on the warp {l['warp']} to {l['to']}, moved by {l['move']} (MC-3)")
+            for cell in c['warps_without_ladder']:
+                detail.append(f'- {mid} warp {cell}: no ladder of Lets Go near it (MC-3 finding)')
+            bad |= bool(c['hole_cells']) or bool(c['warps_without_ladder'])
         bad |= bool(c['cliff_faces']) or bool(c['floating_props'])
         bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
     if detail:

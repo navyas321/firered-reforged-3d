@@ -198,11 +198,22 @@ def is_building(p):
     return bool(p['mats']) and all(scenery_kinds.kind(n) == 'building' for n in p['mats'])
 
 
-def is_sign(p):
-    return any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
+def is_sign(p, cave=False):
+    """A sign's part: by its material or its node. In a cave (MC-4) every part under a signboard node, whatever its material
+    (the glass is a `bldg_*` one); outdoors the rule stays as the released maps have it (MC-8)."""
+    return (any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
+            or (cave and scenery_kinds.is_sign_node(p['path'])))
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0):
+def sign_cells(fm, cave=False):
+    """FireRed's sign cells: its sign props; in a cave also its `signs` (a cave's sign is a bg event, not a prop)."""
+    cells = [tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign']
+    if cave:
+        cells += [tuple(s['at']) for s in fm.get('signs', []) if tuple(s['at']) not in cells]
+    return cells
+
+
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
@@ -239,7 +250,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     # Each building group's box (all its parts), and the doors in it.
     groups = {}
     for p in all_parts:
-        if is_building(p) and not is_door(p) and not is_sign(p):
+        if is_building(p) and not is_door(p) and not is_sign(p, cave):
             g = groups.setdefault(p['group'], [])
             g.extend(p['verts'])
     owner = {}
@@ -262,7 +273,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
             report['gone_parts'].extend((p['group'], p['first']) for p in all_parts if p['group'] == gi)
             log(f'{map_id}: building part (group {gi}) at x {b[0]:.1f}..{b[1]:.1f} z {b[2]:.1f}..{b[3]:.1f} has no door found: left where it is')
     # Signs: parts clustered into pieces, each piece onto the nearest FireRed sign cell.
-    sign_parts = [p for p in all_parts if is_sign(p)]
+    sign_parts = [p for p in all_parts if is_sign(p, cave)]
     pieces = []
     for p in sign_parts:
         b = _bbox(p['verts'])
@@ -274,7 +285,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
                 break
         else:
             pieces.append(dict(bbox=b, parts=[id(p)]))
-    cells = [tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign']
+    cells = sign_cells(fm, cave)
     centres = [((pc['bbox'][0] + pc['bbox'][1]) / 2, (pc['bbox'][2] + pc['bbox'][3]) / 2) for pc in pieces]
     sign_pairs = _match(centres, cells, 2.5)
     sign_move = {}
@@ -301,7 +312,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
             if sign_move[id(p)] is not None:
                 return sign_move[id(p)]
             # A sign piece with no FireRed sign cell near it stays with its building, if any.
-        if not (is_building(p) or is_sign(p)):
+        if not (is_building(p) or is_sign(p, cave)):
             return (0.0, 0.0)
         cx, cz = p['centre']
         for k, r in rects.items():
@@ -538,7 +549,7 @@ def best_run(part, runs):
     return None if best is None else best[1]
 
 
-def line_pieces(fm, node_tris):
+def line_pieces(fm, node_tris, cave=False):
     """The cells a fence or a sign of the area shows (as the game places them: scenery_fit fits each fence mesh onto
     its FireRed run; a sign stands on its cell). `node_tris`: [(node path, triangle)] of the area's scenes."""
     boxes = {}
@@ -563,7 +574,7 @@ def line_pieces(fm, node_tris):
         near[0], near[1], near[2], near[3] = min(near[0], t[0]), max(near[1], t[1]), min(near[2], t[2]), max(near[3], t[3])
     runs = fence_runs(fm)
     cells = set()
-    signs = [tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign']
+    signs = sign_cells(fm, cave)
     for (kind, _), pieces in boxes.items():
         for x0, x1, z0, z1 in pieces:
             if kind == 'fence':

@@ -7,7 +7,8 @@ map: the longest way, the biggest step between two samples a quarter tile apart 
 tile of a ledge cell), the samples with a step over 0.3, and the samples where the drawn ground is above the player
 (the player under the ground) by more than 0.05.
 
-usage: python -I walk_proof.py <assets/letsgo dir> [world.json]
+usage: python -I walk_proof.py <assets/letsgo dir> [world.json [map id ...]]
+A cave floor is walked from every way to every other (ladder to ladder, MC-3); other maps from the first way in.
 """
 import collections
 import json
@@ -24,6 +25,11 @@ BIG = 0.3
 UNDER = 0.05
 
 
+def scenery_kinds_floor(mat, tri, cave):
+    import scenery_kinds
+    return scenery_kinds.is_floor_face(mat, terrain.tri_normal_y(tri), cave)
+
+
 def drawn_ground(out, entry, hj, w, h):
     """The height of the drawn ground at each sample: the highest ground triangle of the scenes there, None where none."""
     res = hj['res']
@@ -33,7 +39,7 @@ def drawn_ground(out, entry, hj, w, h):
         if sc.get('fills'):
             continue
         for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(sc['path'])), materials=True):
-            if not terrain.is_ground(mat, cave):
+            if not scenery_kinds_floor(mat, tri, cave):
                 continue
             for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, w * res, h * res):
                 if top[j][i] is None or y > top[j][i]:
@@ -118,7 +124,7 @@ def walk(fm, hj, top, path, ledge_cells):
     return len(pts), worst, big, under, worst_under
 
 
-def main(out, world_path):
+def main(out, world_path, only=()):
     world = json.load(open(world_path, encoding='utf-8'))
     maps = {m['id']: m for m in world['maps']}
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
@@ -126,6 +132,8 @@ def main(out, world_path):
     print('|---|---|---|---|---|---|---|')
     bad = 0
     for mid, entry in manifest.items():
+        if only and mid not in only:
+            continue
         fm = maps[mid]
         w, h = len(fm['tiles'][0]), len(fm['tiles'])
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
@@ -141,7 +149,8 @@ def main(out, world_path):
         longest, worst, big, under, deepest = 0, 0.0, 0, 0, 0.0
         n_ways = 0
         # From the first way in (the first connection, else the first door) to every other way out.
-        for (na, a), (nb, b) in [(spots[0], other) for other in spots[1:]]:
+        pairs = ([(x, y) for x in spots for y in spots if x is not y] if entry.get('cave') else [(spots[0], other) for other in spots[1:]]) if spots else []
+        for (na, a), (nb, b) in pairs:
             path = shortest(fm, a, b)
             if path is None:
                 continue
@@ -154,4 +163,4 @@ def main(out, world_path):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, '..', '..', 'data', 'world.json')))
+    sys.exit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, '..', '..', 'data', 'world.json'), sys.argv[3:]))

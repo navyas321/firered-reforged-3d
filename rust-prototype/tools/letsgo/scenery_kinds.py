@@ -4,6 +4,8 @@ game, not a list per area). Kinds:
 - ground, paving: the ground one walks on (the heightmap is made of these, and of rock outside a cave);
 - rock: cliffs and rocks (ground outdoors, where they are the terrain's steps; walls in a cave, never ground, SF-10);
 - tree, building, fence, sign, prop: things that stand (SF-5 takes them off cells one walks on);
+- ladder: a cave floor's ladder (MC-3): kept only where it stands on a FireRed warp to another floor, never in STANDING
+  (it stands on a cell one walks on on purpose);
 - walk: things one walks through (encounter grass, flowers): they stay and never show a cell blocked;
 - water.
 
@@ -45,6 +47,16 @@ def is_ground(material, cave=False):
     return k in ('ground', 'paving') or (k == 'rock' and not cave)
 
 
+FLOOR_NORMAL = 0.65   # gf2glb's own: a triangle of a cliff or rock material whose normal points up this much lays the ground's picture
+
+
+def is_floor_face(material, ny, cave=False):
+    """MC-2: a triangle that is floor: ground, paving, and in a cave also an up-facing triangle (normal y `ny` above
+    FLOOR_NORMAL) of a rock material: a cave's floor is drawn with cliff materials wearing the ground's picture, and
+    its walls are the steep ones."""
+    return is_ground(material, cave) or (cave and kind(material) == 'rock' and ny > FLOOR_NORMAL)
+
+
 def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
     k = kind(material)
@@ -65,6 +77,13 @@ def is_water(material):
     return kind(material) == 'water'
 
 
+def is_sign_node(path):
+    """MC-4: a node path (names joined by '/') one of whose names is a sign's (`sign_nodes`): every part under it is the
+    sign's, whatever its material (a sign's glass is named `bldg_*`)."""
+    segs = [s.lower() for s in path.split('/')]
+    return any(k in s for s in segs for k in table()['sign_nodes'])
+
+
 def is_door_node(path):
     """A node path (names joined by '/') one of whose names marks a doorway, gate or cave mouth."""
     segs = [s.lower() for s in path.split('/')]
@@ -80,13 +99,18 @@ def door_node(path):
     return None
 
 
+def is_soft_card(name):
+    """A light card (bm_comlight) is blended by its vertex alpha: as a cut-out its soft edge became a pale hard rectangle."""
+    return bool(re.search(r'^bm_comlight', (name or '').lower()))
+
+
 def door_kind(name):
     """The kind of a door node name or of a FireRed map an entry leads to: house, pc, shop, gym, museum, gate, cave."""
     n = (name or '').lower()
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 12  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+SCENERY_RECIPE = 13  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
 
 
 def import_recipe(letsgo_dir):

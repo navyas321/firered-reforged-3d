@@ -1081,7 +1081,7 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
 /// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
 fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
-    spawn_ground(c, a, meshes, m, g, None, 0., tint, &|_, _| None);
+    spawn_ground(c, a, meshes, m, g, None, false, 0., tint, &|_, _| None);
 }
 /// WR-8: how the kit grass is tinted at a point of map `id` so the same ground looks the same across a seam. A map
 /// drawn by its own model tints the ground drawn for its holes with its own ground's look along the nearest edge
@@ -1122,7 +1122,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
 /// The ground of FireRed's cells as `spawn_own_ground` draws it, only on the samples `only` names (all when None),
 /// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
 #[allow(clippy::too_many_arguments)]
-fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
     let step = 1. / g.res();
@@ -1166,7 +1166,7 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            let k = if rise > STEEP && !walked { 2 } else { 0 };
+            let k = if rock || (rise > STEEP && !walked) { 2 } else { 0 };
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1226,8 +1226,14 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
         return;
     }
     let cols = g.columns();
-    let fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
-    spawn_ground(c, a, meshes, m, g, Some(&fill), 0.012, tint, beyond);
+    let mut fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
+    // A cave draws it only where one can stand, in rock, never as grass over or behind its walls.
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    if cave {
+        let standable = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && !matches!(m.tiles[z as usize].as_bytes()[x as usize], b'X' | b'W' | b'L');
+        super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &standable);
+    }
+    spawn_ground(c, a, meshes, m, g, Some(&fill), cave, 0.012, tint, beyond);
 }
 /// WR-9 (build session's review, M2): no view goes through the world. An area model is a shell: where its
 /// pieces meet the ground the game draws (a planter's open end over the ground drawn for its holes) a slit can open
