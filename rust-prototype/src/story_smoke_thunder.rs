@@ -39,11 +39,11 @@ fn tree_gone(w: &Seen) -> bool {
 }
 
 pub(super) const BEATS: &[Beat] = &[
-    // North over Cerulean's bridge (the rival waits at its foot, the Nugget Bridge's trainers and the Rocket on it), to Route 25.
+    // Trained on Route 4: the rival stands on the way to Route 24. North over Cerulean's bridge (the rival waits at its foot, the Nugget Bridge's trainers and the Rocket on it), to Route 25.
     Beat {
         name: "North over the bridge to Route 25",
         reached: |w| w.s.game.map == "route25",
-        acts: &[Act::Heal("cerulean_center"), Act::Train("route24", Goal::Leader(CERULEAN_RIVAL), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route25", None)],
+        acts: &[Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(CERULEAN_RIVAL), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route25", None)],
     },
     Beat { name: "BILL's sea cottage", reached: |w| w.s.game.map == "route25_sea_cottage", acts: &[Act::Go("route25_sea_cottage", None)] },
     // BILL the Pokémon asks for help (YES) and walks into the machine.
