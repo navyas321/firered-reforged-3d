@@ -309,6 +309,24 @@ impl Session {
             }
         }
     }
+    /// The RUNNING SHOES, split by preset (the owner's choice, 2026-12-04). ONE rule, run every frame and when a save is loaded:
+    /// the shoes are the player's while FireRed's flag (FLAG_SYS_B_DASH) is set, and the flag is set while the rules are not FireRed
+    /// original's (`Rules::shoes_from_start`), with the aide's Pewter scene done without playing (`State::give_running_shoes`). So a new
+    /// game under Modern runs from the first step, FireRed original from the aide, Original to Modern gives them, and Modern to
+    /// Original keeps them: nothing here ever takes the shoes away. A save written before this change has `running_shoes` on
+    /// whatever its rules: it ran, and keeps running (the gate is only ever raised). True when the shoes were given just now.
+    pub fn follow_shoes(&mut self, game: &mut Game) -> bool {
+        let given = self.state.follow_running_shoes();
+        if self.state.has_running_shoes() {
+            game.running_shoes = true;
+        }
+        given
+    }
+    /// Whether `follow_shoes` would change anything (the frame's check, so a quiet frame touches nothing).
+    pub fn shoes_pending(&self, game: &Game) -> bool {
+        let has = self.state.has_running_shoes();
+        (self.state.rules().shoes_from_start() && !has) || (has && !game.running_shoes)
+    }
     fn recovery_path(&self) -> PathBuf {
         recovery_path(&self.path)
     }
@@ -1215,6 +1233,78 @@ mod tests {
         // Local time: one hour ahead moves 23:30 UTC on the 28th into the 29th.
         assert_eq!(when_at(now - 12 * 3600 - 1800, now, 3600), "today at 00:30");
         assert_eq!(civil(0), (1970, 1, 1));
+    }
+
+    /// RUNNING SHOES by preset (the owner's choice, 2026-12-04), from a new game through the player's own start: NEW GAME (Session::begin), the
+    /// frame's rule (Session::follow_shoes), then B held while he walks out (the grid step's gate, lib.rs). Under Modern he runs from the
+    /// first step (8 ticks a cell, FireRed's run) and FireRed's flag is his; under FireRed original he walks (16) until FireRed's own flag, which
+    /// the aide sets, and then runs.
+    #[test]
+    fn a_new_game_runs_at_once_under_modern_and_from_the_aide_under_firered_original() {
+        use firered_native_prototype::{core::Rules, EAST, Input};
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let ticks = |game: &Game| {
+            let mut g = Game::new(&world, "pallet");
+            g.running_shoes = game.running_shoes;
+            g.facing = EAST;
+            g.tick(&world, Input { direction: Some(EAST), run: true, interact: false });
+            g.motion.unwrap().duration
+        };
+        for (rules, flag, want) in [(Rules::modern(), true, 8), (Rules::firered(), false, 16)] {
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+            session.state.rules = Some(rules);
+            session.follow_shoes(&mut game);
+            assert_eq!((session.state.has_running_shoes(), ticks(&game)), (flag, want), "{rules:?}");
+            // The aide's scene sets FireRed's flag (PewterCity/scripts.inc 722): the frame's rule lets him run, under either preset.
+            session.state.events.flag_set(firered_native_prototype::core::FLAG_SYS_B_DASH);
+            session.follow_shoes(&mut game);
+            assert_eq!(ticks(&game), 8, "{rules:?}: with FireRed's flag he runs");
+        }
+    }
+
+    /// The shoes are only ever given, never taken: Original to Modern gives them (and FireRed's flag, so the aide's scene never plays);
+    /// Modern to Original keeps them; a save made before the split (`running_shoes` on, no flag) under FireRed original keeps running. A new
+    /// FireRed original game's save (shoes off, no flag) loads still without them.
+    #[test]
+    fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
+        use firered_native_prototype::core::Rules;
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        session.state.rules = Some(Rules::firered());
+        session.follow_shoes(&mut game);
+        assert!(!game.running_shoes && !session.shoes_pending(&game), "FireRed original, new game: none, and nothing waits");
+        session.state.rules = Some(Rules::modern());
+        assert!(session.shoes_pending(&game), "the switch to Modern is noticed by the next frame");
+        session.follow_shoes(&mut game);
+        assert!(game.running_shoes && session.state.has_running_shoes(), "Original to Modern gives the shoes and the flag");
+        session.state.rules = Some(Rules::firered());
+        session.follow_shoes(&mut game);
+        assert!(game.running_shoes && session.state.has_running_shoes() && !session.shoes_pending(&game), "Modern to Original keeps them");
+        // An old save: it ran (`running_shoes` on in every save before the split) and has no flag.
+        let save = std::env::temp_dir().join(format!("fr3d-shoes-{}.json", std::process::id()));
+        for (shoes, kept) in [(true, true), (false, false)] {
+            let mut game = Game::new(&world, "pallet");
+            let mut old = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
+            old.state.rules = Some(Rules::firered());
+            game.running_shoes = shoes;
+            old.save_now(&game).unwrap();
+            let mut loaded_into = Game::new(&world, "pallet");
+            let mut loaded = Session::open(save.clone(), true, &mut loaded_into, &world);
+            loaded.follow_shoes(&mut loaded_into);
+            assert_eq!((loaded_into.running_shoes, loaded.state.has_running_shoes()), (kept, false), "FireRed original save with the shoes {shoes}");
+        }
+        let _ = std::fs::remove_file(&save);
+    }
+}
+
+/// Each frame: the RUNNING SHOES follow the rules and FireRed's flag (Session::follow_shoes); nothing is touched while they agree.
+pub(super) fn follow_shoes(mut session: ResMut<Session>, mut simulation: ResMut<Simulation>) {
+    if session.shoes_pending(&simulation.game) {
+        session.follow_shoes(&mut simulation.game);
     }
 }
 
