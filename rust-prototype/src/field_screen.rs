@@ -110,12 +110,22 @@ pub(super) struct Field {
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
     selected: u16,
+    /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
+    /// has begun.
+    pub(super) field_move: Option<(u16, usize)>,
+    /// The field move's scene while it plays.
+    pub(super) fx: Option<FieldMoveFx>,
+    /// DIG chosen in the party card: where it takes the player. The escape effect (escape_scene.rs) starts from it once the
+    /// Pokemon's scene is released.
+    pub(super) dig: Option<firered_native_prototype::escape::Destination>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
     pub(super) script_label: String,
+    /// Why the last script ended early (end_early), for the tests that ask.
+    pub(super) ended_because: String,
     /// The song a shown text ends with ({PLAY_BGM}{MUS_x}): played when its last page is on the screen (`note_text_song`).
     text_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
@@ -148,6 +158,8 @@ pub(super) struct Field {
     pub names: [String; 2],
     /// The one in battle has been offered its level-up moves at the battle's end (BL-2967).
     learned: bool,
+    /// An in-game trade's Pokemon, made by `special CreateInGameTradePokemon` (gEnemyParty[0]) and taken by `special DoInGameTradeScene`.
+    trade_mon: Option<firered_native_prototype::core::Pokemon>,
     trainer_party_slot: usize,
     /// A trainer battle (BL-2951): the trainer's Pokémon still to come, in party order, and the trainer's
     /// name as the battle text shows it.
@@ -168,11 +180,15 @@ pub(super) struct Field {
     shift_pending: bool,
     /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
+    /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
+    item_pc: Option<firered_native_prototype::item_pc::Flow>,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
+    /// The S.S. ANNE leaving (Vermilion's harbour): the ship, its wake and its smoke, drawn by ss_anne_screen.rs.
+    pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
 }
 impl Field {
     /// A script applies the movement at `address` to the person `id`: the bows in it are counted for them (actors.rs).
@@ -255,12 +271,16 @@ impl Field {
             before_actors: None,
             actor_time: 0.,
             script_label: String::new(),
+            ended_because: String::new(),
             text_song: None,
             money_box: false,
             exhibit: None,
             sighting: None,
             encounter: None,
             mon_pic: None,
+            field_move: None,
+            fx: None,
+            dig: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
@@ -272,6 +292,7 @@ impl Field {
             end_said: false,
             names: [firered_native_prototype::core::DEFAULT_PLAYER_NAME.into(), firered_native_prototype::core::DEFAULT_RIVAL_NAME.into()],
             learned: false,
+            trade_mon: None,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
             trainer_bench_index: Default::default(),
@@ -282,8 +303,10 @@ impl Field {
             trainer_label: String::new(),
             shift_pending: false,
             pc: Default::default(),
+            item_pc: None,
             fade: Default::default(),
             teleporter: Default::default(),
+            departure: Default::default(),
         }
     }
     /// A host step (battle result, movement, ...) is still pending.
@@ -324,7 +347,7 @@ impl Field {
     }
     /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        matches!(self.waiting, Some(Host::Choice(_))) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+        (matches!(self.waiting, Some(Host::Choice(_))) || self.item_pc.is_some()) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
     }
     /// The script's list, open or suspended, for the part that draws it and the prompt bar.
     pub fn choice(&self) -> Option<&ChoiceList> {
@@ -362,13 +385,24 @@ impl Field {
         self.before_game = None;
         self.before_actors = None;
         self.actors.clear_tasks();
+        // A scene a script began ends with it (the ship has been taken off the map by then, when the script ran to its end).
+        self.departure.clear();
         // RemoveCameraObject: the camera is the player's again, whatever ended the script.
         self.actors.remove_camera();
         // What a script lit or opened ends with it, in this one place (an end, an early end, "I'm stuck"): the PC's screen goes dark.
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
+        self.item_pc = None;
         // A fade that was still going stops at once, and a colour it held is gone.
         self.fade.abandon();
+    }
+    /// The player's PC's item storage is up (its script waits for it).
+    pub(super) fn item_pc_active(&self) -> bool {
+        self.item_pc.is_some()
+    }
+    /// The item storage asks a quantity: the arrows' repeat is the game's list repeat (menu_repeat.rs), as FireRed's JOY_REPT.
+    pub(super) fn item_pc_asking(&self) -> bool {
+        self.item_pc.as_ref().is_some_and(|f| matches!(f.phase, firered_native_prototype::item_pc::Phase::Ask { .. }))
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
     /// script waits can act again after the move.
@@ -440,6 +474,17 @@ impl Field {
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture || warped {
             begin_map_load(session, &map);
+            // FireRed loads a map's layout fresh at every entry (overworld.c LoadMapFromWarp): what a script changed with
+            // `setmetatile` last visit is gone, and the map's OnLoad script (run below) puts back what the flags say. The
+            // Vermilion Gym's beams are on at every entry until the script's flags say otherwise.
+            if let Some(pristine) = self.fixture.as_ref().and_then(|w| w.maps.iter().find(|m| m.id == map)) {
+                if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == map) {
+                    if m.cells != pristine.cells || m.tiles != pristine.tiles {
+                        m.cells.clone_from(&pristine.cells);
+                        m.tiles.clone_from(&pristine.tiles);
+                    }
+                }
+            }
             // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
             self.actors.send_home(&mut simulation.world);
             self.actors.load(
@@ -697,7 +742,8 @@ pub(super) fn trainer_foes(
 ) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
     let t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
     let kind_key = |id: u16| super::models::species_key(data, id);
-    let names = |id: u16| super::team_screen::species_name(data, id);
+    // The personality's name hash is of the kind's id name, as before: a key, not a shown name.
+    let names = |id: u16| data.species_id_name(id);
     let personalities: Vec<u32> = if matches!(trainer, 326..=328) { vec![battle_data.rival_personality; t.party.len()] } else { t.personalities(names) };
     let mut foes = std::collections::VecDeque::new();
     for ((kind, level, iv, item, moves), personality) in t.party.iter().zip(personalities) {
@@ -777,6 +823,7 @@ pub(super) fn practice_rival(
     battle.set_modern_rules(battle_data.modern_numbers);
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
     battle.set_badges(badge_bits(state));
+    battle.set_owner(state.trainer_id, state.player_name());
     battle.flags = 0;
     battle.first_battle = true;
     battle.party_order = [order, rival];
@@ -811,6 +858,7 @@ fn start_trainer_battle(
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(session.state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(&session.state));
+    battle.battle.set_owner(session.state.trainer_id, session.state.player_name());
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
     if matches!(trainer, 326..=328) {
@@ -1290,9 +1338,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 continue;
             }
             let gain = if by_team {
-                firered_native_prototype::engine_items::team_share_gain(share, held.as_ref(), trainer, state.party[slot].level)
+                firered_native_prototype::engine_items::team_share_gain(share, held.as_ref(), trainer, state.is_other_trainer(&state.party[slot]), state.party[slot].level)
             } else {
-                firered_native_prototype::engine_items::exp_gained(share, share_exp, sent_in, held.as_ref(), trainer)
+                firered_native_prototype::engine_items::exp_gained(share, share_exp, sent_in, held.as_ref(), trainer, state.is_other_trainer(&state.party[slot]))
             };
             if gain == 0 {
                 continue;
@@ -1300,6 +1348,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             let name = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[slot])
                 .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name)
                 .to_uppercase();
+            let traded = state.is_other_trainer(&state.party[slot]);
             let m = &mut state.party[slot];
             m.experience += gain;
             // Effort values as for the one in battle (MonGainEVs for each Pokemon that gains experience).
@@ -1322,7 +1371,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     shared = true;
                 }
             } else {
-                screen.battle.say(firered_native_prototype::battle::gained_exp_line(&name, gain), Some("STRINGID_PKMNGAINEDEXP"));
+                screen.battle.say(firered_native_prototype::battle::gained_exp_line(&name, gain, traded), Some("STRINGID_PKMNGAINEDEXP"));
             }
             // Plain levelling (D-44): the level from experience, stats and HP with it; then its new
             // moves (BL-2967).
@@ -1543,6 +1592,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(state));
+    battle.battle.set_owner(state.trainer_id, state.player_name());
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.trainer_graphics = None;
@@ -1635,7 +1685,7 @@ pub(super) const STORY_END_LINE: &str =
     "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
 
 /// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
-/// BOULDERBADGE, 2 the CASCADEBADGE), the map whose arrival says the line, the game's own flag that remembers it was
+/// BOULDERBADGE, 2 the CASCADEBADGE, 3 the THUNDERBADGE), the map whose arrival says the line, the game's own flag that remembers it was
 /// said, the line, and whether the stretch is in the game. Only the furthest built row is said, once, in a Story game;
 /// FireRed's own blocked ways do the rest.
 pub(super) struct StoryEnd {
@@ -1645,12 +1695,19 @@ pub(super) struct StoryEnd {
     pub line: &'static str,
     pub built: bool,
 }
-pub(super) const STORY_ENDS: [StoryEnd; 2] = [
+pub(super) const STORY_ENDS: [StoryEnd; 3] = [
     // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
     StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
     // 0.12.0 (G-4): the story plays on to the CASCADEBADGE and Bill's scene (his S.S. TICKET), so the line moves to the first
     // step onto Route 5, the first map only the ticket opens (Cerulean's south exit); Route 3's row is no longer said.
     StoryEnd { badge: 2, place: "route5", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: true },
+    // 0.13.0 (T-8): the story plays on through Route 5, the Underground Path, Route 6, Vermilion with the S.S. ANNE and its Gym to
+    // the THUNDERBADGE, so Route 5's row is no longer said. The world of this stretch ends where its way on starts: Route 9,
+    // the first map east of Cerulean City (the road to Rock Tunnel and Lavender Town). Its first CUT tree stands at (2, 8), two
+    // cells in from the west edge, which a player holding HM01 (the S.S. ANNE's gift) and the CASCADEBADGE can cut: the way on is open, the story
+    // after it is not in the game. The other way out, Route 11's east end onto Route 12, is FireRed's own blocked way (the
+    // sleeping SNORLAX at its (14, 70), which only the POKe FLUTE of a later stretch wakes), so it needs no line.
+    StoryEnd { badge: 3, place: "route9", said: "FLAG_GAME_STORY_END_SAID_THUNDER", line: STORY_END_LINE, built: true },
 ];
 
 /// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
@@ -1696,6 +1753,7 @@ fn free_after_script(field: &Field, simulation: &mut Simulation) {
 
 pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered_native_prototype::Game, error: &str) {
     let label = field.script_label.clone();
+    field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
     field.blocked.insert(label);
     field.stop();
@@ -1728,12 +1786,7 @@ fn massage(data: &firered_native_prototype::core::Data, m: &mut firered_native_p
 
 /// A party Pokemon's name as FireRed shows it: its nickname, else its kind's name.
 fn mon_name(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
-    m.nickname.clone().unwrap_or_else(|| {
-        data.ids
-            .iter()
-            .find(|(k, v)| **v == m.species && k.starts_with("SPECIES_"))
-            .map_or(String::new(), |(k, _)| k.trim_start_matches("SPECIES_").to_string())
-    })
+    m.nickname.clone().unwrap_or_else(|| data.species_label(m.species))
 }
 
 fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
@@ -1751,6 +1804,124 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
         game.inventory.insert("ITEM_POTION".into(), quantity);
     } else {
         game.inventory.remove("ITEM_POTION");
+    }
+}
+/// FLDEFF_USE_CUT_ON_TREE (include/constants/field_effects.h): the field-move scene's effect (field_move.rs).
+const FLDEFF_USE_CUT_ON_TREE: u16 = 2;
+
+/// A field move's scene under way (0.12.0 T-3): the party slot and kind of the Pokemon that came out, the move, the cell it
+/// works on, and the frames played (sixtieths of a second, field_move.rs). models.rs draws it; the script waits for its release.
+#[derive(Clone, Debug)]
+pub(super) struct FieldMoveFx {
+    pub slot: usize,
+    pub species: u16,
+    pub move_id: u16,
+    pub target: firered_native_prototype::Cell,
+    pub frames: u32,
+    released: bool,
+}
+
+/// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
+/// to read, or the quantity (the text box says the question and the amount).
+fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
+    use firered_native_prototype::item_pc::{Out, SHOWN};
+    let Some(flow) = field.item_pc.as_ref() else { return };
+    let name = field.name.clone();
+    match flow.out(&session.data, &session.state) {
+        Out::List(l) => {
+            let first_line = l.lines.get(l.start.min(l.lines.len().saturating_sub(1))).cloned().unwrap_or_default();
+            // The menus stand at the top left as the PC's list does; an item list to its right (item_pc.c's window).
+            let list = if l.scrolls {
+                ChoiceList::scrolling(l.rows, l.start, l.back, SHOWN, (7, 1))
+            } else {
+                ChoiceList::from_rows(l.rows, l.start, l.back, firered_native_prototype::pc_menu::MENU_AT)
+            };
+            field.choice = Some(list);
+            field.choice_answer = None;
+            simulation.game.dialogue = Some((name, vec![first_line], 0));
+        }
+        Out::Message(line) => {
+            field.choice = None;
+            simulation.game.dialogue = Some((name, vec![line], 0));
+        }
+        Out::Ask { question, n } => {
+            field.choice = None;
+            simulation.game.dialogue = Some((name, vec![format!("{question}  \u{d7}{n:02}")], 0));
+        }
+        Out::Done => {
+            field.choice = None;
+            simulation.game.dialogue = None;
+        }
+    }
+}
+
+/// One frame of the item storage while its script waits: an answered list goes on, a read line is acknowledged, the quantity takes the
+/// arrows (a held key repeats: menu_repeat.rs), and a list with a line for each row shows the one under the cursor. True when the
+/// storage has been left.
+fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, keys: &ButtonInput<KeyCode>) -> Result<bool, String> {
+    use firered_native_prototype::item_pc::{Out, Press};
+    let Some(mut flow) = field.item_pc.take() else { return Ok(true) };
+    let Session { data, state, .. } = &mut *session;
+    let pressed = |k: &[KeyCode]| k.iter().any(|k| keys.just_pressed(*k));
+    let before = flow.phase.clone();
+    match flow.out(data, state) {
+        Out::Done => {
+            field.choice = None;
+            simulation.game.dialogue = None;
+            return Ok(true);
+        }
+        Out::List(l) => {
+            if let Some((value, _)) = field.choice_answer.take() {
+                field.choice = None;
+                flow.answer(value, data, state);
+            } else if l.lines.len() > 1 {
+                // FireRed prints the description of the row under the cursor.
+                if let (Some(list), Some(page)) = (field.choice.as_ref(), simulation.game.dialogue.as_mut()) {
+                    if let Some(line) = l.lines.get(list.cursor()) {
+                        page.1 = vec![line.clone()];
+                    }
+                }
+            }
+        }
+        Out::Message(_) => {
+            if pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
+                flow.ack(state);
+            }
+        }
+        Out::Ask { .. } => {
+            let press = if pressed(&[KeyCode::Space, KeyCode::Enter]) {
+                Some(Press::A)
+            } else if pressed(&[KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
+                Some(Press::B)
+            } else if pressed(&[KeyCode::ArrowUp, KeyCode::KeyW]) {
+                Some(Press::Up)
+            } else if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
+                Some(Press::Down)
+            } else if pressed(&[KeyCode::ArrowLeft, KeyCode::KeyA]) {
+                Some(Press::Left)
+            } else if pressed(&[KeyCode::ArrowRight, KeyCode::KeyD]) {
+                Some(Press::Right)
+            } else {
+                None
+            };
+            if let Some(press) = press {
+                flow.ask_press(press, data, state);
+            }
+        }
+    }
+    // (an ask's amount is part of its phase, so a press that changes it shows it again)
+    let changed = flow.phase != before;
+    field.item_pc = Some(flow);
+    if changed {
+        item_pc_show(field, simulation, session);
+    }
+    Ok(false)
+}
+
+impl FieldMoveFx {
+    /// The scene's first frame for the Pokemon of party slot `slot` (a kind `species`) working `move_id` on `target`.
+    pub(super) fn new(slot: usize, species: u16, move_id: u16, target: firered_native_prototype::Cell) -> Self {
+        Self { slot, species, move_id, target, frames: 0, released: false }
     }
 }
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
@@ -1796,6 +1967,7 @@ pub(super) fn update(
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
     mut team: ResMut<super::team_screen::Team>,
+    mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
@@ -1820,7 +1992,8 @@ pub(super) fn update(
     if simulation.game.player_name != session.state.player_name() {
         simulation.game.player_name = session.state.player_name().into();
     }
-    if prefs.menu || team.open {
+    // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
+    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) {
         return;
     }
     // battle_setup.c resets immunity when entering any battle.
@@ -1858,12 +2031,13 @@ pub(super) fn update(
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
-        field.selected = field
-            .actors
-            .actors
-            .iter()
-            .find(|a| a.object.script == script && a.present)
-            .map_or(0, |a| a.object.local_id);
+        // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
+        // front of the player (two trees share a script), else the first.
+        let ahead = simulation.game.position.offset(simulation.game.facing);
+        field.selected = field.field_move.map(|(id, _)| id).unwrap_or_else(|| {
+            let with_script = |a: &&firered_native_prototype::actors::Actor| a.object.script == script && a.present;
+            field.actors.actors.iter().filter(with_script).find(|a| a.at == ahead).or_else(|| field.actors.actors.iter().find(with_script)).map_or(0, |a| a.object.local_id)
+        });
         if script.starts_with("EventScript_AfterWhiteOut") {
             // field_specials.c SetWhiteoutRespawnHealerNpc: the nurse or Mom is the one talked to.
             let map = simulation.world.map(&simulation.game.map);
@@ -1892,6 +2066,10 @@ pub(super) fn update(
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
                 vm.comparison = field.comparison;
+                // gFieldEffectArguments[0] = GetCursorSelectionMonId() (fldeff_cut.c FieldCallback_CutTree).
+                if let Some((_, slot)) = field.field_move.take() {
+                    vm.field_effect_arguments[0] = slot as i16;
+                }
                 field.vm = Some(vm);
                 field.stood = Some((simulation.game.map.clone(), simulation.game.position));
                 field.player_walked = false;
@@ -1921,14 +2099,28 @@ pub(super) fn update(
     let frames = (delta * firered_native_prototype::TICK_HZ) as f32;
     script_music.tick(frames, sound.sounds.fanfare_waiting());
     field.fade.tick(frames);
+    // The ship's second horn (Task_SSAnneRun) is asked for inside the frames' loop and sounded after it.
+    let mut ship_horn = false;
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            ship_horn |= field.departure.tick().horn;
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
             field.pc.tick();
             field.teleporter.tick();
+            if let Some(fx) = field.fx.as_mut() {
+                fx.frames += 1;
+                if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
+                    // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on.
+                    fx.released = true;
+                    sound.sounds.effect("SE_M_CUT");
+                }
+                if firered_native_prototype::field_move::over(fx.frames) {
+                    field.fx = None;
+                }
+            }
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
             let around = hold.around(&sim.world, frozen, selected);
@@ -1936,6 +2128,9 @@ pub(super) fn update(
         }
         Ok(())
     })();
+    if ship_horn {
+        sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
+    }
     if let Some(Host::WildBattle) = field.waiting.clone() {
         if battle.active {
             return;
@@ -2036,6 +2231,7 @@ pub(super) fn update(
             field.encounters.reset_modifiers();
             field.pc.clear();
             field.teleporter.clear();
+            field.departure.clear();
             // S-9 (Y-12): where this release's story ends, the game says so, once.
             if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
                 session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
@@ -2149,10 +2345,11 @@ pub(super) fn update(
                 if roamers.applies {
                     return Ok(());
                 }
-                let modifiers = firered_native_prototype::encounter::RateModifiers::from_party(
-                    &session.data,
-                    &session.state,
-                );
+                // DoWildEncounterRateTest: 80 percent of the rate while on the bike (here: ridden).
+                let modifiers = firered_native_prototype::encounter::RateModifiers {
+                    cycling: simulation.game.mount.is_some(),
+                    ..firered_native_prototype::encounter::RateModifiers::from_party(&session.data, &session.state)
+                };
                 let step = firered_native_prototype::encounter::LandStep {
                     behavior,
                     eligible_terrain: terrain == 1,
@@ -2345,6 +2542,12 @@ pub(super) fn update(
                     // The effect is over: the line that stayed up through it goes with it (the next line is the script's).
                     simulation.game.dialogue = None;
                 }
+                // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
+                Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                    if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        return Ok(());
+                    }
+                }
                 // `waitmoncry`: until the cry has sounded.
                 Host::WaitCry => {
                     if sound.sounds.cry_waiting() {
@@ -2372,6 +2575,27 @@ pub(super) fn update(
                     // The boxes closed: what the player moved in them is his work, kept if the script is abandoned (core.rs).
                     if let Some(before) = field.before.as_mut() {
                         before.keep_players_work(&session.state, firered_native_prototype::core::PlayersScreen::Boxes);
+                    }
+                }
+                // The player's PC (item_pc.rs): its lists are asked one after another, each answered by the player, until TURN OFF.
+                Host::Special { ref name, .. } if name == "BedroomPC" || name == "PlayerPC" => {
+                    if !item_pc_step(&mut field, &mut simulation, &mut session, &keys)? {
+                        return Ok(());
+                    }
+                    // TURN OFF: what the player did in it (the items he stored or took) is his work, kept if the script is abandoned.
+                    if let Some(before) = field.before.as_mut() {
+                        before.keep_players_work(&session.state, firered_native_prototype::core::PlayersScreen::ItemStorage);
+                    }
+                    // The bedroom's TURN OFF takes the script over (player_pc.c Task_PlayerPcTurnOff: ScriptContext_SetupScript); {PLAYER}'s
+                    // PC in a Center goes on with the script, which asks its menu again.
+                    if name == "BedroomPC" {
+                        field.vm = Some(Vm::start(&field.data, "EventScript_PalletTown_PlayersHouse_2F_ShutDownPC")?);
+                    }
+                }
+                // The ship is leaving (special DoSSAnneDepartureCutscene, then waitstate): the script goes on when its task ends.
+                Host::Special { ref name, .. } if name == "DoSSAnneDepartureCutscene" => {
+                    if field.departure.active() {
+                        return Ok(());
                     }
                 }
                 Host::Pokemart(_) => {
@@ -2537,6 +2761,27 @@ pub(super) fn update(
                             return Ok(());
                         }
                     }
+                    // The field move's scene (field_move.rs): the Pokemon of the party slot `setfieldeffectargument` stored comes out beside
+                    // RED; the script's `waitstate` waits for its release.
+                    Host::DoFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                        let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
+                        if let Some(m) = session.state.party.get(slot) {
+                            field.fx = Some(FieldMoveFx {
+                                slot,
+                                species: m.species,
+                                move_id: firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::CUT),
+                                target: simulation.game.position.offset(simulation.game.facing),
+                                frames: 0,
+                                released: false,
+                            });
+                        }
+                    }
+                    Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
+                        if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                            field.waiting = Some(Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE));
+                            return Ok(());
+                        }
+                    }
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
@@ -2647,7 +2892,17 @@ pub(super) fn update(
                         field.waiting = Some(Host::WaitButton);
                         return Ok(());
                     }
-                    Host::WaitState => {}
+                    Host::WaitState => {
+                        if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                            field.waiting = Some(Host::WaitState);
+                            return Ok(());
+                        }
+                    }
+                    Host::PlayerXy { x, y } => {
+                        let at = simulation.game.position;
+                        session.state.events.var_set(x, at.0 as u16)?;
+                        session.state.events.var_set(y, at.1 as u16)?;
+                    }
                     // Waits the field makes itself after the two below; the script never asks for them.
                     Host::WaitMusicPause | Host::WaitScreenFade => {}
                     // The music a script asks for (script_music.rs): at the command, through the one path every song takes.
@@ -2741,16 +2996,29 @@ pub(super) fn update(
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
-                        // Rows of the PC's list that are not built: one honest line, then FireRed's own way on (the script goes back to
-                        // the menu from the player's PC; the HALL OF FAME's own exit answers 4, LOG OFF). tools/test_script_coverage.py
-                        // lists them in STUBS while they stand in.
-                        "PlayerPC" => {
-                            stand_in(&mut field, &mut simulation, &format!("{}'s PC is not in the game yet.", session.state.player_name()));
+                        // The player's PC: the bedroom's and the Center's open the item storage and the script waits for it.
+                        "BedroomPC" | "PlayerPC" => {
+                            field.item_pc = Some(firered_native_prototype::item_pc::Flow::new(name == "BedroomPC"));
+                            field.waiting = Some(Host::Special { name, destination });
+                            item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
+                        // The HALL OF FAME (only after the game is cleared, which the game has no end for yet): one honest line, then its
+                        // own exit's answer, 4 (LOG OFF). tools/test_script_coverage.py lists it in STUBS while it stands in.
                         "HallOfFamePCBeginFade" => {
                             session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
                             stand_in(&mut field, &mut simulation, "The HALL OF FAME is not in the game yet.");
+                            return Ok(());
+                        }
+                        // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
+                        // (ss_anne_scene.rs); the script's waitstate holds it. The boat is the map's object 1 (LOCALID_SS_ANNE), and its place
+                        // on the screen is where a camera on the player puts it.
+                        "DoSSAnneDepartureCutscene" => {
+                            sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
+                            let player = simulation.game.position.0;
+                            let boat = field.actors.actors.iter().find(|a| a.object.local_id == 1).map_or(player, |a| a.at.0);
+                            field.departure.start(firered_native_prototype::ss_anne_scene::boat_screen_x(boat, player));
+                            field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
                         "AnimatePcTurnOn" => field.pc.turn_on(simulation.game.position, simulation.game.facing),
@@ -2888,6 +3156,71 @@ pub(super) fn update(
                                 return Ok(());
                             }
                         }
+                        // The in-game trades (trade_scene.c; the script's VAR_0x8004 is the trade's number, VAR_0x8005 the party slot offered).
+                        // IsMonOTIDNotPlayers (field_specials.c 1677): VAR_RESULT is whether the original trainer's NUMBER of the party Pokemon in
+                        // slot 0x8004 is not the player's (the Name Rater's refusal of a traded Pokemon, LavenderTown_House2).
+                        "IsMonOTIDNotPlayers" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let other = session.state.party.get(slot).is_some_and(|m| m.ot_id != session.state.trainer_id);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(other))?;
+                        }
+                        // IsMonOTNameNotPlayers (529): whether the original trainer's NAME of slot 0x8004 is not the player's.
+                        "IsMonOTNameNotPlayers" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let player = session.state.player_name().to_string();
+                            let other = session.state.party.get(slot).is_some_and(|m| m.ot_name_or(&player) != player);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(other))?;
+                        }
+                        // GetInGameTradeSpeciesInfo (2434): the requested kind's name and the offered kind's into the first two strings,
+                        // and the requested kind is the answer.
+                        "GetInGameTradeSpeciesInfo" => {
+                            let index = usize::from(session.state.events.var_get(0x8004)?);
+                            let row = session.data.in_game_trades.get(index).ok_or_else(|| format!("There is no in-game trade {index}"))?;
+                            let (asked, offered) = (session.data.species_label(row.requested_species), session.data.species_label(row.species));
+                            let requested = row.requested_species;
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = asked;
+                                vm.strings[1] = offered;
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), requested)?;
+                        }
+                        // GetTradeSpecies (2514): the kind of the party slot offered (SPECIES_NONE for an egg, which the game has none of).
+                        "GetTradeSpecies" => {
+                            let slot = usize::from(session.state.events.var_get(0x8005)?);
+                            let species = session.state.party.get(slot).map_or(0, |m| m.species);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // CreateInGameTradePokemon (2522): the trade's Pokemon at the offered one's level (Pokemon::from_in_game_trade).
+                        "CreateInGameTradePokemon" => {
+                            let (index, slot) = (usize::from(session.state.events.var_get(0x8004)?), usize::from(session.state.events.var_get(0x8005)?));
+                            let Session { data, state, .. } = &mut *session;
+                            let level = state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?.level;
+                            field.trade_mon = Some(firered_native_prototype::core::Pokemon::from_in_game_trade(data, &mut state.rng, index, level, state.trainer_id)?);
+                        }
+                        // DoInGameTradeScene (2774) with BufferInGameTradeMonName (2445): the sent one's nickname and the offered kind's name
+                        // into the first two strings, then the scene (evolution_screen.rs, a trade's run); the script waits for it.
+                        "DoInGameTradeScene" => {
+                            let (index, slot) = (usize::from(session.state.events.var_get(0x8004)?), usize::from(session.state.events.var_get(0x8005)?));
+                            let mon = field.trade_mon.take().ok_or("DoInGameTradeScene before CreateInGameTradePokemon")?;
+                            let sent = session.state.party.get(slot).ok_or_else(|| format!("No Pokemon in slot {slot} to trade"))?;
+                            let row = session.data.in_game_trades.get(index).ok_or_else(|| format!("There is no in-game trade {index}"))?;
+                            let name = sent.nickname.clone().unwrap_or_else(|| session.data.species_label(sent.species));
+                            let offered = session.data.species_label(row.species);
+                            let ball_poke = session.data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4);
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = name.clone();
+                                vm.strings[1] = offered;
+                            }
+                            evolution.run = Some(super::evolution_screen::Run {
+                                slot,
+                                name,
+                                into: mon.species,
+                                phase: super::evolution_screen::Phase::Hold(0.),
+                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke] }),
+                            });
+                            evolution.incoming = Some(mon);
+                            return Ok(());
+                        }
                         // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.
                         "GetPartyMonSpecies" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
@@ -2969,7 +3302,6 @@ pub(super) fn update(
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
                         | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "BedroomPC"
                         | "ChangeBoxPokemonNickname" => {}
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
                         // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
@@ -3232,6 +3564,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
+    .init_resource::<super::evolution_screen::Evolution>()
     .init_resource::<super::script_music::ScriptMusic>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
@@ -3956,6 +4289,18 @@ mod text_tests {
 /// people are made from clean temporaries, what the map's own entry script sets stays set, and what a script set on this
 /// map's people on an earlier visit (or what a save from before 0.10.1 kept for ever) is gone before the entry script
 /// places them again.
+/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes
+/// (`Game::warps`), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
+/// scripts run on entering, the player is held until they are over) and lets him go afterwards.
+pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &mut Simulation, map: &str, cell: firered_native_prototype::Cell) -> Result<(), String> {
+    simulation.place(map, cell, Some(firered_native_prototype::Cell(0, 1)));
+    simulation.went_through = true;
+    simulation.game.warps = simulation.game.warps.wrapping_add(1);
+    simulation.game.script_locked = false;
+    simulation.game.dialogue = None;
+    Ok(())
+}
+
 fn begin_map_load(session: &mut Session, map: &str) {
     session.state.map_loaded();
     firered_native_prototype::actors::forget_templates(&mut session.actors, map);
@@ -4090,32 +4435,36 @@ mod map_load_tests {
 mod trainer_battle_tests {
     use super::*;
 
-    /// S-9 (Y-12), moved by G-4: the end-for-now line is due on Route 5 in a Story game with the CASCADEBADGE, once; not before the
-    /// badge, not elsewhere (not on Route 3 with the BOULDERBADGE, not in Bill's cottage), not in Free play.
+    /// S-9 (Y-12), moved by G-4 and again by T-8: the end-for-now line is due on Route 9 in a Story game with the THUNDERBADGE, once;
+    /// not before the badge, not elsewhere (not on Route 3 with the BOULDERBADGE, not on Route 5 with the CASCADEBADGE, not in
+    /// Bill's cottage), not in Free play.
     #[test]
     fn the_story_says_where_it_ends_for_now_once() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE");
-        assert!(story_ends_here("route5", st).is_none(), "not before the badge");
+        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER");
+        assert!(story_ends_here("route9", st).is_none(), "not before the badge");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_ends_here("route3", st).is_none(), "not on Route 3 any more");
-        assert!(story_ends_here("route5", st).is_none(), "not before the CASCADEBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert!(story_ends_here("route5", st).is_some(), "today's end: Route 5");
+        assert!(story_ends_here("route3", st).is_none(), "not on Route 3 any more");
+        assert!(story_ends_here("route5", st).is_none(), "nor on Route 5 any more");
+        assert!(story_ends_here("route9", st).is_none(), "not before the THUNDERBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
+        assert!(story_ends_here("route9", st).is_some(), "today's end: Route 9");
+        assert!(story_ends_here("route5", st).is_none(), "Route 5 says nothing once the THUNDERBADGE's stretch is in");
+        assert!(story_ends_here("route12", st).is_none(), "Route 12 is FireRed's own blocked way: no line");
         assert!(story_ends_here("route25_sea_cottage", st).is_none(), "not said in the cottage");
-        assert!(story_ends_here("route3", st).is_none(), "nor on Route 3");
         st.events.flag_set(said);
-        assert!(story_ends_here("route5", st).is_none(), "once");
+        assert!(story_ends_here("route9", st).is_none(), "once");
         st.play = Some(firered_native_prototype::core::Play::Free);
         st.events.flag_clear(said);
-        assert!(story_ends_here("route5", st).is_none(), "not in Free play");
+        assert!(story_ends_here("route9", st).is_none(), "not in Free play");
     }
 
-    /// G-4: the story's end is the table's furthest built row. With the CASCADEBADGE's stretch built, Route 3 says
-    /// nothing any more and Route 5 says the line after the second badge, once; every row's flag is the game's own.
+    /// G-4: the story's end is the table's furthest built row. With the THUNDERBADGE's stretch built, Route 3 and Route 5 say
+    /// nothing any more and Route 9 says the line after the third badge, once; every row's flag is the game's own.
     #[test]
     fn only_the_furthest_built_stretch_says_where_the_story_ends() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -4123,16 +4472,23 @@ mod trainer_battle_tests {
             assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
             let _ = firered_native_prototype::game_flags::id(row.said);
         }
-        // The built rows are the table's first ones, so exactly one is the furthest built; today it is the CASCADEBADGE's
-        // row, Route 5 (the first map only Bill's S.S. TICKET opens).
+        // The built rows are the table's first ones, so exactly one is the furthest built; today it is the THUNDERBADGE's
+        // row, Route 9 (the first map east of Cerulean City, past the stretch's way on).
         let built = STORY_ENDS.iter().take_while(|r| r.built).count();
         assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
-        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route5"), "today's end: Route 5");
+        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"), "today's end: Route 9");
+        // With every row built the furthest one speaks; with the THUNDERBADGE's stretch not built (the CASCADEBADGE's row last) Route 5 does.
         let both = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
+            StoryEnd { built: true, ..STORY_ENDS[2] },
         ];
-        assert_eq!(both.iter().rev().find(|r| r.built).map(|r| r.place), Some("route5"));
+        let without_thunder = [
+            StoryEnd { built: true, ..STORY_ENDS[0] },
+            StoryEnd { built: true, ..STORY_ENDS[1] },
+            StoryEnd { built: false, ..STORY_ENDS[2] },
+        ];
+        assert_eq!(both.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"));
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
@@ -4141,9 +4497,13 @@ mod trainer_battle_tests {
         assert!(story_end_in(&both, "route5", st).is_none(), "not before the CASCADEBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
         assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not said in the cottage");
-        assert_eq!(story_end_in(&both, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"));
-        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_CASCADE"));
-        assert!(story_end_in(&both, "route5", st).is_none(), "once");
+        assert!(story_end_in(&both, "route5", st).is_none(), "Route 5's row is no longer said once the THUNDERBADGE's is built");
+        assert_eq!(story_end_in(&without_thunder, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"), "0.12.0's end, while the stretch is not built");
+        assert!(story_end_in(&both, "route9", st).is_none(), "not before the THUNDERBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
+        assert_eq!(story_end_in(&both, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"));
+        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER"));
+        assert!(story_end_in(&both, "route9", st).is_none(), "once");
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
@@ -4718,30 +5078,50 @@ mod button_wait_tests {
     }
 }
 
-/// `special ChoosePartyMon` through the real path (FireRed's party_menu_specials.c:14 with the team screen as its chooser):
-/// Daisy's grooming in Pallet Town (PalletTown_RivalsHouse_EventScript_GroomMon) with two Pokemon on the team. The script
-/// asks, the team screen opens as the chooser, the script waits; slot 2 chosen, FireRed's own script goes on with slot 2
-/// (the grooming raises ITS friendship and no other's); B gives FireRed's "nothing chosen" and her line for it.
+/// Scripts that ask for a Pokemon, through the real path a player takes: A pressed facing the person (`Game::interact`, the one
+/// function the A key calls), the field's own update system running FireRed's script, its specials opening the team screen as the
+/// chooser (`special ChoosePartyMon`) and the trade's scene (`special DoInGameTradeScene`), and the keys of the screens being the
+/// ones the player's presses reach (`Team::press`, `Evolution::advance_trade`). No window: the game's parts without the part that
+/// draws them.
 #[cfg(test)]
 mod chooser_tests {
     use super::*;
+    use super::super::evolution_screen::{self, Evolution};
     use super::super::team_screen::{self, Effect, Mode, Press, Team};
-    use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
 
-    /// Runs the grooming script to its end, answering what it asks like a player; `pick` is the chooser's keys (Down count,
-    /// then A, or B when None). Returns (the lines it said, the friendship of both Pokemon before and after, VAR_0x8004).
-    fn groom(pick: Option<usize>, f5: bool) -> (Vec<String>, [u8; 2], [u8; 2], u16) {
+    /// FLAG_DID_MIMIEN_TRADE (include/constants/flags.h 609): REYLEY's trade has been done. FLAG_SYS_GAME_CLEAR (1378: SYS_FLAGS 0x800 + 0x2C):
+    /// the game is cleared, which is when Daisy grooms (her script's first branch).
+    const FLAG_DID_MIMIEN_TRADE: u16 = 0x248;
+    const FLAG_SYS_GAME_CLEAR: u16 = 0x82c;
+
+    /// What the player does at the chooser.
+    #[derive(Clone, Copy)]
+    enum Pick {
+        /// Down this many cards, then A.
+        Slot(usize),
+        /// B.
+        Cancel,
+    }
+
+    /// A game standing on the map whose decomp name is `source` (a house, a town) with `team` (kind, level) and variables set.
+    fn app_in(source: &str, team: &[(&str, u8)], flags: &[u16], vars: &[(u16, u16)]) -> App {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let mut game = Game::new(&world, "pallet");
+        let id = world.maps.iter().find(|m| m.source == source).unwrap_or_else(|| panic!("{source} is not in the world")).id.clone();
+        let mut game = Game::new(&world, &id);
+        game.field_scripts = true;
         let mut session = Session::open(Default::default(), false, &mut game, &world);
-        for _ in 0..2 {
-            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        for (kind, level) in team {
+            let id = session.data.ids[&format!("SPECIES_{kind}")];
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, id, *level, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
             session.state.party.push(mon);
         }
-        let before = [session.state.party[0].friendship, session.state.party[1].friendship];
-        // The massage's step counter has run up to 500 (VAR_MASSAGE_COOLDOWN_STEP_COUNTER): she offers.
-        session.state.events.var_set(0x4025, 500).unwrap();
-        game.pending_script = Some(("PalletTown_RivalsHouse_EventScript_GroomMon".into(), "DAISY".into()));
+        for flag in flags {
+            session.state.events.flag_set(*flag);
+        }
+        for (var, value) in vars {
+            session.state.events.var_set(*var, *value).unwrap();
+        }
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
         prefs.actor_scenes = false;
@@ -4772,29 +5152,47 @@ mod chooser_tests {
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<Team>()
-        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<Evolution>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
-        // The game's own input system (main.rs `input`) runs beside the field's, with the screens it reads.
-        .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
-        .init_resource::<ButtonInput<MouseButton>>()
-        .init_resource::<super::super::gamepad::Pad>()
-        .init_resource::<super::super::battle_director::Director>()
-        .init_resource::<super::super::start_menu::StartMenu>()
-        .init_resource::<super::super::bag_screen::BagScreen>()
-        .init_resource::<super::super::trainer_card::TrainerCard>()
-        .init_resource::<super::super::pokedex_screen::PokedexScreen>()
-        .init_resource::<super::super::evolution_screen::Evolution>()
-        .init_resource::<super::super::boxes_screen::BoxesScreen>()
-        .init_resource::<super::super::report::ReportScreen>()
-        .init_resource::<super::super::launcher::Launcher>()
-        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap()))
-        .add_message::<AppExit>()
-        .add_systems(Update, (update, super::super::input).chain());
-        app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
-        let (mut said, mut opened, mut ended, mut pressed_f5) = (Vec::new(), false, false, false);
-        for frame in 0..4000 {
+        .add_systems(Update, update);
+        // The map's entry scripts and the person are in place before the player speaks.
+        for _ in 0..30 {
+            app.update();
+        }
+        app
+    }
+
+    /// What the player and the game did in one talk.
+    struct Talk {
+        /// Every line the box and the trade's scene said, in order.
+        said: Vec<String>,
+        /// The kind in the traded slot when the scene's last line waited for A: still the one sent (the C swaps when A ends it).
+        at_a: Option<u16>,
+    }
+
+    /// The player walks up to the person whose script is `script` and presses A (`Game::interact`), then plays the talk to its end:
+    /// A through the lines, `answers` to the YES / NO questions in order (YES when they run out), `pick` at the chooser.
+    fn talk(app: &mut App, script: &str, answers: &[u16], pick: Pick) -> Talk {
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let map = sim.world.map(&sim.game.map);
+            let at = map.npcs.iter().find(|n| n.script == script).unwrap_or_else(|| panic!("nobody here says {script}")).at;
+            let towards = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
+                .into_iter()
+                .find(|d| map.terrain_walkable(at.offset(*d)) && !map.npcs.iter().any(|n| n.at == at.offset(*d)))
+                .expect("a cell to stand on");
+            sim.game.position = at.offset(towards);
+            sim.game.facing = Cell(-towards.0, -towards.1);
+            let world = sim.world.clone();
+            sim.game.interact(&world);
+            assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(script), "A on the person starts their script");
+        }
+        let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
+        for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -4803,74 +5201,147 @@ mod chooser_tests {
                     keys.press(KeyCode::Space);
                 }
             }
-            // The sound player's clock runs the fanfare out (`waitfanfare`), as its own system does in the game.
+            // The sound player's clock runs a fanfare out (`waitfanfare`), as its own system does in the game.
             app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
             app.update();
+            if app.world().resource::<Field>().active() {
+                started = true;
+            }
+            let mut note = |line: String| {
+                if said.last() != Some(&line) {
+                    said.push(line);
+                }
+            };
             if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
                 if let Some(line) = pages.get(*at) {
-                    if said.last() != Some(line) {
-                        said.push(line.clone());
-                    }
+                    note(line.clone());
                 }
             }
-            // Her YES / NO question (the list part, choice_screen.rs): YES, as the player answers it.
+            if let Some(run) = &app.world().resource::<Evolution>().run {
+                note(evolution_screen::line(run, ""));
+            }
+            // A YES / NO question (the list part, choice_screen.rs).
             if app.world().resource::<Field>().wants_choice() {
-                app.world_mut().resource_mut::<Field>().answer_choice(1, true);
+                app.world_mut().resource_mut::<Field>().answer_choice(answers.get(answered).copied().unwrap_or(1), true);
+                answered += 1;
             }
             if app.world().resource::<Team>().open {
                 // The script waits while the chooser is open: the field does not run (waitstate).
                 assert!(app.world().resource::<Team>().mode == Mode::Choose && app.world().resource::<Field>().active());
-                opened = true;
-                if f5 && !pressed_f5 {
-                    // F5 while the script waits in the chooser: nothing saves, no menu opens, the chooser stays as it was.
-                    pressed_f5 = true;
-                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F5);
-                    app.update();
-                    let world = app.world();
-                    assert!(world.resource::<Session>().notice.is_none(), "F5 saved while a script waited");
-                    assert!(!world.resource::<super::super::start_menu::StartMenu>().open, "F5 opened the SAVE menu while a script waited");
-                    assert!(world.resource::<Team>().open && world.resource::<Field>().active(), "the chooser and the script stand");
-                }
-                let mut world_mut = app.world_mut();
-                let mut team = std::mem::take(&mut *world_mut.resource_mut::<Team>());
+                let world = app.world_mut();
+                let mut team = std::mem::take(&mut *world.resource_mut::<Team>());
                 assert_eq!(team.cursor, 0, "InitPartyMenu leaves the cursor on the first card");
+                let len = world.resource::<Session>().state.party.len();
                 let effect = match pick {
-                    Some(down) => {
+                    Pick::Slot(down) => {
                         for _ in 0..down {
-                            team.press(Press::Down, 2, "");
+                            team.press(Press::Down, len, "");
                         }
-                        team.press(Press::Confirm, 2, "")
+                        team.press(Press::Confirm, len, "")
                     }
-                    None => team.press(Press::Back, 2, ""),
+                    Pick::Cancel => team.press(Press::Back, len, ""),
                 };
                 assert!(!team.open, "A or B closes the chooser");
-                team_screen::answer_choice(&mut world_mut.resource_mut::<Session>().state, &effect);
-                *world_mut.resource_mut::<Team>() = team;
+                team_screen::answer_choice(&mut world.resource_mut::<Session>().state, &effect);
+                *world.resource_mut::<Team>() = team;
                 assert!(matches!(effect, Effect::Chosen(_) | Effect::Cancelled));
             }
-            if opened && !app.world().resource::<Field>().active() && app.world().resource::<Simulation>().game.dialogue.is_none() {
-                ended = true;
-                break;
+            // A trade's scene runs on the evolution stage; its last line waits for A.
+            if let Some(run) = app.world().resource::<Evolution>().run.clone().filter(|r| r.trade.is_some()) {
+                started = true;
+                let waiting = run.phase == evolution_screen::Phase::Done;
+                if waiting && at_a.is_none() {
+                    at_a = app.world().resource::<Session>().state.party.get(run.slot).map(|m| m.species);
+                }
+                // A is pressed a few frames after the last line is up.
+                let a = waiting && frame % 4 == 0 && at_a.is_some() && frame > 0;
+                app.world_mut().resource_scope(|world, mut evo: Mut<Evolution>| {
+                    world.resource_scope(|world, mut sound: Mut<super::super::sound_device::SoundPlayer>| {
+                        let mut session = world.resource_mut::<Session>();
+                        evo.advance_trade(&mut session, &mut sound, 1. / 60., a);
+                    });
+                });
+            }
+            let sim = app.world().resource::<Simulation>();
+            if started && !app.world().resource::<Field>().active() && sim.game.dialogue.is_none() && app.world().resource::<Evolution>().run.is_none() {
+                return Talk { said, at_a };
             }
         }
-        assert!(ended, "the script ends: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
-        let session = app.world().resource::<Session>();
-        (said, before, [session.state.party[0].friendship, session.state.party[1].friendship], session.state.events.var_get(0x8004).unwrap())
+        panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
     }
 
+    /// `special ChoosePartyMon` (FireRed's party_menu_specials.c:14 with the team screen as its chooser): Daisy's grooming in Pallet
+    /// Town with two Pokemon, started by A on her. The script asks, the team screen opens as the chooser, the script waits; slot 2
+    /// chosen, VAR_0x8004 is 1 and FireRed's own script goes on with slot 2 (the grooming raises ITS friendship and no other's); B
+    /// gives FireRed's SLOT_CANCEL (7) and her line for it.
     #[test]
     fn daisy_grooms_the_pokemon_the_chooser_gave_and_a_cancel_gets_her_line() {
-        // Slot 2 chosen: VAR_0x8004 is 1 (FireRed counts from 0), her "looking nice" lines are said, and the second
-        // Pokemon's friendship rises (DaisyMassageServices) while the first one's stays.
-        let (said, before, after, slot) = groom(Some(1), true);
+        let groom = |pick| {
+            // The massage's step counter has run up to 500 (VAR_MASSAGE_COOLDOWN_STEP_COUNTER): she offers.
+            let mut app = app_in("PalletTown_RivalsHouse", &[("CHARMANDER", 8), ("CHARMANDER", 8)], &[FLAG_SYS_GAME_CLEAR], &[(0x4025, 500)]);
+            let before: Vec<u8> = app.world().resource::<Session>().state.party.iter().map(|m| m.friendship).collect();
+            let said = talk(&mut app, "PalletTown_RivalsHouse_EventScript_Daisy", &[], pick).said;
+            let session = app.world().resource::<Session>();
+            (said, before, session.state.party.iter().map(|m| m.friendship).collect::<Vec<u8>>(), session.state.events.var_get(0x8004).unwrap())
+        };
+        let (said, before, after, slot) = groom(Pick::Slot(1));
         assert_eq!(slot, 1);
         assert!(said.iter().any(|l| l.contains("get it looking")) && said.iter().any(|l| l.contains("There you go! All done.")), "{said:?}");
         assert!(after[1] > before[1] && after[0] == before[0], "{before:?} {after:?}");
-        // B: FireRed's SLOT_CANCEL (7) and the script's own cancel line; nobody is groomed.
-        let (said, before, after, slot) = groom(None, false);
+        let (said, before, after, slot) = groom(Pick::Cancel);
         assert_eq!(slot, team_screen::CHOOSE_CANCEL);
         assert!(said.iter().any(|l| l.contains("You don't need any grooming done?")), "{said:?}");
         assert!(!said.iter().any(|l| l.contains("get it looking")) && after == before, "{said:?}");
+    }
+
+    /// FireRed's in-game trades (trade_scene.c, ingame_trades.h) from the player's A on REYLEY in Route 2's house: declined once
+    /// (his "Awww! Oh, well..."), then accepted: FireRed's lines of the scene in order; the Pokemon is still the one sent when the last
+    /// line waits for A (the C swaps in STATE_TRY_EVOLUTION, after A); then the table's MIMIEN is in the ABRA's place (MR. MIME at the
+    /// ABRA's level, OT REYLEY, ID 1985, personality, IVs, friendship 70, not the player's), the flag set, the POKeDEX has it; a second
+    /// talk says "Isn't my old MR. MIME great?"; another kind chosen is refused in FireRed's words and changes nothing.
+    #[test]
+    fn route_2s_trade_gives_the_tables_pokemon_and_the_refusals_and_after_lines_are_firereds() {
+        let mut app = app_in("Route2_House", &[("CHARMANDER", 12), ("ABRA", 8)], &[], &[]);
+        let declined = talk(&mut app, "Route2_House_EventScript_Reyley", &[0], Pick::Cancel).said;
+        assert!(declined.iter().any(|l| l.contains("Awww!")) && !declined.iter().any(|l| l.contains("sent to")), "{declined:?}");
+        assert!(app.world().resource::<Session>().state.party.iter().all(|m| m.ot_name.is_none()), "nothing changed");
+        let done = talk(&mut app, "Route2_House_EventScript_Reyley", &[1], Pick::Slot(1));
+        let said = done.said;
+        let at = |needle: &str| said.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle:?} not said: {said:?}"));
+        assert!(at("ABRA will be\nsent to REYLEY.") < at("Bye-bye, ABRA!") && at("Bye-bye, ABRA!") < at("REYLEY sent over MIMIEN.") && at("REYLEY sent over MIMIEN.") < at("Take good care of MIMIEN!") && at("Take good care of MIMIEN!") < at("Hey, thanks!"), "{said:?}");
+        let session = app.world().resource::<Session>();
+        let (mime, abra) = (session.data.ids["SPECIES_MR_MIME"], session.data.ids["SPECIES_ABRA"]);
+        assert_eq!(done.at_a, Some(abra), "when the last line waits for A the party still holds the ABRA");
+        let got = &session.state.party[1];
+        assert_eq!((got.species, got.level, got.friendship, got.ot_id, got.personality), (mime, 8, 70, 1985, 0x9cae), "the table's MR. MIME at the ABRA's level");
+        assert_eq!((got.nickname.as_deref(), got.ot_name.as_deref(), got.held_item, got.ivs), (Some("MIMIEN"), Some("REYLEY"), 0, [20, 15, 17, 24, 23, 22]));
+        assert!(session.state.is_other_trainer(got) && !session.state.is_other_trainer(&session.state.party[0]) && session.state.party.len() == 2);
+        assert!(session.state.events.flag_get(FLAG_DID_MIMIEN_TRADE) && session.state.pokedex.caught_national(122));
+        assert_eq!(session.state.party[1].hp, session.state.party[1].stats[0]);
+        let again = talk(&mut app, "Route2_House_EventScript_Reyley", &[], Pick::Slot(1)).said;
+        assert!(again.iter().any(|l| l.contains("Isn't my old MR. MIME great?")), "{again:?}");
+        // Another kind: FireRed's refusal, nothing changes.
+        let mut app = app_in("Route2_House", &[("CHARMANDER", 12), ("ABRA", 8)], &[], &[]);
+        let said = talk(&mut app, "Route2_House_EventScript_Reyley", &[], Pick::Slot(0)).said;
+        assert!(said.iter().any(|l| l.contains("That's no ABRA!")), "{said:?}");
+        let session = app.world().resource::<Session>();
+        assert!(session.state.party.iter().all(|m| m.ot_name.is_none()) && !session.state.events.flag_get(FLAG_DID_MIMIEN_TRADE));
+    }
+
+    /// SAIGE in the Underground Path's north house, the same way: a NIDORAN-male for MS. NIDO, FireRed's side of the table (never
+    /// LeafGreen's MR. NIDO), holding her TINY MUSHROOM; the two NIDORAN's names are FireRed's, with their signs, in the one table.
+    #[test]
+    fn saige_trades_ms_nido_with_her_held_item_and_the_names_are_firereds() {
+        let mut app = app_in("UndergroundPath_NorthEntrance", &[("NIDORAN_M", 15)], &[], &[]);
+        let said = talk(&mut app, "UndergroundPath_NorthEntrance_EventScript_Saige", &[1], Pick::Slot(0)).said;
+        let session = app.world().resource::<Session>();
+        let got = &session.state.party[0];
+        assert_eq!((session.data.ids["SPECIES_NIDORAN_F"], session.data.ids["ITEM_TINY_MUSHROOM"]), (got.species, got.held_item), "{said:?}");
+        assert_eq!((got.nickname.as_deref(), got.ot_name.as_deref(), got.ot_id, got.level), (Some("MS. NIDO"), Some("SAIGE"), 63184, 15));
+        assert!(said.iter().any(|l| l.contains("SAIGE sent over MS. NIDO.")), "{said:?}");
+        let (f, m) = (session.data.ids["SPECIES_NIDORAN_F"], session.data.ids["SPECIES_NIDORAN_M"]);
+        assert_eq!((session.data.species_label(f).as_str(), session.data.species_label(m).as_str()), ("NIDORAN\u{2640}", "NIDORAN\u{2642}"));
+        assert_eq!(team_screen::species_name(&session.data, session.data.ids["SPECIES_MR_MIME"]), "MR. MIME", "the Summary reads the same table");
     }
 }
 
@@ -4928,6 +5399,7 @@ mod scripted_walk_tests {
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -4963,7 +5435,7 @@ mod scripted_walk_tests {
                     // the rig's range and its eye above his head's height, on every frame of the walk.
                     let target = simulation.displayed + Vec3::Y * 1.15;
                     let scenery = world.resource::<super::super::models::Scenery>();
-                    let (pitch, boom) = super::super::presentation::clear_view(&simulation.world, &simulation.game.map, scenery, true, target, 0., 0.42);
+                    let (pitch, boom) = super::super::presentation::clear_view(&simulation.world, &simulation.game.map, scenery, true, target, 0., 0.42, firered_native_prototype::riding::CAMERA_BOOM);
                     let direction = super::super::presentation::boom_direction(0., pitch);
                     assert!((super::super::presentation::MIN_BOOM..=4.6).contains(&boom), "frame {frame}: boom {boom}");
                     let eye = super::super::presentation::eye_of(target, direction, boom, |x, z| scenery.ground(true, &simulation.game.map, x, z));
@@ -4977,6 +5449,123 @@ mod scripted_walk_tests {
         }
         { let w = app.world(); let (f, sim) = (w.resource::<Field>(), w.resource::<Simulation>()); assert!(ran && ended, "the guide's script did not run to its end: ran {ran} ended {ended} walked {walked} entering {} label {} map {} pos {:?} dialogue {:?} locked {} waiting {}", f.entering(), f.script_label, sim.game.map, sim.game.position, sim.game.dialogue, sim.game.script_locked, f.waiting.is_some()); }
         assert!(walked > 100, "the script walked the player only {walked} frames");
+    }
+}
+
+/// 0.13.0 T-4: the S.S. ANNE leaves as the player sees the script play.
+#[cfg(test)]
+mod ss_anne_tests {
+    use super::*;
+    use firered_native_prototype::sound::Request;
+    use firered_native_prototype::Cell;
+
+    /// VAR_MAP_SCENE_VERMILION_CITY (include/constants/vars.h) and FLAG_HIDE_SS_ANNE (flags.h).
+    const SCENE: u16 = 0x407E;
+    const HIDE_SS_ANNE: u16 = 0x087;
+
+    /// The player comes out of the ship onto the harbour with the CUT in his bag (the scene variable at 1), and the field's own
+    /// update plays SSAnne_Exterior_ExitSSAnne: `getplayerxy` reads where he stands, the 50 frames' wait, the horn, the ship slides
+    /// a fifth of a pixel a frame until its x is below -120 pixels (FireRed's `Task_SSAnneRun` on the screen's x the camera gives
+    /// it), the horn again, 40 frames, the ship's object is taken off the map (FLAG_HIDE_SS_ANNE), RED walks up and is warped to
+    /// Vermilion, where the scene variable goes on to 3 (the sailor says the ship set sail).
+    #[test]
+    fn the_ship_leaves_as_the_player_sees_firered_s_script_play() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "ssanne_exterior");
+        game.map = "ssanne_exterior".into();
+        // The cell he comes out on: the corridor's door (32, 14), south of FireRed's y 7, so the script has him turn in place.
+        game.position = Cell(32, 14);
+        game.facing = Cell(0, 1);
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        session.state.events.var_set(SCENE, 1).unwrap();
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.music = false;
+        prefs.quick_start = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(true, Default::default(), true))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        let (mut began, mut slid, mut wake_seen, mut puffs_seen, mut waited) = (None, 0, false, 0usize, 0u32);
+        let mut boat_cell = None;
+        for frame in 0..30_000u32 {
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            let world = app.world();
+            let (field, simulation) = (world.resource::<Field>(), world.resource::<Simulation>());
+            if boat_cell.is_none() {
+                boat_cell = field.actors.actors.iter().find(|a| a.object.local_id == 1 && a.present).map(|a| a.at.0);
+            }
+            let d = &field.departure;
+            if d.active() {
+                began.get_or_insert(frame);
+                slid = slid.min(d.boat_offset());
+                wake_seen |= d.wake_offset().is_some();
+                puffs_seen = puffs_seen.max(d.smoke_offsets().len());
+                // The script holds (`waitstate`) while the task runs: the player has not been warped away.
+                assert_eq!(simulation.game.map, "ssanne_exterior", "frame {frame}");
+            } else if began.is_none() {
+                waited += 1;
+            }
+            if simulation.game.map == "vermilion" && !field.active() && !field.entering() && world.resource::<Session>().state.events.var_get(SCENE).unwrap() == 3 {
+                break;
+            }
+        }
+        let world = app.world();
+        let (field, simulation, session) = (world.resource::<Field>(), world.resource::<Simulation>(), world.resource::<Session>());
+        let boat = boat_cell.expect("the ship's object stood on the harbour");
+        // The ship began after the script's wait of 50 frames, and slid until its x on the screen was below -120 pixels: the camera on
+        // the player (cell 32) puts the boat's cell at 120 + 16 * (boat - 32); the first x2 that takes it below is -(that + 121).
+        assert!(began.is_some() && waited >= 50, "the departure began after {waited} frames of the script: {began:?}");
+        let start = 120 + 16 * (boat - 32);
+        assert_eq!(slid, -(start + 121), "the boat slid a pixel every five frames, to the frame its x was below -120");
+        assert!(wake_seen && puffs_seen >= 1, "the wake and the smoke were there (wake {wake_seen}, puffs {puffs_seen})");
+        // The horn at the special and again when the ship is gone: SE_SS_ANNE_HORN twice, none of its own at any other time.
+        let horns = session_horns(app.world());
+        assert_eq!(horns, 2, "the horn sounded {horns} times");
+        // Afterwards: the object is off the map, the player stands in Vermilion where the scene walked him, the scene variable is 3.
+        assert!(session.state.events.flag_get(HIDE_SS_ANNE), "the ship's object was removed");
+        assert_eq!(session.state.events.var_get(SCENE).unwrap(), 3);
+        assert_eq!(simulation.game.map, "vermilion");
+        assert_eq!(simulation.game.position, Cell(23, 32), "warped to (23, 34) and walked up two");
+        assert!(!field.departure.begun(), "the scene is over with the script");
+    }
+
+    /// How many times SE_SS_ANNE_HORN was asked for.
+    fn session_horns(world: &bevy::prelude::World) -> usize {
+        let sound = world.resource::<super::super::sound_device::SoundPlayer>();
+        sound.sounds.requests().iter().filter(|r| **r == Request::Effect(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN)).count()
     }
 }
 
@@ -5278,6 +5867,7 @@ mod no_save_tests {
         .init_resource::<super::super::report::ReportScreen>()
         .init_resource::<super::super::launcher::Launcher>()
         .init_resource::<super::super::hand_back::HandBack>()
+        .init_resource::<super::super::ride_field::RideAsk>()
         .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
         .add_message::<AppExit>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
@@ -5442,6 +6032,7 @@ mod exhibit_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::script_music::ScriptMusic>()
         .init_resource::<super::super::exhibit::View>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
@@ -5592,6 +6183,7 @@ mod script_music_tests {
         .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<crate::team_screen::Team>()
         .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::evolution_screen::Evolution>()
         .init_resource::<crate::script_music::ScriptMusic>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -6216,5 +6808,268 @@ mod gym_leader_text_tests {
         }
         assert!(checked > 500, "the texts are looked at: {checked}");
         assert!(failures.is_empty(), "{} of {checked} texts do not decode:\n{}", failures.len(), failures.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod vermilion_gym_tests {
+    use super::*;
+    use firered_native_prototype::{
+        core::{OtId, Pokemon},
+        gym_beams::{Beams, Glow},
+        Cell, Game, Input,
+    };
+
+    const GYM: &str = "vermilion_gym";
+    const BOTH_FOUND: u16 = 0x264;
+    const FIRST_FOUND: u16 = 1;
+
+    /// One frame of the game as it runs: the field's system and the music's.
+    fn frame(app: &mut App, keys: bool) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        input.reset_all();
+        if keys {
+            input.press(KeyCode::Space);
+        }
+        app.update();
+    }
+    fn idle(app: &App) -> bool {
+        let field = app.world().resource::<Field>();
+        let game = &app.world().resource::<Simulation>().game;
+        !field.active() && !field.entering() && !field.sighting() && game.dialogue.is_none() && !game.script_locked && game.pending_script.is_none()
+    }
+    /// Runs the game until nothing is going on, pressing A on every line (the lines said are collected).
+    fn settle(app: &mut App, said: &mut Vec<String>) {
+        for n in 0..4000 {
+            frame(app, n % 4 == 0);
+            if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
+                if let Some(line) = pages.get(*at) {
+                    if said.last() != Some(line) {
+                        said.push(line.clone());
+                    }
+                }
+            }
+            if n > 4 && idle(app) {
+                return;
+            }
+        }
+        panic!("the game never settled: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
+    }
+    /// The player stands below the can and presses A facing it (the game's own `tick` with the A button), then the lines are answered.
+    fn press_a_on_can(app: &mut App, can: u16) -> Vec<String> {
+        let at = {
+            let sim = app.world().resource::<Simulation>();
+            sim.world.map(GYM).signs.iter().find(|s| s.script == format!("VermilionCity_Gym_EventScript_TrashCan{can}")).expect("the can").at
+        };
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let sim = &mut *sim;
+            sim.game.position = Cell(at.0, at.1 + 1);
+            sim.game.facing = Cell(0, -1);
+            sim.game.motion = None;
+            sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+            assert!(sim.game.pending_script.is_some(), "A on can {can} starts its script");
+        }
+        let mut said = Vec::new();
+        settle(app, &mut said);
+        said
+    }
+    fn cans(app: &App) -> (u16, u16) {
+        let events = &app.world().resource::<Session>().state.events;
+        (events.var_get(0x4000).unwrap(), events.var_get(0x4001).unwrap())
+    }
+    /// What the player sees of the beams, and whether the map asked to be drawn again since the last look.
+    fn seen(app: &mut App) -> (Option<Glow>, bool) {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let glow = Beams::of(sim.world.map(GYM)).expect("the gym").state();
+        (glow, std::mem::replace(&mut sim.dirty, false))
+    }
+    /// Cells FireRed blocks in the beams' rows between the posts: x 4 to 6, y 6 and 7.
+    fn way_open(app: &App) -> bool {
+        let map = app.world().resource::<Simulation>().world.map(GYM);
+        (4..=6).all(|x| (6..=7).all(|y| map.walkable(Cell(x, y))))
+    }
+    fn flag(app: &App, id: u16) -> bool {
+        app.world().resource::<Session>().state.events.flag_get(id)
+    }
+    /// The map is entered again (FireRed's LoadMapFromWarp, also onto the same map): the field loads it afresh.
+    fn enter_again(app: &mut App) {
+        app.world_mut().resource_mut::<Simulation>().game.warps += 1;
+        let mut said = Vec::new();
+        settle(app, &mut said);
+    }
+    /// The player walks up the middle (the game's own `tick` with the Up key) as far as he can in `ticks`.
+    fn walk_up(app: &mut App, from: Cell, ticks: u32) -> Cell {
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.game.position = from;
+            sim.game.facing = Cell(0, -1);
+            sim.game.motion = None;
+        }
+        for _ in 0..ticks {
+            frame(app, false);
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let sim = &mut *sim;
+            sim.game.tick(&sim.world, Input { direction: Some(Cell(0, -1)), ..Default::default() });
+        }
+        app.world().resource::<Simulation>().game.position
+    }
+
+    /// T-5 (R4): LT. SURGE's trash-can puzzle PLAYED through the real path (A pressed on cans, the field and music systems running as
+    /// the game runs them): the first right can gives FireRed's line and half-opens the beams; a wrong second can resets them with
+    /// FireRed's line and new cans; the right second can opens the way (cells x 4 to 6, y 6 and 7) and LT. SURGE can be reached and
+    /// talked to; his battle starts with no encounter song (his own command is NO_MUSIC). What the player SEES of the beams is the map's
+    /// own tile state, read as the drawing reads it (gym_beams): on at entry, half after the first switch, gone after both; a re-entry
+    /// shows what FireRed would (a layout loaded afresh, the OnLoad script putting back what the flags say).
+    #[test]
+    fn the_trash_can_puzzle_opens_the_way_to_lt_surge_and_his_battle_has_no_encounter_song() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let mut game = Game::new(&world, GYM);
+        game.map = GYM.into();
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 60, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        // The gym's three trainers have been fought (so none of them stops the player); LT. SURGE's script starts with a famechecker, so he is not among them.
+        let probe = Field::new(0);
+        let trainers: Vec<u16> = world.map(GYM).npcs.iter().filter_map(|npc| Vm::start(&probe.data, &npc.script).ok().and_then(|vm| vm.peek_trainer(&probe.data))).collect();
+        for id in &trainers {
+            session.state.events.flag_set(0x500 + id);
+        }
+        assert_eq!(trainers.len(), 3, "the gym's three trainers: {trainers:?}");
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = true;
+        prefs.music = false;
+        let dir = std::env::temp_dir().join(format!("fr3d-vermilion-gym-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        let gym_song = super::super::music::map_song(world.map(GYM).music);
+        let encounter_files: Vec<&str> = [283, 284, 285].iter().filter_map(|s| super::super::music::encounter_file(*s)).collect();
+        for f in encounter_files.iter().copied().chain(["battle_trainer", "battle_gym_leader", "song-342", gym_song]) {
+            std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+        }
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .insert_resource(super::super::music::Music::new(dir.clone(), true))
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .add_systems(Update, (update, super::super::music::update).chain());
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        let mut said = Vec::new();
+        settle(&mut app, &mut said);
+
+        // ENTRY: both beams on, the way blocked; two cans are the switches (FireRed's SetVermilionTrashCans: the second is beside the first).
+        let (first, second) = cans(&app);
+        assert!((1..=15).contains(&first) && matches!(first.abs_diff(second), 1 | 5), "{first} {second}");
+        assert_eq!(seen(&mut app).0, Some(Glow::Full));
+        assert!(!way_open(&app));
+        let wrong_of = |not: &[u16]| (1..=15u16).find(|c| !not.contains(c)).unwrap();
+        // Not a switch: FireRed's line, nothing changes.
+        let said = press_a_on_can(&mut app, wrong_of(&[first, second]));
+        assert!(said.iter().any(|l| l.contains("Nope!") && l.contains("only trash here")), "{said:?}");
+        assert_eq!(seen(&mut app).0, Some(Glow::Full));
+        // The first switch: FireRed's line and the half-open beams (the map asks to be drawn again); the way is still shut.
+        let said = press_a_on_can(&mut app, first);
+        assert!(said.iter().any(|l| l.contains("There's a switch under the")) && said.iter().any(|l| l.contains("The first electric lock opened!")), "{said:?}");
+        assert_eq!(seen(&mut app), (Some(Glow::Half), true));
+        assert!(flag(&app, FIRST_FOUND) && !way_open(&app));
+        // Leaving and coming back: FireRed's layout is loaded afresh, the first lock is not remembered (a temporary flag): the beams are on.
+        enter_again(&mut app);
+        assert_eq!(seen(&mut app).0, Some(Glow::Full), "re-entry with one lock found shows what FireRed shows");
+        assert!(!flag(&app, FIRST_FOUND) && !way_open(&app));
+        // The first switch again, then a wrong second can: FireRed's reset line, the beams on, new cans.
+        let (first, second) = cans(&app);
+        let said = press_a_on_can(&mut app, first);
+        assert!(said.iter().any(|l| l.contains("The first electric lock opened!")), "{said:?}");
+        assert_eq!(seen(&mut app).0, Some(Glow::Half));
+        let said = press_a_on_can(&mut app, wrong_of(&[second]));
+        assert!(said.iter().any(|l| l.contains("only trash here")) && said.iter().any(|l| l.contains("The electric locks were reset!")), "{said:?}");
+        assert_eq!(seen(&mut app), (Some(Glow::Full), true));
+        assert!(!flag(&app, FIRST_FOUND) && !way_open(&app));
+        let (first, second) = cans(&app);
+        assert!((1..=15).contains(&first) && matches!(first.abs_diff(second), 1 | 5), "new cans: {first} {second}");
+        // The way is shut for the player too: walking up the middle stops below the beams.
+        let stopped = walk_up(&mut app, Cell(5, 9), 120);
+        assert_eq!(stopped, Cell(5, 8), "the beams stop him");
+        // The two right cans: the second lock opens, the motorized door opens: nothing is drawn, the cells are free.
+        press_a_on_can(&mut app, first);
+        let said = press_a_on_can(&mut app, second);
+        assert!(said.iter().any(|l| l.contains("The second electric lock opened!")) && said.iter().any(|l| l.contains("The motorized door opened!")), "{said:?}");
+        assert_eq!(seen(&mut app), (Some(Glow::Off), true));
+        assert!(way_open(&app) && flag(&app, BOTH_FOUND));
+        // Re-entry: the OnLoad script puts the open way back from the flag.
+        enter_again(&mut app);
+        assert_eq!(seen(&mut app).0, Some(Glow::Off));
+        assert!(way_open(&app));
+        // LT. SURGE is reachable: the player walks up the middle through the beams' cells to the cell below him.
+        let reached = walk_up(&mut app, Cell(5, 9), 400);
+        assert_eq!(reached, Cell(5, 3), "the way to LT. SURGE is open");
+        // He is talked to (A facing him): his own line, then the battle; no encounter song is asked for at any point.
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let sim = &mut *sim;
+            sim.game.facing = Cell(0, -1);
+            sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+            assert!(sim.game.pending_script.as_ref().is_some_and(|s| s.0 == "VermilionCity_Gym_EventScript_LtSurge"), "{:?}", sim.game.pending_script);
+        }
+        let mut heard: Vec<&'static str> = Vec::new();
+        let mut began = false;
+        let mut trail: Vec<String> = Vec::new();
+        for n in 0..6000u32 {
+            frame(&mut app, n % 4 == 0);
+            let state = {
+                let game = &app.world().resource::<Simulation>().game;
+                let line = game.dialogue.as_ref().and_then(|(_, pages, at)| pages.get(*at).cloned()).unwrap_or_default();
+                format!("{} | {} | locked {} | pending {:?}", app.world().resource::<Field>().waiting_on(), line, game.script_locked, game.pending_script.as_ref().map(|s| s.0.clone()))
+            };
+            if trail.last() != Some(&state) {
+                trail.push(format!("{n}: {state}"));
+            }
+            let wanted = app.world().resource::<super::super::music::Music>().wanted.unwrap_or("");
+            if heard.last() != Some(&wanted) {
+                heard.push(wanted);
+            }
+            if app.world().resource::<super::super::battle_screen::Screen>().active {
+                began = true;
+                break;
+            }
+        }
+        assert!(began, "LT. SURGE's battle never began: {heard:?} ended because: {} {:?}", app.world().resource::<Field>().ended_because, &trail[..trail.len().min(8)]);
+        assert_eq!(app.world().resource::<Field>().encounter, None, "NO_MUSIC: no encounter song for LT. SURGE");
+        assert!(!heard.iter().any(|h| encounter_files.contains(h)), "an encounter song was asked for: {heard:?}");
+        // The gym leader's song is the text's own, at the end of his intro ({PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}), not the script's.
+        assert!(heard.contains(&"song-342"), "his intro's own song (MUS_ENCOUNTER_GYM_LEADER): {heard:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

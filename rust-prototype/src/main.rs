@@ -11,13 +11,16 @@ macro_rules! eprintln {
 }
 mod bag_draw;
 mod boxes_screen;
+mod ride_field;
 mod bag_screen;
+mod escape_scene;
 mod fishing_scene;
 mod choice_screen;
 mod choice_smoke;
 mod bill_smoke;
 mod pc_smoke;
 mod teleporter_screen;
+mod ss_anne_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod sound_proof;
@@ -107,6 +110,7 @@ mod service_smoke;
 mod shop_draw;
 mod shop_screen;
 mod shop_smoke;
+mod ride_smoke;
 mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
@@ -468,11 +472,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 27] = [
+const TEST_FLAGS: [&str; 28] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -623,6 +627,8 @@ fn main() {
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
     // S-6: a Story game's clerk across her counter, the shop's BUY and SELL, a full bag and the five-ball net.
     let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
+    // Riding in the field, played with real key events (R6), see ride_smoke.
+    let ride_smoke = args.iter().any(|a| a == "--ride-smoke");
     // 0.12.0 (own scenes): a Story game's gift from the girl in Cerulean City, see own_smoke.
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.5: the Pewter Museum's fossil exhibits read as a player reads them, see exhibit_smoke.
@@ -810,8 +816,8 @@ fn main() {
             prefs.pokemon_models = false;
         }
         prefs.quick_start = true;
-        // The strip of fishing is taken from the game's own field camera, behind RED.
-        prefs.third_person = roam_mode == roam_smoke::Mode::Fish;
+        // The strip of the ESCAPE ROPE and of fishing is taken from the game's own field camera, behind RED.
+        prefs.third_person = matches!(roam_mode, roam_smoke::Mode::Escape | roam_smoke::Mode::Fish | roam_smoke::Mode::Dig);
         prefs.free_move = false;
         prefs.menu = false;
     }
@@ -845,16 +851,17 @@ fn main() {
         // Grid movement (the smoke switches to free movement for one talk), nothing to start a battle.
         prefs.path = base.join("service-smoke-config.ini");
         prefs.quick_start = true;
-        prefs.third_person = false;
+        // The strips of CUT, the ship's leaving and the REPEL are taken from the game's own camera, behind RED.
+        prefs.third_person = args.iter().any(|a| a == "--cut-only" || a == "--anne-only" || a == "--repel-only");
         prefs.free_move = false;
         prefs.menu = false;
         prefs.wild_encounters = false;
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke {
+    if shop_smoke || choice_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke || ride_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -863,7 +870,7 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
-        prefs.third_person = bill_smoke || pc_smoke;
+        prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
     }
     if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
@@ -1143,6 +1150,7 @@ fn main() {
                                 && !team_smoke
                                 && !service_smoke
                                 && !shop_smoke
+                                && !ride_smoke
                                 && !own_smoke
                                 && !exhibit_smoke
                                 && !choice_smoke
@@ -1208,6 +1216,7 @@ fn main() {
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
+        .init_resource::<letsgo_material::GlbTextures>()
         .init_resource::<letsgo_material::FadeBuffer>()
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
@@ -1220,6 +1229,8 @@ fn main() {
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
+        .init_resource::<escape_scene::EscapeScene>()
+        .init_resource::<escape_scene::PlayerLift>()
         .init_resource::<fishing_scene::FishingScene>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
@@ -1232,6 +1243,7 @@ fn main() {
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
+        .init_resource::<ride_field::RideAsk>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue)))
@@ -1316,6 +1328,8 @@ fn main() {
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
+        .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
+        .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .insert_resource(own_smoke::OwnSmoke::new(own_smoke, base.join("own-smoke-result.json")))
@@ -1330,6 +1344,8 @@ fn main() {
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
         .add_systems(Update, teleporter_screen::update.after(models::update))
+        .init_resource::<ss_anne_screen::ShipDraw>()
+        .add_systems(Update, ss_anne_screen::update.after(models::update))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1344,8 +1360,11 @@ fn main() {
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))
+        .add_systems(Update, models::watch_loads.before(fade::update))
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
+        .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, models::fill_bases)
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
@@ -1353,6 +1372,8 @@ fn main() {
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
+        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade).chain())
@@ -1362,7 +1383,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, fishing_scene::drive, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),

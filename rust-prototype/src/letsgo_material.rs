@@ -200,6 +200,131 @@ pub(super) struct LgImages {
     clamp: HashSet<AssetId<Image>>,
     clamped: HashSet<AssetId<Image>>,
     done: HashSet<AssetId<Image>>,
+    /// Textures a field material holds (their clamp, if any, is registered): nothing reads them on the CPU again.
+    seen: HashSet<AssetId<Image>>,
+    /// Textures already made GPU-only (BL-3287).
+    gpu: HashSet<AssetId<Image>>,
+}
+
+/// Every texture of each glTF file whose scene the game holds, kept as long as a scene of the file is (BL-3287). A texture
+/// that only a field material's extras name has no holder once its file is read, and Bevy 0.17 answers a request for a part
+/// nothing holds by reading and parsing the whole file again, one read per part asked for: each map file was read once per
+/// texture, all at once (the 209 MB Route 2 fills file 28 times: 27 GB at the peak). So no texture is asked for by its label:
+/// each is taken while the file's one read still holds it, or in the frame that read lands, before Bevy lets it go
+/// (`hold_textures`).
+#[derive(Resource, Default)]
+pub(super) struct GlbTextures {
+    files: HashMap<String, HeldFile>,
+}
+
+#[derive(Default)]
+struct HeldFile {
+    /// One entry per texture of the file (its JSON chunk says how many); None until taken.
+    tex: Vec<Option<Handle<Image>>>,
+    /// The file read once more, when a texture was let go before it could be taken.
+    again: Option<Handle<bevy::gltf::Gltf>>,
+    tries: u8,
+    /// A field material waits for one of the textures not taken.
+    needed: bool,
+}
+
+/// How many more reads of a file may be made to take a texture that was let go before it was taken.
+const GLB_TRIES: u8 = 1;
+
+/// Where a field material's texture comes from.
+enum Tex {
+    Held(Handle<Image>),
+    /// Not taken yet: the file is being read, or read once more.
+    Wait,
+    /// Not one of the held files' textures (or it could not be taken): asked for by its label.
+    Ask,
+}
+
+impl HeldFile {
+    fn tex(&self, i: usize) -> Tex {
+        match self.tex.get(i) {
+            Some(Some(h)) => Tex::Held(h.clone()),
+            Some(None) if self.again.is_some() || self.tries < GLB_TRIES => Tex::Wait,
+            _ => Tex::Ask,
+        }
+    }
+}
+
+/// A texture of `file` without a read: the handle the file's read holds, or one let go but not yet removed (asked for again
+/// it is kept). None when neither: asking for it by label would read the whole file.
+fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Image>> {
+    let label = GltfAssetLabel::Texture(i).from_asset(file.to_owned());
+    if let Some(h) = server.get_handle::<Image>(label.clone()) {
+        return Some(h);
+    }
+    let id = server.get_path_id(label.clone())?;
+    matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loaded)).then(|| server.load(label))
+}
+
+/// Takes and holds the textures of every glTF file whose scene is held (the maps' resident scenes and every spawned scene),
+/// and lets a file's go once none of its scenes is held. Runs in `PreUpdate` after Bevy handles the loaded assets and before
+/// it removes the ones let go, so a texture let go in the frame its file lands is still there to keep.
+pub(super) fn hold_textures(
+    server: Res<AssetServer>,
+    residency: Res<crate::models::SceneResidency>,
+    new_roots: Query<&SceneRoot, Changed<SceneRoot>>,
+    all_roots: Query<&SceneRoot>,
+    mut held: ResMut<GlbTextures>,
+    mut tick: Local<u32>,
+) {
+    let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
+    let wanted: Vec<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    for f in wanted {
+        held.files.entry(f).or_insert_with_key(|f| HeldFile {
+            tex: vec![None; glb_texture_count(&super::models::asset_root().join(f.replace('\\', "/")))],
+            ..default()
+        });
+    }
+    *tick += 1;
+    if *tick % 120 == 0 {
+        let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+        held.files.retain(|f, _| live.contains(f));
+    }
+    for (f, file) in held.files.iter_mut() {
+        if file.tex.iter().all(Option::is_some) {
+            file.again = None;
+            continue;
+        }
+        for (i, slot) in file.tex.iter_mut().enumerate().filter(|(_, s)| s.is_none()) {
+            *slot = take_texture(&server, f, i);
+        }
+        if file.tex.iter().all(Option::is_some) {
+            file.again = None;
+            continue;
+        }
+        let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
+        if reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone())) {
+            continue;
+        }
+        // Nothing reads the file now and a texture a material waits for was let go before it was taken: read the file once
+        // more (its textures are taken while that read holds them); a read that landed without them is not repeated past
+        // GLB_TRIES.
+        if file.again.take().is_none() && file.needed && file.tries < GLB_TRIES {
+            file.tries += 1;
+            file.again = Some(crate::models::load_glb(&server, f.clone().into()));
+        }
+    }
+}
+
+/// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
+fn glb_texture_count(path: &std::path::Path) -> usize {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return 0 };
+    let mut head = [0u8; 20];
+    if f.read_exact(&mut head).is_err() || &head[0..4] != b"glTF" {
+        return 0;
+    }
+    let len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
+    let mut json = vec![0u8; len];
+    if f.read_exact(&mut json).is_err() {
+        return 0;
+    }
+    serde_json::from_slice::<serde_json::Value>(&json).ok().and_then(|v| v["textures"].as_array().map(|a| a.len())).unwrap_or(0)
 }
 
 fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
@@ -219,8 +344,16 @@ pub(super) fn swap(
     mut lg_images: ResMut<LgImages>,
     fade_buffer: Res<FadeBuffer>,
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
+    mut glb: ResMut<GlbTextures>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
+    mut tick: Local<u32>,
 ) {
+    // A scene let go (BL-3287) takes its glTF materials with it; the field material made from one is let go with it, or
+    // its textures would stay.
+    *tick += 1;
+    if *tick % 120 == 0 {
+        cache.retain(|id, _| standard.get(*id).is_some());
+    }
     for (entity, material, extras, material_name) in &meshes {
         if let Some((handle, kind)) = cache.get(&material.0.id()) {
             c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
@@ -254,11 +387,23 @@ pub(super) fn swap(
         let (Some(path), Some(base)) = (path, standard.get(&material.0)) else { continue };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
-        let load = |i: i64| -> Option<Handle<Image>> {
-            (i >= 0).then(|| server.load(GltfAssetLabel::Texture(i as usize).from_asset(path.clone())))
-        };
-        let tex: Vec<Option<Handle<Image>>> = (0..6).map(|i| load(*slots.get(i).unwrap_or(&-1))).collect();
-        let cloud = load(lg["cloud"].as_i64().unwrap_or(-1));
+        // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it.
+        let file = glb.files.get_mut(&path.to_string());
+        let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([lg["cloud"].as_i64().unwrap_or(-1)]).collect();
+        let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| file.as_ref().map_or(Tex::Ask, |f| f.tex(i as usize)))).collect();
+        if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
+            if let Some(f) = file {
+                f.needed = true;
+            }
+            continue;
+        }
+        let mut got: Vec<Option<Handle<Image>>> = wanted.iter().zip(found).map(|(&i, t)| match t? {
+            Tex::Held(h) => Some(h),
+            _ => Some(crate::models::load_glb(&server, GltfAssetLabel::Texture(i as usize).from_asset(path.clone()))),
+        }).collect();
+        let cloud = got.pop().flatten();
+        let tex = got;
+        lg_images.seen.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
         if kind == KIND_TREE || kind == KIND_CHAR {
             for t in [&tex[1], &tex[3], &tex[4]].into_iter().flatten().filter(|_| kind == KIND_TREE).chain(tex[3].iter().filter(|_| kind == KIND_CHAR)) {
                 lg_images.clamp.insert(t.id());
@@ -437,6 +582,17 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
         d.address_mode_v = ImageAddressMode::ClampToEdge;
         image.sampler = ImageSampler::Descriptor(d);
         lg_images.clamped.insert(id);
+    }
+    // A texture mipped and clamped, held by a material: its pixels are on the GPU, so the copy in memory goes (BL-3287).
+    // The pixels are never read again (a scene spawned again reads meshes, not textures).
+    let ready: Vec<AssetId<Image>> = lg_images.seen.iter()
+        .filter(|id| lg_images.done.contains(id) && !lg_images.gpu.contains(id) && (!lg_images.clamp.contains(id) || lg_images.clamped.contains(id)))
+        .copied().collect();
+    for id in ready {
+        if let Some(image) = images.get_mut(id) {
+            image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            lg_images.gpu.insert(id);
+        }
     }
     let ids: Vec<AssetId<Image>> = events.read().filter_map(|e| match e {
         AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => Some(*id),
@@ -653,5 +809,23 @@ mod tests {
     fn a_tree_is_lit_from_a_ramp_unless_the_importer_says_its_picture_is_no_ramp() {
         assert!(uses_ramp(None) && uses_ramp(Some("ramp")));
         assert!(!uses_ramp(Some("picture")));
+    }
+}
+#[cfg(test)]
+mod texture_count_tests {
+    #[test]
+    fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
+        let json = br#"{"asset":{"version":"2.0"},"textures":[{},{},{}]}   "#;
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(json);
+        let path = std::env::temp_dir().join("fr3d_texture_count_test.glb");
+        std::fs::write(&path, &glb).unwrap();
+        assert_eq!(super::glb_texture_count(&path), 3);
+        assert_eq!(super::glb_texture_count(&path.with_extension("missing")), 0);
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -433,6 +433,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
+            // SELECT as FireRed has it: the key item on SELECT (ride_field.rs).
+            B::LeftTrigger2 if ctx == Ctx::Field => vec![KeyCode::KeyN],
             // L3 changes game speed only when held (hold gesture in translate(), D-24): pushing the
             // stick in while walking clicks it.
             // View is the tap/hold gesture handled in translate(): nothing on press.
@@ -560,6 +562,9 @@ pub(super) fn context(
     } else if field.active() && field.wants_choice() {
         let list = field.choice();
         Ctx::List { back: list.is_some_and(|l| l.b_answers()), direct: list.is_some_and(|l| l.direct_keys()) }
+    } else if field.active() && field.item_pc_asking() {
+        // How many, and YES / NO, of the player's PC: the directions, A and B, as a list that B answers.
+        Ctx::List { back: true, direct: false }
     } else if field.active() || s.game.dialogue.is_some() {
         Ctx::Dialogue
     } else if slice_start::needs_starter(p, session) {
