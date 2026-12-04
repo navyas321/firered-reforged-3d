@@ -829,3 +829,32 @@ mod texture_count_tests {
         let _ = std::fs::remove_file(&path);
     }
 }
+
+/// FR3D_FADE_LOG (a measuring run only): says once a second whether the fade is on and which material kinds stand within 4 m of the eye.
+pub(super) fn fade_diag(
+    time: Res<Time<Real>>,
+    p: Res<Preferences>,
+    camera: Query<&GlobalTransform, With<SceneCamera>>,
+    things: Query<(&GlobalTransform, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
+    fields: Res<Assets<FieldMaterial>>,
+    mut last: Local<f32>,
+) {
+    if std::env::var_os("FR3D_FADE_LOG").is_none() || time.elapsed_secs() - *last < 1. {
+        return;
+    }
+    *last = time.elapsed_secs();
+    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
+    let mut kinds: HashMap<String, usize> = HashMap::new();
+    for (t, f, st) in &things {
+        if t.translation().distance(eye) > 4. {
+            continue;
+        }
+        let name = match (f, st) {
+            (Some(h), _) => format!("field kind {}", fields.get(&h.0).map_or(99, |m| m.extension.p.kind)),
+            (None, Some(_)) => "standard".to_string(),
+            _ => "other".to_string(),
+        };
+        *kinds.entry(name).or_default() += 1;
+    }
+    eprintln!("FADE-LOG t={:.1} third_person={} letsgo={} eye={:?} near4m={:?}", time.elapsed_secs(), p.third_person, p.letsgo_scenery, eye, kinds);
+}
