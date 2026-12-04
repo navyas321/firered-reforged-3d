@@ -611,7 +611,7 @@ pub(super) fn controls(
         // IsMonOTIDNotPlayers, IsMonOTNameNotPlayers -> ..._CantNicknameTradeMon) and says the first two lines of
         // LavenderTown_House2_Text_TrulyImpeccableName, in its words; the third ("Take good care of X!") is left out.
         if press == Press::Confirm
-            && matches!(team.mode, Mode::Actions(i) if ACTIONS[i] == Action::Nickname)
+            && matches!(team.mode, Mode::Actions(i) if team.list().get(i) == Some(&Action::Nickname))
             && session.state.party.get(team.cursor).is_some_and(|m| session.state.is_other_trainer(m))
         {
             super::sound_device::ask("menu.refuse");
