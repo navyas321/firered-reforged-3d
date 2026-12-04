@@ -176,7 +176,7 @@ pub(super) fn drive(
         return;
     };
     if time.elapsed_secs() > RUN_LIMIT {
-        sheet.notes.push(format!("ran out of time at {key} ({:?} {})", sheet.stage, sheet.sub));
+        sheet.notes.push(format!("ran out of time at {key} ({:?} {}); the battle stood at {}", sheet.stage, sheet.sub, director.player.standing_at()));
         sheet.keys.truncate(sheet.index);
         return;
     }
@@ -370,6 +370,15 @@ pub(super) fn drive(
                 sheet.sub = 1;
                 sheet.since = 0.;
             }
+            // The battle's opening lines wait for a confirm: pressed until the buttons are up.
+            1 if director.opening() => {
+                // A key stays down until released: a new press needs a release between.
+                match sheet.frames % 10 {
+                    0 => keys.press(KeyCode::Space),
+                    5 => keys.release(KeyCode::Space),
+                    _ => {}
+                }
+            }
             1 if director.choosing() && sheet.since > 1.0 => {
                 if person {
                     // Beside the foe, facing the player's side as the foe does.
@@ -403,8 +412,14 @@ pub(super) fn drive(
                     return;
                 }
                 battle.battle.mons[0].stats[3] = 999;
-                if director.choosing() && sheet.frames % 10 == 0 {
-                    keys.press(KeyCode::Digit5);
+                // Run when the buttons are up; confirm the lines after it ("Got away safely!").
+                match sheet.frames % 10 {
+                    0 => keys.press(if director.choosing() { KeyCode::Digit5 } else { KeyCode::Space }),
+                    5 => {
+                        keys.release(KeyCode::Digit5);
+                        keys.release(KeyCode::Space);
+                    }
+                    _ => {}
                 }
             }
             _ => {}
