@@ -588,7 +588,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome, roamers, fade, team, evo): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>),
+    (field, battle, welcome, roamers, fade, team, evo, director): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>, Res<super::battle_director::Director>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
     (menu, bag, bag_shown, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>),
@@ -860,10 +860,16 @@ pub(super) fn drive(
             let k = if !battle.learn.is_empty() {
                 // "Forget which move?": B is "do not learn", then A.
                 if sm.frames % 40 == 0 { KeyCode::Escape } else { KeyCode::Space }
-            } else if battle.team.is_some() && sm.frames % 40 != 0 {
-                // The party screen of "Will GRUNT change POKéMON?" is open while the foe's lines are still being said (the fainted line
-                // waits for its button): a player presses the button, which the digits below never do.
-                KeyCode::Space
+            } else if battle.use_next.as_ref().is_some_and(|u| u.shift && u.answer.is_none()) {
+                // "Will GRUNT change POKéMON?": the lines before it wait for their button; at the YES/NO box a player who keeps the
+                // battler answers NO (2).
+                if director.waiting_for_button() {
+                    KeyCode::Space
+                } else if director.choosing() {
+                    KeyCode::Digit2
+                } else {
+                    return;
+                }
             } else if battle.team.is_some() {
                 [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6][(sm.frames / 20 % 6) as usize]
             } else if sm.frames % 40 == 0 {
