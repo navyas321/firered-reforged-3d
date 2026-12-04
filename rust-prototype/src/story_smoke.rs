@@ -688,6 +688,11 @@ pub(super) fn drive(
             sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
         } else {
             sm.note(format!("battle over: winner {:?}", battle.battle.winner));
+            {
+                let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
+                let tail: Vec<&str> = battle.battle.log.iter().rev().take(14).map(String::as_str).collect();
+                sm.note(format!("  turn {}: {} Lv{} hp {}/{}, foe {} Lv{} hp {}/{}; the last lines, newest first: {}", battle.battle.turn, me.name, me.level, me.hp, me.stats[0], foe.name, foe.level, foe.hp, foe.stats[0], tail.join(" | ")));
+            }
             // A battle won or lost is progress: the beat's clock starts again (a hang is a beat that neither fights, changes
             // map nor gains a level in four minutes).
             sm.beat_t = 0;
