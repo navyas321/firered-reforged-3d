@@ -510,7 +510,9 @@ pub(super) fn fade(
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
 ) {
-    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor;
+    // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
+    let in_battle = battle.active && !super::battle_stage::world_battle();
+    let outdoors = p.letsgo_scenery && p.third_person && !in_battle && !s.world.map(&s.game.map).indoor;
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let before = *strength;
@@ -521,7 +523,11 @@ pub(super) fn fade(
         return;
     }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
-    let head = s.displayed + Vec3::Y * 1.15;
+    let head = if battle.active && super::battle_stage::world_battle() {
+        super::battle_stage::Layout::of(&battle).person(0) + Vec3::Y * 1.15
+    } else {
+        s.displayed + Vec3::Y * 1.15
+    };
     let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b) {
         return;
@@ -735,7 +741,8 @@ pub(super) fn sky(
         }
         return;
     }
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !battle.active && !shots.probe();
+    // (A battle on the world keeps the world's sky; the far stage has its own.)
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };
