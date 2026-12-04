@@ -14,6 +14,7 @@ mod boxes_screen;
 mod ride_field;
 mod bag_screen;
 mod escape_scene;
+mod itemfinder_scene;
 mod fishing_scene;
 mod choice_screen;
 mod choice_smoke;
@@ -1231,6 +1232,7 @@ fn main() {
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<escape_scene::EscapeScene>()
+        .init_resource::<itemfinder_scene::ItemfinderScene>()
         .init_resource::<escape_scene::PlayerLift>()
         .init_resource::<fishing_scene::FishingScene>()
         .init_resource::<bag_draw::BagDraw>()
@@ -1385,7 +1387,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, town_map_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, town_map_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),

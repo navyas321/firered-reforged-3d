@@ -2064,6 +2064,8 @@ fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
 
 /// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
 const FLDEFF_POKECENTER_HEAL: u16 = 25;
+/// FLDEFF_PHOTO_FLASH (include/constants/field_effects.h): the Game Corner's photo printer.
+const FLDEFF_PHOTO_FLASH: u16 = 69;
 
 /// The field takes the keys that act on it (field_control_avatar.c: input is not processed while a script's context is enabled): no script runs or waits
 /// (a chooser, a naming screen, a shop, a message), no trainer has seen the player, no map is being entered, nothing holds the
@@ -2962,6 +2964,11 @@ pub(super) fn update(
                             return Ok(());
                         }
                     }
+                    // FldEff_PhotoFlash (field_effect.c 4028): the screen is white at once and fades back (BlendPalettes, then a fade from
+                    // white); the photo printer's script waits with its own `delay 60`.
+                    Host::DoFieldEffect(FLDEFF_PHOTO_FLASH) => {
+                        field.fade.start(2, -1);
+                    }
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
@@ -3549,8 +3556,61 @@ pub(super) fn update(
                         // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
                         "ChangePokemonNickname" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
-                            if session.state.party.get(slot).is_some() {
+                            if let Some(mon) = session.state.party.get(slot) {
+                                // The name before the naming screen goes in the third string (GetMonData NICKNAME into gStringVar3), for
+                                // NameRaterWasNicknameChanged to compare with.
+                                let before = mon_name(&session.data, mon);
+                                if let Some(vm) = field.vm.as_mut() {
+                                    vm.strings[2] = before;
+                                }
                                 team.open_for_nickname(slot);
+                                return Ok(());
+                            }
+                        }
+                        // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
+                        // ChangePokemonNickname kept in the third string.
+                        "NameRaterWasNicknameChanged" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let now = session.state.party.get(slot).map(|m| mon_name(&session.data, m)).unwrap_or_default();
+                            let before = field.vm.as_ref().map(|vm| vm.strings[2].clone()).unwrap_or_default();
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(before != now))?;
+                        }
+                        // UpdateTrainerCardPhotoIcons (field_specials.c 1710): the kinds of the team's six places (none where there is no
+                        // Pokemon; Unown's letters are not in this game) in the trainer card's six icon variables, and VAR_0x8004, the
+                        // print's tint, in the seventh. The game has no trainer card page that draws them yet.
+                        "UpdateTrainerCardPhotoIcons" => {
+                            for place in 0..6u16 {
+                                let species = session.state.party.get(usize::from(place)).map_or(0, |m| m.species);
+                                session.state.events.var_set(0x4043 + place, species)?;
+                            }
+                            let tint = session.state.events.var_get(0x8004)?;
+                            session.state.events.var_set(0x4042, tint)?;
+                        }
+                        // ShowDiploma (field_specials.c 90, diploma.c): the document's words (strings.c 963-967) in the box; its picture is not
+                        // drawn. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
+                        "ShowDiploma" => {
+                            let kind = if session.state.national_pokedex_enabled() { "NATIONAL" } else { "KANTO" };
+                            let pages = vec![
+                                format!("PLAYER: {}", session.state.player_name()),
+                                format!("This document is issued in\nrecognition of your magnificent\nachievement - the completion of\nthe {kind} POK\u{e9}DEX."),
+                                "GAME FREAK".to_string(),
+                            ];
+                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            return Ok(());
+                        }
+                        // ChooseMonForMoveTutor (party_menu.c 5793): the team opens to teach the move of tutor number VAR_0x8005
+                        // ("Teach which POKéMON?", item_flow.rs); VAR_RESULT is FALSE until a move is learned, and the script goes on
+                        // when the screen closes. The Sevii tutors (15 to 17) choose a slot of their own: not in this game's maps.
+                        "ChooseMonForMoveTutor" => {
+                            let tutor = usize::from(session.state.events.var_get(0x8005)?);
+                            session.state.events.var_set(0x800d, 0)?;
+                            if tutor >= session.data.tutor_moves.len() {
+                                return Err(format!("Move tutor {tutor} is not in this game"));
+                            }
+                            if !session.state.party.is_empty() {
+                                team.open_for_tutor(tutor);
                                 return Ok(());
                             }
                         }
@@ -7052,6 +7112,13 @@ mod gym_leader_text_tests {
     #[test]
     fn misty_can_be_fought() {
         talk_to("cerulean_gym", "CeruleanCity_Gym_EventScript_Misty", "TRAINER_LEADER_MISTY");
+    }
+
+    /// R-10: ERIKA, started through the real path (A on her, her intro read, the battle begins and is hers); her gym's seven trainers
+    /// are fought already and the gym's cut trees are not in her way.
+    #[test]
+    fn erika_can_be_fought() {
+        talk_to("celadon_gym", "CeladonCity_Gym_EventScript_Erika", "TRAINER_LEADER_ERIKA");
     }
 
     /// Every text of the maps from Pallet Town to Cerulean City and Routes 24 and 25 (their buildings, and the shared texts the

@@ -105,6 +105,8 @@ pub const HOOKS: &[(&str, Sound)] = &[
     // item_use.c Task_PlayPokeFlute 389: PlayFanfareByFanfareNum(FANFARE_POKE_FLUTE) once the flute has awakened someone, in the BAG
     // and in the battle's BattleScript_PokeFluteWakeUp (`fanfare MUS_POKE_FLUTE`).
     ("item.flute", Sound::Fanfare("MUS_POKE_FLUTE")),
+    // itemfinder.c Task_ItemfinderResponseSoundsAndAnims: PlaySE(SE_ITEMFINDER) at every ding.
+    ("item.itemfinder", Sound::Effect("SE_ITEMFINDER")),
 ];
 
 /// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.

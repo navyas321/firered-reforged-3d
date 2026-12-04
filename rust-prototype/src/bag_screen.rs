@@ -80,6 +80,8 @@ pub(super) enum Mode {
     TossConfirm(u16, bool),
     /// A line shown until A or B.
     Message(String),
+    /// A mail's card (FieldUseFunc_Mail, mail.c ReadMail), shown until A or B.
+    Mail,
 }
 
 #[derive(Resource, Default)]
@@ -186,13 +188,20 @@ pub(super) fn cant_use_line(player: &str) -> String {
 /// use function's name in the item data and the function that does it; `true` ends the BAG (the effect has begun), `false` is
 /// FireRed's refusal ("not the time"). A new field use is a new row here (the fishing rods' is one: FieldUseFunc_Rod).
 type FieldUse = fn(&mut persistence::Session, &super::Simulation, &mut FieldScenes, u16) -> bool;
-const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope), ("FieldUseFunc_Rod", use_rod)];
+const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope), ("FieldUseFunc_Rod", use_rod), ("ItemUseOutOfBattle_Itemfinder", use_itemfinder)];
 
 /// What a field use can start: the scenes it hands the effect to, and whether a roaming touch has begun.
 struct FieldScenes<'a> {
     escape: &'a mut super::escape_scene::EscapeScene,
     fishing: &'a mut super::fishing_scene::FishingScene,
+    itemfinder: &'a mut super::itemfinder_scene::ItemfinderScene,
     roaming_touched: bool,
+}
+
+/// ItemUseOutOfBattle_Itemfinder (item_use.c 330): the search is made on the field (itemfinder_scene.rs); the ITEMFINDER is not used up.
+fn use_itemfinder(_: &mut persistence::Session, _: &super::Simulation, scenes: &mut FieldScenes, _: u16) -> bool {
+    scenes.itemfinder.begin();
+    true
 }
 
 /// FieldUseFunc_Rod (item_use.c 286-295): used facing water it starts fishing (all three rods are this one part, fishing_scene.rs);
@@ -244,6 +253,15 @@ pub(super) fn poke_flute_line(data: &Data, woke: bool) -> String {
     } else {
         iu::expand(iu::word(data, "gText_PlayedPokeFluteCatchy"), "", "")
     }
+}
+
+/// The picture file of a mail's card (made by tools/import_battle_art.py from the player's own file): FieldUseFunc_Mail is the item's
+/// own field use, and the card is the one of its name ("RETRO MAIL" is mail_retro.png). None for an item that is not a mail.
+pub(super) fn mail_card(data: &Data, id: u16) -> Option<String> {
+    let uses = data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("FieldUseFunc_Mail");
+    let name = item_name(data, id);
+    let word = name.strip_suffix(" MAIL")?;
+    uses.then(|| format!("battle/mail_{}.png", word.to_lowercase()))
 }
 
 /// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
@@ -362,7 +380,7 @@ impl BagScreen {
                 return Effect::Toss(n);
             }
             (Mode::TossConfirm(..), Press::Confirm | Press::Back) => self.mode = Mode::Actions(1),
-            (Mode::Message(_), Press::Confirm | Press::Back) => self.mode = Mode::List,
+            (Mode::Message(_) | Mode::Mail, Press::Confirm | Press::Back) => self.mode = Mode::List,
             _ => {}
         }
         Effect::None
@@ -382,7 +400,7 @@ pub(super) fn controls(
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
     mut ride: ResMut<super::ride_field::RideAsk>,
-    (sim, mut escape, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
+    (sim, mut escape, mut fishing, roamers, mut itemfinder): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>, ResMut<super::itemfinder_scene::ItemfinderScene>),
     mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
     bag.just_closed = false;
@@ -454,6 +472,11 @@ pub(super) fn controls(
                 }
             }
         }
+        // A mail (FieldUseFunc_Mail): ReadMail shows its card, with no message (the bag's mail has none to read), until A or B.
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) && current.is_some_and(|(id, _)| mail_card(&session.data, id).is_some()) {
+            bag.mode = Mode::Mail;
+            break;
+        }
         // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             let row = current.and_then(|(id, _)| {
@@ -461,7 +484,7 @@ pub(super) fn controls(
                 FIELD_USES.iter().find(|(n, _)| *n == name).map(|(_, f)| (id, *f))
             });
             if let Some((id, field_use)) = row {
-                let mut scenes = FieldScenes { escape: &mut escape, fishing: &mut fishing, roaming_touched: roamers.touched() };
+                let mut scenes = FieldScenes { escape: &mut escape, fishing: &mut fishing, itemfinder: &mut itemfinder, roaming_touched: roamers.touched() };
                 if field_use(&mut session, &sim, &mut scenes, id) {
                     menu.leave_for_field();
                     bag.open = false;
@@ -577,6 +600,28 @@ mod tests {
         b.press(Press::Right, 1, Some(("BICYCLE", 1)), "");
         assert_eq!(actions_for(1, true)[1].label(), "DESELECT");
         assert_eq!(b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), ""), Effect::Register);
+    }
+
+    /// FieldUseFunc_Mail: USE on any of the twelve mails shows that mail's card, its own picture file (tools/import_battle_art.py), until
+    /// A or B; an item that is not a mail has none.
+    #[test]
+    fn a_mail_shows_its_own_card_until_a_or_b() {
+        let data = Data::source();
+        let card = |name: &str| mail_card(&data, data.ids[name]);
+        assert_eq!(card("ITEM_RETRO_MAIL").as_deref(), Some("battle/mail_retro.png"));
+        assert_eq!(card("ITEM_ORANGE_MAIL").as_deref(), Some("battle/mail_orange.png"));
+        assert_eq!(card("ITEM_POTION"), None);
+        let mails: Vec<&String> = data.ids.keys().filter(|k| k.starts_with("ITEM_") && k.ends_with("_MAIL")).collect();
+        assert_eq!(mails.len(), 12);
+        assert!(mails.iter().all(|k| card(k).is_some()), "every mail has a card");
+        let mut b = BagScreen::default();
+        b.open_bag();
+        let mail = Some(("RETRO MAIL", 1));
+        for key in [Press::Confirm, Press::Back] {
+            b.mode = Mode::Mail;
+            assert_eq!(b.press(key, 1, mail, ""), Effect::None);
+            assert_eq!(b.mode, Mode::List, "{key:?} closes the card and the BAG is back");
+        }
     }
 
     #[test]

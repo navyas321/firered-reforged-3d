@@ -108,7 +108,7 @@ pub(super) const NOTHING_REGISTERED: &str = "An item in the BAG can be registere
 /// uses it; one no longer in the bag is taken off SELECT; with nothing on SELECT FireRed's line says what SELECT is for. The
 /// BICYCLE is the rider's ask (FieldUseFunc_Bike), a rod casts or is refused (FieldUseFunc_Rod), the rest answer as USE does.
 /// Returns the ask the BICYCLE makes.
-fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers) -> Option<Ask> {
+fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene) -> Option<Ask> {
     let item = session.state.registered_item;
     if item != 0 && !session.state.bag.has(&session.data, item, 1) {
         session.state.registered_item = 0;
@@ -121,6 +121,12 @@ fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fish
     let player = session.state.player_name().to_string();
     if session.data.ids.get("ITEM_BICYCLE") == Some(&item) {
         return Some(Ask::Bicycle);
+    }
+    // The ITEMFINDER searches where he stands (ItemUseOutOfBattle_Itemfinder; itemfinder_scene.rs).
+    let itemfinder_use = session.data.items.get(&item).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("ItemUseOutOfBattle_Itemfinder");
+    if itemfinder_use {
+        itemfinder.begin();
+        return None;
     }
     let line = match fishing_scene::rod_use(&session.data, &sim.world, &sim.game, item, fishing.busy() || roamers.touched()) {
         Some(fishing_scene::RodUse::Cast(rod)) => {
@@ -144,7 +150,7 @@ pub(super) fn handle(
     catalog: Res<models::Catalog>,
     mut menu: ResMut<start_menu::StartMenu>,
     (keys, prefs, battle, field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<battle_director::Director>),
-    (team, bag, boxes, mut fishing, roamers): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>),
+    (team, bag, boxes, mut fishing, roamers, mut itemfinder): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>),
 ) {
     // SELECT (the registered item): only where the field takes keys, with no screen up, as FireRed's field controls (the key is N, LT on a controller).
     if keys.just_pressed(KeyCode::KeyN)
@@ -159,8 +165,9 @@ pub(super) fn handle(
         && field_screen::field_takes_keys(&field, &sim.game)
         && !sim.game.busy()
         && !fishing.busy()
+        && !itemfinder.busy()
     {
-        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers);
+        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder);
     }
     let Some(asked) = ask.0.take() else { return };
     menu.forget_back();

@@ -88,16 +88,21 @@ assert len(effect_rows) == 63, len(effect_rows)
 # Which TMs and HMs each kind can learn (sTMHMLearnsets, a 64-bit mask over the machines, in two words): evaluated by the
 # authoring compiler from the table's own macros.
 tmhm_source = read('src/data/pokemon/tmhm_learnsets.h')
+# The move tutors' table and its constants are compiled by the same authoring compiler (read here so the provenance lists them).
+read('src/data/pokemon/tutor_learnsets.h')
+read('include/constants/party_menu.h')
 # Let the authoring compiler evaluate original C table expressions and symbolic
 # aliases. This avoids duplicating growth formulas or losing reserved IDs.
-authoring = '#include <stdio.h>\ntypedef unsigned int u32;\ntypedef unsigned char u8;\ntypedef unsigned long long u64;\n' + prefix + experience_source
-authoring += '\n#include "data/pokemon/item_effects.h"\n#include "data/pokemon/tmhm_learnsets.h"\n'
+authoring = '#include <stdio.h>\ntypedef unsigned int u32;\ntypedef unsigned char u8;\ntypedef unsigned short u16;\ntypedef unsigned long long u64;\n' + prefix + experience_source
+authoring += '\n#include "data/pokemon/item_effects.h"\n#include "data/pokemon/tmhm_learnsets.h"\n#include "constants/party_menu.h"\n#include "data/pokemon/tutor_learnsets.h"\n'
 authoring += '\nint main(void) {\n' + '\n'.join(
     'printf("ID ' + name + ' %u\\n", (unsigned)(' + name + '));' for name in symbols)
 authoring += '\n' + '\n'.join(
     'printf("EFFECT ' + item + ' %d", (int)sizeof(' + row + '));for(int i=0;i<(int)sizeof(' + row + ');i++)printf(" %u",(unsigned)' + row + '[i]);printf("\\n");'
     for item, row in effect_rows)
 authoring += '\nfor (int s=0;s<(int)(sizeof(sTMHMLearnsets)/sizeof(sTMHMLearnsets[0]));s++) printf("TMHM %d %u %u\\n",s,sTMHMLearnsets[s][0],sTMHMLearnsets[s][1]);'
+authoring += '\nfor (int s=0;s<(int)(sizeof(sTutorLearnsets)/sizeof(sTutorLearnsets[0]));s++) printf("TUTOR %d %u\\n",s,(unsigned)sTutorLearnsets[s]);'
+authoring += '\nfor (int m=0;m<TUTOR_MOVE_COUNT;m++) printf("TUTORMOVE %d %u\\n",m,(unsigned)sTutorMoves[m]);'
 authoring += '\nfor (int g=0;g<6;g++) for (int n=0;n<=100;n++) printf("EXP %d %d %u\\n",g,n,gExperienceTables[g][n]);\nreturn 0; }\n'
 with tempfile.TemporaryDirectory(dir=ROOT/'tools', prefix='core-import-') as temp:
     exe = Path(temp)/'tables.exe'
@@ -114,6 +119,11 @@ for item, count, *row in (line.split()[1:] for line in resolved.splitlines() if 
     item_effects[str(ids[item])] = [int(b) for b in row]
 tmhm_learnsets = {int(s): [int(lo), int(hi)] for s, lo, hi in re.findall(r'^TMHM (\d+) (\d+) (\d+)$', resolved, re.M) if int(lo) or int(hi)}
 assert len(tmhm_learnsets) > 300 and (tmhm_learnsets[ids['SPECIES_GEODUDE']][0] | tmhm_learnsets[ids['SPECIES_GEODUDE']][1] << 32) >> (ids['ITEM_TM39'] - ids['ITEM_TM01']) & 1, len(tmhm_learnsets)
+# The move tutors (party_menu.c CanLearnTutorMove, GetTutorMove): the move of each tutor number, and a bit per tutor for every kind.
+tutor_learnsets = {int(s): int(bits) for s, bits in re.findall(r'^TUTOR (\d+) (\d+)$', resolved, re.M) if int(bits)}
+tutor_moves = [int(m) for _, m in sorted((int(i), m) for i, m in re.findall(r'^TUTORMOVE (\d+) (\d+)$', resolved, re.M))]
+assert len(tutor_moves) == 15 and tutor_moves[9] == ids['MOVE_SOFT_BOILED'] and tutor_moves[5] == ids['MOVE_COUNTER'], tutor_moves
+assert tutor_learnsets[ids['SPECIES_CHANSEY']] >> 9 & 1 and not tutor_learnsets.get(ids['SPECIES_RATTATA'], 0) >> 9 & 1, "SOFTBOILED is CHANSEY's, not RATTATA's"
 assert len(item_effects) == 63 == len(effect_rows), (len(item_effects), [l for l in resolved.splitlines() if l.startswith('EFFECT ')][:3])
 for sid, name in pointer_pairs:
     if sid in species and name in sets:
@@ -413,7 +423,7 @@ assert (by_key['INGAME_TRADE_NIDORINOA']['nickname'], by_key['INGAME_TRADE_NIDOR
 assert by_key['INGAME_TRADE_LICKITUNG']['requested_species'] == ids['SPECIES_GOLDUCK']
 assert by_key['INGAME_TRADE_MR_MIME']['requested_species'] == ids['SPECIES_ABRA'] and by_key['INGAME_TRADE_MR_MIME']['personality'] == 0x9cae
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers, encounter_songs=encounter_songs,
-    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, in_game_trades=in_game_trades, species_labels=species_labels)
+    natures=natures, experience=experience, text=text, choice_lists=choice_lists, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets, tutor_learnsets=tutor_learnsets, tutor_moves=tutor_moves, in_game_trades=in_game_trades, species_labels=species_labels)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
