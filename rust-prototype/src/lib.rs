@@ -1140,8 +1140,11 @@ impl Game {
     }
     /// ForcedMovement_SpinRight .. Down (field_player_avatar.c): while the spinner floor carries him, the player takes his next step
     /// the way it points, at the run's pace (MOVE_SPEED_FAST_1), whatever key is held. A wall, a person or a ledge ahead ends it
-    /// (DoForcedMovement: ForcedMovement_None) and his keys are read again. A script or words on screen stop it where he stands.
-    /// Returns whether a step began.
+    /// (DoForcedMovement: ForcedMovement_None) and his keys are read again. While a script runs or words are on screen no step is
+    /// taken (overworld.c 1403-1414: player_step is not called while the field controls are locked, so a trainer who sees him
+    /// mid-slide stops him where the step ended), and the slide goes on the way it was once the script is over
+    /// (PLAYER_AVATAR_FLAG_FORCED and lastSpinTile are kept, TryUpdatePlayerSpinDirection takes it up again). Returns whether a
+    /// step began.
     pub fn spin_step(&mut self, world: &World) -> bool {
         let Some(d) = self.spin else {
             return false;
@@ -1150,7 +1153,6 @@ impl Game {
             return false;
         }
         if self.script_locked || self.dialogue.is_some() {
-            self.spin = None;
             return false;
         }
         self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
@@ -1956,22 +1958,17 @@ mod tests {
             (g.map != game.map || g.position != game.position).then_some(g)
         }
         // The shortest run of key presses from `start` to a way onto `goal`; the other ways on are not taken.
-        fn solve(world: &World, start: &Game, goal: &str) -> (Game, Vec<Cell>, usize) {
+        fn solve(world: &World, start: &Game, goal: &str) -> (Game, Vec<Cell>) {
             let mut seen: HashMap<(String, Cell), ()> = HashMap::new();
             seen.insert((start.map.clone(), start.position), ());
             let mut queue = std::collections::VecDeque::from([(start.clone(), Vec::<Cell>::new())]);
-            // The presses tried that carried him further than one cell: the spinner floor at work (the shortest way may avoid it).
-            let mut slid = 0;
             while let Some((game, path)) = queue.pop_front() {
                 for d in [NORTH, SOUTH, EAST, WEST] {
                     let Some(next) = press(world, &game, d) else { continue };
                     let mut path = path.clone();
                     path.push(d);
-                    if next.map == game.map && (next.position.0 - game.position.0).abs() + (next.position.1 - game.position.1).abs() > 1 {
-                        slid += 1;
-                    }
                     if next.map == goal {
-                        return (next, path, slid);
+                        return (next, path);
                     }
                     if next.map == game.map && seen.insert((next.map.clone(), next.position), ()).is_none() {
                         queue.push_back((next, path));
@@ -1984,13 +1981,44 @@ mod tests {
         game.position = world.map("rocket_hideout_b1f").warps.iter().find(|w| w.map == "rocket_hideout_b2f").unwrap().at;
         game.arrive(&world);
         assert_eq!(game.map, "rocket_hideout_b2f");
-        let (b3f, path, slid) = solve(&world, &game, "rocket_hideout_b3f");
-        eprintln!("B2F: {} presses, {slid} slid more than a cell", path.len());
-        assert!(slid > 0, "no press on B2F slid more than a cell");
-        let (b4f, path, slid) = solve(&world, &b3f, "rocket_hideout_b4f");
-        eprintln!("B3F: {} presses, {slid} slid more than a cell", path.len());
-        assert!(slid > 0, "no press on B3F slid more than a cell");
+        // B2F's way down to B3F stands a few cells from where B1F's stairs come out (FireRed's own layout: the arrows guard the
+        // rooms to the west and south, not this stairway), so this solve needs no slide; the named slides below are the proof of the floor.
+        let (b3f, path) = solve(&world, &game, "rocket_hideout_b3f");
+        eprintln!("B2F: {} presses", path.len());
+        let (b4f, path) = solve(&world, &b3f, "rocket_hideout_b4f");
+        eprintln!("B3F: {} presses", path.len());
         assert_eq!(b4f.map, "rocket_hideout_b4f");
+
+        // Named slides, worked out from the data and FireRed's rule (field_player_avatar.c): the key pressed on `from` steps on the
+        // arrow, which carries him the way it points, over plain floor, on to the next arrow (`second`, if there is one), until a
+        // stopping tile (0x58) holds him. (map, from cell, key, first arrow and its behaviour, second arrow, the stopping cell.)
+        let cases: [(&str, Cell, Cell, (Cell, u16), Option<(Cell, u16)>, Cell); 5] = [
+            // One west arrow: east onto it, back west over (2, 4), held at the stop (1, 4).
+            ("rocket_hideout_b2f", Cell(2, 4), EAST, (Cell(3, 4), 0x55), None, Cell(1, 4)),
+            // The chain of two (both west arrows): from (6, 4) east onto (7, 4), west over plain floor, on over (3, 4), held at (1, 4).
+            ("rocket_hideout_b2f", Cell(6, 4), EAST, (Cell(7, 4), 0x55), Some((Cell(3, 4), 0x55)), Cell(1, 4)),
+            // The chain that turns: south onto (12, 5) (a south arrow), and (12, 7) (an east arrow) turns him to the stop (13, 7).
+            ("rocket_hideout_b2f", Cell(12, 4), SOUTH, (Cell(12, 5), 0x57), Some((Cell(12, 7), 0x54)), Cell(13, 7)),
+            // B3F: south onto (6, 9), an east arrow, over (7, 9), held at (8, 9).
+            ("rocket_hideout_b3f", Cell(6, 8), SOUTH, (Cell(6, 9), 0x54), None, Cell(8, 9)),
+            // B3F's chain: south onto (4, 15) (east), over (5, 15), north at (6, 15) (a north arrow), east again at (6, 13), held at (10, 13).
+            ("rocket_hideout_b3f", Cell(4, 14), SOUTH, (Cell(4, 15), 0x54), Some((Cell(6, 15), 0x56)), Cell(10, 13)),
+        ];
+        for (map, from, key, (arrow, behavior), second, stop) in cases {
+            let m = world.map(map);
+            assert_eq!(m.behavior(arrow), behavior, "{map} {arrow:?}");
+            if let Some((cell, b)) = second {
+                assert_eq!(m.behavior(cell), b, "{map} {cell:?}");
+            }
+            assert_eq!(m.behavior(stop), MB_STOP_SPINNING, "{map} {stop:?}");
+            assert_eq!(from.offset(key), arrow, "{map}: the key from {from:?} steps on the arrow");
+            let mut g = Game::new(&world, map);
+            g.position = from;
+            g.elevation = m.elevation(from);
+            let g = press(&world, &g, key).unwrap_or_else(|| panic!("{map} {from:?} {key:?} did not move"));
+            assert_eq!((g.map.as_str(), g.position), (map, stop), "{map}: {key:?} from {from:?}");
+            assert!(!g.spinning());
+        }
     }
 
     /// R-4: the lifts, one mechanism, through the scripts of FireRed. From a floor of the store the way into the lift remembers the
