@@ -1130,10 +1130,12 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
             sm.note(format!("trash can {n}: the second lock opened"));
         } else if said.contains("locks were reset") {
             sm.cans.first = None;
+            sm.beat_t = 0; // a lock opened or reset is progress: the beat's clock starts again (one guess at the second can per first, a third of the time right)
             sm.cans.tried.clear();
             sm.note(format!("trash can {n}: only trash, the locks were reset (the cans have changed)"));
         } else if said.contains("first electric lock opened") {
             sm.cans.first = Some(n);
+            sm.beat_t = 0; // a lock opened or reset is progress: the beat's clock starts again (one guess at the second can per first, a third of the time right)
             sm.cans.tried.clear();
             sm.cans.tried.push(n);
             sm.note(format!("trash can {n}: the first lock opened"));
