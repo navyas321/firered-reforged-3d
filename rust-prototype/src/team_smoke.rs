@@ -1836,7 +1836,10 @@ pub(super) fn drive(
             let Some(run) = evo.run.clone() else {
                 // The script's lines and its YES / NO answer with A; once the scene has been, the script ends on its own.
                 if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
-                    if sm.frames % 8 == 0 {
+                    // Every fourth call, not every eighth frame: a step with a wait runs on every second frame, so a frame count that is
+                    // odd here never hit a multiple of eight and the trade's first line was never answered.
+                    sm.step_frames += 1;
+                    if sm.step_frames % 4 == 0 {
                         keys.press(KeyCode::Space);
                     }
                     sm.wait = 1;
