@@ -1316,6 +1316,8 @@ pub(super) fn camera(
     if !(eye.is_finite() && look.is_finite()) {
         return;
     }
+    // FireRed's whole-screen shakes (the screen tasks that shake every sprite), nothing else.
+    eye += Vec3::from(director.player.screen_fx.camera);
     *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
 }

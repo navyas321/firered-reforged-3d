@@ -46,6 +46,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
 import world_fit  # noqa: E402
 import scenery_kinds  # noqa: E402
+import wall_faces  # noqa: E402
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
@@ -344,19 +345,64 @@ def kit_covers(m, x, z, lg_trees, centred=False):
     return True
 
 
-def fillers(m, cover, kit_pass, lg_trees, centred=False):
-    """world_fill.rs fillers: [(x, z, kind)] for blocked cells nothing drawn shows."""
+KIT_TREE_REACH = [0.8, 0.8, 0.55]   # world_fill.rs: how far a kit tree's crown reaches, by kind (checked by test_wall_faces.py)
+
+
+def _kit_tree_kind(x, z, kinds):
+    """world_fill.rs kit_tree."""
+    seed = abs(x * 31 + z * 17)
+    return (seed // 7 + abs(x // 2 * 3 + z // 2)) % max(kinds, 1)
+
+
+FACE_RULE = True    # D-260's filler for a kit tree that leaves a side bare (world_fill.rs bare_face); off to measure the game before it
+
+
+def kit_tree_spots(m, lg_trees, centred, kinds):
+    """world_fill.rs kit_tree_spots: [((x, z), reach)] of the kit trees the game stands."""
+    out = []
+    for z in range(0, len(m['tiles']), 2):
+        for x in range(0, len(m['tiles'][0]), 2):
+            spot = tree_spot(m, x, z, centred)
+            if spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees):
+                out.append((spot[0], KIT_TREE_REACH[min(_kit_tree_kind(x, z, kinds), len(KIT_TREE_REACH) - 1)]))
+    return out
+
+
+def bare_face(m, x, z, spots):
+    """world_fill.rs bare_face: a side of the blocked cell that borders a cell one walks on and that the kit trees' disc
+    reaches over under half of the band of."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        nx, nz = x + dx, z + dz
+        if not (0 <= nx < w and 0 <= nz < h) or m['tiles'][nz][nx] not in wall_faces.OPEN_TILES:
+            continue
+        x0, x1 = (x, x + 0.5) if dx > 0 else (x - 0.5, x) if dx < 0 else (x - 0.5, x + 0.5)
+        z0, z1 = (z, z + 0.5) if dz > 0 else (z - 0.5, z) if dz < 0 else (z - 0.5, z + 0.5)
+        band = rect_samples(x0, z0, x1, z1)
+        hit = sum(1 for sx, sz in band if any(math.hypot((sx + 0.5) / SUB - 0.5 - s[0], (sz + 0.5) / SUB - 0.5 - s[1]) <= r for s, r in spots))
+        if band and hit / len(band) < wall_faces.FACE_SHOWN:
+            return True
+    return False
+
+
+def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
+    """world_fill.rs fillers: [(x, z, kind)] for blocked cells nothing drawn shows (D-260: and a kit tree's cell whose crown
+    leaves a side one meets it from bare)."""
     w, h = len(m['tiles'][0]), len(m['tiles'])
     signs = {tuple(sg['at']) for sg in m.get('signs', [])} | {tuple(p['at']) for p in m.get('props', []) if p.get('kind') == 'sign'}
+    props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
     def fence(x, z):
         return 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and (m['cells'][z * w + x] & 0x3ff) in world_fit.FENCES
+    spots = kit_tree_spots(m, lg_trees, centred, kinds) if kit_pass else []
     out = []
     for z in range(h):
         for x in range(w):
             if m['tiles'][z][x] != 'X':
                 continue
             if kit_pass and kit_covers(m, x, z, lg_trees, centred):
-                continue
+                on_prop = any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
+                if not (FACE_RULE and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop and bare_face(m, x, z, spots)):
+                    continue
             if cover(x, z) >= 0.5:
                 continue
             kind = 'sign' if (x, z) in signs else ('fence' if fence(x, z) else 'bush')
@@ -367,51 +413,76 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False):
 _bush = {}
 
 
-BUSH_REACH = 0.7  # world_fill.rs
+BUSH_REACH = 0.56  # world_fill.rs
+SPILL = 0.22  # world_fill.rs
+BUSH_SCALE = 0.48  # world_fill.rs
+CAVE_BUSH_SCALE = 0.6  # world_fill.rs: a cave keeps its released look
+CAVE_BUSH_REACH = 0.7
+CAVE_SHIFT = 0.45
 
 
 def box_gap(x, z, b):
     return max(max(b[0] - x, x - b[1], 0.0), max(b[2] - z, z - b[3], 0.0))
 
 
-def bush_spot(cell, boxes):
+def bush_spot(cell, boxes, cave=False):
     """world_fill.rs bush_spot: where a bush filler stands and its size, clear of every building box."""
     x, z = float(cell[0]), float(cell[1])
-    shift = 0.45
+    reach, shift, spill = (CAVE_BUSH_REACH, CAVE_SHIFT, 1e9) if cave else (BUSH_REACH, 0.3, SPILL)
     for x0, x1, z0, z1 in boxes:
-        over_z = z0 - BUSH_REACH < z < z1 + BUSH_REACH
-        over_x = x0 - BUSH_REACH < x < x1 + BUSH_REACH
-        if over_z and x < x0 and x0 - x < BUSH_REACH:
-            x = max(x0 - BUSH_REACH, cell[0] - shift)
-        elif over_z and x > x1 and x - x1 < BUSH_REACH:
-            x = min(x1 + BUSH_REACH, cell[0] + shift)
-        elif over_x and z < z0 and z0 - z < BUSH_REACH:
-            z = max(z0 - BUSH_REACH, cell[1] - shift)
-        elif over_x and z > z1 and z - z1 < BUSH_REACH:
-            z = min(z1 + BUSH_REACH, cell[1] + shift)
+        over_z = z0 - reach < z < z1 + reach
+        over_x = x0 - reach < x < x1 + reach
+        if over_z and x < x0 and x0 - x < reach:
+            x = max(x0 - reach, cell[0] - shift)
+        elif over_z and x > x1 and x - x1 < reach:
+            x = min(x1 + reach, cell[0] + shift)
+        elif over_x and z < z0 and z0 - z < reach:
+            z = max(z0 - reach, cell[1] - shift)
+        elif over_x and z > z1 and z - z1 < reach:
+            z = min(z1 + reach, cell[1] + shift)
     gap = min([box_gap(x, z, b) for b in boxes] or [1e9])
-    return x, z, min(max(gap / BUSH_REACH, 0.3), 1.0)
+    off = max(abs(x - cell[0]), abs(z - cell[1]))
+    return x, z, min(max(gap / reach, 0.3), 1.0, (0.5 + spill - off) / reach)
 
 
-def bush_samples(assets, x, z, ground, size=1.0, place=None):
-    """The samples the undergrowth filler covers where the game places it (presentation.rs spawn_fillers and piece():
-    the kit's small tree at 0.6 with the same yaw and size jitter), more than HIGH above its ground."""
-    path = os.path.join(assets, 'letsgo', 'kit', 'tree3.glb')
+def piece_samples(assets, name, px, pz, scale, yaw, low=False, yscale=None):
+    """The samples a kit piece (letsgo/kit/<name>.glb) covers where the game places it (presentation.rs piece(): turned
+    by `yaw` about +y, scaled by `scale`, its foot on the ground): triangles more than HIGH above that ground; with `low`,
+    only what lies between HIGH and head height (world_fit.low_samples: what one would walk into)."""
+    path = os.path.join(assets, 'letsgo', 'kit', name + '.glb')
     if path not in _bush:
         _bush[path] = [t for _, t in glb_triangles(path)] if os.path.exists(path) else []
-    seed = abs(x * 29 + z * 13)
-    px, pz = place if place else (x, z)
-    yaw = (seed % 12) * 0.52
-    scale = 0.6 * size * (0.92 + (seed % 5) * 0.04)
     cy, sy = math.cos(yaw), math.sin(yaw)
     out = set()
+    ys = scale if yscale is None else yscale
     for tri in _bush[path]:
-        if max(v[1] for v in tri) * scale <= HIGH:
+        if max(v[1] for v in tri) * ys <= HIGH:
             continue
         # Bevy's rotation about +y: x' = x cos + z sin, z' = -x sin + z cos.
+        if low:
+            out |= world_fit.low_samples([(px + (vx * cy + vz * sy) * scale, vy * ys, pz + (-vx * sy + vz * cy) * scale) for vx, vy, vz in tri], 0.0)
+            continue
         moved = [(px + (vx * cy + vz * sy) * scale, 0.0, pz + (-vx * sy + vz * cy) * scale) for vx, _, vz in tri]
         out |= tri_samples(moved)
     return out
+
+
+def bush_samples(assets, x, z, ground, size=1.0, place=None, low=False, cave=False):
+    """The samples the undergrowth filler covers where the game places it (presentation.rs spawn_fillers and piece():
+    the kit's small tree at 0.6 with the same yaw and size jitter), more than HIGH above its ground."""
+    seed = abs(x * 29 + z * 13)
+    px, pz = place if place else (x, z)
+    jitter = 0.92 + (seed % 5) * 0.04
+    return piece_samples(assets, 'tree3', px, pz, (CAVE_BUSH_SCALE if cave else BUSH_SCALE) * size * jitter, (seed % 12) * 0.52, low)
+
+
+def kit_tree_samples(assets, ax, az, px, pz, low=False):
+    """world_fill.rs kit_tree and presentation.rs spawn_map_blocks: the kit tree of the block anchored at (ax, az), standing
+    at (px, pz): its kind mixed by cell, at 0.8 with the piece's jitter."""
+    kinds = ['tree'] + [n for n in ('tree2', 'tree3') if os.path.exists(os.path.join(assets, 'letsgo', 'kit', n + '.glb'))]
+    seed = abs(ax * 31 + az * 17)
+    kind = (seed // 7 + abs(ax // 2 * 3 + az // 2)) % len(kinds)
+    return piece_samples(assets, kinds[kind], px, pz, 0.8 * (0.92 + (seed % 5) * 0.04), (seed % 12) * 0.52, low)
 
 
 # ---------------------------------------------------------------- cover
@@ -451,20 +522,26 @@ def share_by_tile(samples):
     return {t: n / (SUB * SUB) for t, n in out.items()}
 
 
-def kit_cover(m, lg_trees=(), centred=False):
+def kit_cover(m, lg_trees=(), centred=False, assets=None, low=False):
     """Samples covered by what the game draws on a kit (or overlay) map from FireRed's cells (see the module text)."""
     w = len(m['tiles'][0]); samples = set()
     props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
     def covered_by_prop(x, z):
         return any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
     for p in props:
-        samples |= rect_samples(p['at'][0] - 0.5, p['at'][1] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] + p['size'][1] - 0.5)
+        if not low:     # a house's footprint is a building (its door tile is a way in, not a wall one walks through)
+            samples |= rect_samples(p['at'][0] - 0.5, p['at'][1] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] + p['size'][1] - 0.5)
     for z, row in enumerate(m['tiles']):
         for x, ch in enumerate(row):
             mid = m['cells'][z * w + x] & 0x3ff
             if is_tree(m, mid) and not covered_by_prop(x, z):
                 spot = tree_spot(m, x, z, centred)
                 if spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees):
+                    if assets and os.path.exists(os.path.join(assets, 'letsgo', 'kit', 'tree.glb')):
+                        samples |= kit_tree_samples(assets, x, z, spot[0][0], spot[0][1], low)    # D-260: the tree as drawn, not the cells it stands over
+                        continue
+                    if low:
+                        continue
                     for cx, cz in spot[1]:
                         samples |= rect_samples(cx - 0.5, cz - 0.5, cx + 0.5, cz + 0.5)
             elif ch == 'X' and not covered_by_prop(x, z):
@@ -532,7 +609,11 @@ def main(argv=None):
     ap.add_argument('--assets', required=True, help='the output/assets folder that holds letsgo/scenery.json')
     ap.add_argument('--out', required=True)
     ap.add_argument('--json')
+    ap.add_argument('--without-face-rule', action='store_true', help='measure as the game was before D-260: no filler for a kit tree that leaves a side bare')
+    ap.add_argument('--maps', help='only these maps (comma separated); no seams are measured then')
     a = ap.parse_args(argv)
+    global FACE_RULE
+    FACE_RULE = not a.without_face_rule
     old = scenery_kinds.older_import(os.path.join(a.assets, 'letsgo'))
     if old:
         raise SystemExit(old)
@@ -541,6 +622,8 @@ def main(argv=None):
     maps = {m['id']: m for m in world['maps']}
     outdoor = [m['id'] for m in world['maps'] if not m['indoor']]
     order = [i for i in RELEASED if i in outdoor] + [i for i in outdoor if i not in RELEASED]
+    if a.maps:
+        order = [i for i in order if i in a.maps.split(',')]
     lg = [i for i in order if i in scenery]
     report = dict(letsgo_areas=lg, kit_maps=[i for i in order if i not in scenery], maps={})
     tris_of, heights_of, boxes_of = {}, {}, {}
@@ -549,7 +632,7 @@ def main(argv=None):
         mats = [t for s in scenery[i]['scenes'] for t in world_fit.glb_triangles(os.path.join(a.assets, s['path']), materials=True)]
         tris_of[i] = [(p, t) for p, _, t in mats]
         boxes_of[i] = world_fit.building_boxes(mats)
-    bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None})
+    bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None}) if not a.maps else {}
     for i in order:
         if heights_of.get(i) is None:
             heights_of[i] = Flat(bases.get(i, 0.0))
@@ -562,7 +645,14 @@ def main(argv=None):
         fills = bool(hfile) and any(f.get('drawn') for f in json.load(open(os.path.join(a.assets, hfile), encoding='utf-8')).get('fill', []))
         kit_pass = i not in lg or (bool(scenery[i].get('overlay')) and not fills)
         centred = kit_pass  # a map dressed with kit pieces (on Let's Go's ground since W1, on the kit's own since W2)
-        samples = kit_cover(m, trees, centred) if kit_pass else set()
+        samples = kit_cover(m, trees, centred, a.assets) if kit_pass else set()
+        kit_samples, pieces = set(samples), set()
+        # D-260 (b): what stands between HIGH and head height over a cell one walks on is a wall one walks through.
+        low = kit_cover(m, trees, centred, a.assets, low=True) if kit_pass else set()
+        if i in lg:
+            for p_, t_ in tris_of[i]:
+                if not world_fit.walk_through(p_):
+                    low |= world_fit.low_samples(t_, heights_of[i].at(sum(v[0] for v in t_) / 3, sum(v[2] for v in t_) / 3))
         open_samples = set(samples)
         filled = []
         if i in lg:
@@ -579,17 +669,38 @@ def main(argv=None):
         # dressed with the kit alone.
         bxs = boxes_of.get(i) or [[p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
                                   for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
-        for x, z, kind in ([] if fills else fillers(m, lambda x, z: share.get((x, z), 0.0), kit_pass, trees, centred)):
+        # D-260: the cells the import lists in <map>_walls.json have a side nothing shows; the game stands its filler on them.
+        wfile = os.path.join(a.assets, 'letsgo', wall_faces.walls_name(i))
+        walls = {tuple(c) for c in json.load(open(wfile, encoding='utf-8'))['cells']} if i in lg and os.path.exists(wfile) else set()
+        for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred):
             if kind == 'bush':
-                bx, bz, size = bush_spot((x, z), bxs)
-                filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3)))
-                piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz))
+                cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+                bx, bz, size = bush_spot((x, z), bxs, cave)
+                filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))
+                piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)
+                low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True, cave=cave)
             else:
                 filled.append(dict(tile=[x, z], kind=kind))
                 piece = rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
             samples |= piece
             open_samples |= piece
+            pieces |= piece
         blocked, looks = blocked_lists(m, samples, open_samples)
+        # D-260: the blocked cells with a side one meets them from that nothing drawn covers (wall_faces.py): invisible walls.
+        face_samples = samples
+        if i in lg:
+            # The importer's own measure of what the area draws (wall_faces.map_samples: the same function that wrote <map>_walls.json),
+            # with the kit pieces and the fillers the game adds.
+            import import_letsgo_field, area_rules
+            fm = area_rules.with_closed_ledges_as_wall(m)[0] if scenery[i].get('cave') else m
+            hj = heights_of[i]
+            face_samples = wall_faces.map_samples(os.path.join(a.assets, 'letsgo'), scenery[i], fm, lambda x, z, hj=hj: hj.sample(x, z),
+                                                  import_letsgo_field.bridge_cover) | kit_samples | pieces
+        faces = [dict(tile=[x, z], side=[dx, dz], covered=round(c, 2)) for x, z, dx, dz, c in wall_faces.sides(fm if i in lg else m, face_samples) if c < wall_faces.FACE_SHOWN]
+        door_cells = {tuple(c) for e in world_fit.entries(m, maps) for c in e['cells']}
+        held = share_by_tile(low)
+        through = [dict(tile=[x, z], covered=round(held[(x, z)], 2)) for (x, z) in sorted(held) if 0 <= z < len(m['tiles']) and 0 <= x < len(m['tiles'][0])
+                   and m['tiles'][z][x] not in 'XW' and (x, z) not in door_cells and held[(x, z)] >= 0.5]
         for b in blocked:
             b['nearest_drawn'] = nearest_drawn(b['tile'], samples)
         found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if scenery_kinds.is_door_node(p)]) if i in lg else []
@@ -635,7 +746,7 @@ def main(argv=None):
         buildings = [list(b) for b in boxes_of[i]] if i in lg else [
             [p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
             for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
-        report['maps'][i] = dict(blocked_not_drawn=blocked, open_looks_blocked=looks, doors=entries, filled=filled, buildings=buildings,
+        report['maps'][i] = dict(blocked_not_drawn=blocked, open_looks_blocked=looks, faces=faces, walk_through=through, doors=entries, filled=filled, buildings=buildings,
                                  porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.
@@ -643,7 +754,7 @@ def main(argv=None):
                                                ridge=i not in lg))
     # (b) seams: each connection between two outdoor maps, along the shared edge.
     seams = []
-    for i in order:
+    for i in ([] if a.maps else order):
         for c in maps[i]['connections']:
             j = c['map']
             if j not in maps or maps[j]['indoor'] or (j, i) in [(s['a'], s['b']) for s in seams]:
