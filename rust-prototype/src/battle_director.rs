@@ -609,7 +609,10 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
         });
     }
     beats.push(Beat::View(View::Main));
-    beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
+    // The Safari Zone game sends no Pokemon out (no "Go!" line): `own` is empty.
+    if !own.is_empty() {
+        beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
+    }
     beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
     beats.push(Beat::Choose);
     beats
@@ -1845,7 +1848,7 @@ pub(super) fn run(
         d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
         // A double's "Go!" line names both (sText_GoTwoPkmn, battle_message.c 400: Go! {1} and, a line break, {2}!); the foe's line is the field's own.
-        let own = if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
+        let own = if screen.battle.safari.is_some() { String::new() } else if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
         let after: Vec<String> = if screen.battle.first_battle {
@@ -1870,6 +1873,10 @@ pub(super) fn run(
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
         let foes_in = if trainer { 1. } else { 0. };
         d.player.inside = [1., foes_in, 1., foes_in];
+        // The Safari Zone game has no Pokemon of the player's on the stage.
+        if screen.battle.safari.is_some() {
+            d.player.gone[0] = true;
+        }
         // The lesson has no Pokemon of the player's on the stage (the old man stands there) and takes no choice.
         if lesson.is_some() {
             d.player.demo = true;

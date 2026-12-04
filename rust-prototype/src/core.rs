@@ -1433,6 +1433,13 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
+    /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
+    #[serde(default)]
+    pub safari_balls: u8,
+    /// gSafariZoneStepCounter (safari_zone.c): the steps left of the Safari Zone game (600 at the start). Absent in an older save: 0.
+    #[serde(default)]
+    pub safari_steps: u16,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1980,6 +1987,8 @@ impl State {
             registered_item: 0,
             coins: 0,
             berry_powder: 0,
+            safari_balls: 0,
+            safari_steps: 0,
             pc_box_to_send_mon: 0,
         }
     }

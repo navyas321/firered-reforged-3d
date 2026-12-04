@@ -576,6 +576,19 @@ impl Controller {
             }
         }
     }
+    /// The slope's step (Game::slope_step) for the free walk: the keys are the stick's cardinal direction and B. True when the slope took
+    /// the tick (a step began, or the keys were spent on it).
+    fn slope(&mut self, game: &mut Game, world: &World, vector: [f32; 2], run: bool) -> bool {
+        let length = (vector[0] * vector[0] + vector[1] * vector[1]).sqrt();
+        let direction = (length.is_finite() && length >= 0.0001).then(|| facing(vector));
+        if !game.slope_step(world, &Input { direction, run, interact: false }) {
+            return false;
+        }
+        self.jump_from = self.position;
+        self.moving = true;
+        self.yaw = (game.facing.0 as f32).atan2(game.facing.1 as f32);
+        true
+    }
     /// One fixed simulation tick. Sweep short substeps and slide along blocked axes.
     pub fn tick(
         &mut self,
@@ -602,6 +615,10 @@ impl Controller {
         if game.motion.is_none() && !interact && game.spin_step(world) {
             self.jump_from = self.position;
             self.moving = true;
+            return;
+        }
+        // The Cycling Road's slope carries him down it (Game::slope_step) from the cell his body is in, as the spinner floor does.
+        if game.motion.is_none() && !interact && self.slope(game, world, vector, run) {
             return;
         }
         if game.motion.is_some() {

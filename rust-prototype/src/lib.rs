@@ -59,6 +59,7 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod rooms;
+pub mod safari;
 #[cfg(test)]
 mod water_rule;
 pub mod starter;
@@ -155,6 +156,15 @@ pub fn money(amount: u32) -> String {
 
 /// A counter tile (metatile_behaviors.h MB_COUNTER): the person behind it is talked to across it.
 pub const MB_COUNTER: u16 = 0x80;
+/// MB_CYCLING_ROAD_PULL_DOWN and MB_CYCLING_ROAD_PULL_DOWN_GRASS (metatile_behaviors.h 128-129): the Cycling Road's slope.
+pub const MB_CYCLING_ROAD_PULL_DOWN: u16 = 0xD0;
+pub const MB_CYCLING_ROAD_PULL_DOWN_GRASS: u16 = 0xD1;
+/// MOVE_SPEED_FASTER (event_object_movement.c 162, "going down cycling road on bicycle"): four ticks a tile.
+pub const SLOPE_TICKS: u8 = 4;
+/// MetatileBehavior_IsCyclingRoadPullDownTile.
+pub fn is_pull_down(behavior: u16) -> bool {
+    behavior == MB_CYCLING_ROAD_PULL_DOWN || behavior == MB_CYCLING_ROAD_PULL_DOWN_GRASS
+}
 /// A PC (metatile_behaviors.h MB_PC): A in front of it boots it up (BL-3011).
 pub const MB_PC: u16 = 0x83;
 /// A signpost (metatile_behaviors.h MB_SIGNPOST): a blocked cell that shows a sign (BL-3264, `world_fill::bare_signposts`).
@@ -1016,6 +1026,10 @@ impl Game {
         if self.dialogue.is_some() {
             return;
         }
+        // The Cycling Road's slope pulls him down it (BikeInputHandler_Normal comes with the keypad, after A and before the walk).
+        if self.slope_step(world, &input) {
+            return;
+        }
         let Some(d) = input.direction else {
             self.continuous = false;
             return;
@@ -1192,6 +1206,56 @@ impl Game {
         self.continuous = true;
         self.spun = true;
         self.motion = Some(Motion { from: self.position, to, target_map: target, ticks: 0, duration: 8, jump: false });
+        true
+    }
+    /// The Cycling Road's slope (bike.c BikeInputHandler_Normal, _Slope, BikeTransition_Downhill and _Uphill): on a pull-down tile
+    /// (MB_CYCLING_ROAD_PULL_DOWN, and its grass) a rider is taken south with no key held, or with DOWN, at MOVE_SPEED_FASTER
+    /// (`SLOPE_TICKS` a tile; a ledge ahead is jumped, anything else in the way stops him). Any other direction, or any direction with B
+    /// held, is the way back up: a plain walk (PlayerWalkNormal, sixteen ticks a tile) where nothing is in the way. B held with no
+    /// direction leaves him where he is (the ordinary rules). Returns whether a step began or the keys were spent on the slope.
+    pub fn slope_step(&mut self, world: &World, input: &Input) -> bool {
+        if self.mount.is_none() || self.motion.is_some() || self.script_locked || self.dialogue.is_some() {
+            return false;
+        }
+        if !is_pull_down(world.map(&self.map).behavior(self.position)) {
+            return false;
+        }
+        // (The bike takes no diagonal: FireRed's keypad gives it one of four.)
+        let (d, downhill) = match (input.direction, input.run) {
+            (None, false) | (Some(SOUTH), false) => (SOUTH, true),
+            (Some(d), _) if [NORTH, SOUTH, EAST, WEST].contains(&d) => (d, false),
+            _ => return false,
+        };
+        self.facing = d;
+        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        let ledge = downhill && self.last_collision == Collision::Ledge;
+        if self.last_collision != Collision::None && !ledge {
+            // Blocked (or, going up, a ledge): the step does not happen. With a key held it is his keys that were spent; on the way
+            // down with none held, the ordinary rules go on (he faces south and stays).
+            self.continuous = false;
+            return input.direction.is_some();
+        }
+        let distance = if ledge { 2 } else { 1 };
+        let Some((target, to)) = world.destination(&self.map, self.position.offset(Cell(d.0 * distance, d.1 * distance))) else {
+            return false;
+        };
+        if distance == 2 && !world.map(&target).walkable(to) {
+            return false;
+        }
+        // GetBikeCollisionAt: a tile that forbids biking is impassable for the bike.
+        if riding::bike_tile(world.map(&target).behavior(to)) == riding::BikeTile::Forbidden {
+            self.continuous = false;
+            return input.direction.is_some();
+        }
+        self.motion = Some(Motion {
+            from: self.position,
+            to,
+            target_map: target,
+            ticks: 0,
+            duration: if ledge { 32 } else if downhill { SLOPE_TICKS } else { 16 },
+            jump: ledge,
+        });
+        self.continuous = true;
         true
     }
     /// UpdateEscapeWarp (overworld.c 639-649, called at every map warp, field_control_avatar.c 980): from an outdoor map into

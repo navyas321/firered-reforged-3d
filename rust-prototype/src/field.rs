@@ -61,7 +61,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 22] = [
+pub const VM_SPECIALS: [&str; 25] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -84,6 +84,9 @@ pub const VM_SPECIALS: [&str; 22] = [
     "HasEnoughMonsForDoubleBattle",
     "ShowTrainerCantBattleSpeech",
     "GetTrainerBattleMode",
+    "EnterSafariMode",
+    "ExitSafariMode",
+    "IsThereRoomInAnyBoxForMorePokemon",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -320,6 +323,9 @@ pub struct Vm {
     pub lent: Option<u16>,
     /// What `setwildbattle` made (species, level, held item), for the battle a special or `dowildbattle` then starts.
     pub wild: Option<(u16, u8, u16)>,
+    /// What `setwarp` stored (scrcmd.c ScrCmd_setwarp, SetWarpDestination): the map (group, number) and the tile the player is taken to when
+    /// the script is over (FireRed's WarpIntoMap, safari_zone.c CB2_EndSafariBattle). The field takes it at the script's end.
+    pub set_warp: Option<([u8; 2], u16, u16)>,
 }
 
 /// FireRed's flag for the aide's EXP. SHARE (include/constants/flags.h FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE).
@@ -381,6 +387,7 @@ impl Vm {
             field_effect_arguments: [0; 8],
             lent: None,
             wild: None,
+            set_warp: None,
         })
     }
     pub fn at(data: &Data, address: u32) -> Result<Self, String> {
@@ -1034,6 +1041,26 @@ impl Vm {
                         state.events.var_set(result, 0)?;
                         return Ok(None);
                     }
+                    // EnterSafariMode (safari_zone.c 28-34): the Safari game's flag, 30 SAFARI BALLs and 600 steps.
+                    "EnterSafariMode" => {
+                        state.events.flag_set(crate::safari::SAFARI_MODE_FLAG);
+                        state.safari_balls = crate::safari::START_BALLS;
+                        state.safari_steps = crate::safari::START_STEPS;
+                        return Ok(None);
+                    }
+                    // ExitSafariMode (safari_zone.c 36-40): the flag cleared, no balls, no steps.
+                    "ExitSafariMode" => {
+                        state.events.flag_clear(crate::safari::SAFARI_MODE_FLAG);
+                        state.safari_balls = 0;
+                        state.safari_steps = 0;
+                        return Ok(None);
+                    }
+                    // IsThereRoomInAnyBoxForMorePokemon (field_specials.c): TRUE when some box has a free place.
+                    "IsThereRoomInAnyBoxForMorePokemon" => {
+                        let room = state.storage.boxes.iter().any(|slots| slots.iter().any(Option::is_none));
+                        state.events.var_set(result, u16::from(room))?;
+                        return Ok(None);
+                    }
                     // GetPCBoxToSendMon (field_specials.c 1980-1983): the box last sent to before this send.
                     "GetPCBoxToSendMon" => {
                         state.events.var_set(result, u16::from(state.pc_box_to_send_mon))?;
@@ -1198,6 +1225,12 @@ impl Vm {
                     x,
                     y,
                 }));
+            }
+            // ScrCmd_setwarp: only the destination is set; the warp itself comes when the script is over.
+            "setwarp" => {
+                let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                self.set_warp = Some(([group, num], x, y));
             }
             "setdynamicwarp" => {
                 let (group, num, _warp_id) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
@@ -1474,7 +1507,11 @@ mod tests {
     /// Talks to Oak's aide on Route 15 to the end of his script, answering YES: the texts shown (their addresses), the
     /// script's string buffers, and the text the script put in place of one.
     fn talk_to_aide(field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
-        let mut vm = Vm::start(field, "Route15_WestEntrance_2F_EventScript_Aide").unwrap();
+        talk_to_aide_at(field, core, state, "Route15_WestEntrance_2F_EventScript_Aide")
+    }
+    /// The same for any of Oak's aides, by his script's label.
+    fn talk_to_aide_at(field: &Data, core: &crate::core::Data, state: &mut State, label: &str) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
+        let mut vm = Vm::start(field, label).unwrap();
         let mut shown = Vec::new();
         for _ in 0..256 {
             match vm.run(field, core, state, 64).unwrap() {
@@ -1556,6 +1593,38 @@ mod tests {
         let mut on = fresh(crate::core::Rules::modern());
         let (shown_on, _, _) = talk_to_aide(&field, &core, &mut on);
         assert_eq!(shown_on, shown, "the same lines in the same order; under ON only the name and the last line's words differ");
+    }
+
+    /// OAK's AIDEs (data/scripts/aide.inc and each route's own script, run as FireRed wrote them, under both presets): the one who asks for
+    /// 10 seen on Route 2 (HM05), 20 owned on Route 10 (EVERSTONE), 30 on Route 11 (ITEMFINDER) and 40 on Route 16 (AMULET COIN) gives
+    /// nothing for one fewer than he asks, gives his gift for the number itself, and gives it once.
+    #[test]
+    fn oaks_aides_give_their_gifts_for_the_counts_they_ask() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for (label, item, needs) in [
+            ("Route2_EastBuilding_EventScript_Aide", "ITEM_HM05", 10u16),
+            ("Route10_PokemonCenter_1F_EventScript_Aide", "ITEM_EVERSTONE", 20),
+            ("Route11_EastEntrance_2F_EventScript_Aide", "ITEM_ITEMFINDER", 30),
+            ("Route16_NorthEntrance_2F_EventScript_Aide", "ITEM_AMULET_COIN", 40),
+        ] {
+            for rules in [crate::core::Rules::firered(), crate::core::Rules::modern()] {
+                let item = core.ids[item];
+                let mut state = State::new(&core, 42, 1234);
+                state.rules = Some(rules);
+                let held = |state: &State| (1..=3u16).filter(|n| state.bag.has(&core, item, *n)).count();
+                for kind in 1..needs {
+                    state.pokedex.set_caught(kind, 1).unwrap();
+                }
+                talk_to_aide_at(&field, &core, &mut state, label);
+                assert_eq!(held(&state), 0, "{label}: one fewer than {needs} gets nothing");
+                state.pokedex.set_caught(needs, 1).unwrap();
+                talk_to_aide_at(&field, &core, &mut state, label);
+                assert_eq!(held(&state), 1, "{label}: {needs} gets his gift");
+                talk_to_aide_at(&field, &core, &mut state, label);
+                assert_eq!(held(&state), 1, "{label}: once");
+            }
+        }
     }
 
     #[test]

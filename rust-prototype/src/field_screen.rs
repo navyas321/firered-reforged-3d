@@ -1601,6 +1601,43 @@ const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
 
 /// gBattleOutcome for a script's `GetBattleOutcome` (include/constants/battle.h 76-85): B_OUTCOME_WON 1, B_OUTCOME_LOST 2,
 /// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
+/// A script's warp (`warp`, and the warp `setwarp` set up once its script is over: FireRed's WarpIntoMap): the map by FireRed's group and number, the
+/// tile, and the map's entry scripts that follow as with any warp.
+fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
+    let target_map = field.actor_data.map_id(number)?.to_string();
+    // The one move function (BL-2935): tile, facing, height and free movement together.
+    simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+    simulation.went_through = true;
+    {
+        let Field {
+            actors, actor_data, ..
+        } = &mut *field;
+        // A script's warp is a map load as any other, also onto the map it started on (LoadMapFromWarp).
+        begin_map_load(session, &simulation.world, &target_map);
+        actors.send_home(&mut simulation.world);
+        actors.load(
+            actor_data,
+            &target_map,
+            &session.state,
+            session.actors.get(&target_map).map_or(&[], Vec::as_slice),
+        )?;
+    }
+    field.actors.sync(&mut simulation.world, &session.state);
+    // A screen held white goes on into the map: it lifts from white (fade.rs), not from black.
+    let white = field.fade.white_now();
+    field.stop();
+    field.fade.hand_white_to_warp(white);
+    // A warp a script makes enters the map as any warp does: its map scripts run (OnTransition
+    // first), and then its people are made (FireRed's LoadMapFromWarp).
+    field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
+    field.blocked.clear();
+    field.coord_cell = None;
+    field.entering = true;
+    simulation.game.script_locked = true;
+    simulation.game.dialogue = None;
+    Ok(())
+}
+
 fn battle_outcome(battle: &firered_native_prototype::battle::Battle) -> u16 {
     match battle.winner {
         Some(0) if battle.caught => 7,
@@ -2068,6 +2105,15 @@ pub(super) fn begin_wild_battle_as(
     battle.battle.set_owner(state.trainer_id, state.player_name());
     battle.battle.set_ghost(ghost);
     battle.battle.begin()?;
+    // The Safari Zone game's battle (battle_setup.c DoSafariBattle, battle_main.c 2282-2287): the foe's flee and catch numbers come from its
+    // species' row; no Pokemon of the player's takes part, and the balls left are the game's own.
+    if state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) && ghost == Ghost::None {
+        let number = |name: &str| -> Result<u8, String> {
+            let value = data.species.get(&wild.species).and_then(|species| species.fields.get(name)).ok_or_else(|| format!("Missing source {name}"))?;
+            value.parse::<u16>().map(|n| n.min(255) as u8).map_err(|_| format!("Invalid source {name}"))
+        };
+        battle.battle.begin_safari(number("safariZoneFleeRate")?, number("catchRate")?, state.safari_balls);
+    }
     battle.opening = if ghost == Ghost::None {
         super::battle_director::opening_lines(None, &battle.battle.mons[1].name)
     } else {
@@ -2843,6 +2889,22 @@ pub(super) fn update(
         } else {
             simulation.game.script_locked = false;
         }
+        // CB2_EndSafariBattle (safari_zone.c 60-81): the balls left stay the game's; with none left, a throw that did not catch ends the
+        // game by SafariZone_EventScript_OutOfBallsMidBattle (the way back to the gate), a catch by SafariZone_EventScript_OutOfBalls.
+        if let Some(safari) = battle.battle.safari.take() {
+            session.state.safari_balls = safari.balls;
+            let script = if safari.out_of_balls {
+                Some(firered_native_prototype::safari::OUT_OF_BALLS_MID_BATTLE_SCRIPT)
+            } else if battle.battle.caught && safari.balls == 0 {
+                Some(firered_native_prototype::safari::OUT_OF_BALLS_SCRIPT)
+            } else {
+                None
+            };
+            if let Some(script) = script {
+                simulation.game.pending_script = Some((script.into(), "Safari".into()));
+                simulation.game.script_locked = true;
+            }
+        }
     }
     let cur_cell = (simulation.game.map.clone(), simulation.game.position);
     if simulation.game.motion.is_none() && field.last_step_cell.as_ref() != Some(&cur_cell) {
@@ -2933,6 +2995,17 @@ pub(super) fn update(
                     return;
                 }
             }
+            // SafariZoneTakeStep (safari_zone.c 42-53; field_control_avatar.c 676, after the poison and the egg): in the Safari Zone
+            // game each step counts down, and at 0 SafariZone_EventScript_TimesUp runs (the PA, then the way back to the gate).
+            if session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
+                let (left, up) = firered_native_prototype::safari::take_step(session.state.safari_steps);
+                session.state.safari_steps = left;
+                if up {
+                    simulation.game.pending_script = Some((firered_native_prototype::safari::TIMES_UP_SCRIPT.into(), "Safari".into()));
+                    simulation.game.script_locked = true;
+                    return;
+                }
+            }
         }
         // Wild encounters are their own setting (on by default), not part of the partial original
         // field scripts or the rival-battle shortcut (BL-2864).
@@ -2992,10 +3065,7 @@ pub(super) fn update(
                 let Some((species_name, level)) = selected else {
                     return Ok(());
                 };
-                // The Safari battle needs its own battle initialization.
-                if session.state.events.flag_get(0x800) {
-                    return Err("Safari battle initialization is not ported".into());
-                }
+                // In the Safari Zone game the encounter is the Safari battle (StartWildBattle: DoSafariBattle), begun below.
                 // StartWildBattle (battle_setup.c 222-248): in the Pokemon Tower without the SILPH SCOPE the wild Pokemon is a
                 // GHOST; with it, it is an ordinary one.
                 let ghost = if tower && !has_silph_scope(&session) { Ghost::Unknown } else { Ghost::None };
@@ -3294,6 +3364,11 @@ pub(super) fn update(
                         simulation.dirty = true;
                         // The map's song is picked after its OnTransition script (a `savebgm` there decides it).
                         script_music.settle();
+                    }
+                    // setwarp's destination, taken when its script is over (FireRed's WarpIntoMap).
+                    if let Some((map, x, y)) = field.vm.as_mut().and_then(|vm| vm.set_warp.take()) {
+                        warp_by_script(&mut field, &mut simulation, &mut session, map, x, y)?;
+                        return Ok(());
                     }
                     field.stop();
                     // The player stays held while a map's entry scripts and scenes are still to be looked at.
@@ -3607,37 +3682,7 @@ pub(super) fn update(
                         x,
                         y,
                     } => {
-                        let target_map = field.actor_data.map_id(number)?.to_string();
-                        // The one move function (BL-2935): tile, facing, height and free movement together.
-                        simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
-                        simulation.went_through = true;
-                        {
-                            let Field {
-                                actors, actor_data, ..
-                            } = &mut *field;
-                            // A script's warp is a map load as any other, also onto the map it started on (LoadMapFromWarp).
-                            begin_map_load(&mut session, &simulation.world, &target_map);
-                            actors.send_home(&mut simulation.world);
-                            actors.load(
-                                actor_data,
-                                &target_map,
-                                &session.state,
-                                session.actors.get(&target_map).map_or(&[], Vec::as_slice),
-                            )?;
-                        }
-                        field.actors.sync(&mut simulation.world, &session.state);
-                        // A screen held white goes on into the map: it lifts from white (fade.rs), not from black.
-                        let white = field.fade.white_now();
-                        field.stop();
-                        field.fade.hand_white_to_warp(white);
-                        // A warp a script makes enters the map as any warp does: its map scripts run (OnTransition
-                        // first), and then its people are made (FireRed's LoadMapFromWarp).
-                        field.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
-                        field.blocked.clear();
-                        field.coord_cell = None;
-                        field.entering = true;
-                        simulation.game.script_locked = true;
-                        simulation.game.dialogue = None;
+                        warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
                         return Ok(());
                     }
                     Host::TrainerBattle {
@@ -4112,6 +4157,13 @@ pub(super) fn update(
                             if !session.state.party.is_empty() {
                                 team.open_for_tutor(tutor);
                                 return Ok(());
+                            }
+                        }
+                        // ForcePlayerOntoBike (field_specials.c 97-103): on foot, he is put on the bicycle (a rider already on a Pokemon stays on it, as
+                        // RIDE stands for the bike); the Cycling Road's song, MUS_CYCLING (282), plays while he rides (music.rs).
+                        "ForcePlayerOntoBike" => {
+                            if simulation.game.mount.is_none() {
+                                simulation.game.mount = Some(firered_native_prototype::riding::Mount::bicycle());
                             }
                         }
                         "PlayTrainerEncounterMusic" => {
@@ -7993,6 +8045,9 @@ mod tower_tests;
 mod flute_tests;
 #[cfg(test)]
 mod end_row_tests;
+
+#[cfg(test)]
+mod safari_tests;
 
 #[cfg(test)]
 mod vermilion_gym_tests {
