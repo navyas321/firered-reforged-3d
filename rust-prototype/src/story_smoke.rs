@@ -424,13 +424,19 @@ fn needs_heal(session: &persistence::Session) -> bool {
     session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0)
 }
 
+/// Slot `i` is a move DISABLE has shut off (the game says it cannot be used and asks again: a player picks another).
+fn usable_not(battle: &battle_screen::Screen, i: usize) -> bool {
+    let me = &battle.battle.mons[0];
+    battle.battle.disabled_move[0].as_deref().is_some_and(|m| me.moves.get(i).map(String::as_str) == Some(m))
+}
+
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
 /// the foe (battle::type_matchup), the first on a tie; the first move when none has power.
 fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
     let score = |i: usize| -> u32 {
         let Some(mv) = me.moves.get(i).and_then(|id| battle.data.moves.get(id)) else { return 0 };
-        if me.pp.get(i).copied().unwrap_or(0) == 0 {
+        if me.pp.get(i).copied().unwrap_or(0) == 0 || usable_not(battle, i) {
             return 0;
         }
         let stab = if me.types.contains(&mv.move_type) { 15 } else { 10 };
@@ -445,7 +451,7 @@ fn best_move(battle: &battle_screen::Screen) -> KeyCode {
         if battle.battle.is_wild {
             return KeyCode::Digit5;
         }
-        let first = slots.clone().find(|&i| me.pp.get(i).copied().unwrap_or(0) > 0).unwrap_or(0);
+        let first = slots.clone().find(|&i| me.pp.get(i).copied().unwrap_or(0) > 0 && !usable_not(battle, i)).unwrap_or(0);
         return [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][first];
     }
     [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][best]
