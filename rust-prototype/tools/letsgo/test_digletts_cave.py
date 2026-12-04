@@ -26,4 +26,4 @@ def test_the_floors_are_drawn_by_the_game_and_the_recipe_says_so():
     maps = text[text.index('MAPS = {'):text.index('\n}\n', text.index('MAPS = {'))]
     for m in CAVE:
         assert re.search(r"'%s': dict\(" % m, maps)
-    assert scenery_kinds.SCENERY_RECIPE >= 20  # the south entrance is recipe 20
+    assert scenery_kinds.SCENERY_RECIPE >= 21  # the south entrance is recipe 21

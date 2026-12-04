@@ -81,6 +81,20 @@ def ways(fm, maps):
     return out
 
 
+# FireRed's one-way walls (MB_IMPASSABLE_*, lib.rs directional_block): the behaviours that block a step in each direction.
+BLOCKS_STEP = {(1, 0): (0x30, 0x34, 0x36), (-1, 0): (0x31, 0x35, 0x37), (0, -1): (0x32, 0x34, 0x35), (0, 1): (0x33, 0x36, 0x37)}
+
+
+def step_blocked(fm, c, n):
+    """MC-10: the game never makes a step from c to n when either cell's behaviour blocks it (as lib.rs collision does)."""
+    beh = fm.get('behaviors')
+    if not beh:
+        return False
+    w = len(fm['tiles'][0])
+    d = (n[0] - c[0], n[1] - c[1])
+    return beh[c[1] * w + c[0]] in BLOCKS_STEP[d] or beh[n[1] * w + n[0]] in BLOCKS_STEP[(-d[0], -d[1])]
+
+
 def shortest(fm, start, goal):
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     prev = {start: None}
@@ -91,7 +105,7 @@ def shortest(fm, start, goal):
             break
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             n = (c[0] + dx, c[1] + dz)
-            if n not in prev and 0 <= n[0] < w and 0 <= n[1] < h and (n == goal or fm['tiles'][n[1]][n[0]] not in 'XW'):
+            if n not in prev and 0 <= n[0] < w and 0 <= n[1] < h and (n == goal or fm['tiles'][n[1]][n[0]] not in 'XW') and not step_blocked(fm, c, n):
                 prev[n] = c
                 queue.append(n)
     if goal not in prev:
@@ -101,6 +115,23 @@ def shortest(fm, start, goal):
         path.append(c)
         c = prev[c]
     return path[::-1]
+
+
+def reachable_pairs(fm, starts):
+    """MC-10: every pair of side-by-side open cells the player can step between, from any way in or out (a pocket reached only by its
+    own ladder is walked too, not only the ways from ladder to ladder): [(a, b)], each pair once."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    seen, pairs, queue = set(starts), set(), collections.deque(starts)
+    while queue:
+        c = queue.popleft()
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (c[0] + dx, c[1] + dz)
+            if 0 <= n[0] < w and 0 <= n[1] < h and fm['tiles'][n[1]][n[0]] not in 'XW' and not step_blocked(fm, c, n):
+                pairs.add(tuple(sorted((c, n))))
+                if n not in seen:
+                    seen.add(n)
+                    queue.append(n)
+    return sorted(pairs)
 
 
 def walk(fm, hj, top, path, ledge_cells):
@@ -169,6 +200,14 @@ def main(out, world_path, only=()):
             n_ways += 1
             n, wo, bg, ud, dp = walk(fm, hj, top, path, ledge)
             longest, worst, big, under, deepest = max(longest, n), max(worst, wo), big + bg, under + ud, max(deepest, dp)
+        if entry.get('cave') and spots:
+            # every step the game lets one make from any way (pockets included), not only the shortest ways between ways
+            n_pairs = 0
+            for a, b in reachable_pairs(fm, [c for _, c in spots]):
+                n, wo, bg, ud, dp = walk(fm, hj, top, [a, b], ledge)
+                n_pairs += 1
+                worst, big, under, deepest = max(worst, wo), big + bg, under + ud, max(deepest, dp)
+            print(f'<!-- {mid}: {n_pairs} cell pairs walked from every way -->')
         print(f'| {mid} | {n_ways} | {longest} | {worst:.2f} | {big} | {under} | {deepest:.2f} |')
         bad += big + under
     return 1 if bad else 0

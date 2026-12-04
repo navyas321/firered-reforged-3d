@@ -118,6 +118,68 @@ def test_a_light_card_is_blended_and_a_rock_edge_card_left_out():
     assert gf2glb.is_edge_card(dict(shader='FieldGrassShader02', switches=dict(DiscardEnable=True), values=dict(BlendMode=0, UVSet01=1)))
     assert not gf2glb.is_edge_card(dict(shader='FieldGrassShader01', values=dict(BlendMode=0)))
 
+# --- Mt. Moon B2F (MC-10 to MC-12): a floor of several levels ---------------------------------------------------------------------------
+
+STAIRS = 0x2A
+NORTH_WALL = 0x32      # MB_IMPASSABLE_NORTH
+
+
+def floor_grid(fm, height, res=4):
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return [[height((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) for i in range(w * res)] for j in range(h * res)]
+
+
+def test_one_way_walls_are_read_from_the_behaviours_of_a_terraced_map_only():
+    import import_letsgo_field as imp
+    beh = [0] * 12
+    beh[6] = NORTH_WALL
+    fm = made_map(['....', '....', '....'], behaviors=beh, id='mt_moon_b2f')
+    assert imp.no_step_pairs(fm) == {frozenset(((2, 1), (2, 0)))}
+    assert imp.no_step_pairs(dict(fm, id='route1')) == set()       # no other map's file changes (MC-8)
+    assert imp.no_step_pairs(dict(tiles=['..'], id='mt_moon_b2f')) == set()
+
+
+def test_levelling_never_joins_two_cells_a_one_way_wall_stands_between():
+    import import_letsgo_field as imp
+    import terrain
+    beh = [0, 0, 0, NORTH_WALL, NORTH_WALL, NORTH_WALL]
+    fm = made_map(['...', '...'], behaviors=beh, id='mt_moon_b2f')
+    grid = floor_grid(fm, lambda x, z: 1.0 if z < 0.5 else 0.0)
+    before = [row[:] for row in grid]
+    assert imp.riser_pairs(fm, grid, 4) == []
+    imp.level_walkable(fm, grid, 4, log=lambda *_: None)
+    assert grid == before and terrain.sample(4, grid, 1, 0) == 1.0 and terrain.sample(4, grid, 1, 1) == 0.0
+
+
+def test_a_wall_foot_cell_on_a_rock_crest_takes_the_level_of_the_open_cells():
+    import import_letsgo_field as imp
+    import terrain
+    fm = made_map(['XXXXXXX', 'X......', 'X......', 'X......', 'XXXXXXX'], id='mt_moon_b2f')
+    grid = floor_grid(fm, lambda x, z: 1.5 if x < 1.5 else 1.0)       # column 1 stands on the crest of the rock beside it
+    # only a cell with an open cell to take a level from is snapped: (1, 2) joins (2, 2), which touches no wall
+    assert imp.snap_wall_foot(fm, grid, 4, log=lambda *_: None) == 1
+    assert terrain.sample(4, grid, 1, 2) == 1.0 and terrain.sample(4, grid, 1, 1) == 1.5
+
+
+def test_a_bent_floor_vertex_lands_on_the_walking_height_and_a_wall_vertex_follows():
+    import gf2glb
+    pos = [(0.0, 1.0, 0.0), (1.0, 2.0, 0.0), (2.0, 2.0, 0.0)]
+    fn = lambda x, z, y, floor: 0.5 if floor else y - 0.25
+    out = gf2glb.bent_positions(pos, [0, 0, 1], {0: 0.0, 1: 0.5}, {0}, fn, floor_v={0})
+    assert out[0] == (0.0, 0.5, 0.0) and out[1] == (1.0, 1.75, 0.0)       # bent: the floor vertex on the height, the wall one moved
+    assert out[2] == (2.0, 2.5, 0.0)                                      # a part not bent is only moved by its own dy
+
+
+def test_the_walking_height_of_a_terraced_floor_is_a_ramp_between_cell_centres():
+    import import_letsgo_field as imp
+    import terrain
+    fm = made_map(['XXXX', 'X..X', 'XXXX'], id='mt_moon_b2f')
+    grid = floor_grid(fm, lambda x, z: 2.0 if x < 1.5 else 1.0)
+    height, weight, node = imp.terrace_ground(fm, grid, 4)
+    assert set(node) == {(1, 1), (2, 1)}
+    assert abs(height(1.0, 1.0) - terrain.sample(4, grid, 1, 1)) < 1e-6 and abs(height(1.5, 1.0) - 1.5) < 0.3
+    assert weight(1.5, 1.0) == 1.0 and weight(1.0, 0.0) < 1.0 and weight(1.0, -1.0) == 0.0
+
 
 if __name__ == '__main__':
     for name, f in list(globals().items()):
