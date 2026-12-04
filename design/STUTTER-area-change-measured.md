@@ -56,3 +56,28 @@ Findings:
 - Left for 0.17.0: keep the tag-0 pieces (player, people, border fill) across a border, moving them, instead of despawn and
   respawn; or build the border fill ahead in the ring. A measurement of which of those two is the 21-30 ms needs the scene
   spawner split by spawner (add the counts of scene roots per section to the log first).
+
+## Third try (0.17.0): the scene spawner split by source, and what was done about each
+
+What the scene spawner makes in a crossing frame is every glTF scene root added that frame. The frame log now counts them by source
+(`stutter-frames.csv` columns scenes, trees, pieces, loose, people, other; each crossing's slowest frame in the result names
+them): Let's Go area scenes (`LetsGoScene`), the border fill's trees, a map's own kit pieces (fences, signs, doors, grass:
+`MapPiece` of a map), pieces of no map (tag 0), people's models, the rest. The milliseconds of each source need the hidden run
+(`proof-0170\stutter\proof.ps1`); no hidden run was made for this piece, so no new millisecond figure is claimed here.
+
+Counted from the game's own data (the walk Pallet Town -> Route 1 by the player's own steps, every map taken as a kit map, an
+upper bound): the border fill wants 588 trees at Pallet Town and 908 on Route 1. The code before made EVERY tree of the border
+fill again at every border (tag 0 pieces are despawned and spawned at each rebuild): 908 scene roots in the crossing frame, the
+biggest source by count. 540 of Route 1's 908 are trees Pallet Town already had (a tree is the owner map's own cell).
+
+What changed:
+- Border trees are kept across a crossing and moved by the origin shift (`BorderTree`, `border_trees`, `tree_plan`); a crossing
+  makes at most `TREES_PER_FRAME` (12) new ones a frame, nearest the player first, so the crossing frame makes none of the 908
+  and the 368 new ones (far edge of the fill) follow over the next frames. A door, a setting or a new game still makes all at once.
+- A door's darkness is drawn before the new place is built (`Fade::fresh`; `rebuild` waits one frame for it): the frame that
+  makes the place is under full black, so a door's 72-345 ms is not a frozen picture. The smoke leaves frames under full
+  darkness out of a crossing's slowest frame and reports them as `slowest_hidden_ms`.
+
+Not done: people's models (tag 0, made again at every border) and the kit pieces of a map newly in view are still made in the
+crossing frame; they are the next sources to keep or pre-make, by the counts above. First visits (Viridian 228 ms) are not explained yet: the hidden run's per-source counts will say whether they are the new map's pieces or loads.
+of the ring's scenes, not spawner work.

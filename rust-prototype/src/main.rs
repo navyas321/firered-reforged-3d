@@ -1156,6 +1156,7 @@ fn main() {
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
         .init_resource::<presentation::RingScenes>()
+        .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
@@ -1414,7 +1415,7 @@ fn main() {
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
-        .add_systems(PostUpdate, stutter_smoke::mark_post.before(bevy::transform::TransformSystems::Propagate))
+        .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Last, stutter_smoke::mark_last)
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
@@ -1462,6 +1463,8 @@ fn main() {
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
         .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
+        .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
+        .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
         .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild).before(presentation::keep_instances))
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))

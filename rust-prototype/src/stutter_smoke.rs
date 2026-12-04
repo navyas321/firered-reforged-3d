@@ -6,6 +6,9 @@
 //! before it to one and a half seconds after it.
 //! The rule (WORLD-seamless-areas.md test 2, SW-3): over every crossing the slowest frame is within 4 ms of the average. The average
 //! is that of every frame that is not within three seconds of a teleport the script itself makes to reach the next stretch.
+//! A frame drawn under the full darkness of a door's fade (fade.rs: the place is built while the screen is black) is not a hitch
+//! the player sees: it is left out of the crossing's slowest frame, and written as `slowest_hidden_ms`, so what the fade hides is
+//! still told. The scene roots made in each frame, by what made them, are in the frame log and in each crossing's slowest frame.
 //! The run passes when the whole route was walked and every crossing meets the rule. Run it only through `tools/run-smoke.ps1`
 //! (hidden, no vsync, 240 frames a second at most): the frame times then show the game's own work and not the screen's.
 //! Result `stutter-smoke-result.json`, frames `stutter-frames.csv`, pictures `stutter-*.png`; exit 1 on failure.
@@ -54,6 +57,22 @@ struct Frame {
     scene_ms: f32,
     map: u16,
     counted: bool,
+    /// The screen was fully dark (a door's fade) at the end of the frame: nobody sees how long it took.
+    dark: bool,
+    /// The glTF scene roots made this frame, by source (`Roots`).
+    roots: Roots,
+}
+
+/// The scene roots made in one frame (each is instantiated by the scene spawner): the Let's Go area scenes, the border fill's
+/// trees, the pieces of a map (fences, signs, doors, grass), the pieces of no map (tag 0), people and other models.
+#[derive(Clone, Copy, Default, Debug)]
+pub(super) struct Roots {
+    scenes: u16,
+    trees: u16,
+    pieces: u16,
+    loose: u16,
+    people: u16,
+    other: u16,
 }
 
 struct Crossing {
@@ -80,6 +99,9 @@ pub(super) struct StutterSmoke {
     scene_from: Option<Instant>,
     scene_to: Option<Instant>,
     settle_until: Option<Instant>,
+    /// Set at the end of each frame: the screen is fully dark, and the scene roots made in it.
+    dark_last: bool,
+    roots_now: Roots,
     live: bool,
     maps: Vec<String>,
     frames: Vec<Frame>,
@@ -170,7 +192,9 @@ fn summarize(sm: &StutterSmoke) -> Summary {
     let mut all_met = true;
     let mut crossings = Vec::new();
     for c in &sm.crossings {
-        let window: Vec<&Frame> = sm.frames.iter().filter(|f| f.t >= c.t - BEFORE_S && f.t <= c.t + AFTER_S).collect();
+        let all: Vec<&Frame> = sm.frames.iter().filter(|f| f.t >= c.t - BEFORE_S && f.t <= c.t + AFTER_S).collect();
+        let hidden = all.iter().filter(|f| f.dark).map(|f| f.ms).fold(0f32, f32::max);
+        let window: Vec<&Frame> = all.into_iter().filter(|f| !f.dark).collect();
         let worst = window.iter().max_by(|a, b| a.ms.total_cmp(&b.ms));
         let (max_ms, at_ms) = worst.map_or((0., 0.), |f| (f.ms, (f.t - c.t) * 1000.));
         let over = window.iter().filter(|f| f.ms > limit).count();
@@ -179,12 +203,14 @@ fn summarize(sm: &StutterSmoke) -> Summary {
         crossings.push(serde_json::json!({ "label": c.label, "from": c.from, "to": c.to, "t_s": c.t, "frames": window.len(),
             "slowest_ms": max_ms, "slowest_update_ms": worst.map_or(0., |f| f.update_ms), "slowest_post_ms": worst.map_or(0., |f| f.post_ms),
             "slowest_rebuild_ms": worst.map_or(0., |f| f.rebuild_ms), "slowest_scene_ms": worst.map_or(0., |f| f.scene_ms),
+            "slowest_hidden_ms": hidden, "slowest_roots": worst.map_or(String::new(), |f| format!("{:?}", f.roots)),
+            "roots_in_window": window.iter().map(|f| u32::from(f.roots.scenes + f.roots.trees + f.roots.pieces + f.roots.loose + f.roots.people + f.roots.other)).sum::<u32>(),
             "slowest_at_ms_from_crossing": at_ms, "frames_over_limit": over, "within_rule": met, "frame": c.row }));
     }
     let mut spikes: Vec<serde_json::Value> = counted.iter().filter(|f| f.ms > limit).map(|f| {
         let near = sm.crossings.iter().find(|c| f.t >= c.t - BEFORE_S && f.t <= c.t + AFTER_S);
         serde_json::json!({ "t_s": f.t, "ms": f.ms, "update_ms": f.update_ms, "post_ms": f.post_ms, "rebuild_ms": f.rebuild_ms, "scene_ms": f.scene_ms, "map": sm.maps[f.map as usize],
-            "crossing": near.map_or("", |c| c.label), "ms_from_crossing": near.map(|c| (f.t - c.t) * 1000.) })
+            "roots": format!("{:?}", f.roots), "dark": f.dark, "crossing": near.map_or("", |c| c.label), "ms_from_crossing": near.map(|c| (f.t - c.t) * 1000.) })
     }).collect();
     spikes.truncate(200);
     Summary { average_ms, counted: counted.len(), median_ms: at(0.5), p99_ms: at(0.99), slowest_ms: sorted.last().copied().unwrap_or(0.), crossings, all_met, spikes }
@@ -217,7 +243,8 @@ pub(super) fn drive(
         };
         let (update_ms, post_ms) = (part(Some(last), sm.post_at), part(sm.post_at, sm.last_at));
         let (rebuild_ms, scene_ms) = (part(sm.rebuild_from, sm.rebuild_to), part(sm.scene_from, sm.scene_to));
-        sm.frames.push(Frame { t, ms: (now - last).as_secs_f32() * 1000., update_ms, post_ms, rebuild_ms, scene_ms, map, counted: sm.live && !settling });
+        let (dark, roots) = (sm.dark_last, std::mem::take(&mut sm.roots_now));
+        sm.frames.push(Frame { t, ms: (now - last).as_secs_f32() * 1000., update_ms, post_ms, rebuild_ms, scene_ms, map, counted: sm.live && !settling, dark, roots });
     }
     // A change of the player's map is a crossing, unless the script itself put him there.
     let here = s.game.map.clone();
@@ -251,9 +278,11 @@ pub(super) fn drive(
             "p99_ms": sum.p99_ms, "slowest_ms": sum.slowest_ms, "frames_counted": sum.counted, "frames_all": sm.frames.len(),
             "crossings": sum.crossings, "spikes_over_average_plus_allowed": sum.spikes, "checks": sm.checks, "pictures": sm.shots,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
-        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted\n");
+        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted,dark,scenes,trees,pieces,loose,people,other\n");
         for f in &sm.frames {
-            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted)));
+            let r = f.roots;
+            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted),
+                u8::from(f.dark), r.scenes, r.trees, r.pieces, r.loose, r.people, r.other));
         }
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
         let _ = crate::smoke_report::write(path.clone(), serde_json::to_string_pretty(&json).unwrap_or_default());
@@ -334,10 +363,34 @@ pub(super) fn mark_post(mut sm: ResMut<StutterSmoke>) {
 }
 
 /// The end of the main world's schedule (Last): what follows is the render world's extract, the render and the present.
-pub(super) fn mark_last(mut sm: ResMut<StutterSmoke>) {
+pub(super) fn mark_last(mut sm: ResMut<StutterSmoke>, fade: Res<super::fade::Fade>) {
     if sm.result.is_some() {
         sm.last_at = Some(Instant::now());
+        sm.dark_last = fade.alpha() >= 1.;
     }
+}
+
+/// The start of PostUpdate, after every system that spawns: the scene roots made this frame (the scene spawner makes their
+/// entities in the SpawnScene schedule that has just run), counted by what made them.
+pub(super) fn count_roots(
+    mut sm: ResMut<StutterSmoke>,
+    made: Query<(Option<&super::presentation::MapPiece>, Option<&super::presentation::BorderTree>, Option<&super::presentation::LetsGoScene>, Option<&super::models::Character>), Added<SceneRoot>>,
+) {
+    if sm.result.is_none() {
+        return;
+    }
+    let mut r = Roots::default();
+    for (piece, tree, scene, person) in &made {
+        match (scene.is_some(), tree.is_some(), person.is_some(), piece.map(|p| p.0)) {
+            (true, ..) => r.scenes += 1,
+            (_, true, ..) => r.trees += 1,
+            (_, _, true, _) => r.people += 1,
+            (_, _, _, Some(0)) => r.loose += 1,
+            (_, _, _, Some(_)) => r.pieces += 1,
+            _ => r.other += 1,
+        }
+    }
+    sm.roots_now = r;
 }
 
 /// Around `presentation::rebuild`: the time it takes with the commands it queued applied (the sync point before the next mark).

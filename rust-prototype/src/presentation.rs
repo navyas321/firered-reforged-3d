@@ -1673,7 +1673,7 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
 /// blocks as trees (Let's Go's kinds with the kit). The pattern repeats from the map's own corner, as in
 /// FireRed.
 #[allow(clippy::too_many_arguments)]
-fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit) {
+fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit, trees: &mut Vec<TreeSpec>) {
     // Beside a map drawn by Let's Go's own area model (Pallet Town), the model has land of its own past the
     // edge: the fill lies a little lower, without trees, and shows only where the model has none.
     let modelled = |id: &str| preferences.letsgo_scenery && scenery.scenes.contains_key(id) && !scenery.own_ground.contains(id);
@@ -1708,7 +1708,7 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
             let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
             if kit_on {
                 let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
-                piece(c, tree, Vec3::new(tx, y, tz), seed, 0.8, 0.012);
+                trees.push(TreeSpec { key: (map_tag(id), lx, lz, tree.id()), scene: tree.clone(), at: Vec3::new(tx, y, tz), seed });
             } else {
                 ORIGIN.with(|v| v.set(Vec3::Y * y));
                 super::presentation::tree(c, a, tx, tz);
@@ -2444,12 +2444,90 @@ fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
-    // Small deterministic yaw / scale jitter so repeated pieces read as natural.
+    c.spawn((geo(), piece_parts(scene, at + origin(), seed, size, sway)));
+}
+/// What a kit piece is made of: its scene, its sway and its place, with the small deterministic yaw and scale jitter that
+/// makes repeated pieces read as natural. The one rule for a piece, whoever keeps it (`piece`, the border fill's trees).
+fn piece_parts(scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) -> (SceneRoot, Sway, Transform) {
     let yaw = (seed % 12) as f32 * 0.52;
     let scale = size * (0.92 + (seed % 5) as f32 * 0.04);
     let rotation = Quat::from_rotation_y(yaw);
-    c.spawn((geo(), SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
-        Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(Vec3::splat(scale))));
+    (SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
+        Transform::from_translation(at).with_rotation(rotation).with_scale(Vec3::splat(scale)))
+}
+/// One tree of the border fill, kept across crossings (area-change stutter): a tree is the owner map's own cell, so the same
+/// cell is the same tree whichever map the player stands on, and a border moves it instead of making it again.
+pub(super) type TreeKey = (u64, i32, i32, AssetId<Scene>);
+#[derive(Component)]
+pub(super) struct BorderTree(TreeKey);
+/// A tree the border fill wants, in the current map's frame.
+pub(super) struct TreeSpec {
+    key: TreeKey,
+    scene: Handle<Scene>,
+    at: Vec3,
+    seed: usize,
+}
+/// The trees the last `rebuild` wants. `border_trees` makes the missing ones and lets go of the rest.
+#[derive(Resource, Default)]
+pub(super) struct BorderTrees {
+    want: Vec<TreeSpec>,
+    dirty: bool,
+    /// A rebuild that is not a border (a door, a setting, a new game) makes them all at once, under its fade or its load; a
+    /// border makes `TREES_PER_FRAME` a frame, nearest the player first, so the frame of the crossing makes none of them.
+    all_at_once: bool,
+}
+/// How many new border trees one frame makes (each is a whole glTF scene made by the scene spawner).
+pub(super) const TREES_PER_FRAME: usize = 12;
+/// What to do with the trees held and the trees wanted (key, place): the held ones still wanted stay, at the place wanted
+/// (`keep`: held index, wanted index); the rest go (`drop`); of the wanted ones missing, the `budget` nearest `here` are
+/// made now (`make`, wanted indexes); `done` is whether every wanted tree then stands.
+pub(super) struct TreePlan {
+    pub keep: Vec<(usize, usize)>,
+    pub drop: Vec<usize>,
+    pub make: Vec<usize>,
+    pub done: bool,
+}
+pub(super) fn tree_plan(held: &[TreeKey], want: &[(TreeKey, Vec3)], here: Vec3, budget: usize) -> TreePlan {
+    let index: HashMap<TreeKey, usize> = want.iter().enumerate().map(|(i, w)| (w.0, i)).collect();
+    let mut present = vec![false; want.len()];
+    let (mut keep, mut drop) = (Vec::new(), Vec::new());
+    for (n, key) in held.iter().enumerate() {
+        match index.get(key).filter(|i| !present[**i]) {
+            Some(i) => {
+                present[*i] = true;
+                keep.push((n, *i));
+            }
+            None => drop.push(n),
+        }
+    }
+    let mut make: Vec<usize> = (0..want.len()).filter(|i| !present[*i]).collect();
+    make.sort_by(|a, b| want[*a].1.distance_squared(here).total_cmp(&want[*b].1.distance_squared(here)));
+    let done = make.len() <= budget;
+    make.truncate(budget);
+    TreePlan { keep, drop, make, done }
+}
+/// Keeps the border fill's trees: those still wanted are moved to their place in the new frame, those no longer wanted go, and
+/// the missing ones are made within the frame budget (`BorderTrees::all_at_once` lifts it).
+pub(super) fn border_trees(mut c: Commands, mut trees: ResMut<BorderTrees>, s: Res<Simulation>, mut have: Query<(Entity, &BorderTree, &mut Transform)>) {
+    if !trees.dirty {
+        return;
+    }
+    let trees = &mut *trees;
+    let mut held: Vec<(Entity, TreeKey, Mut<Transform>)> = have.iter_mut().map(|(e, t, at)| (e, t.0, at)).collect();
+    let keys: Vec<TreeKey> = held.iter().map(|h| h.1).collect();
+    let want: Vec<(TreeKey, Vec3)> = trees.want.iter().map(|w| (w.key, w.at)).collect();
+    let plan = tree_plan(&keys, &want, s.displayed, if trees.all_at_once { usize::MAX } else { TREES_PER_FRAME });
+    for n in &plan.drop {
+        c.entity(held[*n].0).despawn();
+    }
+    for (n, i) in &plan.keep {
+        held[*n].2.translation = trees.want[*i].at;
+    }
+    for i in &plan.make {
+        let w = &trees.want[*i];
+        c.spawn((BorderTree(w.key), piece_parts(&w.scene, w.at, w.seed, 0.8, 0.012)));
+    }
+    trees.dirty = !plan.done;
 }
 /// Gentle wind on kit foliage (pivot at the base of each piece).
 #[derive(Component)]
@@ -2809,8 +2887,15 @@ pub(super) fn rebuild(
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
     (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
+    (mut trees, fade): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>),
 ) {
     if !s.dirty {
+        return;
+    }
+    // V-12: a way through (a door, a stair) is built under its darkness, which has to be on the screen first: the frame that
+    // starts it is a cheap one, the frame that makes the new place is the next, and the player sees black instead of a frozen
+    // picture while it is made.
+    if fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
     s.dirty = false;
@@ -2965,9 +3050,13 @@ pub(super) fn rebuild(
         t_geo += t1.elapsed().as_secs_f32() * 1000.;
     }
     let t2 = std::time::Instant::now();
+    let mut specs = Vec::new();
     if !inside {
-        spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
+        spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit, &mut specs);
     }
+    trees.want = specs;
+    trees.dirty = true;
+    trees.all_at_once = !crossing;
     let t_border = t2.elapsed().as_secs_f32() * 1000.;
     match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
@@ -3411,5 +3500,66 @@ mod tests {
                 assert!(in_picture(&camera, red) && in_picture(&camera, trainer), "{map} step {step}: RED or the trainer is out of the picture (eye {eye:?}, goal {goal:?})");
             }
         }
+    }
+    /// Area-change stutter, the walk a player takes: from Pallet Town up over its border into Route 1 by the game's own steps. The
+    /// border fill's trees the player had before the border are the trees the map beyond wants too (a tree is the owner map's own
+    /// cell), so the crossing frame makes at most a frame's budget of them (each is a scene the scene spawner makes in that frame:
+    /// the 21-30 ms of the measured notes), the rest follow over the next frames nearest first, and the end state is exactly the
+    /// trees wanted. Without keeping, every wanted tree was made in the crossing frame.
+    #[test]
+    fn a_border_walk_makes_at_most_a_frames_budget_of_trees_and_the_rest_follow() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scene = AssetId::<Scene>::default();
+        let wanted = |map: &str| -> Vec<(TreeKey, Vec3)> {
+            let (maps, around) = in_view(&world, map);
+            let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
+            super::world_fill::border_cells(&world, &drawn, &around, &|_| false, 3)
+                .into_iter()
+                .filter(|cell| cell.tree.is_some())
+                .map(|cell| {
+                    let id = around[cell.owner].0.as_str();
+                    ((map_tag(id), cell.local.0, cell.local.1, scene), Vec3::new(cell.at.0 as f32 + 0.5, 0., cell.at.1 as f32 + 0.5))
+                })
+                .collect()
+        };
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        game.position = Cell(12, 4);
+        let before = wanted("pallet");
+        let mut held: Vec<TreeKey> = before.iter().map(|w| w.0).collect();
+        let up = firered_native_prototype::Input { direction: Some(Cell(0, -1)), run: false, interact: false };
+        for _ in 0..600 {
+            if game.map != "pallet" {
+                break;
+            }
+            game.tick(&world, up);
+        }
+        assert_eq!(game.map, "route1", "the walk crosses the border");
+        let after = wanted(&game.map);
+        let here = Vec3::new(game.position.0 as f32, 0., game.position.1 as f32);
+        let plan = tree_plan(&held, &after, here, TREES_PER_FRAME);
+        assert!(after.len() > 4 * TREES_PER_FRAME, "Route 1 has a fill of trees worth keeping: {}", after.len());
+        assert!(plan.make.len() <= TREES_PER_FRAME, "the crossing frame makes {} trees", plan.make.len());
+        assert!(plan.keep.len() > after.len() / 4, "trees kept {} of {} wanted", plan.keep.len(), after.len());
+        eprintln!("border trees: {} wanted at Pallet Town, {} wanted on Route 1; at the crossing {} kept, {} made now (without keeping: {})", before.len(), after.len(), plan.keep.len(), plan.make.len(), after.len());
+        // The frames after the crossing: apply the plan until every wanted tree stands.
+        let mut frames = 0;
+        let mut plan = plan;
+        loop {
+            let mut next: Vec<TreeKey> = plan.keep.iter().map(|(n, _)| held[*n]).collect();
+            next.extend(plan.make.iter().map(|i| after[*i].0));
+            held = next;
+            frames += 1;
+            if plan.done {
+                break;
+            }
+            plan = tree_plan(&held, &after, here, TREES_PER_FRAME);
+            assert!(plan.make.len() <= TREES_PER_FRAME && frames < 2000);
+        }
+        let mut have = held.clone();
+        let mut want: Vec<TreeKey> = after.iter().map(|w| w.0).collect();
+        have.sort_by_key(|k| (k.0, k.1, k.2));
+        want.sort_by_key(|k| (k.0, k.1, k.2));
+        eprintln!("border trees: all stand after {frames} frames");
+        assert_eq!(have, want, "after {frames} frames exactly the wanted trees stand");
     }
 }
