@@ -1525,7 +1525,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     ground_cover = lambda x, z, g=heights: terrain.sample(g['res'], g['grid'], x, z)
     whole = {(x, z) for z, row in enumerate(heights['cover']) for x, v in enumerate(row) if v >= 1.0}
     lowered = {}
-    for x, z in wall_faces.bare_cells(fm, wall_faces.whole_cells(wall_faces.drawn_samples(
+    # A cave (MAP_TYPE_UNDERGROUND) keeps its released look in this release: its bare sides are for the look release of its own boulders.
+    for x, z in () if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' else wall_faces.bare_cells(fm, wall_faces.whole_cells(wall_faces.drawn_samples(
             [(p, t) for p, t in node_tris if not world_fit.walk_through(p)], ground_cover), whole)):
         if heights['cover'][z][x] >= 0.5:
             lowered[(x, z)] = heights['cover'][z][x]
@@ -1730,6 +1731,8 @@ def write_walls(out, mids=None, log=print):
             continue
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
         fm = maps[mid]
+        if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+            continue                                              # caves keep their released look (see main: lowered)
         if manifest[mid].get('cave'):
             fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
         cells = wall_faces.write_walls(out, mid, manifest[mid], fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)

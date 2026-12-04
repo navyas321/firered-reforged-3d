@@ -200,11 +200,14 @@ pub const SPILL: f32 = 0.22;
 /// The scale of a bush filler (presentation.rs): Let's Go's small tree at 0.48.
 pub const BUSH_SCALE: f32 = 0.48;
 
-/// In a cave (MAP_TYPE_UNDERGROUND) the filler of a blocked cell is a block of the kit's rock that stays in its cell
-/// (x, y, z in tiles, before the size and jitter), never a plant.
-pub const ROCK_SIZE: [f32; 3] = [0.86, 0.8, 0.86];
+/// A cave (MAP_TYPE_UNDERGROUND) keeps its released look in this release (its fillers are as they were: the small tree at
+/// CAVE_BUSH_SCALE, reaching CAVE_BUSH_REACH, moving up to CAVE_SHIFT from a building; its invisible walls are for the look
+/// release of the cave's own boulders).
+pub const CAVE_BUSH_SCALE: f32 = 0.6;
+pub const CAVE_BUSH_REACH: f32 = 0.7;
+pub const CAVE_SHIFT: f32 = 0.45;
 
-/// Whether a map is a cave: its fillers are rocks.
+/// Whether a map is a cave.
 pub fn is_cave(m: &Map) -> bool {
     m.map_type == "MAP_TYPE_UNDERGROUND"
 }
@@ -213,27 +216,28 @@ pub fn is_cave(m: &Map) -> bool {
 /// drawn box (x0, x1, z0, z1; M1: no undergrowth inside a building). It moves away from a box it would reach into, by
 /// up to 0.3 of a tile, and is made smaller when that is not enough or when its crown would reach more than SPILL
 /// past its cell.
-pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]]) -> (f32, f32, f32) {
+pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool) -> (f32, f32, f32) {
     let (mut x, mut z) = (cell.0 as f32, cell.1 as f32);
-    const SHIFT: f32 = 0.3;
+    // A cave's bush is as it was (no spill cap).
+    let (reach, shift, spill) = if cave { (CAVE_BUSH_REACH, CAVE_SHIFT, f32::MAX / 4.) } else { (BUSH_REACH, 0.3, SPILL) };
     for b in boxes {
         let [x0, x1, z0, z1] = *b;
         // The box beside the cell along one axis (the cell's centre is outside the box).
-        let over_z = z > z0 - BUSH_REACH && z < z1 + BUSH_REACH;
-        let over_x = x > x0 - BUSH_REACH && x < x1 + BUSH_REACH;
-        if over_z && x < x0 && x0 - x < BUSH_REACH {
-            x = (x0 - BUSH_REACH).max(cell.0 as f32 - SHIFT);
-        } else if over_z && x > x1 && x - x1 < BUSH_REACH {
-            x = (x1 + BUSH_REACH).min(cell.0 as f32 + SHIFT);
-        } else if over_x && z < z0 && z0 - z < BUSH_REACH {
-            z = (z0 - BUSH_REACH).max(cell.1 as f32 - SHIFT);
-        } else if over_x && z > z1 && z - z1 < BUSH_REACH {
-            z = (z1 + BUSH_REACH).min(cell.1 as f32 + SHIFT);
+        let over_z = z > z0 - reach && z < z1 + reach;
+        let over_x = x > x0 - reach && x < x1 + reach;
+        if over_z && x < x0 && x0 - x < reach {
+            x = (x0 - reach).max(cell.0 as f32 - shift);
+        } else if over_z && x > x1 && x - x1 < reach {
+            x = (x1 + reach).min(cell.0 as f32 + shift);
+        } else if over_x && z < z0 && z0 - z < reach {
+            z = (z0 - reach).max(cell.1 as f32 - shift);
+        } else if over_x && z > z1 && z - z1 < reach {
+            z = (z1 + reach).min(cell.1 as f32 + shift);
         }
     }
     let gap = boxes.iter().map(|b| box_gap(x, z, b)).fold(f32::MAX, f32::min);
     let off = (x - cell.0 as f32).abs().max((z - cell.1 as f32).abs());
-    (x, z, (gap / BUSH_REACH).clamp(0.3, 1.).min((0.5 + SPILL - off) / BUSH_REACH))
+    (x, z, (gap / reach).clamp(0.3, 1.).min((0.5 + spill - off) / reach))
 }
 
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
@@ -1116,13 +1120,13 @@ mod tests {
         // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north a little and is smaller;
         // one far from it stands in its cell at full size.
         let house = [[4.5, 9.7, 4.35, 7.9]];
-        let (x, z, s) = bush_spot(Cell(7, 4), &house);
+        let (x, z, s) = bush_spot(Cell(7, 4), &house, false);
         assert_eq!(x, 7.);
         assert!((z - 3.79).abs() < 1e-4, "{z}");
         assert!(z + BUSH_REACH * s <= 4.35 + 1e-4, "clear of the box: {z} {s}");
-        assert_eq!(bush_spot(Cell(1, 1), &house), (1., 1., 1.));
+        assert_eq!(bush_spot(Cell(1, 1), &house, false), (1., 1., 1.));
         // Beside the box's east side.
-        let (x, _, s) = bush_spot(Cell(10, 6), &house);
+        let (x, _, s) = bush_spot(Cell(10, 6), &house, false);
         assert!(x - BUSH_REACH * s >= 9.7 - 1e-4, "{x} {s}");
     }
 

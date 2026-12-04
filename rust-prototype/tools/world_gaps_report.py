@@ -416,31 +416,33 @@ _bush = {}
 BUSH_REACH = 0.56  # world_fill.rs
 SPILL = 0.22  # world_fill.rs
 BUSH_SCALE = 0.48  # world_fill.rs
-ROCK_SIZE = (0.86, 0.8, 0.86)  # world_fill.rs: a cave's filler, a block of kit rock
+CAVE_BUSH_SCALE = 0.6  # world_fill.rs: a cave keeps its released look
+CAVE_BUSH_REACH = 0.7
+CAVE_SHIFT = 0.45
 
 
 def box_gap(x, z, b):
     return max(max(b[0] - x, x - b[1], 0.0), max(b[2] - z, z - b[3], 0.0))
 
 
-def bush_spot(cell, boxes):
+def bush_spot(cell, boxes, cave=False):
     """world_fill.rs bush_spot: where a bush filler stands and its size, clear of every building box."""
     x, z = float(cell[0]), float(cell[1])
-    shift = 0.3
+    reach, shift, spill = (CAVE_BUSH_REACH, CAVE_SHIFT, 1e9) if cave else (BUSH_REACH, 0.3, SPILL)
     for x0, x1, z0, z1 in boxes:
-        over_z = z0 - BUSH_REACH < z < z1 + BUSH_REACH
-        over_x = x0 - BUSH_REACH < x < x1 + BUSH_REACH
-        if over_z and x < x0 and x0 - x < BUSH_REACH:
-            x = max(x0 - BUSH_REACH, cell[0] - shift)
-        elif over_z and x > x1 and x - x1 < BUSH_REACH:
-            x = min(x1 + BUSH_REACH, cell[0] + shift)
-        elif over_x and z < z0 and z0 - z < BUSH_REACH:
-            z = max(z0 - BUSH_REACH, cell[1] - shift)
-        elif over_x and z > z1 and z - z1 < BUSH_REACH:
-            z = min(z1 + BUSH_REACH, cell[1] + shift)
+        over_z = z0 - reach < z < z1 + reach
+        over_x = x0 - reach < x < x1 + reach
+        if over_z and x < x0 and x0 - x < reach:
+            x = max(x0 - reach, cell[0] - shift)
+        elif over_z and x > x1 and x - x1 < reach:
+            x = min(x1 + reach, cell[0] + shift)
+        elif over_x and z < z0 and z0 - z < reach:
+            z = max(z0 - reach, cell[1] - shift)
+        elif over_x and z > z1 and z - z1 < reach:
+            z = min(z1 + reach, cell[1] + shift)
     gap = min([box_gap(x, z, b) for b in boxes] or [1e9])
     off = max(abs(x - cell[0]), abs(z - cell[1]))
-    return x, z, min(max(gap / BUSH_REACH, 0.3), 1.0, (0.5 + SPILL - off) / BUSH_REACH)
+    return x, z, min(max(gap / reach, 0.3), 1.0, (0.5 + spill - off) / reach)
 
 
 def piece_samples(assets, name, px, pz, scale, yaw, low=False, yscale=None):
@@ -471,11 +473,7 @@ def bush_samples(assets, x, z, ground, size=1.0, place=None, low=False, cave=Fal
     seed = abs(x * 29 + z * 13)
     px, pz = place if place else (x, z)
     jitter = 0.92 + (seed % 5) * 0.04
-    if cave:
-        # D-260: a cave shows rock, never a plant: a block of kit rock (presentation.rs spawn_fillers), taken as its square.
-        h = ROCK_SIZE[0] * size * jitter / 2
-        return rect_samples(px - h, pz - h, px + h, pz + h)
-    return piece_samples(assets, 'tree3', px, pz, BUSH_SCALE * size * jitter, (seed % 12) * 0.52, low)
+    return piece_samples(assets, 'tree3', px, pz, (CAVE_BUSH_SCALE if cave else BUSH_SCALE) * size * jitter, (seed % 12) * 0.52, low)
 
 
 def kit_tree_samples(assets, ax, az, px, pz, low=False):
@@ -676,9 +674,9 @@ def main(argv=None):
         walls = {tuple(c) for c in json.load(open(wfile, encoding='utf-8'))['cells']} if i in lg and os.path.exists(wfile) else set()
         for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred):
             if kind == 'bush':
-                bx, bz, size = bush_spot((x, z), bxs)
-                filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3)))
                 cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+                bx, bz, size = bush_spot((x, z), bxs, cave)
+                filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))
                 piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)
                 low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True, cave=cave)
             else:
