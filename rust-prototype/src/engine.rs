@@ -2375,7 +2375,18 @@ fn run_called_move(b: &mut Battle, data: &BattleData, r: &mut Run, actor: usize,
     Ok(())
 }
 
+/// A double battle's branch of an effect that is not on the engine yet (D-5): a named error, never a single battle's answer.
+fn doubles_not_built(b: &Battle, r: &Run, what: &str) -> Result<(), String> {
+    if b.double {
+        return Err(format!("{}: {what} has a double battle branch (a target other than the one foe) that is not on the engine yet", r.move_id));
+    }
+    Ok(())
+}
+
 fn called_move_target(b: &mut Battle, data: &BattleData, actor: usize, move_id: &str) -> Result<usize, String> {
+    if b.double && data.moves.get(move_id).is_some_and(|m| m.target != "MOVE_TARGET_USER") {
+        return Err(format!("{move_id}: a called move's target in a double battle (GetMoveTarget's draw, battle_util.c 3066-3085) is not on the engine yet"));
+    }
     match data.moves.get(move_id).map(|m| m.target.as_str()) {
         Some("MOVE_TARGET_USER") => Ok(actor),
         Some("MOVE_TARGET_SELECTED") => {
@@ -2801,6 +2812,10 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         // move's 5325/4096 (data/abilities.ts 5068-5079), MEGA LAUNCHER a pulse move's 1.5 (2547-2558).
         let flag = |f: &str| data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|x| x == f));
         let ability = b.mons[actor].ability;
+        // HELPING HAND (Showdown data/moves.ts helpinghand, onBasePower chainModify(1.5)): the base power times 1.5.
+        if b.helping_hand[actor] {
+            power = battle::modern_modify(u32::from(power), 3, 2) as u16;
+        }
         // TECHNICIAN (data/abilities.ts technician, the first of these by its priority): a power of 60 or less, as it
         // stands now, gets 1.5.
         if ability == 101 && power <= 60 {
@@ -3521,7 +3536,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 // The end of Cmd_attackcanceler (battle_script_commands.c 896-905): a protected target makes the
                 // move miss (CURSE only for a GHOST, a two-turn move only on its second turn); the multi-turn move
-                // ends. No double battle (LIGHTNING ROD) yet.
+                // ends.
                 // MAGIC COAT (868-874): the target's bounceMove and a FLAG_MAGIC_COAT_AFFECTED move: a PRESSURE user
                 // takes one more PP of the target's MAGIC COAT (PressurePPLose), the bounce is used up, and
                 // BattleScript_MagicCoatBounce runs (BattleScriptPushCursor: attackcanceler again after it, with the
@@ -3552,6 +3567,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.steal_move[other] = false;
                     r.scr = other;
                     then(&mut r, Then::CursorCall("BattleScript_SnatchedMove"))?;
+                    continue;
+                }
+                // LIGHTNING ROD (888-894): a move drawn to this target by its ability says so (BattleScript_TookAttack: the
+                // attack string, "X's LIGHTNING ROD took the attack!"), once; the ability is recorded for battler 0's side.
+                if b.lightning_rod_redirected[r.foe] {
+                    b.lightning_rod_redirected[r.foe] = false;
+                    record_ability(b, r.foe, 31);
+                    then(&mut r, Then::CursorCall("BattleScript_TookAttack"))?;
                     continue;
                 }
                 let two_turns = matches!(
@@ -3837,6 +3860,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // CHARGE doubles the user's ELECTRIC move (1217-1218).
                 if b.mons[actor].status3 & STATUS3_CHARGED_UP != 0 && r.mv.move_type == 13 {
                     r.damage *= 2;
+                }
+                // HELPING HAND (1219-1220): the damage times 15 / 10. The newest games' is a base-power modifier (calculate_base_damage).
+                if b.helping_hand[actor] && !b.modern_details {
+                    r.damage = r.damage * 15 / 10;
                 }
             }
             // Cmd_adjustnormaldamage: ApplyRandomDmgMultiplier (a draw every time; 85 to 100 percent of a damage that
@@ -4521,21 +4548,41 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.choiced_move = Default::default();
                 }
             }
-            // Cmd_setforcedtarget: in a single battle FOLLOW ME draws nothing that was not already coming. MB-8: the
-            // newest games fail it outside a double battle (Showdown followme onTry: activePerHalf > 1).
+            // Cmd_setforcedtarget (battle_script_commands.c 8702-8707): the user's side's followmeTimer is 1 and its target the user:
+            // the foes' MOVE_TARGET_SELECTED moves aim at it for the rest of the turn (HandleAction_UseMove, battle_main.c 4026-4033;
+            // the counter-moves and COPYCAT-likes read it too, 6076, 7579, 7603). In a single battle it draws nothing that was not
+            // already coming. MB-8: the newest games fail it outside a double battle (Showdown followme onTry: activePerHalf > 1).
             "setforcedtarget" => {
-                if b.modern_details {
+                if b.modern_details && !b.double {
                     r.out.result |= FAILED;
                     jump(&mut r, "BattleScript_ButItFailed")?;
+                } else {
+                    b.follow_me[battle::side_of(actor)] = Some(actor);
                 }
             }
-            // Cmd_trysethelpinghand (HELPING HAND): only in a double battle, for the partner; one battler a side fails it.
-            "trysethelpinghand" => jump(&mut r, arg(0))?,
+            // Cmd_trysethelpinghand (8779-8795): the target is the user's partner (position ^ BIT_FLANK); in a double battle, with the
+            // partner's place not absent and neither it nor the user already helped, the partner's helpingHand is set (its move's
+            // damage is 1.5 times, damagecalc 1219-1220); else it fails. Only the absent flag is read: not whether the partner has
+            // moved already (that is Showdown's rule, data/moves.ts helpinghand onTryHit, not the decomp's) and not its HP.
+            "trysethelpinghand" => {
+                if b.double {
+                    let partner = battle::partner(actor);
+                    r.foe = partner;
+                    if !b.absent[partner] && !b.helping_hand[actor] && !b.helping_hand[partner] {
+                        b.helping_hand[partner] = true;
+                    } else {
+                        jump(&mut r, arg(0))?;
+                    }
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // Cmd_assistattackselect (9100-9140, ASSIST): every move of the user's party but the one in battle, in party
             // order (a fainted one's too; IsInvalidForSleepTalkOrAssist and sMovesForbiddenToCopy left out), and one
             // drawn: (Random() & 0xFF) x their number >> 8; none fails it (BattleScript_ButItFailedPpReduce). The
             // "used" line may be said again; the target is the foe (one battler a side).
             "assistattackselect" => {
+                doubles_not_built(b, &r, "ASSIST")?;
                 const INVALID: [&str; 4] = ["MOVE_SLEEP_TALK", "MOVE_ASSIST", "MOVE_MIRROR_MOVE", "MOVE_METRONOME"];
                 const FORBIDDEN: [&str; 18] = FORBIDDEN_TO_COPY;
                 let pool: Vec<String> = b.party_order[battle::side_of(actor)]
@@ -5524,6 +5571,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Modern (MB-1, the pinned source's brickbreak onTryHit: only when the target is not immune to it): a target
             // the move's type has no effect on keeps its screens.
             "removelightscreenreflect" => {
+                doubles_not_built(b, &r, "BRICK BREAK")?;
                 let side = battle::opposite(actor);
                 let immune = b.modern_details
                     && type_table(data)?.iter().any(|&(atk, def, mul)| atk == r.mv.move_type && b.mons[side].types.contains(&def) && mul == 0);
@@ -5571,6 +5619,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // E-1b SPIKES. Cmd_trysetspikes (8110-8125): three layers on the foe's side, then it fails.
             "trysetspikes" => {
+                doubles_not_built(b, &r, "SPIKES")?;
                 let side = battle::opposite(actor);
                 // D-374, family 2 (CF-1, CF-2): a row's side condition in place of SPIKES' layer; it fails while up.
                 if let Some(name) = data.moves.get(&r.move_id).and_then(|m| m.side_condition.clone()) {
@@ -5608,6 +5657,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // counted from 3; none, it fails. First PressurePPLoseOnUsingPerishSong (8153; battle_util.c 137-165): one
             // more PP off the user's PERISH SONG for each other battler with PRESSURE.
             "trysetperishsong" => {
+                doubles_not_built(b, &r, "PERISH SONG")?;
                 if b.mons[battle::opposite(actor)].ability == 46 {
                     if let Some(j) = b.mons[actor].moves.iter().position(|m| m == "MOVE_PERISH_SONG") {
                         if let Some(pp) = b.mons[actor].pp.get_mut(j) {
@@ -5777,6 +5827,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_trysetsnatch (9160-9172): moving last it jumps (fails), else its steal is up for the rest of the turn.
             "trysetsnatch" => {
+                doubles_not_built(b, &r, "SNATCH")?;
                 r.no_pressure = true; // 9162
                 if !r.foe_moves_later {
                     jump(&mut r, arg(0))?;
@@ -5807,6 +5858,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_trysetmagiccoat (9144-9157): the user is its own target; moving last it jumps (fails), else its
             // bounce is up for the rest of the turn.
             "trysetmagiccoat" => {
+                doubles_not_built(b, &r, "MAGIC COAT")?;
                 r.no_pressure = true; // 9147
                 r.foe = actor;
                 if !r.foe_moves_later {
@@ -5825,6 +5877,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // more PP of IMPRISON (PressurePPLoseOnUsingImprison, battle_util.c 105-134), and IMPRISON is set when
             // the user shares a move with the other side, or it fails (generation 3).
             "tryimprison" => {
+                doubles_not_built(b, &r, "IMPRISON")?;
                 let other = battle::opposite(actor);
                 if b.mons[actor].status3 & battle::STATUS3_IMPRISONED_OTHERS != 0 {
                     jump(&mut r, arg(0))?;
@@ -6770,18 +6823,29 @@ const STATUS3_TRACE: u32 = 1 << 20;
 /// INTIMIDATE1 at the battle's start (battle_main.c 2890) and after each action (HandleFaintedMonActions, battle_util.c
 /// 1210), which is how one sent in acts; again while one takes.
 fn trace(b: &mut Battle, data: &BattleData) -> Result<(), String> {
-    while let Some(i) = b.battlers().find(|&i| {
-        let t = battle::opposite(i);
-        b.mons[i].ability == 36 && b.mons[i].status3 & STATUS3_TRACE != 0 && b.mons[t].ability != 0 && b.mons[t].hp != 0
-    }) {
-        let t = battle::opposite(i);
+    // The foes TRACE can copy from: those with an ability and HP (ABILITYEFFECT_TRACE, battle_util.c 2231-2282): the left one is
+    // `side`, the right `side + 2` (BIT_FLANK).
+    let copyable = |b: &Battle, i: usize| -> Vec<usize> {
+        let side = battle::side_of(i) ^ 1;
+        let foes: &[usize] = if b.double { &[0, 2] } else { &[0] };
+        foes.iter().map(|&flank| side + flank).filter(|&t| b.mons[t].ability != 0 && b.mons[t].hp != 0).collect()
+    };
+    while let Some(i) = b.battlers().find(|&i| b.mons[i].ability == 36 && b.mons[i].status3 & STATUS3_TRACE != 0 && !copyable(b, i).is_empty()) {
+        // A double battle with both foes valid draws one: (Random() & 1) * 2 | side (2245-2250).
+        let found = copyable(b, i);
+        let t = if found.len() == 2 {
+            let flank = usize::from(b.rng.told("trace:0-1", |v| v.as_u64().unwrap_or(0) as u16) & 1) * 2;
+            battle::side_of(i) ^ 1 | flank
+        } else {
+            found[0]
+        };
         let ability = b.mons[t].ability;
         b.mons[i].ability = ability;
         b.mons[i].status3 &= !STATUS3_TRACE;
         let mut r = script_run(data, "BattleScript_TraceActivates", i, 0)?;
         r.scr = i;
         let name = b.mons[t].name.to_uppercase();
-        r.buff1 = if t == 0 { name } else if b.is_wild { format!("Wild {name}") } else { format!("Foe {name}") };
+        r.buff1 = if battle::side_of(t) == 0 { name } else if b.is_wild { format!("Wild {name}") } else { format!("Foe {name}") };
         r.buff2 = data.abilities.get(usize::from(ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "));
         interpret(b, data, r, 0)?;
     }
@@ -7403,6 +7467,82 @@ mod tests {
         battle_start(&mut b, &all).unwrap();
         assert_eq!(b.mons.iter().map(|m| m.stages[0]).collect::<Vec<_>>(), vec![6, 5, 6, 5], "{:?}", b.log);
         assert_eq!(said(&b, "cuts"), 2, "{:?}", b.log);
+    }
+
+    /// D-5 (design R-2-double-battles, B-6): FOLLOW ME on the player's right side draws BOTH foes' single-target moves to its user
+    /// for the turn (Cmd_setforcedtarget, battle_script_commands.c 8702-8707; HandleAction_UseMove, battle_main.c 4026-4033: only
+    /// MOVE_TARGET_SELECTED moves, and not the user's own side's), and the timer is gone the next turn (TurnValuesCleanUp, 3653).
+    /// HELPING HAND (8779-8795) makes the partner's move's damage 1.5 times (1219-1220) and fails with the partner's place empty.
+    /// LIGHTNING ROD (battle_main.c 4034-4090; 888-894) draws an ELECTRIC move aimed at the other foe to its holder, which says it
+    /// "took the attack".
+    #[test]
+    fn follow_me_draws_both_foes_moves() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        // Battlers: 0 PIKACHU and 2 PIDGEY (the player's), 1 RATTATA and 3 SPEAROW (the foes). `second` is battler 2's two moves.
+        let build = |first: &str, second: [&str; 2]| {
+            let player = vec![mon(&d, "Pikachu", 30, &[first, "MOVE_POUND"], &all), mon(&d, "Pidgey", 30, &second, &all)];
+            let foes = vec![mon(&d, "Rattata", 30, &["MOVE_POUND"], &all), mon(&d, "Spearow", 30, &["MOVE_POUND"], &all)];
+            let mut b = Battle::from_double(&d, player, foes, 21).unwrap();
+            for (i, speed) in [40, 60, 80, 20].into_iter().enumerate() {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3], b.mons[i].ability) = (999, 999, speed, 0);
+            }
+            b
+        };
+        let act = |slot: usize, target: usize| battle::DoubleAction::Move { slot, target: Some(target) };
+        let fixed = || {
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]));
+        };
+        let lost = |b: &Battle, i: usize| 999 - b.mons[i].hp;
+        let said = |b: &Battle, word: &str| b.log.iter().filter(|l| l.contains(word)).count();
+        // Turn 1: PIDGEY uses FOLLOW ME (priority +3, first); both foes aim POUND at PIKACHU and hit PIDGEY; PIKACHU's own POUND at
+        // RATTATA is not drawn. Turn 2: no FOLLOW ME, the same aims land where they were aimed.
+        fixed();
+        let mut b = build("MOVE_POUND", ["MOVE_FOLLOW_ME", "MOVE_POUND"]);
+        b.play_double(&d, [act(0, 1), act(0, 0), act(0, 0), act(0, 0)]).unwrap();
+        assert_eq!(said(&b, "became the center of attention"), 1, "{:?}", b.log);
+        assert_eq!((lost(&b, 0), lost(&b, 1) > 0, lost(&b, 3)), (0, true, 0), "{:?}", b.log);
+        assert!(lost(&b, 2) > 0 && said(&b, "RATTATA used POUND") == 1 && said(&b, "SPEAROW used POUND") == 1, "both foes hit PIDGEY: {:?}", b.log);
+        assert_eq!(b.follow_me, [Some(2), None], "the timer is the player side's, for the turn");
+        let before = lost(&b, 2);
+        b.play_double(&d, [act(0, 1), act(0, 0), act(1, 3), act(0, 0)]).unwrap();
+        assert_eq!(b.follow_me, [None, None], "gone with the turn (TurnValuesCleanUp)");
+        assert!(lost(&b, 0) > 0 && lost(&b, 2) == before, "the foes' POUNDs land on PIKACHU now: {:?}", b.log);
+        let _ = battle::untell();
+
+        // HELPING HAND: PIKACHU's (+5) goes first; PIDGEY's POUND at RATTATA does about 1.5 times what it does without it, and
+        // the partner's place empty fails it.
+        let pound_at_rattata = |helped: bool| {
+            fixed();
+            // Without it PIKACHU uses TAIL WHIP on SPEAROW (no damage, and RATTATA's defense is not touched).
+            let mut b = build(if helped { "MOVE_HELPING_HAND" } else { "MOVE_TAIL_WHIP" }, ["MOVE_POUND", "MOVE_POUND"]);
+            b.play_double(&d, [act(0, if helped { 2 } else { 3 }), act(0, 0), act(0, 1), act(0, 2)]).unwrap();
+            let _ = battle::untell();
+            (lost(&b, 1), b)
+        };
+        let ((plain, _), (helped, hb)) = (pound_at_rattata(false), pound_at_rattata(true));
+        assert!(plain > 0 && helped.abs_diff(plain * 3 / 2) <= 3 && helped > plain, "plain {plain}, helped {helped}: {:?}", hb.log);
+        assert!(said(&hb, "help") >= 1, "{:?}", hb.log);
+        fixed();
+        let mut b = build("MOVE_HELPING_HAND", ["MOVE_POUND", "MOVE_POUND"]);
+        (b.mons[2].hp, b.absent[2]) = (0, true);
+        b.play_double(&d, [act(0, 2), act(0, 0), battle::DoubleAction::Nothing, act(0, 0)]).unwrap();
+        let _ = battle::untell();
+        assert!(said(&b, "But it failed!") >= 1 && b.helping_hand == [false; 4], "{:?}", b.log);
+
+        // LIGHTNING ROD on SPEAROW: PIKACHU's THUNDER SHOCK aimed at RATTATA goes to SPEAROW, which says it took the attack.
+        fixed();
+        let mut b = build("MOVE_THUNDER_SHOCK", ["MOVE_POUND", "MOVE_POUND"]);
+        b.mons[3].ability = 31;
+        b.play_double(&d, [act(0, 1), act(0, 0), act(0, 0), act(0, 0)]).unwrap();
+        let _ = battle::untell();
+        assert!(lost(&b, 3) > 0 && lost(&b, 1) == 0, "{:?}", b.log);
+        assert_eq!(said(&b, "took the attack"), 1, "{:?}", b.log);
     }
 
     /// Held items part 5 (D-275), Cmd_getexp in a battle the engine plays: with an EXP SHARE on the bench, the one in

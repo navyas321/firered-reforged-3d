@@ -2341,6 +2341,19 @@ pub struct Battle {
     /// uses is taken and used by i instead).
     #[serde(default)]
     pub steal_move: Each<bool>,
+    /// gProtectStructs[i].helpingHand (battle_script_commands.c 8779-8795): HELPING HAND is up for battler i this turn, its
+    /// move's damage times 1.5 (1219-1220, 1236-1237).
+    #[serde(default)]
+    pub helping_hand: Each<bool>,
+    /// gSideTimers[side].followmeTimer and followmeTarget (battle_script_commands.c 8703-8706): FOLLOW ME was used on this side this
+    /// turn, by this battler; the foes' MOVE_TARGET_SELECTED moves aim at it (battle_main.c 4026-4034). The timer is cleared by
+    /// TurnValuesCleanUp (battle_main.c 3653-3654), at the start of each turn here.
+    #[serde(default)]
+    pub follow_me: Side<Option<usize>>,
+    /// gSpecialStatuses[i].lightningRodRedirected (battle_main.c 4089): a move was drawn to battler i by its LIGHTNING ROD this
+    /// action; Cmd_attackcanceler says it took the attack (battle_script_commands.c 888-894).
+    #[serde(default)]
+    pub lightning_rod_redirected: Each<bool>,
     /// gLastLandedMoves: the last move that landed on side i (MOVE_UNAVAILABLE as that name when one reached it
     /// without effect), gLastHitByType its type, gLastHitBy who used it. Set at MOVEEND_UPDATE_LAST_MOVES, cleared
     /// when side i's own action ends (HandleAction_ActionFinished) and when it comes in. CONVERSION 2 reads them.
@@ -2654,6 +2667,9 @@ impl Battle {
             came_in: Default::default(),
             bounce_move: [false; 4],
             steal_move: [false; 4],
+            helping_hand: [false; 4],
+            follow_me: [None; 2],
+            lightning_rod_redirected: [false; 4],
             last_landed: Default::default(),
             last_hit_type: [0; 4],
             last_hit_by: [None; 4],
@@ -2792,6 +2808,9 @@ impl Battle {
             end_turn_owed: false,
             bounce_move: [false; 4],
             steal_move: [false; 4],
+            helping_hand: [false; 4],
+            follow_me: [None; 2],
+            lightning_rod_redirected: [false; 4],
             last_landed: Default::default(),
             last_hit_type: [0; 4],
             last_hit_by: [None; 4],
@@ -2918,6 +2937,9 @@ impl Battle {
             end_turn_owed: false,
             bounce_move: [false; 4],
             steal_move: [false; 4],
+            helping_hand: [false; 4],
+            follow_me: [None; 2],
+            lightning_rod_redirected: [false; 4],
             last_landed: Default::default(),
             last_hit_type: [0; 4],
             last_hit_by: [None; 4],
@@ -3285,6 +3307,9 @@ impl Battle {
         self.protected = [false; 4];
         self.bounce_move = [false; 4];
         self.steal_move = [false; 4];
+        self.helping_hand = [false; 4];
+        self.follow_me = [None; 2];
+        self.lightning_rod_redirected = [false; 4];
         self.endured = [false; 4];
         self.physical_dmg = [0; 4];
         self.special_dmg = [0; 4];
@@ -4101,50 +4126,77 @@ impl Battle {
     /// battle's start sets it to 0 (battle_main.c 2280). Nothing in HandleAction_UseMove, Cmd_attackcanceler (819-880) or
     /// Cmd_accuracycheck (1003-1090) reads the target's HP, so only absence redirects; but a foe that faints in an action is
     /// handled right after it (`handle_double_faints`), so a place with nobody left is absent before the next action runs.
-    /// FOLLOW ME and LIGHTNING ROD come with D-5.
-    fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str) -> Result<usize, String> {
+    /// FOLLOW ME and LIGHTNING ROD (D-5), as HandleAction_UseMove picks the target (battle_main.c 4026-4112): a FOLLOW ME up on the
+    /// other side draws a MOVE_TARGET_SELECTED move to its user while that one has HP (4027-4033); with none up, an ELECTRIC move
+    /// aimed at another battler (every kind but MOVE_TARGET_USER, 4036-4037) goes to a foe with LIGHTNING ROD (the first in turn order, `order`, other than
+    /// the one it was aimed at, 4034-4090) unless the one aimed at has it; a FOLLOW ME whose user has fainted draws nothing and
+    /// blocks the LIGHTNING ROD branch too (the timer is still set, 4035). `electric` is the move row's type.
+    fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str, electric: bool, order: &[usize]) -> Result<usize, String> {
         let count = self.mons.len();
         let gone = |s: &Self, t: usize| s.absent[t];
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
-        match kind {
-            "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => Ok(actor),
-            "MOVE_TARGET_SELECTED" => {
-                let aimed = match chosen {
-                    Some(t) if t < count && t != actor => t,
-                    Some(t) => return Err(format!("{id}: battler {t} cannot be the target of battler {actor}'s move")),
-                    None => {
-                        // Random() % gBattlersCount until it is a foe that is not absent.
-                        let mut found = None;
-                        for _ in 0..256 {
-                            let t = usize::from(self.rng.next()) % count;
-                            if t != actor && side_of(t) != side_of(actor) && !gone(self, t) {
-                                found = Some(t);
-                                break;
-                            }
-                        }
-                        found.ok_or_else(|| format!("{id}: no target to draw"))?
-                    }
-                };
-                Ok(if !gone(self, aimed) {
-                    aimed
-                } else if side_of(aimed) != side_of(actor) {
-                    aimed ^ 2
-                } else {
-                    foe_or_flank(self, opposite(actor))
-                })
+        let foes = side_of(actor) ^ 1;
+        if kind == "MOVE_TARGET_SELECTED" {
+            if let Some(t) = self.follow_me[foes] {
+                if self.mons[t].hp != 0 {
+                    return Ok(t);
+                }
             }
+        }
+        // gBattleStruct->moveTarget[attacker]: where the choice aimed the move, before HandleAction_UseMove's absent-place change.
+        let aimed = match kind {
+            "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => return Ok(actor),
+            "MOVE_TARGET_SELECTED" => match chosen {
+                Some(t) if t < count && t != actor => t,
+                Some(t) => return Err(format!("{id}: battler {t} cannot be the target of battler {actor}'s move")),
+                None => {
+                    // GetMoveTarget (battle_util.c 3066-3085): Random() % gBattlersCount until it is a foe that is not absent. An
+                    // ELECTRIC move drawn while a foe has LIGHTNING ROD moves to the flank in that function: not built.
+                    if electric && self.battlers().any(|i| side_of(i) == foes && self.mons[i].ability == 31) {
+                        return Err(format!("{id}: GetMoveTarget's LIGHTNING ROD redirect for a drawn target (battle_util.c 3077-3085) is not on the engine yet"));
+                    }
+                    let mut found = None;
+                    for _ in 0..256 {
+                        let t = usize::from(self.rng.next()) % count;
+                        if t != actor && side_of(t) != side_of(actor) && !gone(self, t) {
+                            found = Some(t);
+                            break;
+                        }
+                    }
+                    found.ok_or_else(|| format!("{id}: no target to draw"))?
+                }
+            },
             // The foe at position (GetBattlerPosition(attacker) & BIT_SIDE) ^ BIT_SIDE (battle_util.c 3088-3094): that is always the
             // LEFT battler of the other side (0 or 1), whichever flank the user stands on (the design's "the foe at the same
-            // position" is not what the source computes); its flank when that one is absent. A move that hits many (BOTH,
-            // FOES_AND_ALLY) starts there too: its script walks on from it (MOVEEND_NEXT_TARGET's flank; Cmd_selectfirstvalidtarget
-            // and Cmd_tryexplosion find their own first target, battle_script_commands.c 8532, 6277).
-            "MOVE_TARGET_DEPENDS" | "MOVE_TARGET_OPPONENTS_FIELD" | "MOVE_TARGET_BOTH" | "MOVE_TARGET_FOES_AND_ALLY" => Ok(foe_or_flank(self, side_of(actor) ^ 1)),
-            // Either living foe: one random bit, a set bit the left one (battle_main.c 4083-4098).
+            // position" is not what the source computes). A move that hits many (BOTH, FOES_AND_ALLY) starts there too: its script
+            // walks on from it (MOVEEND_NEXT_TARGET's flank; Cmd_selectfirstvalidtarget and Cmd_tryexplosion find their own first
+            // target, battle_script_commands.c 8532, 6277).
+            "MOVE_TARGET_DEPENDS" | "MOVE_TARGET_OPPONENTS_FIELD" | "MOVE_TARGET_BOTH" | "MOVE_TARGET_FOES_AND_ALLY" => foes,
+            // Either living foe: one random bit, a set bit the left one (battle_main.c 4083-4098). (No ELECTRIC move has this target
+            // kind in FireRed, so the LIGHTNING ROD branch is left out.)
             "MOVE_TARGET_RANDOM" => {
                 let flank = if self.rng.next() & 1 != 0 { 0 } else { 2 };
-                Ok(foe_or_flank(self, opposite(actor) & 1 | flank))
+                return Ok(foe_or_flank(self, opposite(actor) & 1 | flank));
             }
-            other => Err(format!("{id}: the target kind {other} is not on the double battle engine")),
+            other => return Err(format!("{id}: the target kind {other} is not on the double battle engine")),
+        };
+        // battle_main.c 4034-4090.
+        if self.follow_me[foes].is_none() && electric && self.mons[aimed].ability != 31 {
+            let rod = order.iter().copied().find(|&i| side_of(i) != side_of(actor) && i != aimed && self.mons[i].ability == 31);
+            if let Some(i) = rod {
+                self.lightning_rod_redirected[i] = true;
+                return Ok(i);
+            }
+        }
+        match kind {
+            "MOVE_TARGET_SELECTED" => Ok(if !gone(self, aimed) {
+                aimed
+            } else if side_of(aimed) != side_of(actor) {
+                aimed ^ 2
+            } else {
+                foe_or_flank(self, opposite(actor))
+            }),
+            _ => Ok(foe_or_flank(self, aimed)),
         }
     }
     /// A turn of a double battle (D-3): the four battlers' actions, played in FireRed's order (SetActionsAndBattlersTurnOrder),
@@ -4223,7 +4275,8 @@ impl Battle {
             };
             let id = self.mons[actor].moves[slot].clone();
             let kind = all.moves.get(&id).map(|m| m.target.clone()).unwrap_or_default();
-            let target = self.double_target(actor, &kind, aimed[actor], &id)?;
+            let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
+            let target = self.double_target(actor, &kind, aimed[actor], &id, electric, &order)?;
             let later = target != actor && order[pos + 1..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
