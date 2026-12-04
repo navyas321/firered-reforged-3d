@@ -42,6 +42,12 @@ pub(super) struct NpcPart {
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
 }
+impl Art {
+    /// Whether this material is the one a ledge's lip is drawn with (a battle on the world hides the lips near its lens).
+    pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
+        self.kit_lip == *material
+    }
+}
 #[derive(Resource)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
@@ -1836,7 +1842,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             if inside {
                 if tile == b'X' && !beam_cells.contains(&Cell(x as i32, z as i32)) {
                     // All four sides exist; front and side walls are low cutaways for playability.
-                    let height = if z == 0 { 2.8 } else { 0.55 };
+                    let height = if z == 0 { 2.8 } else { firered_native_prototype::rooms::BLOCK_HIGH };
                     block(
                         c,
                         &a,

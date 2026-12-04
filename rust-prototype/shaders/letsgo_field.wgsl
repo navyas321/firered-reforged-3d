@@ -42,6 +42,7 @@
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::PbrInput,
     mesh_view_bindings as view_bindings,
+    mesh_view_bindings::globals,
     mesh_view_types,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
     shadows,
@@ -63,12 +64,42 @@ struct LgParams {
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
     white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
+    // A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show, y how far they have scrolled
+    // (metres), z one tile's length (metres), w 1 for the downward arrows; then the field, the arrows' edge and their middle.
+    stripe: vec4<f32>,
+    stripe_field: vec4<f32>,
+    stripe_edge: vec4<f32>,
+    stripe_middle: vec4<f32>,
+}
+
+// The tile of FireRed's stat stripes (graphics/battle_anims/masks/stat.png, 32 by 32 pixels, two arrows across): a field with
+// arrows pointing up (or down), an edge round each and a lighter middle. Drawn here as the arrow shape, in the palette's own colours.
+fn stat_stripes(uv: vec2<f32>, down: bool) -> vec3<f32> {
+    let x = fract(uv.x * 2.0) * 16.0;
+    var y = fract(uv.y) * 32.0;
+    if (down) {
+        y = 32.0 - y;
+    }
+    let d = abs(x - 8.0);
+    var m = -1.0;
+    if (d <= 8.0) {
+        let line = 4.0 + 1.1 * d;
+        m = min(y - line, line + 8.0 - y);
+    }
+    m = max(m, min(2.5 - d, min(y - 4.0, 26.0 - y)));
+    var col = lg.stripe_field.rgb;
+    if (m > 0.0) {
+        col = mix(lg.stripe_edge.rgb, lg.stripe_middle.rgb, smoothstep(0.0, 3.0, m));
+    }
+    return col;
 }
 
 // S-12: ONE buffer shared by every field material (letsgo_material::fade writes it once a frame, no material changes).
 struct FadeData {
     a: vec4<f32>, // xyz the camera's eye, w the fade's strength
     b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
+    c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
+    d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -78,6 +109,13 @@ struct FadeData {
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var t1_smp: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var t3_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var t3_smp: sampler;
+// Gas (KIND_GAS): t2 = the mask atlas (Mask0Texture), t4 and t5 = the fill's two smoke textures.
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var t2_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var t2_smp: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var t4_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var t4_smp: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var t5_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var t5_smp: sampler;
 
 // Texture-present bits (1 << slot) and switches; must match src/letsgo_material.rs.
 const F_T1: u32 = 2u;
@@ -90,9 +128,25 @@ const F_CLASSIC_COLOUR: u32 = 32768u;
 const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
 const F_PAINTED_DARKS: u32 = 262144u;
+const F_GRASS: u32 = 524288u;
+// The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
+// the colour-pop rule below is theirs.
+const F_POKEMON: u32 = 262144u;
 const KIND_TREE: u32 = 3u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
+const KIND_GAS: u32 = 10u;
+const F_T2: u32 = 4u;
+const F_T4: u32 = 16u;
+const F_T5: u32 = 32u;
+// Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
+// speeds in texture widths per second (slow, in different directions).
+const GAS_ALPHA: f32 = 0.95;
+const GAS_GAIN: f32 = 1.6;
+// The near side of the gas shell: this see-through against its far side.
+const GAS_NEAR_SIDE: f32 = 0.2;
+const GAS_SPEED_A: vec2<f32> = vec2<f32>(0.035, -0.06);
+const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
 const PI: f32 = 3.141592653589793;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // In a cast shadow a surface reads at most this far round the light table (the shadow-colour band).
@@ -159,17 +213,55 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
 // Classic with coloured shade (BL-2954): the classic colour `c` keeps its brightness (luminance) at
 // every pixel and takes its hue and saturation from the colour texture, richer where the surface turns
 // from the sun.
-fn classic_colour(c: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
+fn classic_colour(c: vec3<f32>, in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
-    let shade = smoothstep(0.35, 0.6, char_light(pbr_input).turn);
-    let grey = dot(col, LUMA);
-    let rich = max(vec3<f32>(grey) + (col - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
-    let tint = mix(col, rich, shade);
+    let turn = char_light(pbr_input).turn;
+    var tint: vec3<f32>;
+    if ((lg.flags & F_POKEMON) != 0u) {
+        tint = pokemon_colour(col, in, turn);
+    } else {
+        let shade = smoothstep(0.35, 0.6, turn);
+        let grey = dot(col, LUMA);
+        let rich = max(vec3<f32>(grey) + (col - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
+        tint = mix(col, rich, shade);
+    }
     let t = dot(tint, LUMA);
     if (t < 1e-4) {
         return c;
     }
-    return tint * (dot(c, LUMA) / t);
+    let out = tint * (dot(c, LUMA) / t);
+    if ((lg.flags & F_POKEMON) != 0u) {
+        // A bright, saturated colour must not clip channel by channel (an orange's red past 1.0 while its green keeps
+        // rising turns it salmon, a yellow lemon): over 1.0 the whole colour scales down, its hue and saturation kept.
+        return out / max(1.0, max(out.r, max(out.g, out.b)));
+    }
+    return out;
+}
+
+// A Pokemon's colour where it stands (colour pop): Let's Go's own mix of its two pictures. The colour picture alone is the
+// pastel of the sun-lit band; Let's Go draws a surface from the colour picture where it faces the light and from the
+// shadow-colour picture (a richer colour of the same hue, 1.33 times the saturation at the median of 501 materials) as it
+// turns away, by the light table, read over the visible half of the turn (the surface's N.L from 1 to 0 is the table's
+// whole width). The brightness stays the classic lighting's (classic_colour), so the shadows fall as they always did.
+fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
+    var uv = vec2<f32>(0.0);
+#ifdef VERTEX_UVS_A
+    uv = in.uv;
+#endif
+    var sdw: vec3<f32>;
+    if ((lg.flags & F_T1) != 0u) {
+        sdw = textureSample(t1_tex, t1_smp, uv).rgb;
+    } else {
+        let dark = col * DERIVED_DARK;
+        let grey = dot(dark, LUMA);
+        sdw = max(vec3<f32>(grey) + (dark - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
+    }
+    let across = clamp(2.0 * turn, 0.0, 1.0);
+    var lit = 1.0 - smoothstep(0.2, 1.0, across);
+    if ((lg.flags & F_T3) != 0u) {
+        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(clamp(across, 0.002, 0.998), 0.5), 0.0).rgb).r;
+    }
+    return mix(sdw, col, lit);
 }
 
 // Foliage (BL-3047 LS-14a): Let's Go's trees and tall grass shade as one soft mass. The importer gave
@@ -255,6 +347,46 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 }
 #endif
 
+#ifndef PREPASS_PIPELINE
+// The gas (BL-2931 E2, D-82 X-3): soft, see-through and slowly moving. The mask atlas gives the wisps' or
+// puffs' shape with soft edges; two layers of the fill's smoke texture, at its two UV scales, slide at
+// different speeds; the colour runs from the base to the layer colour of each pair by the smoke; it fades
+// where the surface turns edge-on to the eye, so the face behind shows through.
+fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
+#ifdef VERTEX_UVS_A
+    let uv = in.uv;
+#else
+    let uv = vec2<f32>(0.0);
+#endif
+    let t = globals.time;
+    var mask = 1.0;
+    if ((lg.flags & F_T2) != 0u) {
+        mask = smoothstep(0.1, 0.9, textureSample(t2_tex, t2_smp, uv).r);
+    }
+    var a = 0.6;
+    var b = 0.6;
+    if ((lg.flags & F_T4) != 0u) {
+        a = textureSample(t4_tex, t4_smp, uv * lg.scroll_a.xy + GAS_SPEED_A * t).r;
+    }
+    if ((lg.flags & F_T5) != 0u) {
+        b = textureSample(t5_tex, t5_smp, uv * lg.scroll_a.zw + GAS_SPEED_B * t).r;
+    }
+    let smoke = saturate(0.5 * (a + b));
+    let first = mix(lg.base.rgb, lg.deep.rgb, a);
+    let second = mix(lg.shadow.rgb, lg.rim_color.rgb, b);
+    // The layer colour is the gas's light part: weighted towards it, the haze reads as coloured, not grey.
+    let col = mix(first, second, 0.5) * 0.5 + mix(lg.deep.rgb, lg.rim_color.rgb, 0.5) * 0.5;
+    let ndv = abs(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
+    // Edge-on parts fade but never vanish (Koffing's and Weezing's puffs are thin cards).
+    let edge = mix(0.4, 1.0, smoothstep(0.0, 0.5, ndv));
+    // The mask mesh is a shell round the body: its far side, behind the body, is the haze round the
+    // silhouette; its near side, between the eye and the face, only a faint veil, so the face shows (X-3).
+    let side = select(1.0, GAS_NEAR_SIDE, is_front);
+    let alpha = GAS_ALPHA * mask * edge * side * (0.45 + 0.55 * smoke);
+    return vec4<f32>(col * lg.light_ref * GAS_GAIN, alpha);
+}
+#endif
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -263,6 +395,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // depth passes (which use the base material's shaders) cut the same pixels.
     if (lg.alpha_cut > 0.0 && pbr_input.material.base_color.a < lg.alpha_cut) {
         discard;
+    }
+    // BS-2: on a battle's strip (from the camera's place to the foe's person) the encounter grass is cleared above the ground, and what
+    // stands between the camera and the battlers (a rail, a plank, a bush: above a third of a metre over the strip's ground) is
+    // cleared in a wider way, wide near the camera and narrowing towards the foe.
+    if (fade_data.d.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
+        let a = fade_data.c.xyz;
+        let seg = fade_data.d.xyz - a;
+        let flat = vec2<f32>(seg.x, seg.z);
+        let t = dot(vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z), flat) / max(dot(flat, flat), 1e-4);
+        let u = clamp(t, 0.0, 1.0);
+        let on = a + seg * u;
+        let side = length(vec2<f32>(in.world_position.x - on.x, in.world_position.z - on.z));
+        let above = in.world_position.y - on.y;
+        if ((lg.flags & F_GRASS) != 0u && side < fade_data.c.w && above > 0.12) {
+            discard;
+        }
+        if (t > 0.02 && t < 0.8 && above > 0.3 && side < 3.2 - 1.6 * t) {
+            discard;
+        }
+        // And whatever stands up in front of the lens, to the sides as well (a rail or a plank across the corner of the picture): within
+        // four metres of the camera's place, ahead of it, above the strip's ground by a fifth of a metre.
+        let toward = normalize(flat);
+        let rel = vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z);
+        if (dot(rel, toward) > -0.5 && length(rel) < 4.2 && in.world_position.y - a.y > 0.2) {
+            discard;
+        }
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
@@ -293,6 +451,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let out = deferred_output(in, pbr_input);
 #else
     var out: FragmentOutput;
+    if (lg.kind == KIND_GAS) {
+        out.color = main_pass_post_lighting_processing(pbr_input, gas(in, pbr_input, is_front));
+        return out;
+    }
     let on = (lg.flags & F_ON) != 0u;
     let toon = lg.kind == KIND_CHAR && on && (lg.flags & F_LETSGO_CHAR) != 0u;
     if (lg.kind == KIND_CHAR && (lg.flags & F_LOOK_ALBEDO) != 0u) {
@@ -323,7 +485,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var lit = out.color.rgb;
         var edge = rim;
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
-            lit = classic_colour(lit, pbr_input);
+            lit = classic_colour(lit, in, pbr_input);
             // The rim keeps classic's brightness and takes the texture's own colour, without the shaded
             // side's saturation boost (boosted, a yellow rim turned a saturated green-yellow fringe).
             let col = pbr_input.material.base_color.rgb;
@@ -337,6 +499,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The evolution scene's white: the lit colour drawn all white (alpha kept).
     if (lg.white.x > 0.0) {
         out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0), clamp(lg.white.x, 0.0, 1.0)), out.color.a);
+    }
+    // A stat change's stripes: FireRed blends the stripes over the Pokemon (the field and arrows in the stat's colours, running up or down).
+    if (lg.kind == KIND_CHAR && lg.stripe.x > 0.0) {
+        let right = normalize(view_bindings::view.world_from_view[0].xyz);
+        let tile = lg.stripe.z;
+        let uv = vec2<f32>(dot(in.world_position.xyz, right) / tile, (lg.stripe.y - in.world_position.y) / tile);
+        out.color = vec4<f32>(mix(out.color.rgb, stat_stripes(uv, lg.stripe.w > 0.5), lg.stripe.x), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif

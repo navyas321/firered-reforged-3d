@@ -40,6 +40,8 @@ const F_EYE: u32 = 131072;
 /// painted dark in the picture. Thirteen kinds paint their eyes into a body picture, with no eye material of their own
 /// (Let's Go has no separate eye layer or mask for them), so no material name tells their eye; the picture does.
 const F_PAINTED_DARKS: u32 = 262144;
+/// The encounter grass's own pieces (their tufts are cleared off a battle's strip, BS-2).
+const F_GRASS: u32 = 524288;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -47,6 +49,9 @@ const KIND_WAVE: u32 = 6;
 const KIND_SKY: u32 = 7;
 const KIND_CHAR: u32 = 8;
 const KIND_FIRE: u32 = 9;
+/// The gas of Gastly, Koffing and Weezing (BL-2931 E2, D-82): the smoke-mask mesh drawn see-through, its
+/// mask atlas as soft edges, the fill's smoke texture in two sliding layers, the kind's own colours.
+const KIND_GAS: u32 = 10;
 /// Brightness of a fully sun-lit white surface after exposure (see shader `L`).
 const LIGHT_REF: f32 = 1.2;
 /// x: shadow colour gain, y: rim gain, z: overall gain, w: vertex colour on plain objects.
@@ -63,11 +68,14 @@ const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 pub(super) struct CharShading {
     pub letsgo: bool,
     pub classic_colour: bool,
+    /// The model effects the import keeps (BL-2931: the gas of Gastly, Koffing and Weezing): drawn by default,
+    /// and hidden only with `--no-model-effects`.
+    pub effects: bool,
 }
 
 impl Default for CharShading {
     fn default() -> Self {
-        Self { letsgo: false, classic_colour: true }
+        Self { letsgo: false, classic_colour: true, effects: true }
     }
 }
 
@@ -75,11 +83,13 @@ impl CharShading {
     /// From `--char-shading <classic | classic-colour | letsgo>`; without it (or with any other value),
     /// the default.
     pub(super) fn from_args(args: &[String]) -> Self {
-        match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
-            Some("classic") => Self { letsgo: false, classic_colour: false },
-            Some("letsgo") => Self { letsgo: true, classic_colour: false },
+        let effects = !args.iter().any(|a| a == "--no-model-effects");
+        let shading = match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
+            Some("classic") => Self { letsgo: false, classic_colour: false, effects },
+            Some("letsgo") => Self { letsgo: true, classic_colour: false, effects },
             _ => Self::default(),
-        }
+        };
+        Self { effects, ..shading }
     }
 
     /// The switch's name, as the pictures and reports record it.
@@ -135,6 +145,13 @@ pub(super) struct LgParams {
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
     white: Vec4,
+    /// A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show (0 none, 1 all), y how far they
+    /// have scrolled (metres), z the length of one tile (metres), w 1 for the downward arrows. The three colours: the field, the
+    /// arrows' edge, their middle (linear).
+    stripe: Vec4,
+    stripe_field: Vec4,
+    stripe_edge: Vec4,
+    stripe_middle: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -143,15 +160,62 @@ pub(super) struct LgParams {
 pub(super) struct FadeParams {
     a: Vec4,
     b: Vec4,
+    /// A battle on the world's strip (BS-2): c the camera's place on the ground and the strip's half width, d the foe's person's place and
+    /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
+    c: Vec4,
+    d: Vec4,
 }
 
-#[derive(Resource)]
+/// The buffer's bytes (a fixed 64: four vectors), the same layout the shader reads.
+fn fade_bytes(params: FadeParams) -> Vec<u8> {
+    bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
+}
+
+#[derive(Resource, Clone, bevy::render::extract_resource::ExtractResource)]
 pub(super) struct FadeBuffer(pub Handle<bevy::render::storage::ShaderStorageBuffer>);
 
 impl FromWorld for FadeBuffer {
     fn from_world(world: &mut bevy::ecs::world::World) -> Self {
         let mut buffers = world.resource_mut::<Assets<bevy::render::storage::ShaderStorageBuffer>>();
-        FadeBuffer(buffers.add(bevy::render::storage::ShaderStorageBuffer::from(FadeParams::default())))
+        let mut buffer = bevy::render::storage::ShaderStorageBuffer::from(FadeParams::default());
+        // The GPU buffer is made ONCE from this asset and is never made again (the asset is never written after this): it is written
+        // in place from the render world (`upload_fade`), which needs COPY_DST. A storage buffer asset that is written again is a NEW
+        // GPU buffer (Bevy 0.17.3 bevy_render storage.rs prepare_asset: create_buffer_with_data on every change), and a material's
+        // bind group keeps the buffer it was made with, so the shader would never see the new values.
+        buffer.buffer_description.usage = bevy::render::render_resource::BufferUsages::STORAGE | bevy::render::render_resource::BufferUsages::COPY_DST;
+        FadeBuffer(buffers.add(buffer))
+    }
+}
+
+/// The fade's line as the main world last wrote it (`fade` is the only writer): `clear_near_eye` reads it for the pieces drawn with a
+/// standard material, and a copy is extracted to the render world, where `upload_fade` writes it into the shared GPU buffer in place.
+#[derive(Resource, Clone, Copy, Default, bevy::render::extract_resource::ExtractResource)]
+pub(super) struct FadeLine(pub FadeParams);
+
+/// The fade's way to the shader: the line is extracted each frame and written into the one GPU buffer every field material is bound
+/// to, at a fixed length and in place, so no bind group is ever made again and no material is touched.
+pub(super) struct FadeUpload;
+
+impl Plugin for FadeUpload {
+    fn build(&self, app: &mut App) {
+        use bevy::render::extract_resource::ExtractResourcePlugin;
+        app.init_resource::<FadeLine>()
+            .add_plugins((ExtractResourcePlugin::<FadeLine>::default(), ExtractResourcePlugin::<FadeBuffer>::default()));
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render.add_systems(bevy::render::Render, upload_fade.in_set(bevy::render::RenderSystems::Prepare));
+        }
+    }
+}
+
+fn upload_fade(
+    line: Option<Res<FadeLine>>,
+    buffer: Option<Res<FadeBuffer>>,
+    gpu: Res<bevy::render::render_asset::RenderAssets<bevy::render::storage::GpuShaderStorageBuffer>>,
+    queue: Res<bevy::render::renderer::RenderQueue>,
+) {
+    let (Some(line), Some(buffer)) = (line, buffer) else { return };
+    if let Some(on_gpu) = gpu.get(&buffer.0) {
+        queue.write_buffer(&on_gpu.buffer, 0, &fade_bytes(line.0));
     }
 }
 
@@ -360,6 +424,9 @@ pub(super) fn swap(
             if *kind == KIND_SKY {
                 c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
+            if *kind == KIND_GAS {
+                gas_entity(&mut c, entity, shading.effects);
+            }
             continue;
         }
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&extras.value) else {
@@ -423,6 +490,7 @@ pub(super) fn swap(
         if keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")) { flags |= F_PAINTED_DARKS; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
+        if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
@@ -462,6 +530,10 @@ pub(super) fn swap(
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::ZERO,
+                    stripe: Vec4::ZERO,
+                    stripe_field: Vec4::ZERO,
+                    stripe_edge: Vec4::ZERO,
+                    stripe_middle: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -481,6 +553,17 @@ pub(super) fn swap(
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
+        if kind == KIND_GAS {
+            gas_entity(&mut c, entity, shading.effects);
+        }
+    }
+}
+
+/// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
+fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
+    c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+    if !effects {
+        c.entity(entity).insert(Visibility::Hidden);
     }
 }
 
@@ -493,48 +576,79 @@ fn uses_ramp(tex1: Option<&str>) -> bool {
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
 /// player's head, and how quickly the fade comes in (seconds).
 const FADE_RADIUS: f32 = 1.7;
+/// Half the width of the strip of encounter grass a battle clears (the row's own half width, with a little over).
+const CLEAR_HALF_WIDTH: f32 = 1.6;
 const FADE_SECONDS: f32 = 0.15;
 
 /// S-12: what stands between the camera and the player is drawn faded (a dither that leaves about 15 percent), on every
 /// outdoor map, by one rule in the field shader: a piece of scenery above the player's waist and within FADE_RADIUS of
 /// the line from the eye to the head. Nothing here knows a piece: the camera keeps its distance, and the pieces on the
-/// line thin out. This system gives every field material the line each frame (one change of a few numbers).
+/// line thin out. This system keeps the line (`FadeLine`) each frame; `upload_fade` writes it into the one buffer every field material reads.
 pub(super) fn fade(
     time: Res<Time<Real>>,
     p: Res<Preferences>,
     s: Res<Simulation>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     battle: Res<battle_screen::Screen>,
-    buffer: Res<FadeBuffer>,
-    mut buffers: ResMut<Assets<bevy::render::storage::ShaderStorageBuffer>>,
+    mut line: ResMut<FadeLine>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
 ) {
-    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor;
+    // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
+    let in_battle = battle.active && !super::battle_stage::world_battle();
+    let outdoors = p.letsgo_scenery && p.third_person && !in_battle && !s.world.map(&s.game.map).indoor;
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let before = *strength;
     let step = time.delta_secs() / FADE_SECONDS;
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
-    if *strength == 0. && before == 0. && last.is_none_or(|l| l.a.w == 0.) {
+    let clearing = battle.active && super::battle_stage::world_battle();
+    if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
-    let head = s.displayed + Vec3::Y * 1.15;
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS) };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b) {
+    let head = if battle.active && super::battle_stage::world_battle() {
+        super::battle_stage::Layout::of(&battle).person(0) + Vec3::Y * 1.15
+    } else {
+        s.displayed + Vec3::Y * 1.15
+    };
+    let (c, d) = if clearing {
+        let layout = super::battle_stage::Layout::of(&battle);
+        let (red, foe) = (layout.person(0), layout.person(1));
+        {
+            // (The main view's own eye, which holds for the battle: the clearing volume is written once.)
+            let lens = layout.eye();
+            (Vec3::new(lens.x, red.y, lens.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
+        }
+    } else {
+        (Vec4::ZERO, Vec4::ZERO)
+    };
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
     }
     *last = Some(want);
-    if let Some(buf) = buffers.get_mut(&buffer.0) {
-        buf.set_data(want);
-    }
+    // (The line only: the GPU buffer is written in place from it in the render world; no asset and no material changes.)
+    line.0 = want;
 }
 
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
 pub(super) fn set_white(m: &mut FieldMaterial, amount: f32) {
     m.extension.p.white.x = amount.clamp(0., 1.);
+}
+
+/// A stat change's stripes on this material (a character's): `alpha` how much they show (0 takes them off), `scroll` how far they have
+/// run and `tile` the length of one tile (metres), `down` the downward arrows, `colours` (sRGB) the field, the edge and the middle.
+pub(super) fn set_stripe(m: &mut FieldMaterial, alpha: f32, scroll: f32, tile: f32, down: bool, colours: [[u8; 3]; 3]) {
+    let lin = |c: [u8; 3]| {
+        let l = bevy::color::LinearRgba::from(bevy::color::Color::srgb_u8(c[0], c[1], c[2]));
+        Vec4::new(l.red, l.green, l.blue, 1.)
+    };
+    m.extension.p.stripe = Vec4::new(alpha.clamp(0., 1.), scroll, tile.max(0.01), if down { 1. } else { 0. });
+    m.extension.p.stripe_field = lin(colours[0]);
+    m.extension.p.stripe_edge = lin(colours[1]);
+    m.extension.p.stripe_middle = lin(colours[2]);
 }
 
 /// Settings toggle: flip the shading flag on every field material.
@@ -735,7 +849,8 @@ pub(super) fn sky(
         }
         return;
     }
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !battle.active && !shots.probe();
+    // (A battle on the world keeps the world's sky; the far stage has its own.)
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };
@@ -760,6 +875,7 @@ mod tests {
         use bevy::ecs::world::World as EcsWorld;
         let mut world = EcsWorld::new();
         world.init_resource::<bevy::asset::Assets<super::FieldMaterial>>();
+        world.init_resource::<super::FadeLine>();
         let materials = world.resource_id::<bevy::asset::Assets<super::FieldMaterial>>().expect("the assets resource");
         let buffers = {
             world.init_resource::<bevy::asset::Assets<bevy::render::storage::ShaderStorageBuffer>>();
@@ -769,7 +885,9 @@ mod tests {
         let access = fade.initialize(&mut world);
         let all = access.combined_access();
         assert!(!all.has_resource_write(materials) && !all.has_resource_read(materials), "the fade must not reach the field materials");
-        assert!(all.has_resource_write(buffers), "its one write is the shared buffer");
+        assert!(!all.has_resource_write(buffers), "the buffer asset is never written again (that makes a new GPU buffer the bind groups do not see)");
+        let line = world.resource_id::<super::FadeLine>().expect("the line");
+        assert!(all.has_resource_write(line), "its one write is the line the render world copies into the buffer");
     }
 
     #[test]
@@ -796,8 +914,10 @@ mod tests {
         assert_eq!(of(&["game.exe"]), CharShading::default());
         assert_eq!(of(&["game.exe"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading", "classic-colour"]).name(), "classic-colour");
-        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false });
-        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false });
+        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: true });
+        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false, effects: true });
+        assert!(of(&["game.exe"]).effects, "the gas is drawn by default");
+        assert_eq!(of(&["game.exe", "--no-model-effects", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: false });
         // A misspelt or missing value keeps the default.
         assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
@@ -809,6 +929,97 @@ mod tests {
     fn a_tree_is_lit_from_a_ramp_unless_the_importer_says_its_picture_is_no_ramp() {
         assert!(uses_ramp(None) && uses_ramp(Some("ramp")));
         assert!(!uses_ramp(Some("picture")));
+    }
+
+    /// 0.17.0 camera-foliage fade, through the real path: RED walks behind a scenery piece (the camera, RED and the piece in the
+    /// world's own systems, no window), `fade` runs, and the piece's place is on the line the shader reads. The line reaches the
+    /// GPU buffer in place: the buffer's own asset is never written (that would make a new GPU buffer the materials' bind groups
+    /// do not see), the bytes `upload_fade` writes carry the eye, the head and the strength, and a piece drawn with a standard
+    /// material on that line is hidden by the same line, until RED walks out from behind it.
+    #[test]
+    fn a_piece_between_the_camera_and_red_is_on_the_line_the_shader_reads() {
+        use super::*;
+        use bevy::camera::primitives::Aabb;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let mut prefs = crate::Preferences::load(Default::default());
+        prefs.letsgo_scenery = true;
+        prefs.third_person = true;
+        let mut app = App::new();
+        app.insert_resource(crate::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::new(10., 0., 10.),
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(prefs)
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .init_resource::<Time<Real>>()
+        .init_resource::<super::FadeLine>()
+        .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
+        .init_resource::<super::FadeBuffer>()
+        .add_systems(Update, (super::fade, super::clear_near_eye).chain());
+        // The camera behind and above RED; a tree between them; another tree far to the side.
+        app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.))));
+        let tree = |app: &mut App, at: Vec3| {
+            app.world_mut()
+                .spawn((
+                    Mesh3d(Handle::default()),
+                    MeshMaterial3d::<StandardMaterial>(Handle::default()),
+                    Aabb { center: Vec3A::ZERO, half_extents: Vec3A::new(0.5, 2.5, 0.5) },
+                    GlobalTransform::from_translation(at),
+                    Visibility::Inherited,
+                ))
+                .id()
+        };
+        let between = tree(&mut app, Vec3::new(10., 2.5, 12.));
+        let aside = tree(&mut app, Vec3::new(20., 2.5, 12.));
+        let buffer = app.world().resource::<super::FadeBuffer>().0.clone();
+        let first = app.world().resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>().get(&buffer).unwrap().data.clone();
+        let frame = |app: &mut App| {
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
+            app.update();
+        };
+        frame(&mut app);
+        // What the shader reads: the bytes `upload_fade` writes (a = eye and strength, b = head and radius), a fixed length.
+        let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
+        assert_eq!(bytes.len(), first.as_ref().unwrap().len(), "written in place at the buffer's own length");
+        let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
+        assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
+        assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
+        // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
+        let off = |p: Vec3| {
+            let line = head - eye;
+            let t = ((p - eye).dot(line) / line.length_squared()).clamp(0., 1.);
+            (p - (eye + line * t)).length()
+        };
+        assert!(off(Vec3::new(10., 2.5, 12.)) < f(7) * 0.6, "the tree between the camera and RED is on the line");
+        assert!(off(Vec3::new(20., 2.5, 12.)) > f(7), "the tree to the side is not");
+        // The buffer's asset itself was never written.
+        let after = app.world().resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>().get(&buffer).unwrap().data.clone();
+        assert_eq!(after, first, "the fade never writes the buffer asset: that would be a new GPU buffer the bind groups do not hold");
+        // A standard-material piece on the line is hidden by the same line; the one aside is not.
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Hidden);
+        assert_eq!(*app.world().get::<Visibility>(aside).unwrap(), Visibility::Inherited);
+        // RED walks out from behind the tree: the line moves off it and it is drawn again.
+        app.world_mut().resource_mut::<crate::Simulation>().displayed = Vec3::new(10., 0., 18.);
+        let mut cameras = app.world_mut().query_filtered::<&mut GlobalTransform, With<crate::SceneCamera>>();
+        for mut c in cameras.iter_mut(app.world_mut()) {
+            *c = GlobalTransform::from_translation(Vec3::new(10., 3.2, 22.));
+        }
+        frame(&mut app);
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Inherited, "the tree is behind the camera now");
     }
 }
 #[cfg(test)]
@@ -862,25 +1073,23 @@ pub(super) fn fade_diag(
 /// Scenery that is NOT drawn with the field material (a standard material: the kit's pieces, the stand-ins, whatever the import
 /// gave no Let's Go extras) cannot take the shader's dither, so the same rule is kept here, wherever it is drawn: a piece that
 /// reaches the camera's height (or higher), is not a whole map's ground or wall (under 6 m each way), and either holds the eye
-/// (within CLEAR_EYE) or stands on the line from the eye to RED's head (up to a metre short of it) is hidden while it does.
+/// (within CLEAR_EYE) or stands on the line from the eye to RED's head (up to a metre short of it) is hidden while it does. The eye, the head and
+/// whether the fade is on are the fade line's own (`FadeLine`): the field shader and this system read ONE line.
 const CLEAR_EYE: f32 = 1.2;
 pub(super) fn clear_near_eye(
-    p: Res<Preferences>,
-    s: Res<Simulation>,
-    battle: Res<battle_screen::Screen>,
-    camera: Query<&GlobalTransform, With<SceneCamera>>,
+    line: Res<FadeLine>,
     mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
     mut hidden: Local<HashSet<Entity>>,
 ) {
-    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor && std::env::var_os("FR3D_NO_FADE").is_none();
-    if !outdoors && hidden.is_empty() {
+    // The same line the shader reads (the fade's strength is a.w: 0 indoors, in a battle's own scene, with the fade off).
+    let on = line.0.a.w >= 0.5;
+    if !on && hidden.is_empty() {
         return;
     }
-    let eye = camera.iter().next().map(|t| t.translation());
-    let head = s.displayed + Vec3::Y * 1.15;
+    let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
     for (e, g, aabb, mut vis) in &mut pieces {
         let mut hide = false;
-        if let (true, Some(eye)) = (outdoors, eye) {
+        if on {
             let m = g.affine().matrix3.abs();
             let centre = g.affine().transform_point3a(aabb.center);
             let half = m * aabb.half_extents;

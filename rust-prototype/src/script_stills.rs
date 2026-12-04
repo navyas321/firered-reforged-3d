@@ -33,6 +33,27 @@ enum Stage {
     After,
 }
 
+/// What battle a battle run starts: a trainer's (by number) or a wild one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum BattleKind {
+    Trainer(u16),
+    Wild,
+}
+
+/// The battle run's stages: the field's picture and frame times, the battle's start, its pictures and frame times.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum BStage {
+    #[default]
+    Field,
+    FieldShot,
+    Opening,
+    Choosing,
+    BattleShot,
+}
+
+/// Seconds the field's and the battle's frame times are collected for.
+const MEASURE_S: f32 = 3.;
+
 #[derive(Resource, Default)]
 pub(super) struct ScriptStills {
     dir: Option<PathBuf>,
@@ -53,14 +74,21 @@ pub(super) struct ScriptStills {
     want: Option<&'static str>,
     taken: usize,
     after_taken: usize,
+    /// A battle at the place (`battle-trainer <id>` or `battle-wild` after the direction): pictures of the field and of the battle,
+    /// and the frame times of both (the battle scene's own run, 0.16.0).
+    battle: Option<BattleKind>,
+    bstage: BStage,
+    bt: f32,
+    field_ms: Vec<f32>,
+    battle_ms: Vec<f32>,
     pictures: Vec<serde_json::Value>,
     notes: Vec<String>,
     done: bool,
 }
 
 impl ScriptStills {
-    pub fn new(dir: Option<PathBuf>, place: Option<(String, Cell, Cell)>, played: bool, stand: bool, result: PathBuf) -> Self {
-        Self { dir, place, played, stand, result, ..default() }
+    pub fn new(dir: Option<PathBuf>, place: Option<(String, Cell, Cell)>, played: bool, stand: bool, battle: Option<BattleKind>, result: PathBuf) -> Self {
+        Self { dir, place, played, stand, battle, result, ..default() }
     }
     pub fn enabled(&self) -> bool {
         self.dir.is_some() && self.place.is_some()
@@ -73,8 +101,10 @@ pub(super) fn drive(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut s: ResMut<Simulation>,
     mut session: ResMut<persistence::Session>,
-    battle: Res<battle_screen::Screen>,
-    field: Res<field_screen::Field>,
+    mut battle: ResMut<battle_screen::Screen>,
+    mut field: ResMut<field_screen::Field>,
+    director: Res<battle_director::Director>,
+    real: Res<Time<Real>>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -84,6 +114,10 @@ pub(super) fn drive(
     st.frame += 1;
     for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Escape, KeyCode::Space, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
         keys.release(k);
+    }
+    if let Some(kind) = st.battle {
+        drive_battle(&mut st, kind, &mut keys, &mut s, &mut session, &mut battle, &mut field, &director, real.delta_secs(), time.elapsed_secs(), &mut exit);
+        return;
     }
     if battle.active {
         if battle.battle.fled || battle.battle.winner.is_some() {
@@ -200,6 +234,159 @@ pub(super) fn drive(
     }
 }
 
+/// The battle run: the player stands where he is put; the field is pictured and timed; a battle begins as the game's own helpers
+/// begin one; its opening is turned with the confirm key; the versus shot and the choosing view are pictured, and the choosing view
+/// timed. The pictures are named by what they show (`field`, `versus`, `main`).
+#[allow(clippy::too_many_arguments)]
+fn drive_battle(
+    st: &mut ScriptStills,
+    kind: BattleKind,
+    keys: &mut ButtonInput<KeyCode>,
+    s: &mut Simulation,
+    session: &mut persistence::Session,
+    battle: &mut battle_screen::Screen,
+    field: &mut field_screen::Field,
+    director: &battle_director::Director,
+    dt: f32,
+    now: f32,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    let Some((map, cell, dir)) = st.place.clone() else { return };
+    if session.state.party.is_empty() {
+        if st.frame > 10 {
+            keys.press(KeyCode::Digit1);
+        }
+        return;
+    }
+    st.waited += dt;
+    if st.waited > GIVE_UP_S {
+        let note = format!("gave up in stage {:?} {:?}", st.stage, st.bstage);
+        st.notes.push(note);
+        finish_battle(st, exit);
+        return;
+    }
+    let shot_taken = |st: &ScriptStills, label: &str| st.pictures.iter().any(|p| p["label"] == label);
+    match st.stage {
+        Stage::Start => {
+            s.place(&map, cell, Some(dir));
+            st.placed_at = now;
+            st.stage = Stage::Settle;
+        }
+        Stage::Settle => {
+            if now - st.placed_at > CAMERA_ARRIVES_S && field.actors.map == map && s.game.map == map && !field.entering() && !s.game.busy() {
+                st.stage = Stage::Walk;
+                st.began = now;
+            }
+        }
+        _ => match st.bstage {
+            BStage::Field => {
+                // Where he stands the camera has come to rest: the frame times of the field, then its picture.
+                let t = now - st.began;
+                if t > 1. && t <= 1. + MEASURE_S {
+                    st.field_ms.push(dt * 1000.);
+                }
+                if t > 1. + MEASURE_S + 0.3 && st.want.is_none() {
+                    st.want = Some("field");
+                    st.bstage = BStage::FieldShot;
+                }
+            }
+            BStage::FieldShot => {
+                if shot_taken(st, "field") && st.want.is_none() && now - st.last_shot > 1.0 {
+                    {
+                        let persistence::Session { data, state, .. } = &mut *session;
+                        let _ = state.heal_party(data);
+                        state.party.truncate(1);
+                    }
+                    let started = match kind {
+                        BattleKind::Trainer(id) => {
+                            // The person who stands four cells ahead (JANICE at the owner's spot) starts it, as their script would.
+                            let ahead = [cell.0 as f32 + dir.0 as f32 * 4., cell.1 as f32 + dir.1 as f32 * 4.];
+                            let person = field.person_nearest(ahead).unwrap_or(0);
+                            field_screen::begin_trainer_battle_from_person_for_smoke(id, person, false, field, s, session, battle)
+                        }
+                        BattleKind::Wild => field_screen::begin_wild_battle("PIDGEY", 5, 0, field, s, session, battle),
+                    };
+                    match started {
+                        Ok(()) => {
+                            st.bstage = BStage::Opening;
+                            st.began = now;
+                        }
+                        Err(e) => {
+                            st.notes.push(format!("the battle did not start: {e}"));
+                            finish_battle(st, exit);
+                        }
+                    }
+                }
+            }
+            BStage::Opening => {
+                // Every page that waits for a button is turned; the versus shot is pictured once it has stood a moment.
+                // (The versus shot is let stand until it has been pictured.)
+                let versus_unshot = director.player.view == Some(battle_director::View::Versus) && !shot_taken(st, "versus");
+                if director.waiting_for_button() && st.frame % 12 == 0 && !versus_unshot {
+                    keys.press(KeyCode::Space);
+                }
+                if director.player.view == Some(battle_director::View::Versus) {
+                    if st.ended == 0. {
+                        st.ended = now;
+                    }
+                    if now - st.ended > 0.5 && st.want.is_none() && !shot_taken(st, "versus") {
+                        st.want = Some("versus");
+                    }
+                }
+                if director.choosing() {
+                    st.bstage = BStage::Choosing;
+                    st.began = now;
+                }
+                if now - st.began > 90. {
+                    st.notes.push("the battle never reached its buttons".into());
+                    finish_battle(st, exit);
+                }
+            }
+            BStage::Choosing => {
+                let t = now - st.began;
+                if t > 1.5 && t <= 1.5 + MEASURE_S {
+                    st.battle_ms.push(dt * 1000.);
+                }
+                if t > 1.5 + MEASURE_S + 0.3 && st.want.is_none() {
+                    st.want = Some("main");
+                    st.bstage = BStage::BattleShot;
+                }
+            }
+            BStage::BattleShot => {
+                if shot_taken(st, "main") && st.want.is_none() && now - st.last_shot > 1.0 {
+                    finish_battle(st, exit);
+                }
+            }
+        },
+    }
+}
+
+/// The mean and the 95th percentile of frame times, in milliseconds.
+fn frame_stats(v: &[f32]) -> serde_json::Value {
+    if v.is_empty() {
+        return serde_json::json!({"n": 0});
+    }
+    let mut sorted = v.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mean = v.iter().sum::<f32>() / v.len() as f32;
+    let p95 = sorted[((sorted.len() as f32 * 0.95) as usize).min(sorted.len() - 1)];
+    serde_json::json!({"n": v.len(), "mean_ms": mean, "p95_ms": p95})
+}
+
+fn finish_battle(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
+    st.done = true;
+    let ok = ["field", "main"].iter().all(|l| st.pictures.iter().any(|p| p["label"] == *l)) && st.notes.is_empty();
+    let (f, b) = (frame_stats(&st.field_ms), frame_stats(&st.battle_ms));
+    let diff = f["mean_ms"].as_f64().zip(b["mean_ms"].as_f64()).map(|(f, b)| b - f);
+    let json = serde_json::json!({"passed": ok, "notes": st.notes, "field": f, "battle": b, "battle_minus_field_ms": diff, "pictures": st.pictures});
+    if let Some(dir) = &st.dir {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(dir.join("battle-scene.json"), serde_json::to_string_pretty(&json).unwrap_or_default());
+        let _ = crate::smoke_report::write(&st.result, serde_json::to_string_pretty(&json).unwrap_or_default());
+    }
+    exit.write(if ok { AppExit::Success } else { AppExit::error() });
+}
+
 fn finish(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
     st.done = true;
     let mut ok = st.stage == Stage::After && st.after_taken == AFTER_S.len() && st.taken > 0;
@@ -273,7 +460,7 @@ pub(super) fn capture(
     let Some(dir) = st.dir.clone() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let n = st.pictures.len();
-    let file = format!("script-{n:02}.png");
+    let file = if st.battle.is_some() { format!("{label}.png") } else { format!("script-{n:02}.png") };
     c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
     st.pictures.push(serde_json::json!({
         "label": label, "n": n, "file": file, "t": time.elapsed_secs(),
