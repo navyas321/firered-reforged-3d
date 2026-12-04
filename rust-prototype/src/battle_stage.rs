@@ -909,7 +909,7 @@ pub(super) struct Body {
 impl Body {
     /// A Pokemon or person of this height, as wide as the rule says (`half_width`) unless its model's own reach is known.
     pub(super) fn new(feet: Vec3, height: f32, radius: Option<f32>) -> Self {
-        Body { feet, height, radius: radius.filter(|r| r.is_finite() && *r > 0.).unwrap_or_else(|| half_width(height)) }
+        Body { feet, height, radius: radius.filter(|r| r.is_finite() && *r > 0.).map_or_else(|| half_width(height), |r| r.min(MAX_RADIUS)) }
     }
     /// Is `p` inside it, or within `clearance` metres of it sideways (and not far above its top)?
     fn near(&self, p: Vec3, clearance: f32) -> bool {
@@ -925,42 +925,58 @@ impl Body {
         })
     }
 }
+/// The widest a body is taken to be, a side: the import's turning reach (RAPIDASH's is 2.7 m, flames and all) is more than the body.
+const MAX_RADIUS: f32 = 1.2;
 /// The farthest the camera stands from the middle of the stage, sideways, in a side view.
 const SIDE_REACH: f32 = 16.;
 
-/// The side view of one standing thing, from behind it towards `toward`: `close_view`'s own place when it is free, else the nearest
-/// place round it (turned about it a little at a time, then drawn back) that is: the eye stands in no one's space and clear of
-/// it, nothing stands between the eye and the subject, no nearer thing fills the picture, and the subject is whole above the
-/// text box (and below the stack of cards it stands under, with `cards`). The eye and the point it looks at.
+/// The side view of one standing thing, from behind it towards `toward` (the place of one of `others`, the thing it aims at):
+/// `close_view`'s own place when it is free, else the nearest place round it (turned about it a little at a time, then drawn back)
+/// that is. Free: the eye stands in no one's space and clear of it, nothing stands between the eye and the subject or the thing aimed
+/// at, no nearer thing fills the picture, and the subject is whole above the text box (and below the stack of cards it stands under,
+/// with `cards`). When no place is free, the one that breaks the fewest of these. The eye and the point it looks at.
 pub(super) fn side_view(subject: Body, toward: Vec3, others: &[Body], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
     let height = subject.height.max(0.2);
     let base = close_view(subject.feet, toward, height);
     let aim_points = [0.15, 0.5, 0.95].map(|k| subject.feet + Vec3::Y * height * k);
-    let free = |eye: Vec3, look: Vec3| -> bool {
+    let target = others.iter().find(|o| (o.feet - toward).length() < 0.01).copied();
+    // How many of the conditions a view breaks (0: free).
+    let broken = |eye: Vec3, look: Vec3| -> u32 {
         if !(eye.is_finite() && look.is_finite()) || Vec2::new(eye.x - STAGE.x, eye.z - STAGE.z).length() > SIDE_REACH {
-            return false;
+            return 100;
         }
-        if !fits(eye, look, &[(subject.feet, height)], cards) {
-            return false;
-        }
+        let mut n = if fits(eye, look, &[(subject.feet, height)], cards) { 0 } else { 4 };
         let near_subject = (eye - subject.feet).length();
-        others.iter().all(|o| {
+        for o in others {
             let clearance = (0.5 * o.height).max(0.9);
-            if o.near(eye, clearance) || aim_points.iter().any(|p| o.blocks(eye, *p)) {
-                return false;
+            if o.near(eye, clearance) {
+                n += 3;
+            }
+            let is_target = target.is_some_and(|t| (t.feet - o.feet).length() < 0.01);
+            if aim_points.iter().any(|p| o.blocks(eye, *p)) {
+                n += 3;
             }
             // A thing nearer the eye than the subject must not fill the picture.
             let nearer = (eye - o.feet).length() < near_subject;
-            !nearer || screen_span(eye, look, o.feet, o.height).is_none_or(|(top, bottom)| bottom - top < 0.5)
-        })
+            if nearer && !screen_span(eye, look, o.feet, o.height).is_none_or(|(top, bottom)| bottom - top < 0.5) {
+                n += 2;
+            }
+            // Nothing but the aimed-at thing itself stands between the eye and it.
+            if let Some(t) = target.filter(|_| !is_target) {
+                if o.blocks(eye, t.feet + Vec3::Y * 0.5 * t.height) {
+                    n += 1;
+                }
+            }
+        }
+        n
     };
-    if free(base.0, base.1) {
+    if broken(base.0, base.1) == 0 {
         return base;
     }
     let back = (subject.feet - toward).with_y(0.).normalize_or_zero();
     let aim = subject.feet.lerp(toward, 0.25) + Vec3::Y * 0.5 * height;
     let first = (2.7 * height).max(0.9);
-    let mut best: Option<(f32, (Vec3, Vec3))> = None;
+    let mut best = (base, broken(base.0, base.1) as f32 * 10. + 5.);
     for (n, scale) in [1., 1.25, 1.6, 2., 2.6, 3.4].into_iter().enumerate() {
         for step in 0..=18 {
             // 0, +20, -20, +40, -40 ... +180 degrees about the subject.
@@ -968,16 +984,13 @@ pub(super) fn side_view(subject: Body, toward: Vec3, others: &[Body], cards: Opt
             let dir = Quat::from_rotation_y(degrees.to_radians()) * back;
             let eye = subject.feet + dir * (first * scale) + Vec3::Y * 0.5 * height;
             let look = centre(eye, aim, &[(subject.feet, height)]);
-            if !free(eye, look) {
-                continue;
-            }
-            let cost = degrees.abs() / 180. + n as f32 * 0.3;
-            if best.is_none_or(|(c, _)| cost < c) {
-                best = Some((cost, (eye, look)));
+            let cost = broken(eye, look) as f32 * 10. + degrees.abs() / 180. + n as f32 * 0.3;
+            if cost < best.1 {
+                best = ((eye, look), cost);
             }
         }
     }
-    best.map_or(base, |(_, view)| view)
+    best.0
 }
 
 /// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
@@ -1470,7 +1483,11 @@ mod tests {
     fn a_doubles_side_view_stands_clear_of_everyone_and_keeps_its_subject_whole() {
         let (w, h) = window_size();
         let cards = card_columns_for(w, h);
+        // Route 16's LEA and JED, as the import sizes them: CHARMANDER, RAPIDASH (a turning reach of 2.7 m), CHARMANDER, NINETALES; the
+        // woman (LEA) stands behind RAPIDASH and the man (JED) behind NINETALES, at the layout's places for the second person.
+        let r16 = [SIZES[4], (1.81, Some(2.6917)), SIZES[4], (1.11, Some(1.0835))];
         let sets: Vec<[(f32, Option<f32>); 4]> = vec![
+            r16,
             [SIZES[0], SIZES[2], SIZES[1], SIZES[3]],
             [SIZES[4], SIZES[2], SIZES[4], SIZES[3]],
             [SIZES[1], SIZES[0], SIZES[0], SIZES[1]],
@@ -1491,6 +1508,11 @@ mod tests {
                             assert!(!o.near(eye, 0.), "{what}: the eye is inside a body at {:?}", o.feet - STAGE);
                             for k in [0.15, 0.5, 0.95] {
                                 assert!(!o.blocks(eye, subject.feet + Vec3::Y * subject.height * k), "{what}: a body at {:?} stands between", o.feet - STAGE);
+                            }
+                            // Nothing but the aimed-at one stands between the eye and it.
+                            let aimed = Body::new(layout.battler(to), sizes[to].0, sizes[to].1);
+                            if (o.feet - aimed.feet).length() > 0.01 {
+                                assert!(!o.blocks(eye, aimed.feet + Vec3::Y * 0.5 * aimed.height), "{what}: a body at {:?} hides the one aimed at", o.feet - STAGE);
                             }
                             let (top, bottom) = screen_span(eye, look, o.feet, o.height).unwrap_or((0.5, 0.5));
                             let nearer = (eye - o.feet).length() < (eye - subject.feet).length();

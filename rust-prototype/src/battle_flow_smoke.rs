@@ -324,6 +324,8 @@ pub(super) struct BattleFlowSmoke {
     twins_wait: u32,
     /// The D-9 case: the frames the run has stood on its route while the field draws the foe's people.
     dstage_warm: u32,
+    /// The twins case: the key to press a frame after the picture just taken.
+    twins_key: Option<KeyCode>,
 }
 
 impl BattleFlowSmoke {
@@ -1184,6 +1186,11 @@ pub(super) fn drive(
             }
             // R-2 D-8: the Twins' commands, pictured once each card is drawn (25 frames), one key at a time.
             if case == Case::Twins {
+                // The key that follows a picture is pressed a frame after it (the picture is of the screen before it).
+                if let Some(key) = sm.twins_key.take() {
+                    keys.press(key);
+                    return;
+                }
                 let Some(pick) = battle.double_pick.clone() else { return };
                 sm.twins_wait += 1;
                 let aiming = pick.aiming.is_some();
@@ -1195,17 +1202,17 @@ pub(super) fn drive(
                 match sm.sub {
                     0 if !aiming && pick.battler == 0 && waited => {
                         shot(&mut c, sm, "twins-01-four-cards".into());
-                        keys.press(KeyCode::Digit1);
+                        sm.twins_key = Some(KeyCode::Digit1);
                         next(sm);
                     }
                     1 if aiming && waited => {
                         shot(&mut c, sm, "twins-02-marker-foe".into());
-                        keys.press(KeyCode::ArrowRight);
+                        sm.twins_key = Some(KeyCode::ArrowRight);
                         next(sm);
                     }
                     2 if aiming && waited => {
                         shot(&mut c, sm, "twins-03-marker-partner".into());
-                        keys.press(KeyCode::ArrowLeft);
+                        sm.twins_key = Some(KeyCode::ArrowLeft);
                         next(sm);
                     }
                     3 if aiming && sm.twins_wait >= 8 => {
