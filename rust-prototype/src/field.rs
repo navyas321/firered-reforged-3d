@@ -2203,9 +2203,9 @@ mod tests {
             for _ in 0..400 {
                 match vm.run(&field, &core, state, 32).unwrap() {
                     Step::End => return,
-                    Step::Host(Host::Choice(_)) => state.events.var_set(0x800D, *answers.next().expect("the script asked a list the test has no answer for")).unwrap(),
+                    Step::Host(Host::Choice(_)) => { state.events.var_set(0x800D, *answers.next().expect("the script asked a list the test has no answer for")).unwrap(); }
                     // As the field answers it while no quest log plays back (field_screen.rs).
-                    Step::Host(Host::Special { name, .. }) if name == "GetQuestLogState" => state.events.var_set(0x800D, 0).unwrap(),
+                    Step::Host(Host::Special { name, .. }) if name == "GetQuestLogState" => { state.events.var_set(0x800D, 0).unwrap(); }
                     _ => {}
                 }
             }
