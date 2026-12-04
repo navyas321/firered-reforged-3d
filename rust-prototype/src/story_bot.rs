@@ -252,6 +252,7 @@ pub(super) fn run(
                     session.state.events.flag_set(n);
                     // The story before it played through its scripts, which make a person again whose hide flag they clear; the same here.
                     if field.actors.spawn_cleared(&session.state) {
+                        field.actors.sync(&mut s.world, &session.state);
                         s.dirty = true;
                     }
                     bot.note(format!("flag {n:#x} set (a precondition)"));
