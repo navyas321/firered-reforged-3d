@@ -2470,15 +2470,46 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
 /// How many connections out from the player's map a map's Let's Go scenes are held (BL-3287). `in_view` draws two out,
 /// so this ring is the one the player has not reached yet: it is loaded before its edge, never at it.
 const RESIDENT_RING: usize = 3;
-/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and (second) the ring beyond.
+/// The outdoor maps a warp of `map` leads to, directly or through one indoor map (a gate, a cave mouth's hall), direct ones
+/// first. A way through is not a connection, so these maps are not in the connection ring.
+pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |id: &str, out: &mut Vec<String>| {
+        if id != map && !out.iter().any(|o| o == id) && !world.map(id).indoor {
+            out.push(id.to_string());
+        }
+    };
+    let m = world.map(map);
+    for w in &m.warps {
+        add(&w.map, &mut out);
+    }
+    for w in &m.warps {
+        let through = world.map(&w.map);
+        if through.indoor {
+            for w2 in &through.warps {
+                add(&w2.map, &mut out);
+            }
+        }
+    }
+    out
+}
+/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and (second) the ring beyond:
+/// the connection ring, then the maps a warp of a drawn map leads to.
 pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
     let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
-    let ring = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
+    for id in &now {
+        for exit in warp_exits(world, id) {
+            if !now.contains(&exit) && !ring.contains(&exit) {
+                ring.push(exit);
+            }
+        }
+    }
     (now, ring)
 }
 /// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
 /// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
-/// door out opens onto them.
+/// door out opens onto them, and the maps its ways out lead to are queued.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
@@ -2496,9 +2527,13 @@ pub(super) fn keep_scenes(
         } else if !s.world.map(&s.game.map).indoor {
             let (now, ring) = resident_maps(&s.world, &s.game.map);
             held.keep(&now, &ring, &scenery.scenes, &load);
+        } else {
+            // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
+            held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
         }
+        held.for_map = s.game.map.clone();
     }
-    held.step(models::ring_loads(), &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
 }
 pub(super) fn rebuild(
     mut c: Commands,
@@ -2968,6 +3003,18 @@ mod tests {
         once.sort();
         once.dedup();
         assert_eq!(once.len(), held.len(), "a map is held once");
+    }
+
+    /// BL-3287: a warp is not a connection. Route 2 holds Viridian Forest (its gate leads there), and the forest's gate
+    /// interior, entered from Route 2, queues the forest.
+    #[test]
+    fn the_maps_a_warp_leads_to_are_held_too() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (now, ring) = resident_maps(&world, "route2");
+        assert!(now.iter().chain(&ring).any(|m| m == "viridian_forest"), "Route 2's gate leads to the forest: {now:?} {ring:?}");
+        assert!(!neighbourhood(&world, "route2", usize::MAX).iter().any(|(m, _)| m == "viridian_forest"), "and it is no connection of Route 2's");
+        assert!(warp_exits(&world, "route2_gate_north").contains(&"viridian_forest".to_string()), "inside the gate the forest is queued");
+        assert!(warp_exits(&world, "route2").iter().all(|m| !world.map(m).indoor), "only outdoor maps");
     }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.

@@ -908,17 +908,12 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
 pub(super) struct Kit {
     pub ready: bool,
 }
-/// How many ring maps (the ones beyond what is drawn) may be loading at once (BL-3287). Measured on this game: every
-/// map's scenes decoding at once peaked at 19 GB of commit; one map at a time peaked at 8.6 GB but the first picture came
-/// 20 s later and a teleport waited 58 s. A map's decode holds its meshes and textures before upload, so the in-flight
-/// maps bound the peak; three is the starting budget until the measured 2, 3 and 4 (FR3D_RING_LOADS, for that
-/// measurement only) say which one is best.
+/// How many ring maps (the ones beyond what is drawn) may be loading at once (BL-3287). A map's decode holds its meshes
+/// and textures before upload, so the maps in flight bound the commit peak. Measured on this game over nine teleports,
+/// hidden, on this PC: every map at once peaked at 18.6 GiB of commit, first picture 22 s, longest wait between pictures
+/// 9 s; one at a time at 8.6 GiB but first picture 43 s and a 58 s wait; three at once at 8.3 GiB, first picture 14.3 s,
+/// longest wait 6.4 s.
 pub(super) const RING_LOADS_IN_FLIGHT: usize = 3;
-/// `RING_LOADS_IN_FLIGHT`, or FR3D_RING_LOADS when that holds a number from 1 to 16 (a measurement's switch).
-pub(super) fn ring_loads() -> usize {
-    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("FR3D_RING_LOADS").ok().and_then(|v| v.parse().ok()).filter(|n| (1..=16).contains(n)).unwrap_or(RING_LOADS_IN_FLIGHT))
-}
 /// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
 /// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
 /// map's scenes were loaded at startup and held for the whole run.
@@ -927,6 +922,8 @@ pub(super) struct SceneResidency {
     pub handles: HashMap<String, Vec<Handle<Scene>>>,
     /// The maps drawn: loaded first, all at once.
     pub now: Vec<String>,
+    /// The map the held scenes were last chosen for (set by `presentation::keep_scenes`).
+    pub for_map: String,
     /// The ring maps still to load, nearest first: once every drawn map has loaded, at most `RING_LOADS_IN_FLIGHT` at a
     /// time (BL-3287: the peak was every map's decode at once).
     pub queue: Vec<String>,
@@ -943,6 +940,23 @@ impl SceneResidency {
             }
         }
         self.queue = ring.iter().filter(|id| !self.handles.contains_key(*id) && paths.contains_key(*id)).cloned().collect();
+    }
+    /// Queues maps (the exits of the building the player is in) behind what is queued, unless held or queued already or
+    /// without Let's Go scenery. Nothing held is let go.
+    pub fn also(&mut self, extra: &[String], paths: &HashMap<String, Vec<String>>) {
+        for id in extra {
+            if paths.contains_key(id) && !self.handles.contains_key(id) && !self.queue.contains(id) {
+                self.queue.push(id.clone());
+            }
+        }
+    }
+    /// How many of the drawn maps still have a scene loading (the fade waits for them after a way through): all of
+    /// them when the held scenes are not yet chosen for `map`.
+    pub fn pending(&self, map: &str, loaded: &dyn Fn(&Handle<Scene>) -> bool) -> usize {
+        if self.for_map != map {
+            return 1;
+        }
+        self.now.iter().filter(|id| self.handles.get(*id).is_some_and(|hs| !hs.iter().all(|h| loaded(h)))).count()
     }
     /// Loads queued ring maps, nearest first, while fewer than `limit` maps are still loading (`loaded` says whether a
     /// scene has) and every drawn map has loaded. Returns how many were started.
@@ -2160,6 +2174,12 @@ mod tests {
         assert_eq!((held.handles.len(), held.queue.len(), asked.get()), (1, 3, 2), "a now; b, c and d wait (x has no entry)");
         let done = Cell::new(false);
         let loaded = |_: &Handle<Scene>| done.get();
+        held.for_map = "a".into();
+        assert_eq!(held.pending("a", &loaded), 1, "a drawn scene still loading is waited for");
+        assert_eq!(held.pending("b", &loaded), 1, "scenes not chosen for the map yet are waited for");
+        done.set(true);
+        assert_eq!(held.pending("a", &loaded), 0);
+        done.set(false);
         assert_eq!(held.step(2, &paths, &load, &loaded), 0, "while a drawn scene is still loading, no ring map starts");
         assert_eq!(asked.get(), 2);
         done.set(true);

@@ -8,7 +8,7 @@ use bevy::prelude::*;
 pub const HOLD_MAX: f32 = 0.6;
 /// How long the lift takes (s), at game speed 1x.
 pub const LIFT: f32 = 0.25;
-/// The longest the screen stays dark for the arriving people's models (s, from the arrival). The code cannot tell a disk's speed:
+/// The longest the screen stays dark for the arriving people's models and the arriving map's Let's Go scenes (s, from the arrival). The code cannot tell a disk's speed:
 /// what it knows is that the place itself is held 0.6 s at most, that a model of a person is one small file, and that a model that
 /// cannot load is marked failed (`models::watch_loads`) so nothing waits for it. Two seconds covers a cold disk, and a slow
 /// one never traps the player: the lift starts, and the person appears when ready (no block stands in for it).
@@ -46,7 +46,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server): (Res<super::models::SceneResidency>, Res<AssetServer>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -72,7 +72,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         None => {
             fade.dark += dt;
             fade.calm = if dt < SLOW_FRAME { fade.calm + 1 } else { 0 };
-            let waiting = people_waiting(&people, &s, VIEW_CELLS);
+            // The arriving map's Let's Go scenes count like a person's model: waited for, no longer than the same hold.
+            let scenes = if p.letsgo_scenery && !s.world.map(&s.game.map).indoor { residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) } else { 0 };
+            let waiting = people_waiting(&people, &s, VIEW_CELLS) + scenes;
             if lifts(fade.calm, fade.dark, waiting) {
                 fade.lift = Some(0.);
             }
