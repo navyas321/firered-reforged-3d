@@ -3948,6 +3948,42 @@ pub(super) fn update(
                             evolution.incoming = Some(mon);
                             return Ok(());
                         }
+                        // DoesPlayerPartyContainSpecies (field_specials.c 1767): whether a Pokemon of the kind in VAR_0x8004 is in the team
+                        // (the game has no eggs, so FireRed's species-or-egg is the kind).
+                        "DoesPlayerPartyContainSpecies" => {
+                            let wanted = session.state.events.var_get(0x8004)?;
+                            let any = session.state.party.iter().any(|m| m.species == wanted);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(any))?;
+                        }
+                        // The size records (pokemon_size_record.c, size_record.rs): the man's record is a variable; GetXSizeRecordInfo puts
+                        // the kind's name in the first string and the record's length in the third.
+                        "GetMagikarpSizeRecordInfo" | "GetHeracrossSizeRecordInfo" => {
+                            let (kind, var) = firered_native_prototype::size_record::record_of(&name).ok_or("no size record")?;
+                            let species = session.data.ids[kind];
+                            let length = firered_native_prototype::size_record::describe(&session.data, species, session.state.events.var_get(var)?);
+                            let label = session.data.species_label(species);
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = label;
+                                vm.strings[2] = length;
+                            }
+                        }
+                        // CompareMagikarpSize / CompareHeracrossSize (CompareMonSize): the party slot in VAR_RESULT; the answer goes back in
+                        // VAR_RESULT, the lengths in the third (the old record's) and second (the one shown) strings.
+                        "CompareMagikarpSize" | "CompareHeracrossSize" => {
+                            let (kind, var) = firered_native_prototype::size_record::record_of(&name).ok_or("no size record")?;
+                            let species = session.data.ids[kind];
+                            let slot = session.state.events.var_get(0x800d)?;
+                            let record = session.state.events.var_get(var)?;
+                            let (answer, keep, old, new) = firered_native_prototype::size_record::compare(&session.data, &session.state.party, slot, species, record);
+                            session.state.events.var_set(var, keep)?;
+                            if answer >= firered_native_prototype::size_record::SMALLER {
+                                if let Some(vm) = field.vm.as_mut() {
+                                    vm.strings[2] = old;
+                                    vm.strings[1] = new;
+                                }
+                            }
+                            session.state.events.var_set(0x800d, answer)?;
+                        }
                         // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.
                         "GetPartyMonSpecies" => {
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
@@ -6515,6 +6551,46 @@ mod chooser_tests {
         let (f, m) = (session.data.ids["SPECIES_NIDORAN_F"], session.data.ids["SPECIES_NIDORAN_M"]);
         assert_eq!((session.data.species_label(f).as_str(), session.data.species_label(m).as_str()), ("NIDORAN\u{2640}", "NIDORAN\u{2642}"));
         assert_eq!(team_screen::species_name(&session.data, session.data.ids["SPECIES_MR_MIME"]), "MR. MIME", "the Summary reads the same table");
+    }
+
+    /// The fishing guru's brother in Route 12's house (data/maps/Route12_FishingHouse, pokemon_size_record.c): a MAGIKARP shown to him is
+    /// measured by its personality and IVs; the first one sets the record and earns the NET BALL, the same again is "the same size", a
+    /// smaller one "doesn't measure up" to the record's length, and backing out of the chooser changes nothing. Lengths worked out by hand
+    /// from the table: personality 0x1234 and IVs 3, 5, 6, 2, 9, 4 make the hash 0x3D08 (15624), in the 800 band at 79 steps: 879,
+    /// 9 dm x 879 / 10 = 791 tenths of a centimetre = 31.1 in; hash 0 is 261 = 10.2 in.
+    #[test]
+    fn the_fishing_guru_s_brother_measures_a_magikarp_against_the_record() {
+        const GURU: &str = "Route12_FishingHouse_EventScript_FishingGuruBrother";
+        let mut app = app_in("Route12_FishingHouse", &[("MAGIKARP", 10)], &[0x255], &[]);
+        let net_ball = app.world().resource::<Session>().data.ids["ITEM_NET_BALL"];
+        {
+            let mon = &mut app.world_mut().resource_mut::<Session>().state.party[0];
+            mon.personality = 0x1234;
+            mon.ivs = [3, 5, 6, 2, 9, 4];
+        }
+        let count = |app: &App| {
+            let s = app.world().resource::<Session>();
+            s.data.pocket(net_ball).map_or(0, |p| s.state.bag.pockets[p].iter().filter(|x| x.item == net_ball).map(|x| u32::from(x.quantity)).sum::<u32>())
+        };
+        // Backing out of the chooser: no record, nothing given.
+        talk(&mut app, GURU, &[], Pick::Cancel);
+        assert_eq!((app.world().resource::<Session>().state.events.var_get(0x4040).unwrap(), count(&app)), (0, 0));
+        // The first one: a record, "Whoa! 31.1 inches!", and the NET BALL.
+        let said = talk(&mut app, GURU, &[], Pick::Slot(0)).said;
+        assert!(said.iter().any(|l| l.contains("Whoa!") && l.contains("31.1 inches!")), "{said:?}");
+        assert_eq!((app.world().resource::<Session>().state.events.var_get(0x4040).unwrap(), count(&app)), (15624, 1));
+        // The same one again.
+        let said = talk(&mut app, GURU, &[], Pick::Slot(0)).said;
+        assert!(said.iter().any(|l| l.contains("31.1 inches?")) && said.iter().any(|l| l.contains("same size as the one")), "{said:?}");
+        // A smaller one (hash 0, 10.2 in): it does not measure up to the 31.1-inch one; the record stays.
+        {
+            let mon = &mut app.world_mut().resource_mut::<Session>().state.party[0];
+            mon.personality = 0;
+            mon.ivs = [0; 6];
+        }
+        let said = talk(&mut app, GURU, &[], Pick::Slot(0)).said;
+        assert!(said.iter().any(|l| l.contains("10.2 inches long")) && said.iter().any(|l| l.contains("31.1-inch one")), "{said:?}");
+        assert_eq!((app.world().resource::<Session>().state.events.var_get(0x4040).unwrap(), count(&app)), (15624, 1));
     }
 }
 
