@@ -47,6 +47,9 @@ macro_rules! into {
 
 pub(super) const BEATS: &[Beat] = &[
     // ---- Lavender Town: Route 9 (its Cut tree), Route 10, the Rock Tunnel.
+    // A Cut tree is hidden by a temporary flag (FLAG_TEMP_12): it grows back at every map load, so the one before Vermilion's Gym is in the
+    // way again on the way out, and a player cuts it again (FireRed's own rule).
+    Beat { name: "Vermilion's Cut tree cut again", reached: |w| gone(w, "vermilion", "CutTree"), acts: &[Act::Talk("vermilion", "CutTree")] },
     Beat { name: "Route 9", reached: |w| w.s.game.map == "route9", acts: &[Act::Heal("vermilion_center"), Act::Go("route9", None)] },
     Beat { name: "Route 9's Cut tree cut", reached: |w| gone(w, "route9", "CutTree"), acts: &[Act::Talk("route9", "CutTree")] },
     Beat {
