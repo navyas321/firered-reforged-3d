@@ -477,6 +477,31 @@ pub(super) fn opening_lines(trainer: Option<&str>, foe: &str) -> Vec<String> {
     }
 }
 
+/// The Pokemon Tower ghost battle's opening in FireRed's words (battle_message.c 384-387, BufferStringBattle's
+/// GHOST branch and BattleScript_SilphScopeUnveiled, battle_scripts_1.s 3820-3827): "The GHOST appeared!" and, without the
+/// SILPH SCOPE, "Darn! The GHOST can't be ID'd!"; with it, the unveiling lines (the second has no page break: the script
+/// goes on at once). They are pages of one wild battle, not a trainer's two lines.
+pub(super) fn ghost_opening_lines(unveiled: bool) -> Vec<String> {
+    if unveiled {
+        vec![GHOST_APPEARED.into(), "SILPH SCOPE unveiled the GHOST's
+identity!".into(), "The GHOST was MAROWAK!".into()]
+    } else {
+        vec![GHOST_APPEARED.into(), "Darn!
+The GHOST can't be ID'd!".into()]
+    }
+}
+const GHOST_APPEARED: &str = "The GHOST appeared!";
+
+/// Whether an opening is the ghost battle's.
+fn ghost_opening(opening: &[String]) -> bool {
+    opening.first().is_some_and(|l| l == GHOST_APPEARED)
+}
+
+/// Whether an opening is a trainer's (two lines, the second the send-out): a ghost battle's pages are not.
+fn trainer_opening(opening: &[String]) -> bool {
+    opening.len() > 1 && !ghost_opening(opening)
+}
+
 /// Whether opening line `i` waits for a button: FireRed's own string for it holds a page break (sText_WildPkmnAppeared,
 /// sText_Trainer1WantsToBattle end in "\\p"; the trainer's "sent out" line has a pause instead), asked of the text.
 fn opening_waits(trainer: bool, i: usize) -> bool {
@@ -502,7 +527,7 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
 /// battle (or a trainer's with none on the stage) fades the white off to the battle's main view.
 pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String], staged: bool) -> Vec<Beat> {
     let mut beats = vec![Beat::Fx(Fx::Rings), Beat::Fx(Fx::Smear), Beat::Fx(Fx::White)];
-    let trainer = opening.len() > 1;
+    let trainer = trainer_opening(opening);
     if staged && trainer {
         beats.extend([Beat::View(View::Pose), Beat::Fx(Fx::Wipe), Beat::View(View::Versus)]);
     } else {
@@ -515,7 +540,7 @@ pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String]
     for (i, l) in opening.iter().enumerate() {
         beats.push(if trainer && i + 1 == opening.len() {
             Beat::LineOut(l.clone(), 1)
-        } else if opening_waits(trainer, i) {
+        } else if opening_waits(trainer, i) || (ghost_opening(opening) && !(opening.len() == 3 && i == 1)) {
             Beat::Page(l.clone())
         } else {
             Beat::Line(l.clone())
@@ -922,14 +947,14 @@ impl Player {
     pub fn kind_on(&self, side: usize, directed: bool, battle: &firered_native_prototype::battle::Battle) -> String {
         match self.box_of(side).filter(|_| directed) {
             Some(b) => b.kind_key(),
-            None => battle.mons[side].kind_key(),
+            None => firered_native_prototype::battle::kind_key_of(&battle.shown_species(side)),
         }
     }
     /// The boxes show what the battle has now (the buttons are up, or a battle begins): the turn has been seen.
     pub fn snap(&mut self, battle: &firered_native_prototype::battle::Battle) {
         for side in 0..2 {
             let m = &battle.mons[side];
-            self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
+            self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), species: battle.shown_species(side), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
             self.balls[side] = m.poke_ball;
         }
     }
@@ -1577,7 +1602,7 @@ pub(super) fn run(
         } else {
             Vec::new()
         };
-        let trainer = opening.len() > 1;
+        let trainer = trainer_opening(&opening);
         // The person who stands in a scripted battle: the row's first picture the models have, else the next (never RED).
         if let Some(scene) = screen.demo.as_mut() {
             scene.man = super::scripted_battle::stands(scene.row, &catalog);

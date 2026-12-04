@@ -3,6 +3,7 @@ use super::{persistence::Session, Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     actors::{Actors, Data as ActorData},
+    battle::Ghost,
     choice_list::{ChoiceList, Opened, Request},
     core::State,
     field::{Data, Host, Step, Vm},
@@ -1544,6 +1545,43 @@ pub(super) fn begin_wild_battle(
     session: &mut Session,
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
+    begin_wild_battle_as(species_name, level, party_slot, Ghost::None, None, field, simulation, session, battle)
+}
+
+/// CreateMonWithGenderNatureLetter(gEnemyParty, SPECIES_MAROWAK, 30, 31, MON_FEMALE, NATURE_SERIOUS, 0): a personality drawn
+/// again until its nature is SERIOUS (12) and its low byte is below the kind's gender ratio (female), perfect IVs.
+fn marowak_with_scope(session: &mut Session) -> Result<firered_native_prototype::core::Pokemon, String> {
+    let Session { data, state, .. } = &mut *session;
+    let species = data.id("SPECIES_MAROWAK")?;
+    let ratio: u32 = data.species.get(&species).and_then(|s| s.fields.get("genderRatio")).and_then(|r| r.trim().parse().ok()).ok_or("MAROWAK has no gender ratio")?;
+    let personality = loop {
+        let p = state.rng.next32();
+        if p % 25 == 12 && ratio > (p & 0xFF) {
+            break p;
+        }
+    };
+    firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, 30, 31, Some(personality), firered_native_prototype::core::OtId::Player, state.trainer_id)
+}
+
+/// CheckBagHasItem(ITEM_SILPH_SCOPE, 1).
+pub(super) fn has_silph_scope(session: &Session) -> bool {
+    session.data.ids.get("ITEM_SILPH_SCOPE").is_some_and(|&item| session.state.bag.has(&session.data, item, 1))
+}
+
+/// `begin_wild_battle` for a Pokemon Tower battle (battle_setup.c DoGhostBattle, StartMarowakBattle): `ghost` says which
+/// kind, and `made` is the foe when a script made it (the MAROWAK of the scope's branch), else it is made from the kind's
+/// land rules as any wild one.
+pub(super) fn begin_wild_battle_as(
+    species_name: &str,
+    level: u8,
+    party_slot: usize,
+    ghost: Ghost,
+    made: Option<firered_native_prototype::core::Pokemon>,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
     battle.follow_rules(session.state.rules().split);
     if !battle
         .data
@@ -1559,12 +1597,10 @@ pub(super) fn begin_wild_battle(
         &session.state.party[party_slot],
     )?;
     let Session { data, state, .. } = &mut *session;
-    let wild = firered_native_prototype::encounter::create_land_mon(
-        data,
-        state,
-        species_name,
-        level,
-    )?;
+    let wild = match made {
+        Some(wild) => wild,
+        None => firered_native_prototype::encounter::create_land_mon(data, state, species_name, level)?,
+    };
     let opponent =
         firered_native_prototype::battle::Mon::from_pokemon(&battle.data, data, &wild)?;
     let catch_rate = data
@@ -1578,8 +1614,13 @@ pub(super) fn begin_wild_battle(
     // games' DIVE BALL asks whether the battle is on water, which a fished one is.
     let mut catch_context = wild_catch_context(data, state, wild.species)?;
     catch_context.on_water = std::mem::take(&mut field.wild_on_water);
-    state.pokedex.set_seen(wild.species, wild.personality)?;
-    state.meet_here(&simulation.game.map, wild.species);
+    // A GHOST is not seen (battle_main.c 2606-2630: BATTLE_TYPE_GHOST); the unveiled one is, and meets nowhere.
+    if ghost != Ghost::Unknown {
+        state.pokedex.set_seen(wild.species, wild.personality)?;
+    }
+    if ghost == Ghost::None {
+        state.meet_here(&simulation.game.map, wild.species);
+    }
     battle.battle = firered_native_prototype::battle::Battle::wild(
         &battle.data,
         player,
@@ -1593,8 +1634,13 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_modern_abilities(state.rules().abilities() && battle.modern);
     battle.battle.set_badges(badge_bits(state));
     battle.battle.set_owner(state.trainer_id, state.player_name());
+    battle.battle.set_ghost(ghost);
     battle.battle.begin()?;
-    battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
+    battle.opening = if ghost == Ghost::None {
+        super::battle_director::opening_lines(None, &battle.battle.mons[1].name)
+    } else {
+        super::battle_director::ghost_opening_lines(ghost == Ghost::Unveiled)
+    };
     battle.trainer_graphics = None;
     battle.trainer_pic = None;
     battle.active = true;
@@ -2219,7 +2265,20 @@ pub(super) fn update(
         }
         field.waiting = None;
         field.wild_mon = None;
-        simulation.game.script_locked = false;
+        if field.vm.is_some() {
+            // A battle a script started (special StartMarowakBattle, CB2_EndMarowakBattle, battle_setup.c 447-464): a whiteout
+            // ends the script; else VAR_RESULT says whether the player did not win (TRUE: run, or the like), and the script,
+            // still holding the player, goes on with it.
+            let outcome = battle.battle.winner;
+            if outcome == Some(1) {
+                field.stop();
+                simulation.game.script_locked = false;
+            } else if let Err(e) = session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, u16::from(outcome != Some(0))) {
+                session.error = format!("The battle's answer was not kept: {e}");
+            }
+        } else {
+            simulation.game.script_locked = false;
+        }
     }
     let cur_cell = (simulation.game.map.clone(), simulation.game.position);
     if simulation.game.motion.is_none() && field.last_step_cell.as_ref() != Some(&cur_cell) {
@@ -2369,11 +2428,14 @@ pub(super) fn update(
                 let Some((species_name, level)) = selected else {
                     return Ok(());
                 };
-                // Tower ghosts and Safari battles need their own battle initialization.
-                if tower || session.state.events.flag_get(0x800) {
-                    return Err("Tower ghost/Safari battle initialization is not ported".into());
+                // The Safari battle needs its own battle initialization.
+                if session.state.events.flag_get(0x800) {
+                    return Err("Safari battle initialization is not ported".into());
                 }
-                begin_wild_battle(&species_name, level, party_slot, &mut field, &mut simulation, &mut session, &mut battle)?;
+                // StartWildBattle (battle_setup.c 222-248): in the Pokemon Tower without the SILPH SCOPE the wild Pokemon is a
+                // GHOST; with it, it is an ordinary one.
+                let ghost = if tower && !has_silph_scope(&session) { Ghost::Unknown } else { Ghost::None };
+                begin_wild_battle_as(&species_name, level, party_slot, ghost, None, &mut field, &mut simulation, &mut session, &mut battle)?;
                 Ok(())
             })();
             if let Err(e) = step_result {
@@ -3246,6 +3308,19 @@ pub(super) fn update(
                                 }
                                 Err(e) => eprintln!("[scripted-battle] not started: {e}"),
                             }
+                        }
+                        // StartMarowakBattle (battle_setup.c 316-337): the Pokemon Tower's 6F ghost, a battle the script waits for
+                        // (waitstate), its outcome left in VAR_RESULT by the end of the battle (CB2_EndMarowakBattle).
+                        "StartMarowakBattle" => {
+                            let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the MAROWAK battle")?;
+                            let level = field.vm.as_ref().and_then(|vm| vm.wild).map_or(30, |(_, level, _)| level);
+                            let (ghost, made) = if has_silph_scope(&session) {
+                                (Ghost::Unveiled, Some(marowak_with_scope(&mut session)?))
+                            } else {
+                                (Ghost::Unknown, None)
+                            };
+                            begin_wild_battle_as("MAROWAK", level, slot, ghost, made, &mut field, &mut simulation, &mut session, &mut battle)?;
+                            return Ok(());
                         }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
@@ -6810,6 +6885,9 @@ mod gym_leader_text_tests {
         assert!(failures.is_empty(), "{} of {checked} texts do not decode:\n{}", failures.len(), failures.join("\n"));
     }
 }
+
+#[cfg(test)]
+mod tower_tests;
 
 #[cfg(test)]
 mod vermilion_gym_tests {

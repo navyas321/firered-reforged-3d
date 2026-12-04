@@ -262,6 +262,8 @@ pub struct Vm {
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
+    /// What `setwildbattle` made (species, level, held item), for the battle a special or `dowildbattle` then starts.
+    pub wild: Option<(u16, u8, u16)>,
 }
 
 /// FireRed's flag for the aide's EXP. SHARE (include/constants/flags.h FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE).
@@ -320,6 +322,7 @@ impl Vm {
             intro_stage: 0,
             text_override: None,
             field_effect_arguments: [0; 8],
+            wild: None,
         })
     }
     pub fn at(data: &Data, address: u32) -> Result<Self, String> {
@@ -949,6 +952,13 @@ impl Vm {
                     _ => {}
                 }
                 return Ok(Some(Host::Special { name, destination }));
+            }
+            // ScrCmd_setwildbattle (scrcmd.c 1935-1943): CreateScriptedWildMon(species, level, item), the operands as written.
+            "setwildbattle" => {
+                let species = self.half(data)?;
+                let level = self.byte(data)?;
+                let item = self.half(data)?;
+                self.wild = Some((species, level, item));
             }
             "givemon" => {
                 let species = self.value(data, state)?;

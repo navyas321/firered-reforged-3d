@@ -380,6 +380,17 @@ pub struct CatchContext {
     /// CT-6d: how many kinds the player has caught (the critical capture's chance grows with it).
     pub kinds_caught: u16,
 }
+/// BATTLE_TYPE_GHOST and BATTLE_TYPE_GHOST_UNVEILED (include/battle.h 61-70): a Pokemon Tower battle without the SILPH SCOPE
+/// (the foe is an unidentified GHOST: the player's moves are refused, its own are "Get out", only RUN works, and no ball
+/// reaches it) and the MAROWAK battle with it (the foe unveiled, an ordinary fight in which no ball reaches it either).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Ghost {
+    #[default]
+    None,
+    Unknown,
+    Unveiled,
+}
+
 /// What the player's RUN did: away, a failed try (the foe's turn follows), or not allowed (back to the menu, no
 /// turn spent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2190,6 +2201,9 @@ pub struct Battle {
     pub catch_rate: u16,
     #[serde(default)]
     pub run_tries: u8,
+    /// A Pokemon Tower ghost battle (gBattleTypeFlags' BATTLE_TYPE_GHOST), set by `set_ghost` before the battle begins.
+    #[serde(default)]
+    pub ghost: Ghost,
     #[serde(default)]
     pub catch_context: CatchContext,
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
@@ -2541,6 +2555,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
@@ -2677,6 +2692,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
+            ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
@@ -2800,6 +2816,7 @@ impl Battle {
             prize_doubled: false,
             catch_rate,
             run_tries: 0,
+            ghost: Ghost::None,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
@@ -2861,6 +2878,22 @@ impl Battle {
             mist_turns: [0; 2],
         }
     }
+    /// Makes this a Pokemon Tower ghost battle (battle_setup.c DoGhostBattle, StartMarowakBattle), before it begins. The
+    /// unidentified GHOST's nickname is "GHOST" (SetMonData(MON_DATA_NICKNAME, gText_Ghost)); the unveiled one shows its kind's.
+    pub fn set_ghost(&mut self, ghost: Ghost) {
+        self.ghost = ghost;
+        if ghost == Ghost::Unknown {
+            self.mons[1].name = "GHOST".into();
+        }
+    }
+    /// The kind the foe's picture shows (the models and the camera ask this, not `mons[side].species`): the unidentified
+    /// GHOST has FireRed's ghost picture (gGhostFrontPic), which Setup does not import; GASTLY's model stands in for it.
+    pub fn shown_species(&self, side: usize) -> String {
+        if side == 1 && self.ghost == Ghost::Unknown {
+            return "Gastly".into();
+        }
+        self.mons[side].species.clone()
+    }
     pub fn set_catch_context(&mut self, context: CatchContext) {
         self.catch_context = context;
     }
@@ -2904,6 +2937,14 @@ impl Battle {
                 None => ("Got away safely!".to_string(), "STRINGID_GOTAWAYSAFELY"),
             };
             self.say(line, Some(id));
+            return RunResult::Escaped;
+        }
+        // TryRunFromBattle (battle_main.c 4252-4255): against an unidentified GHOST the player always gets away (RUN AWAY and
+        // a SMOKE BALL, tested first above, have their own lines); no speed roll, no try counted.
+        if self.ghost == Ghost::Unknown {
+            self.fled = true;
+            self.winner = Some(2);
+            self.say("Got away safely!", Some("STRINGID_GOTAWAYSAFELY"));
             return RunResult::Escaped;
         }
         let p_spd = self.mons[0].stats[3] as u32;
@@ -3105,6 +3146,14 @@ impl Battle {
         self.handle_ball_throw(ball)
     }
     fn handle_ball_throw(&mut self, ball: u16) -> Result<bool, String> {
+        if self.ghost != Ghost::None {
+            // Cmd_handleballthrow (battle_script_commands.c 9473-9477), BattleScript_GhostBallDodge (battle_scripts_2.s
+            // 124-128): any GHOST, unveiled or not; the ball is spent and the turn used.
+            let id = "STRINGID_ITDODGEDBALL";
+            let line = crate::engine::text_of(engine_data()?, id, &[]).ok_or_else(|| format!("The line {id} is missing from the battle data."))?;
+            self.say(line, Some(id));
+            return Ok(false);
+        }
         if !self.is_wild {
             // BattleScript_TrainerBallBlock (battle_scripts_2.s 116-122): the ball is spent and the turn used.
             for id in ["STRINGID_TRAINERBLOCKEDBALL", "STRINGID_DONTBEATHIEF"] {
