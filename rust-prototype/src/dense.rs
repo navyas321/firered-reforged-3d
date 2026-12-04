@@ -194,6 +194,7 @@ impl Plugin for DensePlugin {
             .init_resource::<DenseWarm>()
             .add_systems(Startup, make_dot)
             .init_resource::<DenseBattle>()
+            .add_systems(Update, debug_dense)
             .add_systems(Update, (follow_clock, follow_battle, ending_tick, cut_when_battle_ends.after(follow_battle), warm_tick, warm_when_wanted));
     }
     fn finish(&self, app: &mut App) {
@@ -481,6 +482,18 @@ pub fn end_dense(commands: &mut Commands, emitter: Entity) {
 #[derive(Resource, Default)]
 pub struct DenseBattle {
     pub active: bool,
+}
+
+fn debug_dense(q: Query<(&GlobalTransform, &InheritedVisibility, &ViewVisibility, &EffectSpawner, Option<&ChildOf>), With<DenseEmitter>>, t: Res<Time<EffectSimulation>>, real: Res<Time<Real>>, mut n: Local<u32>) {
+    if q.is_empty() {
+        return;
+    }
+    *n += 1;
+    if *n % 15 == 1 {
+        for (g, iv, vv, sp, p) in &q {
+            eprintln!("dense-dbg t {:.2} real {:.2} speed {:.2} paused {} at {:?} inh {} view {} active {} child {}", t.elapsed_secs(), real.elapsed_secs(), t.relative_speed(), t.is_paused(), g.translation(), iv.get(), vv.get(), sp.active, p.is_some());
+        }
+    }
 }
 
 fn follow_battle(screen: Res<super::battle_screen::Screen>, mut battle: ResMut<DenseBattle>) {
