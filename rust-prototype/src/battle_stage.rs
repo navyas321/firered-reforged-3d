@@ -105,6 +105,8 @@ pub(super) struct Heads(pub [Option<f32>; 3]);
 const HEAD_TOP: f32 = 0.14;
 /// A trainer whose model has not shown its head yet stands this tall for the shots (a grown person's).
 const FALLBACK_HEIGHT: f32 = 1.6;
+/// How far a person's body reaches from their feet, sideways.
+const PERSON_RADIUS: f32 = 0.35;
 
 /// The trainer's height for its shots: its own head bone, else a grown person's.
 fn trainer_height(head: Option<f32>) -> f32 {
@@ -945,6 +947,100 @@ pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) 
     best
 }
 
+/// A standing thing the camera must neither stand in nor look through (a Pokemon or a person): a cylinder on its feet.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Body {
+    pub feet: Vec3,
+    pub height: f32,
+    pub radius: f32,
+}
+impl Body {
+    /// A Pokemon or person of this height, as wide as the rule says (`half_width`) unless its model's own reach is known.
+    pub(super) fn new(feet: Vec3, height: f32, radius: Option<f32>) -> Self {
+        Body { feet, height, radius: radius.filter(|r| r.is_finite() && *r > 0.).map_or_else(|| half_width(height), |r| r.min(MAX_RADIUS)) }
+    }
+    /// Is `p` inside it, or within `clearance` metres of it sideways (and not far above its top)?
+    fn near(&self, p: Vec3, clearance: f32) -> bool {
+        let d = Vec2::new(p.x - self.feet.x, p.z - self.feet.z).length();
+        d < self.radius + clearance && p.y > self.feet.y - 0.3 && p.y < self.feet.y + self.height + clearance
+    }
+    /// Does the straight line from `a` to `b` pass through it?
+    fn blocks(&self, a: Vec3, b: Vec3) -> bool {
+        (0..=32).any(|i| {
+            let p = a.lerp(b, i as f32 / 32.);
+            let d = Vec2::new(p.x - self.feet.x, p.z - self.feet.z).length();
+            d < self.radius * 0.9 && p.y > self.feet.y && p.y < self.feet.y + self.height
+        })
+    }
+}
+/// The widest a body is taken to be, a side: the import's turning reach (RAPIDASH's is 2.7 m, flames and all) is more than the body.
+const MAX_RADIUS: f32 = 1.2;
+/// The farthest the camera stands from the middle of the stage, sideways, in a side view.
+const SIDE_REACH: f32 = 16.;
+
+/// The side view of one standing thing, from behind it towards `toward` (the place of one of `others`, the thing it aims at):
+/// `close_view`'s own place when it is free, else the nearest place round it (turned about it a little at a time, then drawn back)
+/// that is. Free: the eye stands in no one's space and clear of it, nothing stands between the eye and the subject or the thing aimed
+/// at, no nearer thing fills the picture, and the subject is whole above the text box (and below the stack of cards it stands under,
+/// with `cards`). When no place is free, the one that breaks the fewest of these. The eye and the point it looks at.
+pub(super) fn side_view(subject: Body, toward: Vec3, others: &[Body], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
+    let height = subject.height.max(0.2);
+    let base = close_view(subject.feet, toward, height);
+    let aim_points = [0.15, 0.5, 0.95].map(|k| subject.feet + Vec3::Y * height * k);
+    let target = others.iter().find(|o| (o.feet - toward).length() < 0.01).copied();
+    // How many of the conditions a view breaks (0: free).
+    let broken = |eye: Vec3, look: Vec3| -> u32 {
+        if !(eye.is_finite() && look.is_finite()) || Vec2::new(eye.x - STAGE.x, eye.z - STAGE.z).length() > SIDE_REACH {
+            return 100;
+        }
+        let mut n = if fits(eye, look, &[(subject.feet, height)], cards) { 0 } else { 4 };
+        let near_subject = (eye - subject.feet).length();
+        for o in others {
+            let clearance = (0.5 * o.height).max(0.9);
+            if o.near(eye, clearance) {
+                n += 3;
+            }
+            let is_target = target.is_some_and(|t| (t.feet - o.feet).length() < 0.01);
+            if aim_points.iter().any(|p| o.blocks(eye, *p)) {
+                n += 3;
+            }
+            // A thing nearer the eye than the subject must not fill the picture.
+            let nearer = (eye - o.feet).length() < near_subject;
+            if nearer && !screen_span(eye, look, o.feet, o.height).is_none_or(|(top, bottom)| bottom - top < 0.5) {
+                n += 2;
+            }
+            // Nothing but the aimed-at thing itself stands between the eye and it.
+            if let Some(t) = target.filter(|_| !is_target) {
+                if o.blocks(eye, t.feet + Vec3::Y * 0.5 * t.height) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    if broken(base.0, base.1) == 0 {
+        return base;
+    }
+    let back = (subject.feet - toward).with_y(0.).normalize_or_zero();
+    let aim = subject.feet.lerp(toward, 0.25) + Vec3::Y * 0.5 * height;
+    let first = (2.7 * height).max(0.9);
+    let mut best = (base, broken(base.0, base.1) as f32 * 10. + 5.);
+    for (n, scale) in [1., 1.25, 1.6, 2., 2.6, 3.4].into_iter().enumerate() {
+        for step in 0..=18 {
+            // 0, +20, -20, +40, -40 ... +180 degrees about the subject.
+            let degrees = if step == 0 { 0. } else { ((step + 1) / 2) as f32 * 20. * if step % 2 == 1 { 1. } else { -1. } };
+            let dir = Quat::from_rotation_y(degrees.to_radians()) * back;
+            let eye = subject.feet + dir * (first * scale) + Vec3::Y * 0.5 * height;
+            let look = centre(eye, aim, &[(subject.feet, height)]);
+            let cost = broken(eye, look) as f32 * 10. + degrees.abs() / 180. + n as f32 * 0.3;
+            if cost < best.1 {
+                best = ((eye, look), cost);
+            }
+        }
+    }
+    best.0
+}
+
 /// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
 /// line (and tilted) until all of them fit.
 pub(super) fn main_view(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
@@ -978,6 +1074,8 @@ const VERSUS_PLAYER_AT: f32 = 0.2;
 const VERSUS_FOE_AT: f32 = 0.74;
 /// How far behind the player's trainer the versus camera stands, in metres.
 const VERSUS_BEHIND: f32 = 1.6;
+/// A double's: farther back, so the cap and back of RED (whose place is off to the side) are not the picture, and the eye is well clear of him.
+const VERSUS_BEHIND_DOUBLE: f32 = 3.2;
 
 /// The shots of a trainer's opening (BL-3233), placed from the stage's own spots and the people's heights, never from
 /// numbers for one trainer: `heights` are the people's (RED, the foe's, a double's second foe person). A cut view only; others return the
@@ -1003,7 +1101,8 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
             for _ in 0..16 {
                 eye = middle + Vec3::new(0., 0.5 * h, d);
                 look = centre(eye, aim, &foes);
-                if fits(eye, look, &foes, None) {
+                // (Two people also stand whole across the picture, not cut by its edges.)
+                if fits(eye, look, &foes, None) && foes.iter().all(|(f, h)| screen_across(eye, look, *f, *h).is_some_and(|(x0, x1)| x0 >= 0.04 && x1 <= 0.96)) {
                     break;
                 }
                 d *= 1.1;
@@ -1021,7 +1120,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
             let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
             let me = layout.person(0);
             let foe = middle;
-            let (ez, ey) = (me.z + VERSUS_BEHIND, me.y + 0.93 * player_h);
+            let (ez, ey) = (me.z + if layout.double { VERSUS_BEHIND_DOUBLE } else { VERSUS_BEHIND }, me.y + 0.93 * player_h);
             let (dz1, dz2) = (ez - me.z, ez - foe.z);
             // The eye's sideways place and the view's sideways slope that put the two at their places across the picture:
             // a point `dz` ahead and `x` across lands at 0.5 + ((x - eye) / dz - slope) / (2 tw).
@@ -1175,7 +1274,19 @@ pub(super) fn camera(
     let rate = 1. - (-time.delta_secs() * 7.).exp();
     state.side_k += (want_side - state.side_k) * rate;
     if state.side_k > 0.001 {
-        let (side_eye, side_look) = close_view(layout.battler(side), layout.battler(target), heights[side]);
+        // (In a double the others stand in its way: the partner, the foes, the people; each by its own height and reach.)
+        let reach = |b: usize| {
+            let key = director.player.kind_on(b, director.directing(), &screen.battle);
+            catalog.turn_envelope(&key).map(|e| e.0)
+        };
+        let (side_eye, side_look) = if layout.double {
+            let mut others: Vec<Body> = (0..layout.count()).filter(|b| *b != side && !director.player.gone[*b]).map(|b| Body::new(layout.battler(b), heights[b], reach(b))).collect();
+            let people = if layout.pair { 3 } else { 2 };
+            others.extend((0..people).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))));
+            side_view(Body::new(layout.battler(side), heights[side], reach(side)), layout.battler(target), &others, cards.as_ref())
+        } else {
+            close_view(layout.battler(side), layout.battler(target), heights[side])
+        };
         eye = eye.lerp(side_eye, state.side_k);
         look = look.lerp(side_look, state.side_k);
     }
@@ -1185,6 +1296,9 @@ pub(super) fn camera(
     if since < 0.35 {
         let a = (0.35 - since) * 0.18;
         eye += Vec3::new((since * 90.).sin() * a, (since * 70.).cos() * a, 0.);
+    }
+    if !(eye.is_finite() && look.is_finite()) {
+        return;
     }
     *camera.0 = Transform::from_translation(eye).looking_at(look, Vec3::Y);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
@@ -1395,13 +1509,119 @@ mod tests {
                 let under = cards.top_for(x0, x1);
                 assert!(top >= under - 0.001 && bottom <= safe_bottom() + 0.001, "double main view of {heights:?}: battler {b} at {top:.2} to {bottom:.2} across {x0:.2} to {x1:.2}, free from {under:.2} to {:.2}", safe_bottom());
             }
-            // The side view of each battler towards each of the other three.
-            for from in 0..4 {
-                for to in (0..4).filter(|t| *t != from) {
-                    let (eye, look) = close_view(layout.battler(from), layout.battler(to), heights[from]);
-                    let (top, bottom) = screen_span(eye, look, layout.battler(from), heights[from]).expect("in front of the camera");
-                    assert!(top >= SAFE_TOP - 0.001 && bottom <= safe_bottom() + 0.001, "side view of {from} towards {to}, {} m: {top:.2} to {bottom:.2}", heights[from]);
+        }
+    }
+
+    /// The sizes the import wrote for kinds the pictures use (height, the model's own reach): ONIX beside SNORLAX is the widest pair of a
+    /// player's, CLEFAIRY and JIGGLYPUFF the Twins', CHARMANDER the usual; and two extremes (a tiny one, a huge one by the width rule).
+    const SIZES: [(f32, Option<f32>); 7] = [(2.2, Some(1.49)), (2.02, Some(1.18)), (0.65, Some(0.55)), (0.64, Some(0.37)), (0.63, Some(0.57)), (0.25, None), (4.5, None)];
+
+    fn bodies_of(layout: Layout, sizes: [(f32, Option<f32>); 4], skip: Option<usize>) -> Vec<Body> {
+        let mut all: Vec<Body> = (0..4).filter(|b| Some(*b) != skip).map(|b| Body::new(layout.battler(b), sizes[b].0, sizes[b].1)).collect();
+        let people = if layout.pair { 3 } else { 2 };
+        // (RED 1.7 m, the foe's people 1.7 and 1.9 m.)
+        all.extend((0..people).map(|i| Body::new(layout.person(i), [1.7, 1.7, 1.9][i], Some(PERSON_RADIUS))));
+        all
+    }
+
+    /// A side view of battler N has nothing between the eye and N and the eye starts inside no one's bounds (a Pokemon's or a person's),
+    /// no nearer thing fills the picture, and N stands whole between the cards and the text box: for each of the four towards each of
+    /// the other three, for the real sizes (ONIX beside SNORLAX the widest) and the extremes, with the foe's two people or the one.
+    #[test]
+    fn a_doubles_side_view_stands_clear_of_everyone_and_keeps_its_subject_whole() {
+        let (w, h) = window_size();
+        let cards = card_columns_for(w, h);
+        // Route 16's LEA and JED, as the import sizes them: CHARMANDER, RAPIDASH (a turning reach of 2.7 m), CHARMANDER, NINETALES; the
+        // woman (LEA) stands behind RAPIDASH and the man (JED) behind NINETALES, at the layout's places for the second person.
+        let r16 = [SIZES[4], (1.81, Some(2.6917)), SIZES[4], (1.11, Some(1.0835))];
+        let sets: Vec<[(f32, Option<f32>); 4]> = vec![
+            r16,
+            [SIZES[0], SIZES[2], SIZES[1], SIZES[3]],
+            [SIZES[4], SIZES[2], SIZES[4], SIZES[3]],
+            [SIZES[1], SIZES[0], SIZES[0], SIZES[1]],
+            [SIZES[5]; 4],
+            [SIZES[6]; 4],
+            [SIZES[6], SIZES[5], SIZES[0], SIZES[5]],
+        ];
+        for pair in [true, false] {
+            let layout = Layout { double: true, pair };
+            for sizes in &sets {
+                for from in 0..4 {
+                    for to in (0..4).filter(|t| *t != from) {
+                        let subject = Body::new(layout.battler(from), sizes[from].0, sizes[from].1);
+                        let others = bodies_of(layout, *sizes, Some(from));
+                        let (eye, look) = side_view(subject, layout.battler(to), &others, Some(&cards));
+                        let what = format!("side view of {from} towards {to}, pair {pair}, sizes {sizes:?}: eye {:?} look {:?}", eye - STAGE, look - STAGE);
+                        for o in &others {
+                            assert!(!o.near(eye, 0.), "{what}: the eye is inside a body at {:?}", o.feet - STAGE);
+                            for k in [0.15, 0.5, 0.95] {
+                                assert!(!o.blocks(eye, subject.feet + Vec3::Y * subject.height * k), "{what}: a body at {:?} stands between", o.feet - STAGE);
+                            }
+                            // Nothing but the aimed-at one stands between the eye and it.
+                            let aimed = Body::new(layout.battler(to), sizes[to].0, sizes[to].1);
+                            if (o.feet - aimed.feet).length() > 0.01 {
+                                assert!(!o.blocks(eye, aimed.feet + Vec3::Y * 0.5 * aimed.height), "{what}: a body at {:?} hides the one aimed at", o.feet - STAGE);
+                            }
+                            let (top, bottom) = screen_span(eye, look, o.feet, o.height).unwrap_or((0.5, 0.5));
+                            let nearer = (eye - o.feet).length() < (eye - subject.feet).length();
+                            assert!(!nearer || bottom - top < 0.5, "{what}: a nearer body at {:?} fills the picture ({top:.2} to {bottom:.2})", o.feet - STAGE);
+                        }
+                        let (top, bottom) = screen_span(eye, look, subject.feet, subject.height).expect("in front of the camera");
+                        let (x0, x1) = screen_across(eye, look, subject.feet, subject.height).expect("in front of the camera");
+                        assert!(top >= cards.top_for(x0, x1) - 0.001 && bottom <= safe_bottom() + 0.001, "{what}: the subject at {top:.2} to {bottom:.2} across {x0:.2} to {x1:.2}");
+                    }
                 }
+            }
+        }
+    }
+
+    /// A double's opening shots show both foe people whole across the picture, and the versus shot's eye stands clear of RED with his
+    /// back no more than a third of the picture's width, the foe's two people to the right of him.
+    #[test]
+    fn a_doubles_pose_and_versus_shots_frame_both_foe_people_and_stand_clear_of_red() {
+        use super::super::battle_director::View;
+        for heights in [[1.7, 1.7, 1.9], [1.5, 1.2, 1.2], [1.8, 1.0, 2.4]] {
+            let layout = Layout { double: true, pair: true };
+            let people = [0, 1, 2].map(|i| Body::new(layout.person(i), heights[i], Some(PERSON_RADIUS)));
+            let pose = trainer_shot(View::Pose, heights, layout);
+            for (i, o) in people.iter().enumerate() {
+                assert!(!o.near(pose.eye, 0.), "pose {heights:?}: the eye is inside person {i}");
+            }
+            let tan = (pose.fov / 2.).tan();
+            let (forward, aspect) = ((pose.look - pose.eye).normalize(), 16. / 9.);
+            let right = forward.cross(Vec3::Y).normalize();
+            let up = right.cross(forward);
+            for i in [1, 2] {
+                // Both whole: head and feet inside the picture, left and right edges of the body inside it.
+                for p in [people[i].feet, people[i].feet + Vec3::Y * people[i].height] {
+                    for side in [-1., 1.] {
+                        let v = p + right * side * PERSON_RADIUS - pose.eye;
+                        let z = v.dot(forward);
+                        assert!(z > 0.1, "pose {heights:?}: person {i} behind the camera");
+                        let (x, y) = (0.5 + v.dot(right) / z / (2. * tan * aspect), 0.5 - v.dot(up) / z / (2. * tan));
+                        assert!((0.02..=0.98).contains(&x) && (0.02..=0.98).contains(&y), "pose {heights:?}: person {i} cut by the picture at {x:.2}, {y:.2}");
+                    }
+                }
+            }
+            let versus = trainer_shot(View::Versus, heights, layout);
+            for (i, o) in people.iter().enumerate() {
+                assert!(!o.near(versus.eye, 0.5), "versus {heights:?}: the eye is within reach of person {i}");
+            }
+            let tan = (versus.fov / 2.).tan();
+            let (forward, aspect) = ((versus.look - versus.eye).normalize(), 16. / 9.);
+            let right = forward.cross(Vec3::Y).normalize();
+            let across = |o: &Body| {
+                let xs: Vec<f32> = [-1., 1.].iter().map(|side| {
+                    let v = o.feet + right * side * o.radius + Vec3::Y * 0.5 * o.height - versus.eye;
+                    0.5 + v.dot(right) / v.dot(forward) / (2. * tan * aspect)
+                }).collect();
+                (xs[0].min(xs[1]), xs[0].max(xs[1]))
+            };
+            let red = across(&people[0]);
+            assert!(red.1 - red.0 < 0.34, "versus {heights:?}: RED's back is {:.2} of the picture's width", red.1 - red.0);
+            for i in [1, 2] {
+                let (x0, x1) = across(&people[i]);
+                assert!(x0 > red.1 && x1 < 0.98, "versus {heights:?}: person {i} across {x0:.2} to {x1:.2}, RED {:.2} to {:.2}", red.0, red.1);
             }
         }
     }

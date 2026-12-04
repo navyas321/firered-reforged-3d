@@ -1338,6 +1338,7 @@ fn main() {
             args.iter().position(|a| a == "--battle-flow-cases").and_then(|i| args.get(i + 1)).map(String::as_str),
         ))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
+        .add_systems(PostUpdate, battle_flow_smoke::watch_growth)
         .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
         .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))

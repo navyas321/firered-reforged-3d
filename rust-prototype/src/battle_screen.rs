@@ -1106,6 +1106,16 @@ pub(super) fn cards(
         if node.display != display {
             node.display = display;
         }
+        // A card whose partner place is empty keeps its own height and the top of its column: it does not stretch over the space the
+        // empty place left (a blank box with the marker's outline).
+        let partner_shown = card_shown(&screen.battle, b ^ 2, playing);
+        let (grow, margin) = if partner_shown || !screen.battle.double { (1., if b >= 2 { UiRect::top(Val::Auto) } else { UiRect::ZERO }) } else { (0., UiRect::ZERO) };
+        if node.flex_grow != grow {
+            node.flex_grow = grow;
+        }
+        if node.margin != margin {
+            node.margin = margin;
+        }
         let want = if marked == Some(b) {
             TARGET_OUTLINE
         } else if actor == Some(b) {
@@ -2065,7 +2075,15 @@ pub(super) fn draw(
             screen.battle.log.join("\n")
         };
         if let Some(p) = &prompt {
-            text.0.push_str(&format!("\n{p}"));
+            // A double's command question stands alone: the message before it went with the turn it belonged to (FireRed's window is
+            // cleared for each message).
+            let command = screen.battle.double && screen.integrated && director.choosing() && screen.double_question(ui, n(Gb::East), n(Gb::South)).as_deref() == Some(p.as_str());
+            if command {
+                text.0.clear();
+                text.0.push_str(p);
+            } else {
+                text.0.push_str(&format!("\n{p}"));
+            }
         }
         if !screen.error.is_empty() {
             text.0.push_str(&format!("\n{}", screen.error));
@@ -2621,6 +2639,15 @@ mod tests {
         }
         app.update();
         assert_eq!(shown(&mut app), [Display::Flex, Display::Flex, Display::Flex, Display::None], "an empty place shows no card");
+        // The card left alone in its column keeps its own height and the top of the column: it does not stretch over the empty place.
+        {
+            let world = app.world_mut();
+            let mut parts = world.query::<(&super::CardPart, &Node)>();
+            let grow: Vec<(usize, f32)> = parts.iter(world).filter_map(|(p, n)| if let super::CardPart::Card(b) = p { Some((*b, n.flex_grow)) } else { None }).collect();
+            let of = |b: usize| grow.iter().find(|(c, _)| *c == b).map(|(_, g)| *g);
+            assert_eq!(of(1), Some(0.), "the foe column's card, alone, does not stretch");
+            assert_eq!((of(0), of(2)), (Some(1.), Some(1.)), "the player's two share their column");
+        }
         // The marker's card has its own colour while a move is aimed.
         {
             let mut screen = app.world_mut().resource_mut::<super::Screen>();
