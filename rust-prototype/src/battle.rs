@@ -1071,13 +1071,15 @@ pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
 /// `defense_x2`: FUR COAT's doubling of the defending stat, after its stage (the simulator's ModifyDef).
 #[allow(clippy::too_many_arguments)]
 pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool) -> u32 {
-    base_damage_modern_spread(attacker, defender, power, move_type, critical, crit, physical, weather, solar_beam, modern_burn, defense_x2, false)
+    base_damage_modern_spread(attacker, defender, power, move_type, critical, crit, physical, weather, solar_beam, modern_burn, defense_x2, None)
 }
-/// `base_damage_modern` for a move that hits more than one target (`spread`): the newest games' multi-target modifier, 0.75,
+/// `base_damage_modern` for a move that hits more than one target (`spread`: Some((3, 4))): the newest games' multi-target modifier, 0.75,
 /// right after the +2 and before the weather and the critical hit (Showdown sim/battle-actions.ts modifyDamage 1791-1795,
 /// `this.battle.modify(baseDamage, 0.75)`; the simulator's gen 3 mod has 0.5 for allAdjacentFoes only, which MODERN does not take).
+/// The same place takes PARENTAL BOND's second hit, Some((1, 4)) (1796-1800, the bond modifier 0.25 in generation 7 on): one
+/// or the other, as the simulator's else-if has it.
 #[allow(clippy::too_many_arguments)]
-pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool, spread: bool) -> u32 {
+pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool, spread: Option<(u32, u32)>) -> u32 {
     if move_type == 9 {
         return 2;
     }
@@ -1106,8 +1108,8 @@ pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, mov
         damage /= 2;
     }
     damage += 2;
-    if spread {
-        damage = modern_modify(damage, 3, 4);
+    if let Some((num, den)) = spread {
+        damage = modern_modify(damage, num, den);
     }
     match (move_type, rain, sun) {
         (11, true, _) | (10, _, true) => damage = modern_modify(damage, 3, 2),
@@ -2655,7 +2657,7 @@ impl Battle {
     pub fn switch_blocked(&self) -> Option<String> {
         let (own, foe) = (&self.mons[0], &self.mons[1]);
         let ability = match foe.ability {
-            23 => Some("SHADOW TAG"),
+            23 if crate::engine::shadow_tag_holds(self.modern_abilities, foe, own) => Some("SHADOW TAG"),
             71 if own.ability != 26 && !own.types.contains(&2) => Some("ARENA TRAP"),
             42 if own.types.contains(&8) => Some("MAGNET PULL"),
             _ => None,

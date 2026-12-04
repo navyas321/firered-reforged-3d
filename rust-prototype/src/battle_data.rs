@@ -182,6 +182,11 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "STEALTH ROCK at a send-in (Modern's added moves, D-374)",
     ),
     (
+        "STRINGID_MODERN_MOLD_BREAKER",
+        "{B_SCR_ACTIVE_NAME_WITH_PREFIX} breaks\nthe mold!",
+        "MOLD BREAKER as it comes in (the Mega Evolutions' abilities, G2): FireRed has no such ability",
+    ),
+    (
         "STRINGID_MODERN_STEALTH_ROCK_FREE",
         "{B_ATK_NAME_WITH_PREFIX} blew away\\nthe pointed stones!",
         "RAPID SPIN clearing STEALTH ROCK (Modern's added moves, D-374)",
@@ -219,6 +224,24 @@ impl BattleData {
             ("switchineffects", &["BS_ATTACKER"]),
         ]);
         script(&mut out, "BattleScript_ModernSwitchEnd", &[("end", &[])]);
+        // PARENTAL BOND (data/abilities.ts 3171-3188): BattleScript_EffectHit's own opening, then the multi-hit loop with two hits
+        // (setmultihitcounter 2, as EFFECT_MULTI_HIT's 290-296 sets up); the second hit's quarter damage is the engine's (`Run::parental`).
+        script(&mut out, "BattleScript_ModernParentalHit", &[
+            ("jumpifnotmove", &["MOVE_SURF", "BattleScript_ModernParentalCanceler"]),
+            ("jumpifnostatus3", &["BS_TARGET", "STATUS3_UNDERWATER", "BattleScript_ModernParentalCanceler"]),
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_UNDERWATER"]),
+            ("setbyte", &["sDMG_MULTIPLIER", "2"]),
+        ]);
+        script(&mut out, "BattleScript_ModernParentalCanceler", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("setmultihitcounter", &["2"]),
+            ("initmultihitstring", &[]),
+            ("setbyte", &["sMULTIHIT_EFFECT", "cEFFECT_CHOOSER"]),
+            ("goto", &["BattleScript_MultiHitLoop"]),
+        ]);
         script(&mut out, "BattleScript_ModernForceOut", &[
             ("switchoutabilities", &["BS_TARGET"]),
             ("returntoball", &["BS_TARGET"]),
