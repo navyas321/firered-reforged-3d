@@ -25,6 +25,26 @@ fn route12(flute: bool) -> (App, std::path::PathBuf, Cell) {
     (app, dir, at)
 }
 
+/// The player answers the YES/NO box with YES (VAR_RESULT 1) and the script goes on to its end or a battle.
+fn answer_yes(app: &mut App, said: &mut Vec<String>) {
+    for n in 0..600u32 {
+        if app.world().resource::<Field>().waiting_on().contains("YesNo") {
+            break;
+        }
+        frame(app, n % 4 == 0);
+        if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
+            if let Some(line) = pages.get(*at) {
+                if said.last() != Some(line) {
+                    said.push(line.clone());
+                }
+            }
+        }
+    }
+    assert!(app.world().resource::<Field>().waiting_on().contains("YesNo"), "{said:?}");
+    app.world_mut().resource_mut::<Field>().answer_choice(1, true);
+    settle(app, said);
+}
+
 fn present(app: &App) -> bool {
     app.world().resource::<Field>().actors.actors.iter().any(|a| a.object.script == SCRIPT && a.present)
 }
@@ -51,7 +71,7 @@ fn with_the_flute_the_snorlax_battle_starts_and_the_snorlax_is_gone_whatever_the
         let (mut app, dir, _) = route12(true);
         start(&mut app, SCRIPT);
         let mut said = Vec::new();
-        settle(&mut app, &mut said);
+        answer_yes(&mut app, &mut said);
         assert!(battle_on(&app), "{how}: the battle begins: {said:?} / {:?}", app.world().resource::<Session>().error);
         {
             let screen = app.world().resource::<super::super::battle_screen::Screen>();
@@ -86,7 +106,7 @@ fn the_game_is_idle_after_the_snorlax() {
     let (mut app, dir, _) = route12(true);
     start(&mut app, SCRIPT);
     let mut said = Vec::new();
-    settle(&mut app, &mut said);
+    answer_yes(&mut app, &mut said);
     end_battle(&mut app, 0);
     settle(&mut app, &mut said);
     for _ in 0..30 {
