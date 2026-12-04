@@ -412,6 +412,10 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
     if let Some(e) = t.unnamed {
         return Err(format!("battle start: {e}"));
     }
+    // The start's own commands (an ability that acts as it comes in) go with its log, which the first turn clears: not a turn's show.
+    if let Some(trace) = b.show_trace.as_mut() {
+        trace.clear();
+    }
     // BL-3150: a side's "sends" (the simulator's "switch N", N the place in the team from 1) answer its switch
     // requests in order; with none, the first able one (the simulator's "switch 2").
     let mut sends: [std::collections::VecDeque<usize>; 2] = ["p1", "p2"]

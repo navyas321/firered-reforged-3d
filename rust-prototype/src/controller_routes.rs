@@ -101,6 +101,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(super::BATTLE_RUN_BUTTON))),
     ("battle_screen.rs", "the team chooser", &[K::Digit6], Key(FIGHT, b(B::RightTrigger2))),
     ("battle_screen.rs", "the BAG", &[K::Digit7], Key(FIGHT, b(B::LeftTrigger2))),
+    ("battle_screen.rs", "MEGA EVOLUTION", &[K::KeyM], Key(FIGHT, b(super::BATTLE_MEGA_BUTTON))),
     ("battle_screen.rs", "throw the selected ball", &[K::KeyC], Key(FIGHT, b(super::BATTLE_BALL_BUTTON))),
     ("battle_screen.rs", "step the selected ball", &[K::ArrowLeft, K::ArrowRight], Key(FIGHT, b(B::DPadLeft))),
     ("battle_screen.rs", "restart the practice battle (hidden runs only)", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),
@@ -110,6 +111,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "chooser and Forget which move?: choose", &[K::Enter, K::Space], Key(Ctx::BattleTeam, b(B::South))),
     ("battle_screen.rs", "chooser and Forget which move?: back", &[K::Escape, K::ShiftLeft], Key(Ctx::BattleTeam, b(B::East))),
     ("battle_screen.rs", "chooser: send in a Pokémon by its own button", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6], Key(Ctx::BattleTeam, b(B::RightTrigger2))),
+    ("battle_screen.rs", "chooser: the Pokémon that can be sent in, by the nth direct button", &[K::F15, K::F16, K::F17, K::F18, K::F19], Key(Ctx::BattleSend, b(B::West))),
     ("battle_screen.rs", "chooser: a Pokémon's stats, LT held with its button", &[K::KeyI], Key(Ctx::BattleTeam, b(B::LeftTrigger2))),
     ("battle_screen.rs", "Forget which move?: a move's own button", &[K::F21, K::F22, K::F23, K::F24], Key(Ctx::BattleLearn, b(B::West))),
     // The field: scripts, the start question, walking, the camera.
@@ -276,6 +278,7 @@ fn every_player_facing_binding_is_on_the_guide() {
         ("battle_screen.rs", "chooser and Forget which move?: choose"),
         ("battle_screen.rs", "chooser and Forget which move?: back"),
         ("battle_screen.rs", "chooser: send in a Pok\u{e9}mon by its own button"),
+        ("battle_screen.rs", "chooser: the Pok\u{e9}mon that can be sent in, by the nth direct button"),
         ("battle_screen.rs", "chooser: a Pok\u{e9}mon's stats, LT held with its button"),
         ("battle_screen.rs", "Forget which move?: a move's own button"),
     ];

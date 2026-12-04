@@ -91,7 +91,15 @@ pub(super) struct Session {
     pub notice: Option<(String, f32)>,
     /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
     pub autosave: bool,
+    /// What the last good save held (a mark of the game's content, see `content_mark`) and when it was written: quitting
+    /// asks FireRed's save question only when the game has changed since, and the save is older than `QUIT_QUIET`.
+    saved: Option<(u64, std::time::Instant)>,
+    /// The last save failed: quitting asks, whatever else is true, until one succeeds.
+    save_failed: bool,
 }
+
+/// Quitting does not ask FireRed's save question when the game was saved this recently.
+const QUIT_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -360,6 +368,8 @@ impl Session {
             error: String::new(),
             notice: None,
             autosave: false,
+            saved: None,
+            save_failed: false,
         };
         // A new game is Modern: AUTOSAVE on (H-16). A loaded save sets it from its own rules.
         session.autosave = session.state.rules().autosave();
@@ -586,22 +596,46 @@ impl Session {
     /// The game's state at this instant in the save's own format, written nowhere and changing nothing (a
     /// report's state.json, RP-5: a developer can start the game from it).
     pub fn snapshot(&self, game: &Game) -> Result<Vec<u8>, String> {
+        serde_json::to_vec_pretty(&self.save_of(game, now_secs())).map_err(|e| e.to_string())
+    }
+    /// What a save written now would hold, with this time on it.
+    fn save_of(&self, game: &Game, saved_at: u64) -> Save {
         let position = Position::capture(game);
         let mut state = self.state.clone();
         state.map = position.map.clone();
         state.position = [position.cell.0, position.cell.1];
         state.escape_warp = game.escape_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
         state.dynamic_warp = game.dynamic_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
-        let saved = Save {
+        Save {
             save_format: SAVE_FORMAT,
-            saved_at: now_secs(),
+            saved_at,
             state,
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
             manual: None,
-        };
-        serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())
+        }
+    }
+    /// A mark of everything a save holds, but the time it was written and the play time counting up: two marks are equal
+    /// when nothing the save holds has changed (a step, an item, a flag, a Pokemon, a save's place). One function reads the
+    /// whole content, so no change can reach the save without reaching the mark.
+    fn content_mark(&self, game: &Game) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut save = self.save_of(game, 0);
+        save.state.play_seconds = 0;
+        let bytes = serde_json::to_vec(&save).ok()?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Some(hasher.finish())
+    }
+    /// QUIT THE GAME asks FireRed's save question unless the game was saved in the last minute, or nothing a save holds has
+    /// changed since it was saved. Never skipped after a save that failed, nor in a game that has not been saved (or cannot be).
+    pub fn quit_question_needed(&self, game: &Game) -> bool {
+        if !self.active || self.save_failed {
+            return true;
+        }
+        let Some((mark, at)) = self.saved else { return true };
+        at.elapsed() >= QUIT_QUIET && self.content_mark(game) != Some(mark)
     }
     /// Whether SAVE `n` holds this game's own save (the one it came from or last saved to): saving there asks
     /// FireRed's question; any other filled save is another game's (V3-3) or cannot be read (V3-10).
@@ -623,7 +657,12 @@ impl Session {
             .and_then(|v| v["state"]["trainer_id"].as_u64())
             .is_some_and(|id| id == u64::from(self.state.trainer_id));
         let another = self.path.is_file() && self.loaded_from.as_ref() != Some(&self.path) && !same_game;
-        self.store(&self.path.clone(), game)?;
+        if let Err(e) = self.store(&self.path.clone(), game) {
+            self.save_failed = true;
+            return Err(e);
+        }
+        self.save_failed = false;
+        self.saved = self.content_mark(game).map(|mark| (mark, std::time::Instant::now()));
         if another {
             if let Some(previous) = previous_of(&self.path) {
                 let _ = std::fs::remove_file(previous);
@@ -806,6 +845,47 @@ mod tests {
 
     fn world() -> World {
         World::load(Path::new("data/world.json")).unwrap()
+    }
+
+    /// The owner (2026-12-04): QUIT THE GAME does not ask "Would you like to save the game?" when the game was saved within the last
+    /// minute, or when nothing a save holds has changed since it was saved; it asks after a failed save and in a game never saved.
+    /// Played through the EXIT menu's own call (`Launcher::quit` with `Session::quit_question_needed`) and the game's own save.
+    #[test]
+    fn quitting_asks_only_when_the_save_is_old_and_the_game_has_changed() {
+        use super::super::launcher::{Act, Launcher};
+        let world = world();
+        let base = std::env::temp_dir().join(format!("fr3d-quit-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(base.join("quit.json"), true, &mut game, &world, 5);
+        let exit = |session: &Session, game: &Game| {
+            let mut title = Launcher::default();
+            title.quit(session.quit_question_needed(game));
+            // Some(true): the game closes with no question; Some(false): the question is up; None: neither (a fault).
+            match (title.asking(), &title.pending) {
+                (false, Some(Act::Leave { save: false })) => Some(true),
+                (true, None) => Some(false),
+                _ => None,
+            }
+        };
+        assert_eq!(exit(&session, &game), Some(false), "a game never saved asks");
+        session.save_now(&game).unwrap();
+        assert_eq!(exit(&session, &game), Some(true), "saved a moment ago: no question");
+        // A step that changes the save, still within the minute: no question; past the minute: asked.
+        game.facing = Cell(1, 0);
+        assert_eq!(exit(&session, &game), Some(true), "within the minute, whatever changed");
+        session.saved.as_mut().unwrap().1 -= std::time::Duration::from_secs(61);
+        assert_eq!(exit(&session, &game), Some(false), "changed since a save over a minute old: asked");
+        // Saved again and long ago, with only the play time counting up: nothing the save holds has changed.
+        session.save_now(&game).unwrap();
+        session.saved.as_mut().unwrap().1 -= std::time::Duration::from_secs(61);
+        session.state.play_seconds += 90;
+        assert_eq!(exit(&session, &game), Some(true), "nothing changed but the clock: no question");
+        // A save that failed asks, within the minute too.
+        session.path = base.join("no-such-folder").join("quit.json");
+        assert!(session.save_now(&game).is_err());
+        assert_eq!(exit(&session, &game), Some(false), "after a failed save: asked");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// R6 (0.13.0, the owner's ruling): the avatar's state is in the save. A save taken while riding loads on the same Pokemon when it is
