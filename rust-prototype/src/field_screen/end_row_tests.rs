@@ -43,7 +43,24 @@ fn cross(app: &mut App, from: &str, to: &str, said: &mut Vec<String>) {
             }
         }
         if app.world().resource::<Simulation>().game.map == to {
-            settle(app, said);
+            // The line is no script's: the A key closes it through the game's own `tick`.
+            for n in 0..600u32 {
+                frame(app, false);
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let sim = &mut *sim;
+                if let Some((_, pages, at)) = &sim.game.dialogue {
+                    if let Some(line) = pages.get(*at) {
+                        if said.last() != Some(line) {
+                            said.push(line.clone());
+                        }
+                    }
+                    if n % 4 == 0 {
+                        sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+                    }
+                } else if n > 10 {
+                    break;
+                }
+            }
             return;
         }
     }
