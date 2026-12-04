@@ -18,7 +18,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import terrain, world_fit, area_rules  # noqa: E402
+import terrain, world_fit, area_rules, scenery_kinds  # noqa: E402
 
 STEP = 0.25
 BIG = 0.3
@@ -39,7 +39,7 @@ def drawn_ground(out, entry, hj, w, h):
         if sc.get('fills'):
             continue
         for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(sc['path'])), materials=True):
-            if not scenery_kinds_floor(mat, tri, cave):
+            if not (scenery_kinds_floor(mat, tri, cave) or scenery_kinds.is_bridge_deck(mat)):     # CE-3: a bridge's deck is ground over its river
                 continue
             for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, w * res, h * res):
                 if top[j][i] is None or y > top[j][i]:
@@ -145,6 +145,8 @@ def main(out, world_path, only=()):
                     if c == '1':
                         top[j][i] = None
         ledge = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'L']
+        import import_letsgo_field
+        ledge += sorted(import_letsgo_field.stairs_cells(fm))      # CE-4: rock stairs are a rise like a ledge
         spots = ways(fm, maps)
         longest, worst, big, under, deepest = 0, 0.0, 0, 0, 0.0
         n_ways = 0

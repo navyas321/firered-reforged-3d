@@ -142,9 +142,9 @@ def floor_face_keys(m):
 
 WATER = ('sea', 'wave', 'water')
 
-def water_mask(models, root, width, height, res=4):
+def water_mask(models, root, width, height, res=4, keep=None):
     """Samples under a water surface of the area's models (materials named sea, wave or water): a hole in the ground
-    there is the water's bed, not a missing ground."""
+    there is the water's bed, not a missing ground. `keep(a, b, c)`: only the triangles it accepts (corners (x, z) in tiles)."""
     tx, tz, s = root
     W, H = width * res, height * res
     mask = [[False] * W for _ in range(H)]
@@ -160,6 +160,8 @@ def water_mask(models, root, width, height, res=4):
                 f = poly['faces']
                 for t in range(0, len(f) - 2, 3):
                     a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                    if keep is not None and not keep(a, b, c):
+                        continue
                     xs = [(v[0] + 0.5) * res - 0.5 for v in (a, b, c)]
                     zs = [(v[1] + 0.5) * res - 0.5 for v in (a, b, c)]
                     d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])

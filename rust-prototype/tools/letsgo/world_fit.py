@@ -201,6 +201,8 @@ def is_building(p):
 def is_sign(p, cave=False):
     """A sign's part: by its material or its node. In a cave (MC-4) every part under a signboard node, whatever its material
     (the glass is a `bldg_*` one); outdoors the rule stays as the released maps have it (MC-8)."""
+    if p['mats'] and all(scenery_kinds.is_building_sign(n) for n in p['mats']):
+        return False        # CE-6: a building's own big sign (the Bike Shop's) moves with its building
     return (any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
             or (cave and scenery_kinds.is_sign_node(p['path'])))
 

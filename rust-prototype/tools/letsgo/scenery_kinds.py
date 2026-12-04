@@ -7,6 +7,8 @@ game, not a list per area). Kinds:
 - ladder: a cave floor's ladder (MC-3): kept only where it stands on a FireRed warp to another floor, never in STANDING
   (it stands on a cell one walks on on purpose);
 - walk: things one walks through (encounter grass, flowers): they stay and never show a cell blocked;
+- bridge: a bridge's deck, rails and pillars (CE-3): neither ground nor standing: never taken away, and its deck is the
+  ground of the cells one walks on over it (`bridge_deck`);
 - water.
 
 Door nodes are named by their node (`door_nodes`); a door's kind (house, pc, shop, gym, museum, gate, cave) and a
@@ -29,6 +31,9 @@ def table():
         t = json.load(open(TABLE, encoding='utf-8'))
         t['_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['materials']]
         t['_doors'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['door_kinds']]
+        t['_deck'] = [re.compile(p) for p in t.get('bridge_deck', [])]
+        t['_fountains'] = [re.compile(p) for p in t.get('fountains', [])]
+        t['_building_signs'] = [re.compile(p) for p in t.get('building_signs', [])]
         _table = t
     return _table
 
@@ -77,6 +82,29 @@ def is_water(material):
     return kind(material) == 'water'
 
 
+def is_bridge(material):
+    return kind(material) == 'bridge'
+
+
+def is_bridge_deck(material):
+    """CE-3: a material of a bridge's deck (what one walks on, its end ramps included), not its rails and pillars."""
+    n = (material or '').lower()
+    return any(p.search(n) for p in table()['_deck'])
+
+
+def is_fountain(material):
+    """CE-5: a material of a fountain (a prop): the water inside its box is its own."""
+    n = (material or '').lower()
+    return any(p.search(n) for p in table()['_fountains'])
+
+
+def is_building_sign(material):
+    """CE-6: a signboard material that is part of its building (the Bike Shop's big sign): it moves with its building and is
+    never a FireRed sign cell's sign."""
+    n = (material or '').lower()
+    return any(p.search(n) for p in table()['_building_signs'])
+
+
 def is_sign_node(path):
     """MC-4: a node path (names joined by '/') one of whose names is a sign's (`sign_nodes`): every part under it is the
     sign's, whatever its material (a sign's glass is named `bldg_*`)."""
@@ -110,7 +138,7 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 13  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+SCENERY_RECIPE = 14  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
 
 
 def import_recipe(letsgo_dir):

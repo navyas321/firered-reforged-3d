@@ -90,14 +90,16 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
-    if cave and scenery_kinds.is_sign_node(p['path']):
-        return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8)
+    if cave and scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n, _ in p['tris']):
+        return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8); CE-6: not a building's own big sign
     count = {}
     for name, _ in p['tris']:
         k = scenery_kinds.kind(name)
         if k == 'rock' and cave:
             k = 'wall'
         count[k] = count.get(k, 0) + 1
+    if count.get('bridge') and count['bridge'] * 2 >= len(p['tris']):
+        return 'bridge'      # CE-3: a bridge (deck, rails, pillars) is never taken away and is no ground, no thing that stands
     standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
     if standing:
         return max(standing, key=standing.get)
@@ -238,6 +240,22 @@ def stacked(props):
 
 
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
+
+
+def seam_cuts(kind, beyond_seam):
+    """CE-10: whether a triangle past the seam between two models of one frame is left to the other model: a bridge's piece never is
+    (Let's Go's Nugget Bridge is two models' pieces that join at 31.25, the seam between their bands is at 30: the deck had a gap)."""
+    return bool(beyond_seam) and kind != 'bridge'
+
+
+KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws of a carried model past its own cells
+
+
+def parts_beyond(parts, inside):
+    """CE-9: of a model carried to a second map (drawn by two maps), the keys of the pieces that stand on no cell of THIS map
+    (by the piece's footprint centre): a building, door, sign, tree or prop belongs to exactly one map, the one whose cells it
+    stands on. The ground, water, bridges and rock faces keep their own rules."""
+    return {p['key'] for p in parts if p['kind'] not in KEEP_BEYOND and not inside(p['centre'])}
 
 
 def things(parts):
@@ -386,7 +404,6 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
 
 
 BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter
-SHRINK_SCALES = tuple(round(0.7 - 0.05 * i, 2) for i in range(11))  # then down to 0.2, counted
 
 
 def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
@@ -475,12 +492,12 @@ def kit_grass(g_cells, have, cave):
     return out
 
 
-def ponds(fm, ground):
+def ponds(fm, ground, cells=None):
     """S-17: FireRed's water cells as ponds (groups of cells side by side): [{set: {cells}, level}]; a pond's level is one rim
     (0.12) below the lowest ground (`ground(x, z)`) among the cells that are not water beside it, or below its own lowest
-    ground when it has no bank (a pond at the map's edge)."""
+    ground when it has no bank (a pond at the map's edge). `cells`: only these water cells (CE-5: the ones Let's Go leaves dry)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W' and (cells is None or (x, z) in cells)}
     out = []
     for group in patches(water):
         banks = {(x + dx, z + dz) for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
