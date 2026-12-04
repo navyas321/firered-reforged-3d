@@ -115,6 +115,7 @@ def test_a_light_card_is_blended_and_a_rock_edge_card_left_out():
     g.material('b', None, True, True)
     assert g.j['materials'][0]['alphaMode'] == 'BLEND' and g.j['materials'][1]['alphaMode'] == 'MASK'
     assert gf2glb.is_edge_card(dict(shader='FieldGrassShader02', values=dict(BlendMode=5)))
+    assert gf2glb.is_edge_card(dict(shader='FieldGrassShader02', switches=dict(DiscardEnable=True), values=dict(BlendMode=0, UVSet01=1)))
     assert not gf2glb.is_edge_card(dict(shader='FieldGrassShader01', values=dict(BlendMode=0)))
 
 

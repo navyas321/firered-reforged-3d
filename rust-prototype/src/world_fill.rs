@@ -475,8 +475,6 @@ pub fn porch_walls(m: &Map, doors: &[KitDoor]) -> Vec<(Cell, Cell)> {
     out
 }
 
-/// The samples of a height grid (`cols` x `rows`, `res` per tile) where ground is drawn for a model's holes: each
-/// hole and the samples beside it (one sample round, so the new ground tucks under the model's own edge).
 /// MC-1 (Mt. Moon): a cave has no land past its rock and nothing to stand on beyond its walls, so the ground the game
 /// draws for a model's holes stays only over the samples whose cell the player can stand on (`standable` by the cell's
 /// column and row); everything else is black, as the area over the walls already is. `step` is a sample's size in tiles.
@@ -493,6 +491,8 @@ pub fn keep_standable(fill: &mut [bool], cols: usize, step: f32, standable: &dyn
 pub fn has_border_fill(m: &firered_native_prototype::Map) -> bool {
     !m.indoor && m.map_type != "MAP_TYPE_UNDERGROUND" && m.border.len() == 4
 }
+/// The samples of a height grid (`cols` x `rows`, `res` per tile) where ground is drawn for a model's holes: each
+/// hole and the samples beside it (one sample round, so the new ground tucks under the model's own edge).
 pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
     let mut out = vec![false; holes.len()];
     for j in 0..rows {

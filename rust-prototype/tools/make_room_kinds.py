@@ -16,7 +16,7 @@ import re
 import sys
 
 # The released stretch (FA-15): the indoor maps of these places.
-RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_")
+RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_")
 PRIMARY_COUNT = 0x280
 
 # What each kind is. "structure": built from the grid (walls, floor, ways through); "wall": hung flat on
@@ -47,7 +47,7 @@ PIECE = {
     "fountain": ["fountain"], "bicycle": ["bike"], "tree": ["tree", "plant"], "machine": ["machine", "machinery"],
     "network machine": ["machine", "machinery"], "generator": ["machine", "machinery"], "quiz machine": ["machine"],
     "record machine": ["machine"], "slot machine": ["machine"], "teleporter": ["machine"], "lamp post": ["lamp"],
-    "rubble": ["rock"], "truck": ["truck"],
+    "rubble": ["rock"], "truck": ["truck"], "cable": ["cable"], "wall computer": ["pc", "machine"],
 }
 STAND = {"bed"}
 PARTS = {"counter": {"center": ["fb2558fe88db4a06964ca92fd6"]}}

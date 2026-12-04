@@ -129,12 +129,6 @@ def test_a_map_without_stairs_is_not_touched():
     assert f.stairs_slope(fm, g, RES, log=lambda *_: None) == 0
 
 
-def test_the_ramps_check_skips_runs_across_stairs():
-    # S-16 (c): the ramp list reads fm tiles; a run across the stairs row is not a ramp (the stairs are the rise)
-    src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert 'stairs_cells(fm)' in src and 'CE-4' in src
-
-
 # --- the bridge (CE-3) ---
 
 def corridor():

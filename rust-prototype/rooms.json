@@ -34,9 +34,14 @@
   {"map": "CeruleanCity_House2", "letsgo": "t004r01/t004r0101_00", "building": "house", "turned": true, "released": true, "bare": [[4, 1]]},
   {"map": "CeruleanCity_House3", "letsgo": "t004r03/t004r0301_00", "building": "house", "turned": true, "released": true},
   {"map": "CeruleanCity_House4", "letsgo": "t004r05/t004r0501_00", "building": "house", "turned": true, "released": true},
-  {"map": "CeruleanCity_House5", "letsgo": "t004r06/t004r0601_00", "building": "house", "turned": true, "released": true}
+  {"map": "CeruleanCity_House5", "letsgo": "t004r06/t004r0601_00", "building": "house", "turned": true, "released": true},
+  {"map": "Route25_SeaCottage", "letsgo": "r025r01/r025r0101_00", "building": "house", "turned": true, "released": true}
  ],
  "corrections": [
+  {"map": "Route25_SeaCottage", "at": [3, 1], "piece": "r025r01/r025r0101_00:r025r0101_ma01", "half": "left", "door_part": "machine_door", "lamp_material": "machine01_r025r01_ball", "leave_materials": ["machine01_r025r01_ball"], "include_support": false, "why": "RC-27: both pods are one part (r025r0101_ma01: two mirror twins, 358..645 and 817..1083 across); one twin is the pod for each. Its own door (machine_door, both doors in one part) and its lamp (the machine01_r025r01_ball dome) are cut at the same x as their own parts: the door slides in the scene, the lamp takes the scene's colour"},
+  {"map": "Route25_SeaCottage", "at": [5, 1], "piece": "r025r01/r025r0101_00:r025r0101_cable_set", "include_support": false, "why": "RC-27: the room's own cable and pipes (material cable01_r025r01); the kind's word cable names no part"},
+  {"map": "Route25_SeaCottage", "at": [4, 5], "piece": "r025r01/r025r0101_00:pc01_1", "why": "RC-27: the desk computer is the room's own real computer with its desk, as the Cerulean Center's"},
+  {"map": "Route25_SeaCottage", "at": [1, 0], "piece": "r025r01/r025r0101_00:bm_machine03_1", "include_support": false, "why": "RC-27: the computers on the side walls (blinking lights) are the room's own wall machine with the display and the flame; the kind's words would also take the desk computer"},
   {"map": "CeruleanCity_House2", "at": [8, 2], "kind": "boxes", "why": "RC-27: the ransacked bookcase's cells beyond the three that fit along the wall are the things thrown on the floor (boxes), not more bookcases standing in each other"},
   {"map": "CeruleanCity_House2", "at": [9, 2], "kind": "boxes", "why": "RC-27: as (8, 2)"},
   {"map": "CeruleanCity_House2", "at": [9, 3], "kind": "boxes", "why": "RC-27: as (8, 2)"},
