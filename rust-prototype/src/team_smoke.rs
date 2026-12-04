@@ -968,6 +968,12 @@ pub(super) fn drive(
         62 => {
             let b = &bag_shown.shown;
             sm.check("A on an item: USE, GIVE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            // USE, GIVE, TOSS, CANCEL (FireRed's sContextMenuItems_ItemsPocket; GIVE came with the held items): two to the right is TOSS.
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 58;
+            sm.wait = 6;
+        }
+        58 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;
@@ -1022,16 +1028,17 @@ pub(super) fn drive(
             sm.step = 84;
             sm.wait = 10;
         }
+        // A on a ball opens GIVE, TOSS, CANCEL, no USE (item_menu.c sContextMenuItems_BallsPocket); B closes it.
         71 => {
-            keys.press(KeyCode::Space);
+            let b = &bag_shown.shown;
+            sm.check("A on a ball: GIVE, TOSS, CANCEL, no USE", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            shot(sm, &mut c, "bag-use");
             sm.step = 72;
             sm.wait = 10;
         }
         72 => {
-            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
-            sm.check("USE where it can't be: Oak's line", d.ends_with("This isn't the time to use that!"), d);
-            shot(sm, &mut c, "bag-use");
-            sm.step = 85;
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 300;
             sm.wait = 10;
         }
         // 0.10.0 S-7: a POTION from the Bag. The chooser asks who; on the fainted lead it "won't have any effect" and is kept;
