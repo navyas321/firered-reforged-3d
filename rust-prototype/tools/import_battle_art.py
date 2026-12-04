@@ -43,11 +43,12 @@ def picture(rom,out,name,species,table,ptr,palptr):
 # tilemaps are LZ77, palettes are not. The picture is the map as the game puts it together on BG0 (LoadRegionMapGfx: sRegionMap_Pal
 # at the palettes from 0, TintMapEdgesPalette making palette 2, sRegionMap_Gfx's tiles, sKanto_Tilemap's 30 by 20 entries), 240 by
 # 160 pixels; the map's own 22 by 15 sections lie at 8 pixels each from (32, 32) (CreateMapCursor: the cursor's centre is
-# 8 * x + 36), so the screen draws FireRed's cursor and the player's icon over it; both are 16 by 16 sprites.
-TOWN_MAP_SYMBOLS=('sTopBar_Pal','sMapCursor_Pal','sPlayerIcon_RedPal','sPlayerIcon_LeafPal','sRegionMap_Pal','sMapCursor_Gfx',
-    'sPlayerIcon_Red','sPlayerIcon_Leaf','sRegionMap_Gfx','sKanto_Tilemap')
+# 8 * x + 36), so the screen draws FireRed's cursor, the player's icon and (on FLY's map) the fly icons over it; all are 16 by 16 sprites.
+TOWN_MAP_SYMBOLS=('sTopBar_Pal','sMapCursor_Pal','sPlayerIcon_RedPal','sPlayerIcon_LeafPal','sMiscIcon_Pal','sRegionMap_Pal','sMapCursor_Gfx',
+    'sPlayerIcon_Red','sPlayerIcon_Leaf','sRegionMap_Gfx','sKanto_Tilemap','sFlyIcon')
 TOWN_MAP_WINDOW_SPAN=0x4000   # how far past sTopBar_Pal the file's region map data goes
-TOWN_MAP_FILES=('town_map.png','town_map_cursor_0.png','town_map_cursor_1.png','town_map_player_red.png','town_map_player_leaf.png')
+TOWN_MAP_FILES=('town_map.png','town_map_cursor_0.png','town_map_cursor_1.png','town_map_player_red.png','town_map_player_leaf.png',
+    'town_map_fly_0.png','town_map_fly_1.png')
 def town_map_art(rom,symbols,out):
     """The region map's pictures from the file as PNG files in `out`: `symbols` maps a symbol name to every address (ROM offset)
     it has. Returns the record of them."""
@@ -122,6 +123,9 @@ def town_map_art(rom,symbols,out):
         'town_map_cursor_1.png':png(16,16,sprite(cursor,cpal,4)),
         'town_map_player_red.png':png(16,16,sprite(lz_data(where['sPlayerIcon_Red']),pal('sPlayerIcon_RedPal',1)[0],0)),
         'town_map_player_leaf.png':png(16,16,sprite(lz_data(where['sPlayerIcon_Leaf']),pal('sPlayerIcon_LeafPal',1)[0],0)),
+        # The FLY map's destination icon (CreateFlyIcons; sFlyIcon with sMiscIcon_Pal): sAnim_FlyIcon shows tile 0 for 30 frames, tile 4 for 60.
+        'town_map_fly_0.png':png(16,16,sprite(lz_data(where['sFlyIcon']),pal('sMiscIcon_Pal',1)[0],0)),
+        'town_map_fly_1.png':png(16,16,sprite(lz_data(where['sFlyIcon']),pal('sMiscIcon_Pal',1)[0],4)),
     }
     assert tuple(pictures)==TOWN_MAP_FILES
     out.mkdir(parents=True,exist_ok=True)

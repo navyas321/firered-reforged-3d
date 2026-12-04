@@ -523,6 +523,41 @@ pub struct Pokemon {
     /// Optional in the save: absent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten: Vec<u16>,
+    /// MON_DATA_MET_LOCATION (pokemon.c 1817, CreateBoxMon: GetCurrentRegionMapSectionId): the map section it was met in, by name
+    /// (MAPSEC_ROUTE_1). A friendship gain is one more in that place (UPDATE_FRIENDSHIP_FROM_ITEM, AdjustFriendship). Absent in a save
+    /// made before it was kept: no place, so no extra.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub met_place: Option<String>,
+}
+/// GetCurrentRegionMapSectionId (region_map.c): the map section the player stands in, which the field keeps up to date as FireRed's
+/// global is (town_map.rs section_of). Pokemon made and friendship changes read it.
+#[cfg(not(test))]
+static REGION_SECTION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+// Tests run side by side on their own threads: each has its own place, so one that moves the player does not move another's.
+#[cfg(test)]
+thread_local! {
+    static REGION_SECTION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+/// The field says where the player stands now.
+pub fn set_region_section(section: Option<&str>) {
+    #[cfg(not(test))]
+    {
+        let mut now = REGION_SECTION.lock().unwrap_or_else(|e| e.into_inner());
+        if now.as_deref() != section {
+            *now = section.map(str::to_string);
+        }
+    }
+    #[cfg(test)]
+    REGION_SECTION.with(|now| *now.borrow_mut() = section.map(str::to_string));
+}
+/// The map section the player stands in (None before the field has said).
+pub fn region_section() -> Option<String> {
+    #[cfg(not(test))]
+    {
+        REGION_SECTION.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    #[cfg(test)]
+    REGION_SECTION.with(|now| now.borrow().clone())
 }
 /// The events of pokemon.c's AdjustFriendship (include/constants/pokemon.h 215-224), whose numbers are sFriendshipEventDeltas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -574,13 +609,16 @@ impl Pokemon {
         self.add_friendship(data, event.deltas()[band]);
     }
     /// A friendship change as pokemon.c applies it, for an event's number or an item's own (UPDATE_FRIENDSHIP_FROM_ITEM):
-    /// a SOOTHE BELL's half again, a LUXURY BALL's one more on a gain, between 0 and 255. (FireRed's one more for the place it
-    /// was met is not kept: the save has no met place.)
+    /// a SOOTHE BELL's half again, a LUXURY BALL's one more on a gain, one more on a gain in the place it was met, between 0 and 255.
     pub fn add_friendship(&mut self, data: &Data, delta: i16) {
         let bell = data.items.get(&self.held_item).and_then(|i| i.fields.get("holdEffect")).and_then(serde_json::Value::as_str) == Some("HOLD_EFFECT_FRIENDSHIP_UP");
         let delta = soothe_bell_delta(delta, bell);
         let mut friendship = i16::from(self.friendship) + delta;
         if delta > 0 && data.ids.get("ITEM_LUXURY_BALL") == Some(&self.poke_ball) {
+            friendship += 1;
+        }
+        // GetMonData(MON_DATA_MET_LOCATION) == GetCurrentRegionMapSectionId(): met where the player stands now.
+        if delta > 0 && self.met_place.is_some() && self.met_place == region_section() {
             friendship += 1;
         }
         self.friendship = friendship.clamp(0, 255) as u8;
@@ -658,6 +696,7 @@ impl Pokemon {
             ot_name: None,
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
+            met_place: region_section(),
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
         for &[learn_level, move_id] in data.level_up_moves(species) {
@@ -720,6 +759,15 @@ impl Pokemon {
             }
         }
         Ok(())
+    }
+    /// The stats this Pokemon would have at `level` (the same nature, IVs and EVs): what the level-up window shows before and after each
+    /// level gained (Cmd_drawlvlupbox, party_menu.c DisplayLevelUpStatsPg1). Its own level and stats are not changed.
+    pub fn stats_at_level(&self, data: &Data, level: u8) -> Result<[u16; 6], String> {
+        let info = data.species.get(&self.species).ok_or("Unsupported species")?;
+        let mut copy = self.clone();
+        copy.experience = data.experience[info.growth][usize::from(level.clamp(1, 100))];
+        copy.recalculate(data)?;
+        Ok(copy.stats)
     }
     /// CalculateMonStats/GetLevelFromMonExp, including Shedinja and HP wrap bug.
     pub fn recalculate(&mut self, data: &Data) -> Result<(), String> {
@@ -788,6 +836,9 @@ pub struct BoxPokemon {
     /// As on `Pokemon`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten: Vec<u16>,
+    /// As on `Pokemon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub met_place: Option<String>,
     /// HP and status kept through a box when the boxes keep a Pokémon's condition (design N-4; FireRed's
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -819,6 +870,7 @@ impl BoxPokemon {
             ot_name: self.ot_name,
             owed_moves: self.owed_moves,
             forgotten: self.forgotten,
+            met_place: self.met_place,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
@@ -857,6 +909,7 @@ impl From<Pokemon> for BoxPokemon {
             ot_name: mon.ot_name,
             owed_moves: mon.owed_moves,
             forgotten: mon.forgotten,
+            met_place: mon.met_place,
             kept: None,
         }
     }
@@ -1236,6 +1289,8 @@ impl Events {
         Ok(true)
     }
 }
+/// MAX_BERRY_POWDER (berry_powder.c 13): the most POWDER a player holds.
+pub const MAX_BERRY_POWDER: u32 = 99999;
 /// MAX_COINS (constants/coins.h): the COIN CASE holds up to 9999.
 pub const MAX_COINS: u16 = 9999;
 /// NUM_TEMP_FLAGS and NUM_TEMP_VARS (event_data.c 11-14; constants/flags.h 10-, vars.h 7-): flags 0x00 to 0x1F, vars 0x4000 to 0x400F.
@@ -1317,6 +1372,10 @@ pub struct State {
     /// gSaveBlock1Ptr->coins (coins.c; the Game Corner's COINS). Absent in a save made before the Game Corner: 0 coins.
     #[serde(default)]
     pub coins: u16,
+    /// gSaveBlock2Ptr->berryCrush.berryPowderAmount (berry_powder.c; kept plain, FireRed XORs it with the save's key). BERRY CRUSH is the only
+    /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
+    #[serde(default)]
+    pub berry_powder: u32,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1680,6 +1739,24 @@ impl State {
         self.coins = self.coins.wrapping_add(amount).min(MAX_COINS);
         true
     }
+    /// Script_HasEnoughBerryPowder (berry_powder.c 40-46): whether the POWDER held is at least `cost` (the script's VAR_0x8004).
+    pub fn has_berry_powder(&self, cost: u32) -> bool {
+        self.berry_powder >= cost
+    }
+    /// Script_TakeBerryPowder (berry_powder.c 77-88): FALSE and nothing taken when the POWDER held is less than `cost`.
+    pub fn take_berry_powder(&mut self, cost: u32) -> bool {
+        if !self.has_berry_powder(cost) {
+            return false;
+        }
+        self.berry_powder -= cost;
+        true
+    }
+    /// GiveBerryPowder (berry_powder.c 48-62): FALSE, the total stopping at MAX_BERRY_POWDER, when it would pass it.
+    pub fn give_berry_powder(&mut self, amount: u32) -> bool {
+        let total = self.berry_powder.saturating_add(amount);
+        self.berry_powder = total.min(MAX_BERRY_POWDER);
+        total <= MAX_BERRY_POWDER
+    }
     /// RemoveCoins (coins.c 39-47): TRUE and the coins taken when the case holds at least that many; else FALSE and no change.
     pub fn remove_coins(&mut self, amount: u16) -> bool {
         if self.coins >= amount {
@@ -1831,6 +1908,7 @@ impl State {
             saved_music: 0,
             registered_item: 0,
             coins: 0,
+            berry_powder: 0,
             pc_box_to_send_mon: 0,
         }
     }
@@ -2753,6 +2831,27 @@ pub(crate) mod friendship_tests {
         let mut m = Pokemon::create(data, &mut rng, data.ids["SPECIES_PIDGEY"], 10, 15, Some(1), OtId::Player, 1).unwrap();
         m.friendship = friendship;
         m
+    }
+
+    /// A friendship gain is one more where the Pokemon was met (pokemon.c AdjustFriendship: MON_DATA_MET_LOCATION against
+    /// GetCurrentRegionMapSectionId); a loss, and a gain anywhere else, are as they were. It is kept through a box.
+    #[test]
+    fn a_gain_is_one_more_in_the_place_it_was_met() {
+        let data = Data::source();
+        set_region_section(Some("MAPSEC_ROUTE_1"));
+        let mut m = mon(&data, 50);
+        assert_eq!(m.met_place.as_deref(), Some("MAPSEC_ROUTE_1"), "made where the player stood");
+        m.adjust_friendship(&data, FriendshipEvent::Massage);
+        assert_eq!(m.friendship, 54, "3 and the place's 1");
+        m.adjust_friendship(&data, FriendshipEvent::FaintLarge);
+        assert_eq!(m.friendship, 49, "a loss has no extra");
+        let mut boxed: Pokemon = BoxPokemon::from(m).into_pokemon(&data).unwrap();
+        set_region_section(Some("MAPSEC_VIRIDIAN_CITY"));
+        boxed.adjust_friendship(&data, FriendshipEvent::Massage);
+        assert_eq!(boxed.friendship, 52, "elsewhere, only the 3");
+        set_region_section(Some("MAPSEC_ROUTE_1"));
+        boxed.adjust_friendship(&data, FriendshipEvent::Massage);
+        assert_eq!(boxed.friendship, 56, "back where it was met, kept through the box");
     }
 
     /// AdjustFriendship gives sFriendshipEventDeltas' numbers for every event, in each band (below 100, 100 to 199, 200

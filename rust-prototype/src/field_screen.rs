@@ -151,6 +151,8 @@ pub(super) struct Field {
     pub(super) lift_floor: Option<&'static str>,
     /// The coins box is up (showcoinsbox until hidecoinsbox): field_hud.rs draws it with the money box.
     pub(super) coins_box: bool,
+    /// The berry powder vendor's POWDER window is up (field_hud.rs draws it with what the player holds).
+    pub(super) powder_box: bool,
     /// The slot machine being played (slot_screen.rs), while a `playslotmachine` waits.
     pub(super) slots: Option<firered_native_prototype::slots::Game>,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
@@ -312,6 +314,7 @@ impl Field {
             elevator_elapsed: 0,
             lift_floor: None,
             coins_box: false,
+            powder_box: false,
             slots: None,
             exhibit: None,
             sighting: None,
@@ -424,6 +427,7 @@ impl Field {
         self.elevator_elapsed = 0;
         self.lift_floor = None;
         self.coins_box = false;
+        self.powder_box = false;
         self.slots = None;
         self.sighting = None;
         self.mon_pic = None;
@@ -1214,6 +1218,10 @@ fn give_double_exp(screen: &mut super::battle_screen::Screen, session: &mut Sess
                 for level in before + 1..=m.level {
                     screen.battle.show(firered_native_prototype::show::ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
                     screen.battle.say(firered_native_prototype::battle::grew_line(&name, u16::from(level)), Some("STRINGID_PKMNGREWTOLV"));
+                    // Cmd_drawlvlupbox: the window of the gains and of the new stats, as the battle's own level-up shows it.
+                    if let (Ok(was), Ok(now)) = (m.stats_at_level(data, level - 1), m.stats_at_level(data, level)) {
+                        screen.battle.show(firered_native_prototype::show::ShowEvent::LevelUpStats { side: 0, before: was, after: now });
+                    }
                 }
                 if m.level > before {
                     screen.evolve_after.push(slot);
@@ -1783,6 +1791,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     // BattleScript_LevelUp: the level-up fanfare, then the line.
                     screen.battle.show(firered_native_prototype::show::ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
                     screen.battle.say(firered_native_prototype::battle::grew_line(&name, u16::from(level)), Some("STRINGID_PKMNGREWTOLV"));
+                    if let (Ok(was), Ok(now)) = (m.stats_at_level(data, level - 1), m.stats_at_level(data, level)) {
+                        screen.battle.show(firered_native_prototype::show::ShowEvent::LevelUpStats { side: 0, before: was, after: now });
+                    }
                 }
                 if m.level > before {
                     screen.evolve_after.push(slot);
@@ -3477,6 +3488,7 @@ pub(super) fn update(
                     Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
                     Host::CoinsBox(shown) => field.coins_box = shown,
+                    Host::PowderBox(shown) => field.powder_box = shown,
                     // The slot machine: played on its own screen (slot_screen.rs) until the player leaves it.
                     Host::PlaySlotMachine(machine) => {
                         field.slots = Some(firered_native_prototype::slots::Game::new(usize::from(machine)));

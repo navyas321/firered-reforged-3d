@@ -186,7 +186,9 @@ pub(super) fn draw(
     let picture = has_picture();
     // The cursor's two frames, 20 game frames each (sAnim_MapCursor).
     let blink = if picture { (time.elapsed_secs() * 3.) as u32 % 2 } else { 0 };
-    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink}", screen.cursor);
+    // The fly icon's two pictures (sAnim_FlyIcon: 30 frames, then 60).
+    let flap = if picture && fly { town_map::fly_icon_frame((time.elapsed_secs() * 60.) as u32) } else { 0 };
+    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink} {flap}", screen.cursor);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -221,6 +223,11 @@ pub(super) fn draw(
                     // centre is 8 * x + 36 pixels, so its 16 by 16 corner is 8 * x + 28.
                     let at = |x: i32, y: i32| (px((8. * x as f32 + 28.) * SCALE), px((8. * y as f32 + 28.) * SCALE));
                     body.spawn((ImageNode::new(server.load(PICTURE)), Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() })).with_children(|p| {
+                        // CreateFlyIcons: on FLY's map an icon on every visited town's cell, under the player's icon and the cursor.
+                        for (ix, iy) in map.fly_icons(fly, |f| session.state.events.flag_get(f)) {
+                            let (left, top) = at(ix, iy);
+                            p.spawn((ImageNode::new(server.load(format!("battle/town_map_fly_{flap}.png"))), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
+                        }
                         if let Some(sec) = here.as_deref() {
                             if let Some((hx, hy)) = map.cell_of(sec) {
                                 let (left, top) = at(hx, hy);

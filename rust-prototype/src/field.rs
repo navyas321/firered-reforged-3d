@@ -61,7 +61,12 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 17] = [
+pub const VM_SPECIALS: [&str; 22] = [
+    "DisplayBerryPowderVendorMenu",
+    "PrintPlayerBerryPowderAmount",
+    "RemoveBerryPowderVendorMenu",
+    "Script_HasEnoughBerryPowder",
+    "Script_TakeBerryPowder",
     "CheckAddCoins",
     "GetRandomSlotMachineId",
     "Script_HasTrainerBeenFought",
@@ -219,6 +224,9 @@ pub enum Host {
     MoneyBox(bool),
     /// The coins box (showcoinsbox, updatecoinsbox: shown; hidecoinsbox: hidden), scrcmd.c ScrCmd_*coinsbox.
     CoinsBox(bool),
+    /// The berry powder vendor's POWDER window (berry_powder.c: DisplayBerryPowderVendorMenu and PrintPlayerBerryPowderAmount shown,
+    /// RemoveBerryPowderVendorMenu hidden); the field draws it with what the player holds.
+    PowderBox(bool),
     /// `playslotmachine`: the machine of this number (0 to 5, sSlotMachineIndices' lucky draw) is played on its own screen
     /// (slots.rs); the script goes on when the player leaves it.
     PlaySlotMachine(u8),
@@ -1077,6 +1085,24 @@ impl Vm {
                         state.events.var_set(result, u16::from(crate::slots::MACHINE_INDICES[at]))?;
                         return Ok(None);
                     }
+                    // The berry powder vendor of Cerulean's House 5 (berry_powder.c 40-46, 77-88, 95-132): the POWDER window (the field draws
+                    // it), and the powder the exchange asks for (VAR_0x8004) checked and taken.
+                    "DisplayBerryPowderVendorMenu" | "PrintPlayerBerryPowderAmount" => return Ok(Some(Host::PowderBox(true))),
+                    "RemoveBerryPowderVendorMenu" => return Ok(Some(Host::PowderBox(false))),
+                    "Script_HasEnoughBerryPowder" => {
+                        let cost = u32::from(state.events.var_get(0x8004)?);
+                        state.events.var_set(result, u16::from(state.has_berry_powder(cost)))?;
+                        return Ok(None);
+                    }
+                    "Script_TakeBerryPowder" => {
+                        let cost = u32::from(state.events.var_get(0x8004)?);
+                        // `special` takes it and answers nothing; `specialvar` is told whether it did.
+                        let took = state.take_berry_powder(cost);
+                        if destination.is_some() {
+                            state.events.var_set(result, u16::from(took))?;
+                        }
+                        return Ok(None);
+                    }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     // HasEnoughMonsForDoubleBattle (script_pokemon_util.c 91-108): GetMonsStateToDoubles in VAR_RESULT.
                     "HasEnoughMonsForDoubleBattle" => {
@@ -1415,6 +1441,51 @@ mod tests {
             assert_eq!(vm.strings[0], expected_rival_name);
             assert!(state.events.flag_get(0x828)); // FLAG_SYS_POKEMON_GET
         }
+    }
+
+    /// The berry powder vendor of Cerulean (berry_powder.c; the specials the coverage test listed): the exchange script through the
+    /// runner. Without the powder the item's price asks for, he says so and the BAG is as it was; with it the item is in the BAG, the
+    /// powder is taken, the POWDER window is told to show the new amount, and "no more" closes it.
+    #[test]
+    fn the_vendor_takes_berry_powder_for_an_item() {
+        let (field, core) = (Data::source(), CoreData::source());
+        let potion = core.ids["ITEM_POTION"];
+        let run = |powder: u32| {
+            let mut state = State::new(&core, 42, 1234);
+            state.give_berry_powder(powder);
+            state.events.var_set(0x8008, potion).unwrap();
+            state.events.var_set(0x8009, 50).unwrap();
+            let mut vm = Vm::start(&field, "CeruleanCity_House5_EventScript_ExchangePowderForItem").unwrap();
+            let (mut asked, mut boxes, mut ended) = (0, Vec::new(), false);
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
+                    // YES to the exchange, NO to "trade more".
+                    Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                        asked += 1;
+                        state.events.var_set(0x800D, u16::from(asked == 1)).unwrap();
+                    }
+                    Step::Host(Host::PowderBox(shown)) => boxes.push(shown),
+                    // Not enough powder: he goes back to the list of things to choose.
+                    Step::Host(Host::Choice(_)) => break,
+                    Step::Host(Host::Special { name, destination }) => {
+                        let mut strings = vm.strings.clone();
+                        item_special(&name, destination, &mut strings, &core, &mut state).unwrap().unwrap();
+                        vm.strings = strings;
+                    }
+                    _ => {}
+                }
+            }
+            (state.berry_powder, held(&core, &state, "ITEM_POTION"), boxes, ended)
+        };
+        let (powder, potions, _, ended) = run(40);
+        assert_eq!((powder, potions, ended), (40, 0, false), "40 is not enough for 50: nothing taken, nothing given, he asks again what you want");
+        let (powder, potions, boxes, ended) = run(120);
+        assert_eq!((powder, potions, ended), (70, 1, true));
+        assert_eq!(boxes, [true, false], "the new amount, then the window goes");
     }
 
     /// Talks to Oak's aide on Route 15 to the end of his script, answering YES: the texts shown (their addresses), the

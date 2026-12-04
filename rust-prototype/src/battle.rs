@@ -617,15 +617,20 @@ impl Mon {
         }
     }
     pub fn gain_level_steps(&mut self, data: &Data, index: usize) -> Vec<(u16, u16, u16)> {
+        self.gain_level_stats(data, index).into_iter().map(|(level, hp, max_hp, _, _)| (level, hp, max_hp)).collect()
+    }
+    /// `gain_level_steps` with the stats before and after each level too (what the level-up window shows, Cmd_drawlvlupbox).
+    pub fn gain_level_stats(&mut self, data: &Data, index: usize) -> Vec<(u16, u16, u16, [u16; 6], [u16; 6])> {
         let table = data
             .growth_tables
             .get(data.species[index].growth)
             .unwrap_or(&data.experience);
         let mut reached = Vec::new();
         while self.level < 100 && table.get(usize::from(self.level) + 1).is_some_and(|&need| self.experience >= need) {
+            let before = self.stats;
             self.level += 1;
             self.recalculate(data, index);
-            reached.push((self.level, self.hp, self.stats[0]));
+            reached.push((self.level, self.hp, self.stats[0], before, self.stats));
         }
         reached
     }
@@ -4223,13 +4228,13 @@ impl Battle {
         self.say(gained_exp_line(&p_name, gain, traded), Some("STRINGID_PKMNGAINEDEXP"));
         // WS-7: the bar fills, a level at a time (Task_GiveExpWithExpBar), each level gained ending a fill.
         let table = data.growth_tables.get(data.species[player_idx].growth).unwrap_or(&data.experience).clone();
-        let mut levels = self.mons[0].gain_level_steps(data, player_idx).into_iter();
+        let mut levels = self.mons[0].gain_level_stats(data, player_idx).into_iter();
         for (from, to, max, level_up) in crate::show::exp_fills(&table, level_before, exp_before, self.mons[0].experience) {
             if !level_up {
                 self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: None });
                 continue;
             }
-            let Some((level, hp, max_hp)) = levels.next() else {
+            let Some((level, hp, max_hp, stats_before, stats_after)) = levels.next() else {
                 let now = (self.mons[0].hp, self.mons[0].stats[0]);
                 self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: Some(now) });
                 break;
@@ -4238,6 +4243,8 @@ impl Battle {
             // BattleScript_LevelUp: the level-up fanfare, then the line.
             self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
             self.say(grew_line(&p_name, level), Some("STRINGID_PKMNGREWTOLV"));
+            // BattleScript_LevelUp's drawlvlupbox: the window of the gains, then of the new stats.
+            self.show(ShowEvent::LevelUpStats { side: 0, before: stats_before, after: stats_after });
         }
     }
     /// The end of the turn (engine::end_of_turn, in FireRed's order); then the faints, the first in that order resolved
@@ -4969,6 +4976,12 @@ mod tests {
         let fanfare = at(&|e| matches!(e, ShowEvent::Fanfare { .. }));
         let grew = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_PKMNGREWTOLV"));
         assert!(gained < full && full < fanfare && fanfare < grew, "{events:#?}");
+        // Cmd_drawlvlupbox: the stats before and after follow the "grew" line, the gains the panel's rows are worked from.
+        let stats = at(&|e| matches!(e, ShowEvent::LevelUpStats { side: 0, .. }));
+        assert!(stats > grew, "{events:#?}");
+        // The last one ends on the stats the Pokemon has now.
+        let stats = events.iter().rposition(|e| matches!(e, ShowEvent::LevelUpStats { side: 0, .. })).unwrap();
+        assert!(matches!(&events[stats], ShowEvent::LevelUpStats { before, after, .. } if after[0] > before[0] && after[0] == b.mons[0].stats[0]), "{:?}", events[stats]);
         assert!(matches!(events[full], ShowEvent::ExpBar { side: 0, from, to, max, .. } if to == max && from + 1 == to), "{:?}", events[full]);
         // The box takes the new current and maximum HP with the level (Task_UpdateLvlInHealthbox redraws it all).
         let now = (b.mons[0].hp, b.mons[0].stats[0]);

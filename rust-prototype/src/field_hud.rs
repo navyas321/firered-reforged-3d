@@ -34,6 +34,8 @@ pub(super) struct Shown {
     /// The money box and the coins box a script has up (showmoneybox, showcoinsbox), with what they hold.
     pub money: Option<u32>,
     pub coins: Option<u16>,
+    /// The berry powder vendor's POWDER window, with the powder the player holds.
+    pub powder: Option<u32>,
 }
 
 #[derive(Resource, Default)]
@@ -155,6 +157,7 @@ pub(super) fn draw(
         floor: field.lift_floor.filter(|_| !screen_over).map(str::to_string),
         money: field.money_box.then_some(session.state.money).filter(|_| !screen_over),
         coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
+        powder: field.powder_box.then_some(session.state.berry_powder).filter(|_| !screen_over),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let state = format!("{shown:?}");
@@ -166,7 +169,7 @@ pub(super) fn draw(
     }
     hud.drawn = Some(state);
     hud.shown = shown.clone();
-    if !shown.visible && shown.prompts.is_empty() && shown.floor.is_none() && shown.money.is_none() && shown.coins.is_none() {
+    if !shown.visible && shown.prompts.is_empty() && shown.floor.is_none() && shown.money.is_none() && shown.coins.is_none() && shown.powder.is_none() {
         return;
     }
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
@@ -185,7 +188,7 @@ pub(super) fn draw(
                     .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &format!("Now on: {floor}"), None));
             }
             // The boxes a script put up, one under the other below the place chip: the money box, then the coins box.
-            if shown.money.is_some() || shown.coins.is_some() {
+            if shown.money.is_some() || shown.coins.is_some() || shown.powder.is_some() {
                 root.spawn(Node {
                     position_type: PositionType::Absolute,
                     left: px(t::MARGIN),
@@ -200,6 +203,10 @@ pub(super) fn draw(
                     }
                     if let Some(c) = shown.coins {
                         parts::info_chip(x, &kit, Icon::Coin, &format!("{c} COINS"), None);
+                    }
+                    // DrawPlayerPowderAmount (berry_powder.c 100-106): "POWDER" and the amount, five digits right aligned.
+                    if let Some(p) = shown.powder {
+                        parts::info_chip(x, &kit, Icon::Coin, &format!("POWDER {p:>5}"), None);
                     }
                 });
             }
