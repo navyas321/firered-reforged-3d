@@ -249,8 +249,8 @@ pub(super) fn repel_line(used: firered_native_prototype::item_use::RepelUse, pla
 pub(super) fn mail_card(data: &Data, id: u16) -> Option<String> {
     let uses = data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("FieldUseFunc_Mail");
     let name = item_name(data, id);
-    let kind = name.strip_suffix(" MAIL")?;
-    uses.then(|| format!("battle/mail_{}.png", kind.to_lowercase()))
+    let word = name.strip_suffix(" MAIL")?;
+    uses.then(|| format!("battle/mail_{}.png", word.to_lowercase()))
 }
 
 /// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
