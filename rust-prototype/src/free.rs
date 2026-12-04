@@ -750,19 +750,16 @@ impl Controller {
             }
             self.moving |= distance(before, self.position) > 0.00001;
             let m = world.map(&game.map);
+            // The doors of a lift (warps of FireRed's to its dynamic warp) fire as any warp tile does.
+            let doors = m.warps.iter().map(|w| w.at).chain(m.dynamic_warps.iter().copied());
             if self.warp_ready {
-                if let Some(w) = m.warps.iter().find(|w| {
-                    m.behavior(w.at) != 0x69
-                        && distance(self.position, [w.at.0 as f32, w.at.1 as f32]) < 0.30
+                if let Some(at) = m.warps.iter().map(|w| w.at).filter(|at| m.behavior(*at) != 0x69).chain(m.dynamic_warps.iter().copied()).find(|at| {
+                    distance(self.position, [at.0 as f32, at.1 as f32]) < 0.30
                 }) {
-                    self.warp(game, world, w.at);
+                    self.warp(game, world, at);
                     return;
                 }
-            } else if m
-                .warps
-                .iter()
-                .all(|w| distance(self.position, [w.at.0 as f32, w.at.1 as f32]) > WARP_REARM)
-            {
+            } else if doors.into_iter().all(|at| distance(self.position, [at.0 as f32, at.1 as f32]) > WARP_REARM) {
                 self.warp_ready = true;
             }
         }

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod escape;
+pub mod lift;
 pub mod fishing;
 pub mod added_moves;
 pub mod battle;
@@ -356,6 +357,11 @@ pub struct Map {
     pub hidden: Vec<HiddenItem>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
+    /// The cells of this map's warp events that FireRed sends to its DYNAMIC warp (MAP_DYNAMIC: a lift's doors), by cell. The
+    /// destination is whatever `setdynamicwarp`, or the way into the lift, last set ([`Game::dynamic_warp`]). An import from
+    /// before them has none.
+    #[serde(default)]
+    pub dynamic_warps: Vec<Cell>,
     pub source: String,
     /// FireRed's border pattern, 2x2 metatiles in row order, drawn outside the map (S2, SW-5). Empty for an
     /// import from before 0.7.1.
@@ -674,6 +680,7 @@ impl Map {
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
+            dynamic_warps: Vec::new(),
         }
     }
 }
@@ -863,6 +870,10 @@ pub struct Game {
     pub mount: Option<riding::Mount>,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
     pub body: Option<[f32; 2]>,
+    /// FireRed's dynamic warp (gSaveBlock1Ptr->dynamicWarp): where the doors of a lift ([`Map::dynamic_warps`]) lead. Set by the
+    /// way into a lift (the cell the player stood on, SetupWarp: the floor he came from) and by the lift's script
+    /// (`setdynamicwarp`: the floor he chose). The save keeps it (core::State::dynamic_warp).
+    pub dynamic_warp: Option<(String, Cell)>,
     /// The way the spinner floor is carrying the player (FireRed's PLAYER_AVATAR_FLAG_FORCED with its lastSpinTile): set when a
     /// step ends on a spinner tile, kept over the plain floor between, ended by a stopping tile or a wall.
     spin: Option<Cell>,
@@ -892,6 +903,7 @@ impl Game {
         let position = world.map(id).spawn;
         Self {
             escape_warp: None,
+            dynamic_warp: None,
             spin: None,
             spun: false,
             map: id.into(),
@@ -1061,8 +1073,16 @@ impl Game {
         }
     }
     fn arrive(&mut self, world: &World) {
-        let ordinary = world.map(&self.map).warps.iter().find(|w| w.at == self.position).map(|w| (w.map.clone(), w.to));
-        if let Some((to_map, to)) = ordinary {
+        let here = world.map(&self.map);
+        // A lift's door (a warp of FireRed's to MAP_DYNAMIC) goes where the dynamic warp says; the other warps go where they go.
+        let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
+        let ordinary = here.warps.iter().find(|w| w.at == self.position).map(|w| (w.map.clone(), w.to));
+        if let Some((to_map, to)) = dynamic.or(ordinary) {
+            // SetupWarp (field_control_avatar.c 982-983): a warp into a lift's door remembers the cell it was taken from, on the
+            // map it was taken from, as the lift's dynamic warp: the way out of the lift goes back to the floor it came from.
+            if world.map(&to_map).dynamic_warps.contains(&to) {
+                self.dynamic_warp = Some((self.map.clone(), self.position));
+            }
             self.update_escape_warp(world, &to_map);
             self.map = to_map;
             self.position = to;
@@ -1976,5 +1996,85 @@ mod tests {
         eprintln!("B3F: {} presses, {slid} slid more than a cell", path.len());
         assert!(slid > 0, "B3F is solved without the spinner floor");
         assert_eq!(b4f.map, "rocket_hideout_b4f");
+    }
+
+    /// R-4: the lifts, one mechanism, through the scripts of FireRed. From a floor of the store the way into the lift remembers the
+    /// floor; the lift's script (the specials of lift.rs and `setdynamicwarp`) sends the doors to the floor chosen; the doors
+    /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
+    #[test]
+    fn the_stores_lift_and_the_hideouts_lift_ride_the_one_mechanism() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let world = world();
+        let (field, core, actors) = (FieldData::source(), crate::core::Data::source(), crate::actors::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        // A script as the field runs it: the lift's specials and `setdynamicwarp` as the field answers them, the list answered by `row`.
+        // Returns how many lists were asked.
+        let run = |game: &mut Game, state: &mut crate::core::State, label: &str, row: u16| -> usize {
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut asked = 0;
+            for _ in 0..4096 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => return asked,
+                    Step::Budget => {}
+                    Step::Host(Host::Choice(_)) => {
+                        asked += 1;
+                        state.events.var_set(crate::choice_list::VAR_RESULT, row).unwrap();
+                    }
+                    Step::Host(Host::DynamicWarp { map, x, y }) => {
+                        game.dynamic_warp = Some((actors.map_id(map).unwrap().to_string(), Cell(i32::from(x), i32::from(y))));
+                    }
+                    Step::Host(Host::Special { name, destination }) => {
+                        let map = game.dynamic_warp.as_ref().map(|(m, _)| m.as_str());
+                        crate::lift::special(&name, destination, map, state).unwrap();
+                    }
+                    Step::Host(_) => {}
+                }
+            }
+            panic!("{label} did not end")
+        };
+        // Into the lift from `floor`'s door.
+        let enter = |floor: &str, lift: &str| -> Game {
+            let mut game = Game::new(&world, floor);
+            let door = world.map(floor).warps.iter().find(|w| w.map == lift).unwrap_or_else(|| panic!("{floor} has no way into {lift}")).at;
+            game.position = door;
+            game.arrive(&world);
+            assert_eq!(game.map, lift);
+            assert_eq!(game.dynamic_warp, Some((floor.to_string(), door)), "the way in remembers the floor it was taken from");
+            game
+        };
+        // Out through the lift's doors.
+        let leave = |game: &mut Game| {
+            let door = world.map(&game.map).dynamic_warps[0];
+            game.position = door;
+            game.arrive(&world);
+        };
+
+        // The store: from 4F up to 5F (row 0), then back down to 1F (row 4).
+        let store = "celadon_dept_store_elevator";
+        let mut game = enter("celadon_dept_store_4f", store);
+        assert!(world.map(store).warps.is_empty() && world.map(store).dynamic_warps.len() == 2, "the lift's two doors are dynamic warps");
+        assert_eq!(run(&mut game, &mut state, "CeladonCity_DepartmentStore_Elevator_EventScript_FloorSelect", 0), 1);
+        assert_eq!(game.dynamic_warp.as_ref().map(|(m, _)| m.as_str()), Some("celadon_dept_store_5f"));
+        assert_eq!(state.events.var_get(crate::lift::VAR_ELEVATOR_FLOOR).unwrap(), 8);
+        leave(&mut game);
+        assert_eq!(game.map, "celadon_dept_store_5f");
+        let mut game = enter("celadon_dept_store_5f", store);
+        assert_eq!(run(&mut game, &mut state, "CeladonCity_DepartmentStore_Elevator_EventScript_FloorSelect", 4), 1);
+        leave(&mut game);
+        assert_eq!(game.map, "celadon_dept_store_1f");
+
+        // The Hideout: shut without the key (no list, the doors stay as the way in set them), open with it.
+        let hideout = "rocket_hideout_elevator";
+        let mut game = enter("rocket_hideout_b2f", hideout);
+        let before = game.dynamic_warp.clone();
+        assert_eq!(run(&mut game, &mut state, "RocketHideout_Elevator_EventScript_FloorSelect", 2), 0, "no key: no list");
+        assert_eq!(game.dynamic_warp, before);
+        assert!(!state.events.flag_get(crate::lift::FLAG_CAN_USE_ROCKET_HIDEOUT_LIFT));
+        run(&mut game, &mut state, "RocketHideout_B4F_EventScript_LiftKey", 0);
+        assert!(state.events.flag_get(crate::lift::FLAG_CAN_USE_ROCKET_HIDEOUT_LIFT), "the LIFT KEY's script sets its flag");
+        state.events.flag_clear(0x02); // FLAG_TEMP_2 is a map's: the lift asks the floor again on a new visit
+        assert_eq!(run(&mut game, &mut state, "RocketHideout_Elevator_EventScript_FloorSelect", 2), 1);
+        leave(&mut game);
+        assert_eq!(game.map, "rocket_hideout_b4f");
     }
 }

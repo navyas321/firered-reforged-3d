@@ -130,6 +130,8 @@ pub(super) struct Field {
     text_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
+    /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
+    elevator_frames: u32,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
@@ -274,6 +276,7 @@ impl Field {
             ended_because: String::new(),
             text_song: None,
             money_box: false,
+            elevator_frames: 0,
             exhibit: None,
             sighting: None,
             encounter: None,
@@ -373,6 +376,7 @@ impl Field {
         self.transition = false;
         self.vm = None;
         self.money_box = false;
+        self.elevator_frames = 0;
         self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
@@ -2101,10 +2105,16 @@ pub(super) fn update(
     field.fade.tick(frames);
     // The ship's second horn (Task_SSAnneRun) is asked for inside the frames' loop and sounded after it.
     let mut ship_horn = false;
+    let mut lift_bell = false;
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
             ship_horn |= field.departure.tick().horn;
+            // The lift's ride ends with its bell (Task_ElevatorShake: PlaySE(SE_DING_DONG)).
+            if field.elevator_frames == 1 {
+                lift_bell = true;
+            }
+            field.elevator_frames = field.elevator_frames.saturating_sub(1);
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let (selected, hold) = (field.selected, field.hold);
@@ -2130,6 +2140,9 @@ pub(super) fn update(
     })();
     if ship_horn {
         sound.sounds.effect_number(firered_native_prototype::ss_anne_scene::SE_SS_ANNE_HORN);
+    }
+    if lift_bell {
+        sound.sounds.effect("SE_DING_DONG");
     }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
@@ -2602,6 +2615,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // The lift is riding (special AnimateElevator, then waitstate).
+                Host::Special { ref name, .. } if name == "AnimateElevator" => {
+                    if field.elevator_frames > 0 {
+                        return Ok(());
+                    }
+                }
                 Host::Pokemart(_) => {
                     if shop.shop.open {
                         return Ok(());
@@ -2982,6 +3001,11 @@ pub(super) fn update(
                     }
                     Host::WildBattle => return Ok(()),
                     Host::OldManLesson => return Ok(()),
+                    // setdynamicwarp: where the lift's doors lead now (the map by FireRed's group and number, as `warp` has it).
+                    Host::DynamicWarp { map: number, x, y } => {
+                        let target_map = field.actor_data.map_id(number)?.to_string();
+                        simulation.game.dynamic_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                    }
                     Host::Special { name, destination } => match name.as_str() {
                         // The PC (pc.inc, B-17): the list of PCs the flags give, the storage (the boxes, the script waits for them),
                         // and the screen coming on and going off.
@@ -3022,6 +3046,21 @@ pub(super) fn update(
                             let player = simulation.game.position.0;
                             let boat = field.actors.actors.iter().find(|a| a.object.local_id == 1).map_or(player, |a| a.at.0);
                             field.departure.start(firered_native_prototype::ss_anne_scene::boat_screen_x(boat, player));
+                            field.waiting = Some(Host::Special { name, destination });
+                            return Ok(());
+                        }
+                        // The lifts (lift.rs): the floor the doors lead to is the game's dynamic warp.
+                        "GetElevatorFloor" | "InitElevatorFloorSelectMenuPos" => {
+                            let map = simulation.game.dynamic_warp.as_ref().map(|(m, _)| m.as_str());
+                            firered_native_prototype::lift::special(&name, destination, map, &mut session.state)?;
+                        }
+                        // The floor window (DrawElevatorCurrentFloorWindow, CloseElevatorCurrentFloorWindow) is not drawn by the game
+                        // yet; the ride (AnimateElevator) lasts its frames and rings its bell, the screen does not shake.
+                        "DrawElevatorCurrentFloorWindow" | "CloseElevatorCurrentFloorWindow" => {}
+                        "AnimateElevator" => {
+                            let (from, to) = (session.state.events.var_get(0x8005)?, session.state.events.var_get(0x8006)?);
+                            field.elevator_frames = firered_native_prototype::lift::ride_frames(from, to);
+                            sound.sounds.effect("SE_ELEVATOR");
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
