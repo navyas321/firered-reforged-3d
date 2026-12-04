@@ -6,7 +6,7 @@
   {"kind": "walk", "patterns": ["^grass_s", "^flower", "^grassdecoration", "^lighttable", "^bm_comlight", "^sandmask", "shadow(?!table)"]},
   {"kind": "prop", "patterns": ["^streetlamp"]},
   {"kind": "tree", "patterns": ["miki", "^shadowtable", "tree", "^stem"]},
-  {"kind": "building", "patterns": ["^bldg_", "^house", "^rooftile", "^roof", "^window", "^doorway", "^wall", "^lab", "^build", "^t\\d+_house", "^signboard_window", "^gate", "^cavegate", "^bike01_t004", "^signboard01_03_area04$"]},
+  {"kind": "building", "patterns": ["^bldg_", "^house", "^rooftile", "^roof", "^window", "^doorway", "^wall", "^lab", "^build", "^t\\d+_house", "^signboard_window", "^gate", "^cavegate", "^bike01_t004", "^signboard01_03_area04$", "^masaki_"]},
   {"kind": "ladder", "patterns": ["^ladder"]},
   {"kind": "sign", "patterns": ["signboard"]},
   {"kind": "fence", "patterns": ["fence"]},

@@ -35,9 +35,9 @@ def test_the_table_has_every_model_placed():
     for r in t['models']:
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
         assert r['how'] in ('released', 'registration') or r['how'].startswith('chain from '), r
-    # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map;
-    # Diglett's Cave's three floors (V-4) the sixteenth.
-    assert len({r['map'] for r in t['models']}) == 16
+    # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
+    # Diglett's Cave's three floors (V-4) the eighteenth.
+    assert len({r['map'] for r in t['models']}) == 18
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -73,18 +73,40 @@ def test_cerulean_chains_from_route4_in_the_area04_frame():
     """CE-1: shipped Route 4's east model anchors the area04 frame (released), and Cerulean City is chained from it by FireRed's
     connection (route4's right edge, offset -10) and settled within three cells."""
     t = table()
-    rows = {r['model']: r for r in t['models']}
-    assert rows['road004_2_00']['root'] == [26.0, 0.0] and rows['road004_2_00']['how'] == 'released'
-    c = rows['town004_00']
+    rows = {(r['map'], r['model']): r for r in t['models']}
+    assert rows[('route4', 'road004_2_00')]['root'] == [26.0, 0.0] and rows[('route4', 'road004_2_00')]['how'] == 'released'
+    c = rows[('cerulean', 'town004_00')]
     assert (c['map'], c['area']) == ('cerulean', 'area04') and c['how'].startswith('chain from route4')
     world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
     if os.path.exists(world):
         maps = register_areas.world()
-        start = register_areas.chain(maps, tuple(rows['road004_2_00']['root']), 'route4', 'cerulean')
+        start = register_areas.chain(maps, tuple(rows[('route4', 'road004_2_00')]['root']), 'route4', 'cerulean')
         assert c['chain_start'] == [round(start[0], 2), round(start[1], 2)] == [-82.0, 10.0]
         assert max(abs(c['root'][0] - start[0]), abs(c['root'][1] - start[1])) <= 3.0
     order = [r['map'] for r in t['models']]
     assert order.index('cerulean') > max(i for i, m in enumerate(order) if m == 'route4')      # after route4's rows
+
+
+def test_route24_and_route25_chain_from_cerulean_in_the_same_frame():
+    """CE-8: Route 24 is drawn by two models of area04 (Route 24's own, and Cerulean's for the south end of NUGGET BRIDGE), both on the
+    chain start from Cerulean; Route 25 chains from Route 24. Both rows come after Cerulean's."""
+    t = table()
+    order = [(r['map'], r['model']) for r in t['models']]
+    assert order.index(('cerulean', 'town004_00')) < order.index(('route24', 'road024_00')) < order.index(('route25', 'road025_00'))
+    rows = {(r['map'], r['model']): r for r in t['models']}
+    a, b, c = rows[('route24', 'road024_00')], rows[('route24', 'town004_00')], rows[('route25', 'road025_00')]
+    assert a['chain_start'] == b['chain_start'] and a['how'].startswith('chain from cerulean') and c['how'].startswith('chain from route24')
+    # the bands of Route 24's two models meet or overlap (SF-3) and the town model holds the south end
+    assert a['band'][2] == 0 and b['band'][3] == 40 and b['band'][2] <= a['band'][3] and b['band'][2] >= 28
+    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    if os.path.exists(world):
+        maps = register_areas.world()
+        s24 = register_areas.chain(maps, tuple(rows[('cerulean', 'town004_00')]['root']), 'cerulean', 'route24')
+        assert [round(s24[0], 2), round(s24[1], 2)] == a['chain_start']
+        s25 = register_areas.chain(maps, tuple(a['root']), 'route24', 'route25')
+        assert [round(s25[0], 2), round(s25[1], 2)] == c['chain_start']
+        for r in (a, b, c):
+            assert max(abs(r['root'][0] - r['chain_start'][0]), abs(r['root'][1] - r['chain_start'][1])) <= 3.0, r
 
 
 def test_the_tool_gives_the_table():
@@ -105,5 +127,6 @@ if __name__ == '__main__':
     test_chain_follows_firered_connections()
     test_pallet_keeps_its_released_root()
     test_cerulean_chains_from_route4_in_the_area04_frame()
+    test_route24_and_route25_chain_from_cerulean_in_the_same_frame()
     test_the_tool_gives_the_table()
     print('ok')
