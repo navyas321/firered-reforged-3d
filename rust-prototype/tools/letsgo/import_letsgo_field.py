@@ -1636,7 +1636,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
 # south over the open water and moved to lie against the east side of the pier's walkway, its middle on the gap in the walkway's bollards (the
 # gangway): the pier's frame, model units. FireRed's own S.S. ANNE is an object (OBJ_EVENT_GFX_SS_ANNE of `ssanne_exterior`) whose hide flag
 # is set by the script's `removeobject` when the ship leaves; the manifest names that object, and the game draws this scene only while it is there.
-V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 18)
+V1_MAPS = ('route5', 'vermilion', 'route6', 'route11')   # made by V-1 (recipe 20)
 
 
 SHIPS = {

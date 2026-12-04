@@ -2313,6 +2313,34 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// V-1: the manifest's `sea_edges` (the sides of a map that open on the sea) is read when it names sides, and a map without the
+    /// key, or with an empty list, has none; the leaving scene's ship is held only when a scene names it, else the plain hull draws.
+    #[test]
+    fn sea_edges_are_read_with_or_without_the_key_and_the_leaving_ship_falls_back_to_the_plain_hull() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-sea-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let ship = crate::ss_anne_screen::LETS_GO_SHIP;
+        let manifest = serde_json::json!({
+            "harbour": {"scenes": [{"path": "letsgo/h_0.glb"}, {"path": "letsgo/h_ship.glb", "leaving": {"path": ship}}], "sea_edges": ["down", "left"]},
+            "town": {"scenes": [{"path": "letsgo/t_0.glb"}]},
+            "empty": {"scenes": [], "sea_edges": []}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert_eq!(sc.sea_edges.get("harbour"), Some(&vec!["down".to_string(), "left".to_string()]));
+        assert!(!sc.sea_edges.contains_key("town"), "no key: no sea edges");
+        assert!(!sc.sea_edges.contains_key("empty"), "an empty list: no sea edges");
+        assert!(sc.leaving_ships.contains(ship), "a scene names the leaving ship: it is held");
+        // The same manifest without the ship's scene: nothing names it, so ss_anne_screen draws its plain hull.
+        let plain = serde_json::json!({"harbour": {"scenes": [{"path": "letsgo/h_0.glb"}]}});
+        std::fs::write(dir.join("letsgo/scenery.json"), plain.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(!sc.leaving_ships.contains(ship), "no ship in the manifest: the plain hull");
+        assert!(super::Scenery::default().leaving_ships.is_empty(), "no manifest at all: the plain hull");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds, foe_trainer_key_in, npc_key};
 
     /// The foe's trainer: the field person's model, else the picture's, else nobody; a model that is not made is absent at
