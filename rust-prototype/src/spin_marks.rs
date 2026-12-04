@@ -93,7 +93,7 @@ mod tests {
             let tip = head(d)[2];
             assert_eq!(tip, [d.0 as f32 * 0.38, d.1 as f32 * 0.38], "{d:?}");
             let shaft_centre = shaft(d).iter().fold([0., 0.], |s, p| [s[0] + p[0] / 4., s[1] + p[1] / 4.]);
-            assert!(shaft_centre[0] * d.0 as f32 + shaft_centre[1] * d.1 as f32 < 0.);
+            assert!((shaft_centre[0] * d.0 as f32 + shaft_centre[1] * d.1 as f32) < 0.);
         }
     }
 }
