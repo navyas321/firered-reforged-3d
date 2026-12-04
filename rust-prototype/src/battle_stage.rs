@@ -1456,8 +1456,8 @@ pub(super) fn clear_strip(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
-    lips: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &MeshMaterial3d<StandardMaterial>, &Visibility), With<super::presentation::Geometry>>,
-    art: Res<super::presentation::Art>,
+    meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &Visibility), With<Mesh3d>>,
+    (drawn, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<&ChildOf>),
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
     if !(screen.active && battle_strip::world_battle()) {
@@ -1488,24 +1488,46 @@ pub(super) fn clear_strip(
             hidden.push(e);
         }
     }
-    // A ledge's lip (the light rim along its upper edge, a long mesh the game draws) that comes within four metres of the lens, ahead of
-    // it or to its sides, would cross the corner of the picture like a plank: it is hidden for the battle.
+    // One rule for everything the game draws (a kit piece, or a part of a Let's Go area scene: a ledge's lip, a bank's wall, a block, a log, a
+    // tree): whose world bounds come within NEAR_LENS_CLEAR of the lens, ahead of it or to its sides, and rise above the strip's ground, is
+    // hidden for the battle, so nothing stands in the lens. What the lens stands over (the ground, the sky: bounds that hold the lens's own
+    // place) and what lies flat on the ground stay. The bounds are the mesh's own, not its kind; people and Pokemon are not scene parts.
     let lens = Vec2::new(a.x, a.z);
     let toward = along.normalize_or_zero();
-    for (e, gt, aabb, material, v) in &lips {
-        if *v == Visibility::Hidden || !art.is_lip(&material.0) {
+    let ground = layout.person(0).y;
+    for (e, gt, aabb, v) in &meshes {
+        if *v == Visibility::Hidden {
             continue;
         }
         let centre = gt.affine().transform_point3a(aabb.center);
         let half = Vec3::from(aabb.half_extents) * gt.scale();
         let (lo, hi) = (Vec2::new(centre.x - half.x, centre.z - half.z), Vec2::new(centre.x + half.x, centre.z + half.z));
         let near = lens.clamp(lo, hi);
-        if (near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR {
+        if near == lens || centre.y + half.y < ground + FLAT_GROUND {
+            continue;
+        }
+        if !((near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR) {
+            continue;
+        }
+        // A part of the game's own drawing: itself or a parent carries the marker.
+        let mut at = e;
+        let mut mine = drawn.contains(at);
+        for _ in 0..12 {
+            if mine {
+                break;
+            }
+            let Ok(parent) = parents.get(at) else { break };
+            at = parent.parent();
+            mine = drawn.contains(at);
+        }
+        if mine {
             c.entity(e).insert(Visibility::Hidden);
             hidden.push(e);
         }
     }
 }
+/// What lies lower than this above the strip's ground is flat ground, not something standing in the lens, in metres.
+const FLAT_GROUND: f32 = 0.15;
 /// How near the lens a game-drawn block must stand to be hidden from a battle's picture, in metres.
 const NEAR_LENS_CLEAR: f32 = 4.2;
 /// Half the width of the strip the grass is cleared from, in metres (the row's own half width, with a little over).
@@ -1895,3 +1917,4 @@ mod tests {
         assert_eq!(Layout { frame: Frame::STAGE, ..layout }.person(0), STAGE + SINGLE_PEOPLE[0]);
     }
 }
+
