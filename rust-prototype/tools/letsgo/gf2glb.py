@@ -514,7 +514,7 @@ def bent_positions(pos, owner, dy, bent, thing_lift):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=False):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=False):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -529,6 +529,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
     bend: with thing_lift and is_ground, the parts made only of materials `is_ground` accepts (a cave's floor and walls) are bent
     vertex by vertex by thing_lift, not dropped and not moved whole (MC-10: no hole for the game to fill where the floor is levelled).
+    bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
+    whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
     leave_out(material): True for a material that is not drawn at all (MC-5: a cave's rock-edge cards).
     soft(name): True for a material that is blended by its vertex alpha, not cut out (MC-5: a cave's light cards).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
@@ -597,6 +599,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     dy[r] += thing_lift(sx / k, sz / k)
                 if bend:
                     bent = set(range(len(comps))) - solid
+            if bridge is not None and bridge_dy is not None:
+                for poly in mesh['polys']:
+                    if bridge(m['materials'][poly['material']]['name'] or ''):
+                        for r in {owner[v] for v in poly['faces']}:
+                            dy[r] = bridge_dy
             # MC-10: with `bend`, a part made only of floor and wall (every material `is_ground` accepts) is not moved as one: each of its
             # vertices moves by thing_lift where it stands, so the floor follows the levelled ground and its walls' feet follow the floor.
             pos = bent_positions(pos, owner, dy, bent, thing_lift)

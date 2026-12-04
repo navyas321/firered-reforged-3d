@@ -208,10 +208,10 @@ def test_a_caves_floor_and_wall_are_what_bends():
     assert not k('ladder001_r023d01', True) and not k('bm_comlight01_01', True)
 
 
-def test_b2f_is_a_fitted_map_of_recipe_16():
+def test_b2f_is_a_fitted_map_of_recipe_15():
     import import_letsgo_field as imp
     assert 'mt_moon_b2f' in imp.MAPS and 'mt_moon_b2f' not in imp.UPCOMING
-    assert scenery_kinds.SCENERY_RECIPE == 16
+    assert scenery_kinds.SCENERY_RECIPE == 15
 
 
 def test_a_wall_foot_cell_on_a_rock_crest_takes_the_level_of_the_floor_it_joins():
