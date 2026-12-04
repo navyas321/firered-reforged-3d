@@ -1009,6 +1009,14 @@ pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
 pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
 /// FLAG_SYS_NOT_SOMEONES_PC (flags.h 1386: SYS_FLAGS + 0x34): set once Bill's PC is the one the player uses.
 pub const FLAG_SYS_NOT_SOMEONES_PC: u16 = 0x834;
+/// FLAG_SYS_B_DASH (flags.h 1381: SYS_FLAGS + 0x2F): the RUNNING SHOES are the player's; PewterCity_EventScript_AideGiveRunningShoes sets it
+/// (PewterCity/scripts.inc 722) and field_player_avatar.c 516 lets the B button run only while it is set.
+pub const FLAG_SYS_B_DASH: u16 = 0x82F;
+/// VAR_MAP_SCENE_PEWTER_CITY (vars.h 160): 0 before BROCK is beaten, 1 once he is (PewterCity_Gym/scripts.inc 16; the three coord events of the
+/// aide's scene at (46,21..23) fire on 1), 2 after the aide's scene (scripts.inc 723).
+pub const VAR_MAP_SCENE_PEWTER_CITY: u16 = 0x406C;
+/// FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY (flags.h 162): the aide is hidden while it is set; BROCK's win clears it (PewterCity_Gym/scripts.inc 18).
+pub const FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY: u16 = 0x092;
 
 /// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
 /// and its number, BOX1 to BOX14.
@@ -1561,6 +1569,12 @@ impl Rules {
     pub fn no_hms(self) -> bool {
         self.preset() != Preset::FireRed
     }
+    /// RUNNING SHOES FROM THE START (the owner's choice, 2026-12-04, split by preset): under Modern (and Custom, as NO HMs) the B button runs from the
+    /// first step and FireRed's RUNNING SHOES flag is the player's with it; under FireRed original running is FireRed's: from the aide in Pewter
+    /// City. It has no row of its own: it follows the preset.
+    pub fn shoes_from_start(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
         self.autosave.unwrap_or(true)
@@ -1748,6 +1762,47 @@ impl State {
                 self.money = now.money;
             }
             PlayersScreen::Naming => self.party = now.party.clone(),
+        }
+    }
+    /// The RUNNING SHOES are the player's (FLAG_SYS_B_DASH): FireRed's one mark, however they came (the aide's scene or the rules).
+    pub fn has_running_shoes(&self) -> bool {
+        self.events.flag_get(FLAG_SYS_B_DASH)
+    }
+    /// Gives the RUNNING SHOES as the rules do (Rules::shoes_from_start): FireRed's flag set, and the aide's scene done without playing:
+    /// its scene variable at 2 and the aide hidden, so the three trigger cells of Pewter City never fire and FireRed's text is never
+    /// changed. Run whenever the flag is set, so BROCK's win (which sets the variable to 1 and shows the aide) is settled at once;
+    /// where FireRed's own scene ran, the variable is already 2 and nothing changes. True when the flag was set just now.
+    pub fn give_running_shoes(&mut self) -> bool {
+        let new = !self.has_running_shoes();
+        self.events.flag_set(FLAG_SYS_B_DASH);
+        self.settle_aide_scene();
+        new
+    }
+    /// The rules' side of the RUNNING SHOES, the one rule every frame and every load asks (Session::follow_shoes): not FireRed original's, the
+    /// shoes are given; FireRed original's own are only ever FireRed's (the aide sets the flag), and a flag set by either way settles the aide's
+    /// scene. True when the shoes were given just now.
+    pub fn follow_running_shoes(&mut self) -> bool {
+        if self.rules().shoes_from_start() {
+            return self.give_running_shoes();
+        }
+        self.settle_aide_scene();
+        false
+    }
+    /// The player's own switch from Modern to FireRed original (D-557): before the aide's scene point (BROCK not yet beaten, FLAG_BADGE01_GET;
+    /// the aide's trigger cells are not live before it) the shoes the rules gave are taken back, so FireRed's scene plays and gives them;
+    /// after it they stay. A Free play game has no story to play the scene in and keeps them. Never run by a load. True when taken back.
+    pub fn take_back_rules_shoes(&mut self) -> bool {
+        if self.play() != Play::Story || !self.has_running_shoes() || self.events.flag_get(0x820) {
+            return false;
+        }
+        self.events.flag_clear(FLAG_SYS_B_DASH);
+        true
+    }
+    /// With the flag set the aide has nothing to give (see give_running_shoes).
+    pub fn settle_aide_scene(&mut self) {
+        if self.has_running_shoes() && self.events.var_get(VAR_MAP_SCENE_PEWTER_CITY) == Ok(1) {
+            let _ = self.events.var_set(VAR_MAP_SCENE_PEWTER_CITY, 2);
+            self.events.flag_set(FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY);
         }
     }
     /// CountItemsInPC (item.c 353).
