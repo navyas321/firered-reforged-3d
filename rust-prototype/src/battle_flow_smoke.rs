@@ -131,6 +131,8 @@ fn double_stage() -> DoubleStage {
         _ => DoubleStage { name: "r8", map: "route8", at: (40, 4), trainer: 484, people: (girl, girl), mine: [4, 4] },
     }
 }
+/// How long the D-9 run stands on its route before the battle begins (frames).
+const DSTAGE_WARM_FRAMES: u32 = 400;
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
 const CASES: [Case; 26] = [
@@ -320,6 +322,8 @@ pub(super) struct BattleFlowSmoke {
     film_scene: usize,
     /// The twins case: the frames the current step has waited (a picture is taken once the card is drawn).
     twins_wait: u32,
+    /// The D-9 case: the frames the run has stood on its route while the field draws the foe's people.
+    dstage_warm: u32,
 }
 
 impl BattleFlowSmoke {
@@ -335,6 +339,37 @@ impl BattleFlowSmoke {
     fn set(&mut self, stage: Stage) {
         self.stage = stage;
         self.stage_frames = 0;
+    }
+}
+
+/// R-2 D-9: a hidden run of the double stage reports what it holds every half second (`[growth]` lines in the errors log: the process's
+/// memory, how many entities, meshes, images and materials, and the opening's view), and stops itself, saying so, when the process
+/// passes 6 GB, so a runaway shows what grew and when instead of taking the PC's memory.
+pub(super) fn watch_growth(
+    sm: Res<BattleFlowSmoke>,
+    director: Res<battle_director::Director>,
+    entities: Query<Entity>,
+    meshes: Res<Assets<Mesh>>,
+    images: Res<Assets<Image>>,
+    materials: Res<Assets<StandardMaterial>>,
+    mut frames: Local<u32>,
+) {
+    if sm.result.is_none() || sm.cases.get(sm.case).copied() != Some(Case::Dstage) {
+        return;
+    }
+    *frames += 1;
+    if *frames % 30 != 0 {
+        return;
+    }
+    let (working, private) = super::model_probe::memory_mb();
+    let line = format!(
+        "[growth] frame {} stage {:?} view {:?} fx {:?}: working set {working:.0} MB, private {private:.0} MB, {} entities, {} meshes, {} images, {} materials",
+        *frames, sm.stage, director.player.view, director.player.fx.map(|(f, _)| f), entities.iter().count(), meshes.len(), images.len(), materials.len()
+    );
+    eprintln!("{line}");
+    if private > 6000. {
+        eprintln!("[growth] RUNAWAY: the process holds over 6 GB, stopped here");
+        std::process::exit(4);
     }
 }
 
@@ -657,6 +692,20 @@ pub(super) fn drive(
             if battle.active || !director.player.idle_or_done() || sm.stage_frames < 20 {
                 return;
             }
+            // R-2 D-9: the opening's pose shows the foe's people the moment the wipe has drawn them, so their models must be in. In a
+            // real battle they are the map's own people, drawn by the field beside the player; here the run stands where the battle is
+            // and lets the field draw them first.
+            if case == Case::Dstage {
+                let st = double_stage();
+                if sm.dstage_warm == 0 {
+                    s.place(st.map, Cell(st.at.0, st.at.1), None);
+                }
+                sm.dstage_warm += 1;
+                if sm.dstage_warm < DSTAGE_WARM_FRAMES {
+                    return;
+                }
+                sm.dstage_warm = 0;
+            }
             // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON); every other case under FireRed's.
             {
                 let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer) {
@@ -848,7 +897,9 @@ pub(super) fn drive(
             sm.exp_before = session.state.party.iter().map(|m| m.experience).collect();
             // Each case starts on the same tile: every step check walks one tile south, and twelve of
             // them in a row would end against the route's scenery.
-            s.place("route1", Cell(10, 6), None);
+            if case != Case::Dstage {
+                s.place("route1", Cell(10, 6), None);
+            }
             sm.start_pos = Some((s.game.map.clone(), s.game.position, s.free.position));
             sm.then_run = false;
             sm.music_in_battle = None;
@@ -908,9 +959,6 @@ pub(super) fn drive(
                 }
                 sm.twins_wait = 0;
                 // The stage's backdrop is the map the player stands on when the battle begins.
-                if let Some(st) = &stage {
-                    s.place(st.map, Cell(st.at.0, st.at.1), None);
-                }
                 if let Err(e) = field_screen::begin_double_battle_for_smoke(stage.as_ref().map_or(484, |st| st.trainer), &mut field, &mut s, &mut session, &mut battle) {
                     sm.failures.push(format!("{tag}: the double battle did not start: {e}"));
                     sm.case += 1;
@@ -1074,7 +1122,8 @@ pub(super) fn drive(
                 use battle_director::{Fx, View};
                 let name = double_stage().name;
                 let view = director.player.view;
-                let wipe_done = director.player.fx.is_some_and(|(g, p)| g == Fx::Wipe && p >= 0.95);
+                // (The pose is the view while the wipe plays: a picture asked for at its end is made a few frames later, in the versus shot.)
+                let wipe_done = view == Some(View::Pose) && director.player.fx.is_some_and(|(g, p)| g == Fx::Wipe && p >= 0.85);
                 let versus = view == Some(View::Versus) && director.player.showing_line() && director.player.fx.is_none();
                 let two_balls = matches!((director.player.ball, director.player.second.ball), (Some(battle_director::Ball::Flying(a)), Some(battle_director::Ball::Flying(_))) if a > 0.4);
                 for (now, what) in [(wipe_done, "01-pose"), (versus, "02-versus"), (two_balls, "03-two-balls")] {
