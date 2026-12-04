@@ -221,6 +221,12 @@ pub(super) struct Field {
     pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
 }
 impl Field {
+    /// The present person nearest to this place (a map object's local id), for a run that starts a battle with them.
+    pub(super) fn person_nearest(&self, at: [f32; 2]) -> Option<u16> {
+        self.actors.actors.iter().filter(|a| a.present && a.visible && a.object.local_id != 0)
+            .filter_map(|a| self.actors.displayed(a.object.local_id).map(|(p, _)| (a.object.local_id, (p[0] - at[0]).hypot(p[1] - at[1]))))
+            .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
     /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
     pub(super) fn lift_shake(&self) -> f32 {
         if self.elevator_frames == 0 {
@@ -1391,9 +1397,22 @@ pub(super) fn begin_trainer_battle_for_smoke(
     session: &mut Session,
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
+    begin_trainer_battle_from_person_for_smoke(trainer, 0, weak, field, simulation, session, battle)
+}
+
+/// The same, started as the script of the person `person` (a map object's local id; 0 none) would start it: the person stands in the
+/// battle as the foe's trainer does (the battle scene's own run, 0.16.0).
+pub(super) fn begin_trainer_battle_from_person_for_smoke(
+    trainer: u16,
+    person: u16,
+    weak: bool,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
     field.vm = Some(Vm::start(&field.data, "EventScript_Return")?);
-    // Started as no object's script would start it.
-    field.selected = 0;
+    field.selected = person;
     field.waiting = Some(Host::TrainerBattle { mode: 0, trainer, flags: 0 });
     field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
     simulation.game.script_locked = true;
