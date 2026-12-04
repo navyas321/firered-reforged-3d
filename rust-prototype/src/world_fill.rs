@@ -189,16 +189,33 @@ pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &
         .collect()
 }
 
-/// How far a bush filler reaches from its centre at full size (Let's Go's small tree at 0.6 is about 1.3 tiles
-/// across, with its size jitter up to 1.08).
-pub const BUSH_REACH: f32 = 0.7;
+/// How far a bush filler reaches from its centre at full size: its crown fills its own cell and spills at most
+/// SPILL beyond it (D-260: a fill never reaches into the cells one walks on, so the walk-through count does not
+/// rise). Let's Go's small tree at BUSH_SCALE with its size jitter up to 1.08.
+pub const BUSH_REACH: f32 = 0.56;
+
+/// The most a filler's crown reaches past the edge of its cell (tiles).
+pub const SPILL: f32 = 0.22;
+
+/// The scale of a bush filler (presentation.rs): Let's Go's small tree at 0.48.
+pub const BUSH_SCALE: f32 = 0.48;
+
+/// In a cave (MAP_TYPE_UNDERGROUND) the filler of a blocked cell is a block of the kit's rock that stays in its cell
+/// (x, y, z in tiles, before the size and jitter), never a plant.
+pub const ROCK_SIZE: [f32; 3] = [0.86, 0.8, 0.86];
+
+/// Whether a map is a cave: its fillers are rocks.
+pub fn is_cave(m: &Map) -> bool {
+    m.map_type == "MAP_TYPE_UNDERGROUND"
+}
 
 /// Where a bush filler for `cell` stands and how big (1 is full size), so that it stays clear of every building's
 /// drawn box (x0, x1, z0, z1; M1: no undergrowth inside a building). It moves away from a box it would reach into, by
-/// up to 0.45 of a tile, and is made smaller when that is not enough.
+/// up to 0.3 of a tile, and is made smaller when that is not enough or when its crown would reach more than SPILL
+/// past its cell.
 pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]]) -> (f32, f32, f32) {
     let (mut x, mut z) = (cell.0 as f32, cell.1 as f32);
-    const SHIFT: f32 = 0.45;
+    const SHIFT: f32 = 0.3;
     for b in boxes {
         let [x0, x1, z0, z1] = *b;
         // The box beside the cell along one axis (the cell's centre is outside the box).
@@ -215,7 +232,8 @@ pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]]) -> (f32, f32, f32) {
         }
     }
     let gap = boxes.iter().map(|b| box_gap(x, z, b)).fold(f32::MAX, f32::min);
-    (x, z, (gap / BUSH_REACH).clamp(0.3, 1.))
+    let off = (x - cell.0 as f32).abs().max((z - cell.1 as f32).abs());
+    (x, z, (gap / BUSH_REACH).clamp(0.3, 1.).min((0.5 + SPILL - off) / BUSH_REACH))
 }
 
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
@@ -1095,12 +1113,12 @@ mod tests {
 
     #[test]
     fn a_bush_beside_a_building_stays_clear_of_it() {
-        // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north and is smaller;
+        // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north a little and is smaller;
         // one far from it stands in its cell at full size.
         let house = [[4.5, 9.7, 4.35, 7.9]];
         let (x, z, s) = bush_spot(Cell(7, 4), &house);
         assert_eq!(x, 7.);
-        assert!((z - 3.65).abs() < 1e-4, "{z}");
+        assert!((z - 3.79).abs() < 1e-4, "{z}");
         assert!(z + BUSH_REACH * s <= 4.35 + 1e-4, "clear of the box: {z} {s}");
         assert_eq!(bush_spot(Cell(1, 1), &house), (1., 1., 1.));
         // Beside the box's east side.

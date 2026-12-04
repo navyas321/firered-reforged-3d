@@ -413,7 +413,10 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
 _bush = {}
 
 
-BUSH_REACH = 0.7  # world_fill.rs
+BUSH_REACH = 0.56  # world_fill.rs
+SPILL = 0.22  # world_fill.rs
+BUSH_SCALE = 0.48  # world_fill.rs
+ROCK_SIZE = (0.86, 0.8, 0.86)  # world_fill.rs: a cave's filler, a block of kit rock
 
 
 def box_gap(x, z, b):
@@ -423,7 +426,7 @@ def box_gap(x, z, b):
 def bush_spot(cell, boxes):
     """world_fill.rs bush_spot: where a bush filler stands and its size, clear of every building box."""
     x, z = float(cell[0]), float(cell[1])
-    shift = 0.45
+    shift = 0.3
     for x0, x1, z0, z1 in boxes:
         over_z = z0 - BUSH_REACH < z < z1 + BUSH_REACH
         over_x = x0 - BUSH_REACH < x < x1 + BUSH_REACH
@@ -436,10 +439,11 @@ def bush_spot(cell, boxes):
         elif over_x and z > z1 and z - z1 < BUSH_REACH:
             z = min(z1 + BUSH_REACH, cell[1] + shift)
     gap = min([box_gap(x, z, b) for b in boxes] or [1e9])
-    return x, z, min(max(gap / BUSH_REACH, 0.3), 1.0)
+    off = max(abs(x - cell[0]), abs(z - cell[1]))
+    return x, z, min(max(gap / BUSH_REACH, 0.3), 1.0, (0.5 + SPILL - off) / BUSH_REACH)
 
 
-def piece_samples(assets, name, px, pz, scale, yaw, low=False):
+def piece_samples(assets, name, px, pz, scale, yaw, low=False, yscale=None):
     """The samples a kit piece (letsgo/kit/<name>.glb) covers where the game places it (presentation.rs piece(): turned
     by `yaw` about +y, scaled by `scale`, its foot on the ground): triangles more than HIGH above that ground; with `low`,
     only what lies between HIGH and head height (world_fit.low_samples: what one would walk into)."""
@@ -448,24 +452,30 @@ def piece_samples(assets, name, px, pz, scale, yaw, low=False):
         _bush[path] = [t for _, t in glb_triangles(path)] if os.path.exists(path) else []
     cy, sy = math.cos(yaw), math.sin(yaw)
     out = set()
+    ys = scale if yscale is None else yscale
     for tri in _bush[path]:
-        if max(v[1] for v in tri) * scale <= HIGH:
+        if max(v[1] for v in tri) * ys <= HIGH:
             continue
         # Bevy's rotation about +y: x' = x cos + z sin, z' = -x sin + z cos.
         if low:
-            out |= world_fit.low_samples([(px + (vx * cy + vz * sy) * scale, vy * scale, pz + (-vx * sy + vz * cy) * scale) for vx, vy, vz in tri], 0.0)
+            out |= world_fit.low_samples([(px + (vx * cy + vz * sy) * scale, vy * ys, pz + (-vx * sy + vz * cy) * scale) for vx, vy, vz in tri], 0.0)
             continue
         moved = [(px + (vx * cy + vz * sy) * scale, 0.0, pz + (-vx * sy + vz * cy) * scale) for vx, _, vz in tri]
         out |= tri_samples(moved)
     return out
 
 
-def bush_samples(assets, x, z, ground, size=1.0, place=None, low=False):
+def bush_samples(assets, x, z, ground, size=1.0, place=None, low=False, cave=False):
     """The samples the undergrowth filler covers where the game places it (presentation.rs spawn_fillers and piece():
     the kit's small tree at 0.6 with the same yaw and size jitter), more than HIGH above its ground."""
     seed = abs(x * 29 + z * 13)
     px, pz = place if place else (x, z)
-    return piece_samples(assets, 'tree3', px, pz, 0.6 * size * (0.92 + (seed % 5) * 0.04), (seed % 12) * 0.52, low)
+    jitter = 0.92 + (seed % 5) * 0.04
+    if cave:
+        # D-260: a cave shows rock, never a plant: a block of kit rock (presentation.rs spawn_fillers), taken as its square.
+        h = ROCK_SIZE[0] * size * jitter / 2
+        return rect_samples(px - h, pz - h, px + h, pz + h)
+    return piece_samples(assets, 'tree3', px, pz, BUSH_SCALE * size * jitter, (seed % 12) * 0.52, low)
 
 
 def kit_tree_samples(assets, ax, az, px, pz, low=False):
@@ -668,8 +678,9 @@ def main(argv=None):
             if kind == 'bush':
                 bx, bz, size = bush_spot((x, z), bxs)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3)))
-                piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz))
-                low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True)
+                cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+                piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)
+                low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True, cave=cave)
             else:
                 filled.append(dict(tile=[x, z], kind=kind))
                 piece = rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)

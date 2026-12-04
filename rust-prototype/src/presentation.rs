@@ -1503,10 +1503,20 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                 // M1: clear of every building (world_fill::bush_spot).
                 let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes);
                 let at = Vec3::new(bx, ground(bx, bz), bz);
-                match &a.kit_bush {
-                    // Let's Go's small tree at 0.6: about 1.3 tiles across and 1.2 high, so neighbours join.
-                    Some(bush) => piece(c, bush, at, seed, 0.6 * size, 0.01),
-                    None => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
+                match (super::world_fill::is_cave(m), &a.kit_bush) {
+                    // D-260: a cave's cell shows rock, never a plant: a block of the kit's rock (its tan stone), turned and sized
+                    // a little by cell, inside the cell.
+                    (true, _) => {
+                        let [sx, sy, sz] = super::world_fill::ROCK_SIZE;
+                        let jitter = 0.92 + (seed % 5) as f32 * 0.04;
+                        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+                            Transform::from_translation(at + Vec3::new(0., sy * size * jitter / 2., 0.) + origin())
+                                .with_rotation(Quat::from_rotation_y((seed % 5) as f32 * 0.1))
+                                .with_scale(Vec3::new(sx, sy, sz) * size * jitter)));
+                    }
+                    // Let's Go's small tree at 0.42: about a tile across, so neighbours meet and none leaves its cell.
+                    (false, Some(bush)) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE * size, 0.01),
+                    _ => piece(c, &a.kit_tree, at, seed, 0.3 * size, 0.01),
                 }
             }
             Filler::Fence { along_x } => {
