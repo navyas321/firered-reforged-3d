@@ -515,6 +515,20 @@ class Coverage(unittest.TestCase):
         gone = sorted(k for k in NOT_YET if k not in self.gaps)
         self.assertEqual(gone, [], 'listed in NOT_YET but no longer missing: take them off the list')
 
+    def test_every_label_of_every_map_script_file_is_in_the_data(self):
+        # R-0: the assembler silently dropped every label starting with a capital L (Lavender Town's 94, three Saffron Fan Club
+        # movements named LilycoveCity_...), so no script of a whole map was in data/field.json and nothing said so. Every label
+        # a map's scripts.inc defines must be in the archive; a map with none of its labels there is named first.
+        absent, whole = [], []
+        for path in sorted((REF / 'data/maps').glob('*/scripts.inc')):
+            names = set(re.findall(r'^(\w+)::?', path.read_text(encoding='utf-8'), re.M))
+            lost = sorted(n for n in names if n not in self.labels)
+            if names and len(lost) == len(names):
+                whole.append(path.parent.name)
+            absent += lost
+        self.assertEqual(whole, [], 'maps none of whose script labels are in data/field.json')
+        self.assertEqual(absent, [], 'script labels of a map the archive lacks')
+
     def test_a_shared_script_an_object_starts_is_walked_whatever_its_label(self):
         # EventScript_CutTree has no map prefix: the trees of Cerulean (26,32) and Vermilion (19,24) start it. Its four commands
         # and its movement 0x69 (cut_tree) are the runner's now (0.12.0 CUT): none is a gap any more.
