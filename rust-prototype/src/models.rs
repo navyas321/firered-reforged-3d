@@ -143,6 +143,8 @@ pub(super) struct Model {
     /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
     /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
     rideable: bool,
+    /// RD-7: this model is Let's Go's bicycle, which RED rides when he has no Pokemon to ride (the importer's `bicycle`).
+    bicycle: bool,
     /// RD-6: the kind's drawn size over the size it was made at (1 where the import says none; a ridden mount is drawn at the inverse
     /// of it, the rider at 1), and the length in seconds of its RideIdle and RideWalk.
     ride_scale: f32,
@@ -1151,7 +1153,12 @@ pub(super) struct LandMount {
 }
 /// land_mount over the catalog's models.
 pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
-    let (key, m) = models.iter().find(|(_, m)| m.dex == dex && dex != 0)?;
+    // Number 0 is the bicycle (RD-7): the model the importer made of Let's Go's own, when RED's riding motions on it exist too.
+    let (key, m) = if dex == firered_native_prototype::riding::Mount::BICYCLE {
+        models.iter().find(|(_, m)| m.bicycle)?
+    } else {
+        models.iter().find(|(_, m)| m.dex == dex)?
+    };
     if !m.rideable || m.ride_water {
         return None;
     }
@@ -1186,6 +1193,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
         size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         rideable: entry["rideable"].as_bool().unwrap_or(false),
+        bicycle: entry["bicycle"].as_bool().unwrap_or(false),
         ride_scale: entry["ride_scale"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(1.) as f32,
         ride_s: [seconds("RideIdle"), seconds("RideWalk")],
         ride_water: entry["ride_medium"].as_str() == Some("water"),
