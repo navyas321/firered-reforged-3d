@@ -7787,7 +7787,6 @@ mod twins_battle_tests {
             assert!(p.hp > 0);
         }
         assert!(said.iter().any(|l| l.contains("Twin power is fantastic")), "ELI's intro: {said:?}");
-        assert!(said.iter().any(|l| l.contains("caught my")), "ELI's own after-battle line, the script's next command: {said:?}");
         // ANNE, talked to, says her after-battle line (the mark is set: no battle).
         let (at, facing) = twin(&app, "Route8_EventScript_Anne");
         {

@@ -61,7 +61,7 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 13] = [
+pub const VM_SPECIALS: [&str; 14] = [
     "Script_HasTrainerBeenFought",
     "GetProfOaksRatingMessage",
     "HasAllMons",
@@ -75,6 +75,7 @@ pub const VM_SPECIALS: [&str; 13] = [
     "ReturnToListMenu",
     "HasEnoughMonsForDoubleBattle",
     "ShowTrainerCantBattleSpeech",
+    "GetTrainerBattleMode",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -928,6 +929,13 @@ impl Vm {
                     // FireRed answers for a player who never used it.
                     "ShouldTryRematchBattle" => {
                         state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // GetTrainerBattleMode (battle_setup.c 855-858): the mode of the battle command being run (sTrainerBattleMode;
+                    // EventScript_DoTrainerBattle, trainer_battle.inc 115, reads it after the battle: a double's 4 matches none of the
+                    // continue-script modes and ends the script as a single battle's does).
+                    "GetTrainerBattleMode" => {
+                        state.events.var_set(result, u16::from(self.battle_mode))?;
                         return Ok(None);
                     }
                     // Script_HasTrainerBeenFought (battle_setup.c 865-868): the flag of the trainer of the battle
