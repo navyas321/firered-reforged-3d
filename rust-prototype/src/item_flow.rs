@@ -879,6 +879,7 @@ mod tests {
     #[test]
     fn with_four_moves_it_asks_which_to_forget_and_an_hm_move_is_never_forgotten() {
         let (data, mut state, run) = setup();
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
         let tm = give(&mut state, &data, "ITEM_TM39", 1);
         let slot = geodude(&data, &mut state);
         state.party[slot].moves = [data.ids["MOVE_TACKLE"], data.ids["MOVE_CUT"], data.ids["MOVE_DEFENSE_CURL"], data.ids["MOVE_ROCK_THROW"]];
