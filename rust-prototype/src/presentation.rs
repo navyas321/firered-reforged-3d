@@ -1275,6 +1275,76 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
 fn floor_height(own_clamped: f32, beyond: Option<f32>) -> f32 {
     beyond.map_or(own_clamped, |b| b.min(own_clamped))
 }
+/// Where the border fill (world_fill::FILL tiles) ends, past a map's edge, and how far the ground goes on from there.
+const OUTER_FROM: f32 = 8.0;
+const OUTER_TO: f32 = 56.5;
+/// R24: past a map's edge where no map joins, the ground goes on flat at the edge's height (the border fill's grass covers the first
+/// FILL tiles; the floor sheet under it is earth, never meant to be seen: past the fill it showed as brown striped faces and then the
+/// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
+/// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
+fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
+    let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    // One strip: from the fill's end outward over the row or column `lo..hi` of the edge on one side.
+    let mut strip = |along_x: bool, side: f32, lo: f32, hi: f32| {
+        // side: -1 (west or north) or +1 (east or south): the edge line at -0.5 or the far edge at w - 0.5 / h - 0.5.
+        let line = if along_x { if side < 0. { -0.5 } else { w - 0.5 } } else if side < 0. { -0.5 } else { h - 0.5 };
+        let at = |d: f32, t: f32| if along_x { (line + side * d, t) } else { (t, line + side * d) };
+        let mut reach = OUTER_TO;
+        let mut d = OUTER_FROM;
+        while d <= OUTER_TO {
+            let (x, z) = at(d, (lo + hi) / 2.);
+            if beyond(x, z).is_some() {
+                reach = d - 1.;
+                break;
+            }
+            d += 1.;
+        }
+        if reach <= OUTER_FROM {
+            return;
+        }
+        let first = pos.len() as u32;
+        for (d, t) in [(OUTER_FROM, lo), (OUTER_FROM, hi), (reach, hi), (reach, lo)] {
+            let (x, z) = at(d, t);
+            pos.push([x, edge(x, z), z]);
+            uv.push([x, z]);
+        }
+        // Wound so the up side faces the sky whichever way the strip runs (x grows with the distance on the east, z on the south).
+        if along_x == (side > 0.) {
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        } else {
+            idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+    };
+    // West and east strips reach past the corners (rows from OUTER_TO above the map to OUTER_TO under it); north and south ones only
+    // between them.
+    let span = OUTER_TO;
+    let mut z = -span;
+    while z < h + span - 0.5 {
+        for side in [-1., 1.] {
+            strip(true, side, z, z + 1.);
+        }
+        z += 1.;
+    }
+    let mut x = -OUTER_FROM;
+    while x < w + OUTER_FROM - 0.5 {
+        for side in [-1., 1.] {
+            strip(false, side, x, x + 1.);
+        }
+        x += 1.;
+    }
+    if idx.is_empty() {
+        return;
+    }
+    let n = pos.len();
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
+}
 fn skip(what: &str) -> bool {
     std::env::var("FR3D_SKIP").is_ok_and(|v| v.split(',').any(|s| s == what))
 }
@@ -1317,12 +1387,6 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
                 idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             }
         }
-        if std::env::var("FR3D_FLOOR_DEBUG").is_ok() {
-            let west: Vec<String> = (-14..=0).map(|x| format!("{x}:{:.1}", at(x as f32 - 0.5, h as f32 / 2.))).collect();
-            let nb: Vec<String> = (-14..=0).map(|x| format!("{x}:{:?}", beyond(x as f32 - 0.5, h as f32 / 2.))).collect();
-            let north: Vec<String> = (-14..=0).map(|z| format!("{z}:{:.1}/{:?}", at(w as f32 / 2., z as f32 - 0.5), beyond(w as f32 / 2., z as f32 - 0.5))).collect();
-            eprintln!("[FLOOR] {} {w}x{h} west edge heights at mid row {:?} beyond {:?} north {:?} border {} floor quads {}", m.id, west, nb, north, m.border.len(), pos.len() / 4);
-        }
         let n = pos.len();
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
@@ -1330,6 +1394,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+        spawn_outer_ground(c, a, meshes, m, g, beyond);
         return;
     }
     let y = g.lowest() - DEPTH;
