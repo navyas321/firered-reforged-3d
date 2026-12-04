@@ -40,6 +40,8 @@ const F_EYE: u32 = 131072;
 /// painted dark in the picture. Thirteen kinds paint their eyes into a body picture, with no eye material of their own
 /// (Let's Go has no separate eye layer or mask for them), so no material name tells their eye; the picture does.
 const F_PAINTED_DARKS: u32 = 262144;
+/// The encounter grass's own pieces (their tufts are cleared off a battle's strip, BS-2).
+const F_GRASS: u32 = 524288;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -143,6 +145,10 @@ pub(super) struct LgParams {
 pub(super) struct FadeParams {
     a: Vec4,
     b: Vec4,
+    /// A battle on the world's strip (BS-2): c the camera's place on the ground and the strip's half width, d the foe's person's place and
+    /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
+    c: Vec4,
+    d: Vec4,
 }
 
 #[derive(Resource)]
@@ -423,6 +429,7 @@ pub(super) fn swap(
         if keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")) { flags |= F_PAINTED_DARKS; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
+        if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
@@ -493,6 +500,8 @@ fn uses_ramp(tex1: Option<&str>) -> bool {
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
 /// player's head, and how quickly the fade comes in (seconds).
 const FADE_RADIUS: f32 = 1.7;
+/// Half the width of the strip of encounter grass a battle clears (the row's own half width, with a little over).
+const CLEAR_HALF_WIDTH: f32 = 1.6;
 const FADE_SECONDS: f32 = 0.15;
 
 /// S-12: what stands between the camera and the player is drawn faded (a dither that leaves about 15 percent), on every
@@ -519,7 +528,8 @@ pub(super) fn fade(
     let step = time.delta_secs() / FADE_SECONDS;
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
-    if *strength == 0. && before == 0. && last.is_none_or(|l| l.a.w == 0.) {
+    let clearing = battle.active && super::battle_stage::world_battle();
+    if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
@@ -528,8 +538,15 @@ pub(super) fn fade(
     } else {
         s.displayed + Vec3::Y * 1.15
     };
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS) };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b) {
+    let (c, d) = if clearing {
+        let layout = super::battle_stage::Layout::of(&battle);
+        let (red, foe) = (layout.person(0), layout.person(1));
+        (Vec3::new(eye.x, red.y, eye.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
+    } else {
+        (Vec4::ZERO, Vec4::ZERO)
+    };
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
     }
     *last = Some(want);

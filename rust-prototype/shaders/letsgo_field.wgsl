@@ -69,6 +69,8 @@ struct LgParams {
 struct FadeData {
     a: vec4<f32>, // xyz the camera's eye, w the fade's strength
     b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
+    c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
+    d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -90,6 +92,7 @@ const F_CLASSIC_COLOUR: u32 = 32768u;
 const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
 const F_PAINTED_DARKS: u32 = 262144u;
+const F_GRASS: u32 = 524288u;
 const KIND_TREE: u32 = 3u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
@@ -263,6 +266,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // depth passes (which use the base material's shaders) cut the same pixels.
     if (lg.alpha_cut > 0.0 && pbr_input.material.base_color.a < lg.alpha_cut) {
         discard;
+    }
+    // BS-2: the encounter grass above the ground of a battle's strip (from the camera's place to the foe's person) is cleared.
+    if (fade_data.d.w > 0.0 && (lg.flags & F_GRASS) != 0u) {
+        let a = fade_data.c.xyz;
+        let seg = fade_data.d.xyz - a;
+        let flat = vec2<f32>(seg.x, seg.z);
+        let u = clamp(dot(vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z), flat) / max(dot(flat, flat), 1e-4), 0.0, 1.0);
+        let on = a + seg * u;
+        let side = length(vec2<f32>(in.world_position.x - on.x, in.world_position.z - on.z));
+        if (side < fade_data.c.w && in.world_position.y > on.y + 0.12) {
+            discard;
+        }
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {

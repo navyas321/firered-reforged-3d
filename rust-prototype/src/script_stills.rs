@@ -299,8 +299,10 @@ fn drive_battle(
                     }
                     let started = match kind {
                         BattleKind::Trainer(id) => {
-                            battle.trainer_graphics = Some("OBJ_EVENT_GFX_LASS".to_string());
-                            field_screen::begin_trainer_battle_for_smoke(id, false, field, s, session, battle)
+                            // The person who stands four cells ahead (JANICE at the owner's spot) starts it, as their script would.
+                            let ahead = [cell.0 as f32 + dir.0 as f32 * 4., cell.1 as f32 + dir.1 as f32 * 4.];
+                            let person = field.person_nearest(ahead).unwrap_or(0);
+                            field_screen::begin_trainer_battle_from_person_for_smoke(id, person, false, field, s, session, battle)
                         }
                         BattleKind::Wild => field_screen::begin_wild_battle("PIDGEY", 5, 0, field, s, session, battle),
                     };

@@ -103,6 +103,8 @@ pub(super) const HALF_WIDTH: f32 = 1.4;
 pub(super) const HALF_WIDTH_DOUBLE: f32 = 2.8;
 /// The most the ground may rise or fall over the row, in metres: the Pokemon stand on the origin's level.
 pub(super) const LEVEL: f32 = 0.35;
+/// The most it may when no row is that level (a slope of a route: the row on its gentlest turn, the Pokemon a little above or below it).
+pub(super) const LEVEL_SLOPE: f32 = 0.5;
 /// The steps the row is turned in, in degrees, tried from the wanted way outwards, both sides.
 const TURN_STEP: f32 = 15.;
 
@@ -117,14 +119,14 @@ pub(super) struct Ground<'a> {
 }
 
 /// Whether the row laid by `frame` stands whole on `ground`.
-pub(super) fn fits(frame: Frame, double: bool, ground: &Ground) -> bool {
+pub(super) fn fits(frame: Frame, double: bool, ground: &Ground, level: f32) -> bool {
     let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH };
     let mut z = REACH_FRONT;
     while z <= REACH_BACK + 1e-3 {
         let mut x = -half;
         while x <= half + 1e-3 {
             let p = frame.world(Vec3::new(x, 0., z));
-            if !(ground.walkable)(p.x.round() as i32, p.z.round() as i32) || (ground.solid)(p.x, p.z) || ((ground.height)(p.x, p.z) - frame.origin.y).abs() > LEVEL {
+            if !(ground.walkable)(p.x.round() as i32, p.z.round() as i32) || (ground.solid)(p.x, p.z) || ((ground.height)(p.x, p.z) - frame.origin.y).abs() > level {
                 return false;
             }
             x += 0.5;
@@ -156,15 +158,15 @@ pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: 
         }
     }
     options.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.abs().cmp(&b.1.abs())).then(a.2.abs().cmp(&b.2.abs())));
-    options.into_iter().find_map(|(_, k, slide)| {
+    [LEVEL, LEVEL_SLOPE].into_iter().find_map(|level| options.iter().find_map(|&(_, k, slide)| {
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         // RED's place slides along the row (towards the foe when positive): the frame is laid so he stands where he is, then its origin
         // moves by the slide, so the row (and its camera) lies elsewhere and he is moved to his own place on it.
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let frame = Frame { origin: base.origin + along * slide as f32, yaw };
-        fits(frame, double, ground).then_some(frame)
-    })
+        fits(frame, double, ground, level).then_some(frame)
+    }))
 }
 
 #[cfg(test)]
@@ -220,7 +222,7 @@ mod tests {
         let g = open(&|_, _| true, &wall, &|_, _| 0.);
         let f = find(red, local, Vec2::new(1., 0.), false, &g).unwrap();
         assert!(f.yaw != Frame::yaw_towards(Vec2::new(1., 0.)));
-        assert!(fits(f, false, &g));
+        assert!(fits(f, false, &g, LEVEL));
         // Only RED's own cell stands free: no turn fits.
         let cell = |x: i32, z: i32| (x, z) == (16, 9);
         assert!(find(red, local, Vec2::new(1., 0.), false, &open(&cell, &|_, _| false, &|_, _| 0.)).is_none());
