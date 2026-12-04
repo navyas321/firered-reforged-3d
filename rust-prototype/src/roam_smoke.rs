@@ -681,8 +681,9 @@ pub(super) fn drive(
                     if now - sm.dig.landed_at > 4. {
                         sm.dig.free_after = Some(!s.game.script_locked);
                         let center = "route4_center";
+                        // One cell in from the door (the spawn is the door's own cell: standing on it is leaving by it).
                         let at = s.world.map(center).spawn;
-                        s.place(center, at, None);
+                        s.place(center, Cell(at.0, at.1 - 1), Some(Cell(0, -1)));
                         sm.dig.phase = 3;
                         sm.dig.step = 0;
                         sm.dig.wait = 60;

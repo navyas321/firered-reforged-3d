@@ -121,7 +121,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag): (Res<team_screen::Team>, Res<bag_screen::BagScreen>),
+    (team, bag, menu): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -190,12 +190,33 @@ pub(super) fn drive(
             sm.next();
         }
         Step::OpenCard(slot) => {
-            // ENTER opens the start menu, Down to POKéMON, A; Down to the slot, A on the card opens its list.
-            let keys_for: Vec<KeyCode> = [KeyCode::Enter, KeyCode::ArrowDown, KeyCode::Space].into_iter().chain(std::iter::repeat_n(KeyCode::ArrowDown, slot)).chain([KeyCode::Space]).collect();
-            if beat && (sm.sub as usize) < keys_for.len() {
-                keys.press(keys_for[sm.sub as usize]);
-                sm.sub += 1;
-            } else if sm.sub as usize >= keys_for.len() && sm.t % 6 == 3 {
+            // ENTER opens the start menu; Down until the highlighted row IS POKéMON (read by its name: the menu's rows depend on
+            // the POKéDEX and the menu keeps the row it was left on), A; Down to the slot, A on the card opens its list.
+            // sub: 0 the menu is to be opened, 1 walking its rows, 2.. the team's slots, 1000 done.
+            if beat && sm.sub < 1000 {
+                let has_team = !session.state.party.is_empty();
+                let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+                match sm.sub as usize {
+                    0 => {
+                        keys.press(KeyCode::Enter);
+                        sm.sub = 1;
+                    }
+                    1 if !menu.open => keys.press(KeyCode::Enter),
+                    1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Pokemon) => {
+                        keys.press(KeyCode::Space);
+                        sm.sub = 2;
+                    }
+                    1 => keys.press(KeyCode::ArrowDown),
+                    n if n < 2 + slot => {
+                        keys.press(KeyCode::ArrowDown);
+                        sm.sub += 1;
+                    }
+                    _ => {
+                        keys.press(KeyCode::Space);
+                        sm.sub = 1000;
+                    }
+                }
+            } else if sm.sub >= 1000 && sm.t % 6 == 3 {
                 sm.next();
             }
         }
