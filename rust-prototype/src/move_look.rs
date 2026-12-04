@@ -8,7 +8,7 @@
 //!
 //! SIZES (ML-8, ML-10): a piece is measured on the model its row says (`ref`: what a Pokemon shoots by its own height, what
 //! lands on the target by the target's, a ring on the ground by the Pokemon that makes it), never under `MIN_HEIGHT_M`, and
-//! never under about one and a half hundredths of the frame's height on screen at the battle's camera (`FLOOR_OF_FRAME`); meshes
+//! never narrower on screen than the piece's `min_screen` (the generator's readability rule: its width as a part of the frame's height at the battle's camera); meshes
 //! and particles are clamped alike. The three sizes by power are in the row's parts.
 //!
 //! DRAW ORDER: effects are things in the world. They are depth-tested against the models and the trainers (RED in the
@@ -24,13 +24,14 @@
 use super::move_kit::{self, Kit, Materials};
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
-use firered_native_prototype::move_looks::{self, Emitter, Part, Piece, Place, Plane, Shape, Side};
+use firered_native_prototype::move_looks::{self, Aim, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
 
 /// The frame's height as a part of the distance from the battle's camera (2 tan of half its 42 degrees), and the floor of a part's
 /// size as a part of the frame's height.
 const FRAME_PER_DISTANCE: f32 = 0.7679;
-const FLOOR_OF_FRAME: f32 = 0.015;
+/// The frames the warm pieces stay (the graphics card makes what they need in that time).
+const WARM_FRAMES: u32 = 90;
 /// A model counts as at least this tall (metres) when a piece is measured on it.
 const MIN_HEIGHT_M: f32 = 0.3;
 /// A Pokemon that has gone from the stage (it fainted in the look) keeps its last height; before any is known, this.
@@ -40,6 +41,7 @@ const UNKNOWN_HEIGHT_M: f32 = 0.7;
 pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut assets: ResMut<Assets<StandardMaterial>>) {
     let kit = Kit::new(&mut meshes, &mut images);
     c.insert_resource(Materials::new(&mut assets));
+    c.insert_resource(DrawStats::default());
     c.insert_resource(kit);
 }
 
@@ -62,11 +64,14 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let looks = move_looks::looks();
         let mut variants: Vec<(Option<Shape>, Option<String>, bool)> = Vec::new();
         let mut keys: std::collections::HashSet<move_kit::Key> = std::collections::HashSet::new();
-        let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
+        let stats = move_looks::stat_rows();
+        let mut rows: Vec<(&str, &[Piece])> = looks.moves.values().chain(stats.iter()).map(|r| (r.kind.as_str(), r.parts.as_slice())).collect();
         // The charge turn is worn by a move of any type: its parts take that move's type's colour.
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
         for kind in kinds {
             rows.push((kind, looks.charge_turn.parts.as_slice()));
+            // The Mega Evolution scene is worn in the colour of its form's first type.
+            rows.push((kind, move_looks::mega_scene_parts()));
         }
         for (kind, parts) in rows {
             let ramp = move_looks::type_ramp(kind);
@@ -149,11 +154,23 @@ pub(super) fn warm(
         }
     }
     state.1 += 1;
-    if state.1 == 12 {
+    if state.1 == WARM_FRAMES {
         for e in &warm {
             c.entity(e).despawn();
         }
     }
+}
+
+/// What `draw` did in the frame it last ran: how long it took, whether it made the look's pieces, how many it drew, and the
+/// first-time things it met (a recipe not drawn before, a shared material made). The hidden run logs it beside a slow frame.
+#[derive(Resource, Default)]
+pub(super) struct DrawStats {
+    pub ms: f32,
+    pub spawned: bool,
+    pub drawn: u32,
+    pub recipe: String,
+    pub charging: bool,
+    pub seen_recipe: bool,
 }
 
 /// A mesh part's opacity at `w` (0 to 1 of its life).
@@ -205,7 +222,7 @@ pub(super) fn body(
     roots: Query<&models::Character>,
     mut last: Local<[f32; 4]>,
 ) {
-    let look = director.player.look.clone().filter(|_| screen.active);
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let (Some(look), Some(row)) = (look, row) else {
         if director.player.body != [Vec3::ZERO; 4] {
@@ -216,7 +233,7 @@ pub(super) fn body(
     let layout = battle_stage::Layout::of(&screen);
     let heights = heights_now(&roots, &catalog, &mut last);
     let target_side = if look.at_self { look.side } else { look.target };
-    let u = (look.t / look.length).clamp(0., 1.);
+    let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
     let (mine, theirs) = body_offsets(&row, look.at_self, layout.battler(look.side), layout.battler(target_side), [heights[look.side], heights[target_side]], u);
     let mut body = [Vec3::ZERO; 4];
     body[look.side] += mine;
@@ -274,7 +291,7 @@ pub(super) fn body_offsets(row: &move_looks::Row, at_self: bool, user: Vec3, tar
 
 /// Makes every piece of a row as an entity (hidden, wearing the clear material, until it is drawn): a mesh part and its copies,
 /// an emitter's particles. No material is made. Returns how many.
-pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardMaterial>, parts: &[Piece]) -> usize {
+pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardMaterial>, parts: &[Piece], dense_on: bool) -> usize {
     let mut made = 0;
     for (i, piece) in parts.iter().enumerate() {
         let (count, mesh) = match piece {
@@ -290,7 +307,7 @@ pub(super) fn spawn_pieces(c: &mut Commands, kit: &Kit, clear: &Handle<StandardM
                 (m.count.max(1), mesh)
             }
             Piece::Emitter(e) => {
-                if e.dense && move_kit::dense_or_own(e) == move_kit::Emitting::Dense {
+                if move_kit::dense_or_own(e, dense_on) == move_kit::Emitting::Dense {
                     continue;
                 }
                 (e.count, kit.quad.clone())
@@ -320,6 +337,90 @@ pub(super) fn clear_pieces(c: &mut Commands, parts: &Query<Entity, With<LookPart
     }
 }
 
+/// What `draw` keeps between frames (a system may take at most sixteen parameters).
+#[derive(Default)]
+pub(super) struct DrawLocal {
+    live: Option<u32>,
+    last: [f32; 4],
+    seen: std::collections::HashSet<(String, bool)>,
+    off: Option<bool>,
+    /// The library's emitters of the look being drawn (DENSE PARTICLES on): one a `dense` emitter piece, made when its time comes.
+    dense: Vec<DenseLive>,
+}
+
+/// One library emitter a look has made: hung on a free anchor that follows the piece's path.
+struct DenseLive {
+    piece: usize,
+    anchor: Entity,
+    emitter: Entity,
+    /// Its time is over: its spawner was stopped and its particles finish on their own (dense::end_dense).
+    ended: bool,
+}
+
+/// The anchor a library emitter hangs on while its piece is alive: it moves along the piece's path, the emitter is its child.
+#[derive(Component)]
+pub(super) struct LookDense;
+
+/// How many `dense` emitters the looks asked the library for and how many it made (the picture run reports both).
+pub(super) static DENSE_ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub(super) static DENSE_MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// What a `dense` emitter piece asks of the library: the kit's own numbers (count over its time, life, speed, spread, gravity, size,
+/// colours, picture) turned into the library's, with many small particles where the kit draws a few quads. `secs` is the look's
+/// length, `height` the metres of the Pokemon the piece is measured on.
+fn dense_spec_of(e: &Emitter, ramp: &[[f32; 3]; 3], height: f32, secs: f32, way: Vec3, picture: Handle<Image>) -> dense::DenseSpec {
+    use dense::{DenseKind, DenseSpec};
+    let kind = match e.dense_kind.as_str() {
+        "fire" => DenseKind::Fire,
+        "smoke" => DenseKind::Smoke,
+        "spray" => DenseKind::Spray,
+        _ => DenseKind::Sparks,
+    };
+    let mut spec = DenseSpec::of(kind);
+    let ramp = e.ramp.map_or(*ramp, |r| r.map(|c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]));
+    let glow = if e.blend == "alpha" { 1. } else { 1.6 };
+    let mid = (e.alpha[0] + e.alpha[1]) * 0.5;
+    let col = |c: [f32; 3], a: f32| Vec4::new(c[0] * glow, c[1] * glow, c[2] * glow, a.clamp(0., 1.));
+    spec.colors = vec![(0., col(ramp[0], e.alpha[0])), (0.5, col(ramp[1], mid)), (1., col(ramp[2], e.alpha[1]))];
+    let window = ((e.t1 - e.t0) * secs).max(0.05);
+    spec.life = (e.life * secs).clamp(0.2, 2.5);
+    // A few dozen kit quads become hundreds of small particles a second (the library caps what fits in one emitter).
+    spec.rate = e.count as f32 / window * DENSE_PER_QUAD;
+    spec.size = ((e.size[0] * height * 0.6).max(0.02), (e.size[1] * height * 0.6).max(0.01));
+    spec.speed = e.speed * height;
+    spec.spread = match e.aim {
+        Aim::Out => std::f32::consts::PI,
+        _ => e.spread.to_radians(),
+    };
+    spec.gravity = e.gravity * height;
+    spec.additive = e.blend != "alpha";
+    // The library's particles are small soft dots (the kit's own pictures are drawn for quads a hand wide).
+    let _ = picture;
+    spec.direction = match e.aim {
+        Aim::Path if way.length() > 0.01 => way.normalize(),
+        Aim::Down => -Vec3::Y,
+        _ => Vec3::Y,
+    };
+    spec
+}
+
+/// How many library particles stand for one of the kit's quads.
+const DENSE_PER_QUAD: f32 = 6.;
+
+/// A look's library emitters, at the end of the look (they finish on their own) or when it is cut (they go at once).
+fn finish_dense(c: &mut Commands, live: &mut Vec<DenseLive>, cut: bool) {
+    for d in live.drain(..) {
+        if cut {
+            dense::cut_dense(c, d.emitter);
+        } else if !d.ended {
+            dense::end_dense(c, d.emitter);
+        }
+        if !d.ended {
+            c.entity(d.anchor).despawn();
+        }
+    }
+}
+
 /// Draws this frame's look: the pieces are made when a look begins and taken off when it ends, is cut, or the battle's screen goes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -334,23 +435,32 @@ pub(super) fn draw(
     camera: Query<&GlobalTransform, (With<SceneCamera>, Without<LookPart>)>,
     ids: Query<Entity, With<LookPart>>,
     mut parts: Query<(&LookPart, &mut Transform, &mut GlobalTransform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
-    kit: Res<Kit>,
-    mut mats: ResMut<Materials>,
-    mut assets: ResMut<Assets<StandardMaterial>>,
-    mut live: Local<Option<u32>>,
-    mut last: Local<[f32; 4]>,
+    (kit, mut mats, mut assets): (Res<Kit>, ResMut<Materials>, ResMut<Assets<StandardMaterial>>),
+    mut stats: ResMut<DrawStats>,
+    mut mine: Local<DrawLocal>,
+    mut dense: dense::Dense,
+    mut anchors: Query<&mut Transform, (With<LookDense>, Without<LookPart>)>,
 ) {
-    let look = director.player.look.clone().filter(|_| screen.active);
+    let began = std::time::Instant::now();
+    let DrawLocal { live, last, seen, off, dense: live_dense } = &mut *mine;
+    let dense_on = dense.on();
+    // `--battle-looks-kit-off` (the hidden run's control: the same frames with no piece drawn at all).
+    let kit_off = *off.get_or_insert_with(|| std::env::args().any(|a| a == "--battle-looks-kit-off"));
+    let look = director.player.look.clone().filter(|l| screen.active && !kit_off && l.delay <= 0.);
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
+    stats.spawned = false;
+    stats.drawn = 0;
     let (Some(look), Some(row)) = (look, row) else {
         // No look (it ended, was cut, or the screen went): nothing of one is left.
         if live.take().is_some() || !ids.is_empty() {
             clear_pieces(&mut c, &ids);
         }
+        // The library's emitters: a look that ended lets its particles finish, one that was cut (or the screen gone) takes them.
+        finish_dense(&mut c, live_dense, !screen.active);
         return;
     };
     let layout = battle_stage::Layout::of(&screen);
-    let heights = heights_now(&characters, &catalog, &mut last);
+    let heights = heights_now(&characters, &catalog, last);
     // The two Pokemon: where they are, how tall, their effect joints (read this frame, after the transforms were propagated).
     let target_side = if look.at_self { look.side } else { look.target };
     let mon = |side: usize| -> Mon {
@@ -371,12 +481,18 @@ pub(super) fn draw(
     // A new look: the last one's pieces go, this one's are made.
     if *live != Some(look.serial) {
         clear_pieces(&mut c, &ids);
+        finish_dense(&mut c, live_dense, false);
         *live = Some(look.serial);
-        spawn_pieces(&mut c, &kit, &mats.clear, &row.parts);
+        spawn_pieces(&mut c, &kit, &mats.clear, &row.parts, dense_on);
+        stats.spawned = true;
+        stats.recipe = row.recipe.clone();
+        stats.charging = look.charging;
+        stats.seen_recipe = !seen.insert((row.recipe.clone(), look.charging));
+        stats.ms = began.elapsed().as_secs_f32() * 1000.;
         // (They are drawn from the next frame on.)
         return;
     }
-    let u = (look.t / look.length).clamp(0., 1.);
+    let u = (look.t / look.row_length.max(0.01)).clamp(0., 1.);
     let place_of = |text: &str| -> Option<Vec3> {
         let a = move_looks::anchor(text)?;
         let m = if a.user { &user } else { &target };
@@ -389,11 +505,17 @@ pub(super) fn draw(
     let eye = camera.iter().next().map_or(Vec3::ZERO, |g| g.translation());
     // The floor of a part's size: never under about one and a half hundredths of the frame's height on screen (the frame is
     // 2 tan(21 degrees) of the distance high at the battle's camera), so a small part is seen in the wide frame.
-    let floor = |p: Vec3| FLOOR_OF_FRAME * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
+    let floor = |p: Vec3, min_screen: f32| min_screen * FRAME_PER_DISTANCE * (p - eye).length() * 0.5;
     // A piece is measured on the model its row names (never under MIN_HEIGHT_M): what a Pokemon shoots by its own height, what
     // lands on the target by the target's.
     let height_of = |side: Side| (if side == Side::User { user.height } else { target.height }).max(MIN_HEIGHT_M);
-    let at = |p: Place| if p == Place::Start { start } else { end };
+    let over = end + Vec3::Y * 2. * target.height.max(MIN_HEIGHT_M);
+    let at = |p: Place| match p {
+        Place::Start => start,
+        Place::End => end,
+        Place::Over => over,
+        Place::Mid => (start + end) * 0.5,
+    };
     let secs = row.length_secs();
     for (lp, mut tr, mut global, mut vis, mut handle) in &mut parts {
         let Some(piece) = row.parts.get(lp.piece) else { continue };
@@ -403,7 +525,7 @@ pub(super) fn draw(
                 let (from, to) = (at(e.from), at(e.to));
                 let origin = |p: f32| move_kit::path_point(e.path, e.bend, from, to, p);
                 let scene = move_kit::Scene { origin: &origin, way: to - from, height, secs, dir: f32::from(row.dir), serial: look.serial, piece: lp.piece as u32 };
-                move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos), (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
+                move_kit::particle(e, lp.copy, u, &scene).and_then(|pt| draw_particle(e, &pt, &ramp, tint, row.kind.as_str(), facing, floor(pt.pos, e.min_screen), (&kit, &mut mats, &mut assets)).map(|(t, m)| (t, m)))
             }
             Piece::Mesh(part) => {
                 let delay = lp.copy as f32 * part.lag;
@@ -411,12 +533,13 @@ pub(super) fn draw(
                 if u < s || u > e || e - s < 0.02 {
                     None
                 } else {
-                    draw_mesh(part, lp, (u - s) / (e - s), &row, (start, end), (user.feet, height_of(part.on)), &floor, tint, facing, (&kit, &mut mats, &mut assets))
+                    draw_mesh(part, lp, (u - s) / (e - s), &row, &at, (user.feet, height_of(part.on)), &floor, tint, facing, (&kit, &mut mats, &mut assets))
                 }
             }
         };
         match want {
             Some((transform, material)) => {
+                stats.drawn += 1;
                 *tr = transform;
                 *global = GlobalTransform::from(transform);
                 if handle.0 != material {
@@ -433,6 +556,53 @@ pub(super) fn draw(
             }
         }
     }
+    // The library's emitters of the `dense` pieces: made when a piece's time comes, carried along its path, ended when its time is over.
+    if dense_on {
+        for (i, piece) in row.parts.iter().enumerate() {
+            let Piece::Emitter(e) = piece else { continue };
+            if move_kit::dense_or_own(e, dense_on) != move_kit::Emitting::Dense {
+                continue;
+            }
+            let (from, to) = (at(e.from), at(e.to));
+            let have = live_dense.iter().position(|d| d.piece == i);
+            if u >= e.t0 && u <= e.t1 {
+                let prog = if e.t1 > e.t0 { ((u - e.t0) / (e.t1 - e.t0)).clamp(0., 1.) } else { 0. };
+                let place = move_kit::path_point(e.path, e.bend, from, to, prog);
+                match have {
+                    Some(k) => {
+                        if !live_dense[k].ended {
+                            if let Ok(mut t) = anchors.get_mut(live_dense[k].anchor) {
+                                t.translation = place;
+                            }
+                        }
+                    }
+                    None => {
+                        let mut spec = dense_spec_of(e, &ramp, height_of(e.on), secs, to - from, kit.picture(&e.picture));
+                        // Never smaller on the screen than the kit's own quad would be (a far or small Pokemon's particles are still seen).
+                        let least = floor(place, e.min_screen) * 0.6;
+                        spec.size = (spec.size.0.max(least), spec.size.1.max(least));
+                        let anchor = c.spawn((LookDense, Transform::from_translation(place), GlobalTransform::default(), Visibility::Inherited)).id();
+                        DENSE_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if let Some(emitter) = dense.spawn(&mut c, &spec, anchor) {
+                            DENSE_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            live_dense.push(DenseLive { piece: i, anchor, emitter, ended: false });
+                        } else {
+                            c.entity(anchor).despawn();
+                        }
+                    }
+                }
+            } else if u > e.t1 {
+                if let Some(k) = have {
+                    if !live_dense[k].ended {
+                        live_dense[k].ended = true;
+                        dense::end_dense(&mut c, live_dense[k].emitter);
+                        c.entity(live_dense[k].anchor).despawn();
+                    }
+                }
+            }
+        }
+    }
+    stats.ms = began.elapsed().as_secs_f32() * 1000.;
 }
 
 /// One particle: its place and size (clamped like a mesh, under the floor it is the floor) and the shared material for its
@@ -451,7 +621,7 @@ fn draw_particle(
     let rgb = move_kit::ramp_colour(&ramp, pt.age, e.white);
     let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
     let material = mats.get(assets, kit, Some(e.picture.as_str()), pt.frame.min(frames - 1), e.blend != "alpha", rgb, pt.alpha)?;
-    let radius = pt.radius.max(floor).min(1.8);
+    let radius = pt.radius.max(floor).min(1.8f32.max(floor));
     Some((Transform::from_translation(pt.pos).with_rotation(facing).with_scale(Vec3::splat(2. * radius)), material))
 }
 
@@ -462,18 +632,18 @@ fn draw_mesh(
     lp: &LookPart,
     w: f32,
     row: &move_looks::Row,
-    (start, end): (Vec3, Vec3),
+    at: &dyn Fn(Place) -> Vec3,
     (user_feet, height): (Vec3, f32),
-    floor: &dyn Fn(Vec3) -> f32,
+    floor: &dyn Fn(Vec3, f32) -> f32,
     tint: [f32; 3],
     facing: Quat,
     (kit, mats, assets): (&Kit, &mut Materials, &mut Assets<StandardMaterial>),
 ) -> Option<(Transform, Handle<StandardMaterial>)> {
-    let at = |p: Place| if p == Place::Start { start } else { end };
     let (from, to) = (at(part.from), at(part.to));
     let reach = to - from;
     let wanted = part.r * height * (part.grow[0] + (part.grow[1] - part.grow[0]) * w);
-    let r = wanted.max(floor(from.lerp(to, w))).min(1.8);
+    let least = floor(from.lerp(to, w), part.min_screen);
+    let r = wanted.max(least).min(1.8f32.max(least));
     // Colour and opacity.
     let alpha = mesh_alpha(part, move_kit::age_step(w));
     let k = part.white.clamp(0., 1.);
@@ -486,7 +656,7 @@ fn draw_mesh(
         let a = lp.copy as f32 / part.count as f32 * std::f32::consts::TAU;
         p += Vec3::new(a.cos(), 0., a.sin()) * part.spread * height;
     }
-    p.y += part.lift * f32::from(row.dir) * height * w;
+    p.y += part.lift * f32::from(row.dir) * height * w + part.offy * height;
     if part.plane == Plane::Ground {
         p.y = user_feet.y + 0.04 + part.lift * f32::from(row.dir) * height * w;
     }
@@ -494,7 +664,7 @@ fn draw_mesh(
     let transform = match part.shape {
         Shape::Sphere => Transform::from_translation(p).with_scale(Vec3::splat(r)),
         Shape::Glow => Transform::from_translation(p).with_rotation(facing).with_scale(Vec3::splat(2. * r)),
-        Shape::Slash => Transform::from_translation(p).with_rotation(facing * Quat::from_rotation_z(0.6)).with_scale(Vec3::splat(2. * r)),
+        Shape::Slash => Transform::from_translation(p).with_rotation(facing * Quat::from_rotation_z(0.6 + part.roll)).with_scale(Vec3::splat(2. * r)),
         Shape::Ring => {
             let rot = match part.plane {
                 Plane::Ground => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
@@ -565,6 +735,78 @@ mod tests {
 mod spawn_tests {
     use super::*;
 
+    /// A world with what `draw` needs: the kit, the shared materials, the battle on screen, the library's resources (DENSE PARTICLES off).
+    fn rig() -> bevy::ecs::world::World {
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(Assets::<Image>::default());
+        world.insert_resource(Assets::<StandardMaterial>::default());
+        {
+            let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
+            let mut images = world.remove_resource::<Assets<Image>>().unwrap();
+            let mut assets = world.remove_resource::<Assets<StandardMaterial>>().unwrap();
+            let kit = Kit::new(&mut meshes, &mut images);
+            world.insert_resource(Materials::new(&mut assets));
+            world.insert_resource(DrawStats::default());
+            world.insert_resource(kit);
+            world.insert_resource(meshes);
+            world.insert_resource(images);
+            world.insert_resource(assets);
+        }
+        world.insert_resource(battle_screen::Screen::new(true));
+        world.insert_resource(battle_director::Director::default());
+        world.insert_resource(Assets::<bevy_hanabi::EffectAsset>::default());
+        world.init_resource::<dense::DenseSettings>();
+        world.init_resource::<dense::DenseKit>();
+        world
+    }
+
+    /// DENSE PARTICLES on: the library draws a row's `dense` emitters (one emitter each, made when its time comes, no quad of the kit's
+    /// for it), they finish by themselves when their time is over, and a cut takes them at once. Off, the kit draws them all.
+    #[test]
+    fn with_dense_particles_on_the_library_draws_the_dense_emitters_and_off_the_kit_does() {
+        let mut world = rig();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((body, draw).chain());
+        let quads = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();
+        let anchors = |world: &mut bevy::ecs::world::World| world.query::<&LookDense>().iter(world).count();
+        let finishing = |world: &mut bevy::ecs::world::World| world.query::<&dense::DenseEnding>().iter(world).count();
+        let look = |serial: u32, t: f32| battle_director::Look { serial, side: 0, target: 1, move_id: "MOVE_EMBER".into(), at_self: false, charging: false, t, length: 1., turn: 0, row_length: 1., hit_secs: 0., delay: 0. };
+        let row = move_looks::looks().row("MOVE_EMBER").unwrap();
+        let all: usize = row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum();
+        let dense_quads: usize = row.parts.iter().map(|p| match p { Piece::Emitter(e) if e.dense => e.count as usize, _ => 0 }).sum();
+        assert!(dense_quads > 0, "EMBER has dense emitters");
+        // Off: the kit draws every emitter, the library none.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(1, 0.2));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!((quads(&mut world), anchors(&mut world)), (all, 0));
+        world.resource_mut::<battle_director::Director>().player.look = None;
+        schedule.run(&mut world);
+        // On: the dense emitters have no quads, and the first one (its time is 0.08 to 0.66) is alive at 0.2.
+        world.insert_resource(dense::DenseSettings { enabled: true, usable: true });
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.2));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!((quads(&mut world), anchors(&mut world)), (all - dense_quads, 1));
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.5));
+        schedule.run(&mut world);
+        assert_eq!(anchors(&mut world), 2, "the second one's time (0.4 to 0.85) has come, the first is still alive");
+        // Their time is over: both let go of the look and finish by themselves.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(2, 0.9));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!((anchors(&mut world), finishing(&mut world)), (0, 2));
+        // A look cut with its screen gone takes a live emitter at once, none is left finishing.
+        world.resource_mut::<battle_director::Director>().player.look = Some(look(3, 0.2));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(anchors(&mut world), 1);
+        world.resource_mut::<battle_screen::Screen>().active = false;
+        schedule.run(&mut world);
+        assert_eq!((quads(&mut world), anchors(&mut world), world.query::<&dense::DenseEmitter>().iter(&world).count()), (0, 0, 2));
+    }
+
     /// After a battle's start made the warm-up's set, no move's look (its own turn or its charge turn) makes a material at any
     /// moment of any piece's life: every row, drawn by the game's own two piece drawers at moments that fall between the steps.
     #[test]
@@ -600,7 +842,7 @@ mod spawn_tests {
                             }
                             Piece::Mesh(part) => {
                                 let lp = LookPart { piece: i, copy: 0 };
-                                draw_mesh(part, &lp, at, &row, (Vec3::ZERO, Vec3::X), (Vec3::ZERO, 1.), &|_| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
+                                draw_mesh(part, &lp, at, &row, &|p| if p == Place::Start { Vec3::ZERO } else { Vec3::X }, (Vec3::ZERO, 1.), &|_, _| 0., ramp[1], Quat::IDENTITY, (&kit, &mut mats, &mut assets));
                             }
                         }
                         assert_eq!(mats.made, warmed, "{id} (charging {charging}), piece {i}, at {at} of its life");
@@ -634,27 +876,11 @@ mod spawn_tests {
     /// look makes a material (they are shared).
     #[test]
     fn the_pieces_of_a_look_are_made_replaced_and_left_none_when_it_ends_is_cut_or_the_screen_goes() {
-        let mut world = bevy::ecs::world::World::new();
-        world.insert_resource(Assets::<Mesh>::default());
-        world.insert_resource(Assets::<Image>::default());
-        world.insert_resource(Assets::<StandardMaterial>::default());
-        {
-            let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
-            let mut images = world.remove_resource::<Assets<Image>>().unwrap();
-            let mut assets = world.remove_resource::<Assets<StandardMaterial>>().unwrap();
-            let kit = Kit::new(&mut meshes, &mut images);
-            world.insert_resource(Materials::new(&mut assets));
-            world.insert_resource(kit);
-            world.insert_resource(meshes);
-            world.insert_resource(images);
-            world.insert_resource(assets);
-        }
-        world.insert_resource(battle_screen::Screen::new(true));
-        world.insert_resource(battle_director::Director::default());
+        let mut world = rig();
         let mut schedule = Schedule::default();
         schedule.add_systems((body, draw).chain());
         let pieces = |world: &mut bevy::ecs::world::World| world.query::<&LookPart>().iter(world).count();
-        let look = |serial: u32, id: &str| battle_director::Look { serial, side: 0, target: 1, move_id: id.into(), at_self: false, charging: false, t: 0.2, length: 1. };
+        let look = |serial: u32, id: &str| battle_director::Look { serial, side: 0, target: 1, move_id: id.into(), at_self: false, charging: false, t: 0.2, length: 1., turn: 0, row_length: 1., hit_secs: 0., delay: 0. };
         let counts = |id: &str| {
             let row = move_looks::looks().row(id).unwrap();
             row.parts.iter().map(|p| match p { Piece::Mesh(m) => m.count.max(1) as usize, Piece::Emitter(e) => e.count as usize }).sum::<usize>()

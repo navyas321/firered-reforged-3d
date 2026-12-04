@@ -56,11 +56,20 @@ pub struct Emitter {
     pub white: f32,
     /// Its upward throw follows the row's direction (stat arrows that fall).
     pub rises: bool,
+    /// The particles gather in to the point instead of leaving it (light drawn into a charging user).
+    #[serde(default)]
+    pub inward: bool,
+    /// The particles are born over a circle this wide (heights) round the point (weather over the field).
+    #[serde(default)]
+    pub area: f32,
     /// How the emitter's point gets from `from` to `to` (a ribbon follows a thrown thing's arc).
     #[serde(default)]
     pub path: PathKind,
     #[serde(default)]
     pub bend: f32,
+    /// The least a particle's width is on screen, as a part of the frame's height.
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// The seam for step L7's particle library: an emitter marked dense is asked of `move_kit::dense_or_own`, which today always
     /// answers the kit's own emitter. `dense_kind` (fire, smoke, spray, sparks) and `blend` are what a library asks for; the rest of
     /// what it needs (a ramp over life, sizes, rate from count and life, speed, spread, gravity, a picture) is above.
@@ -83,6 +92,8 @@ pub enum Aim {
     Up,
     /// Every way.
     Out,
+    /// Falling.
+    Down,
 }
 
 /// One mesh part of a recipe: a shape that lives from `t0` to `t1` (parts of the look's length), moves from `from` to `to` (the
@@ -123,6 +134,14 @@ pub struct Part {
     /// A streak's length behind its head, as a part of its path (1 is all of it).
     #[serde(default)]
     pub tail: f32,
+    /// A standing offset up (fraction of the height; negative down) and a turn (radians) for a slash.
+    #[serde(default)]
+    pub offy: f32,
+    #[serde(default)]
+    pub roll: f32,
+    /// The least this piece's width is on screen, as a part of the frame's height (the readability rule: the generator's).
+    #[serde(default = "floor_default")]
+    pub min_screen: f32,
     /// How it gets from `from` to `to`.
     #[serde(default)]
     pub path: PathKind,
@@ -134,6 +153,9 @@ pub struct Part {
 /// The projectile mover: straight, in an arc, or homing (a swing that closes on the joint, which is read every frame).
 fn one() -> u32 {
     1
+}
+fn floor_default() -> f32 {
+    0.015
 }
 fn add() -> String {
     "add".into()
@@ -166,6 +188,10 @@ pub enum Shape {
 pub enum Place {
     Start,
     End,
+    /// Over the target: two of its heights above its place at the end.
+    Over,
+    /// Halfway between the start and the end.
+    Mid,
 }
 /// Whose height a size is measured on.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -208,7 +234,8 @@ pub struct Row {
     pub start: String,
     pub end: String,
     /// ML-15 (a): how the user's own body moves: "lunge" (crosses to the target and back), "step" (a step from its spot),
-    /// "spot" (done from where it stands). Other words are step L4's (leaving the field, recoil, self-destruct).
+    /// "spot" (done from where it stands), "own" (FireRed's script moves the body itself: the screen tasks of step L4 play it).
+    /// Other words are step L4's (leaving the field, recoil, self-destruct).
     pub body: String,
     /// ML-16: the rule key of the user's own attack motion (`Looks::motions` gives the names to ask the model for).
     pub motion: String,
@@ -254,6 +281,20 @@ impl Row {
     }
     pub fn hit_secs(&self) -> f32 {
         self.hit as f32 / FRAMES_PER_SEC
+    }
+    /// Where in the row (seconds) its effect first LEAVES the attacker: the first piece that starts at the user and goes
+    /// somewhere else (a projectile, a beam, a wave). None for a row whose effect never leaves (a strike, a glow on the user).
+    pub fn launch_secs(&self) -> Option<f32> {
+        let t0 = self
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Emitter(e) if e.from == Place::Start && e.to != Place::Start && !e.inward => Some(e.t0),
+                Piece::Mesh(m) if m.from == Place::Start && m.to != Place::Start => Some(m.t0),
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        t0.is_finite().then(|| t0 * self.length_secs())
     }
 }
 
@@ -330,6 +371,12 @@ impl Looks {
     /// The row a look plays: the move's own, or on the FIRST turn of a two-turn move (`charging`, which the engine's event
     /// says: its effect takes two turns and the user is not yet charged) a charge on the user.
     pub fn row_for(&self, move_id: &str, charging: bool) -> Option<Row> {
+        if is_stat_look(move_id) {
+            return self.stat_row(move_id);
+        }
+        if let Some(key) = move_id.strip_prefix(MEGA_SCENE) {
+            return mega_scene(key);
+        }
         let mut row = self.moves.get(move_id)?.clone();
         if charging {
             let c = &self.charge_turn;
@@ -337,6 +384,193 @@ impl Looks {
         }
         Some(row)
     }
+}
+
+/// The seven stats a stage change names, in FireRed's order (STAT_ATK to STAT_EVASION), by the word their looks' ids carry.
+pub const STAT_WORDS: [&str; 7] = ["ATK", "DEF", "SPD", "SPA", "SPE", "ACC", "EVA"];
+
+/// The id of a stat stage change's look: `STAT_UP_ATK`, `STAT_DOWN2_SPD` (two stages), `STAT_UP_ALL` (several stats at once).
+pub fn stat_look_id(down: bool, by_two: bool, stat: Option<usize>) -> String {
+    format!("STAT_{}{}_{}", if down { "DOWN" } else { "UP" }, if by_two { "2" } else { "" }, stat.and_then(|s| STAT_WORDS.get(s)).copied().unwrap_or("ALL"))
+}
+
+/// Whether a look id is a stat change's (it has no move: no attack clip, no row of the moves).
+pub fn is_stat_look(id: &str) -> bool {
+    id.starts_with("STAT_")
+}
+
+/// FireRed's colours of the stat change's stripes (graphics/battle_anims/masks/stat1.pal to stat8.pal): the field (palette entry 4),
+/// the arrows' edge (entry 8) and their middle (entry 1), by the stat's number in `AnimTask_StatsChange` (`animStatId`: ATK 0, DEF 1,
+/// ACC 2, SPEED 3, EVASION 4, SPATK 5, SPDEF 6, several 7). The colours are the stat's: a rise and a fall of one stat share them,
+/// only the arrows' direction and the way the stripes run tell which it is.
+pub const STAT_STRIPE_COLOURS: [[[u8; 3]; 3]; 8] = [
+    [[255, 255, 57], [255, 8, 8], [255, 255, 255]],
+    [[156, 255, 123], [0, 148, 0], [255, 255, 255]],
+    [[205, 156, 246], [131, 57, 180], [255, 255, 255]],
+    [[57, 255, 255], [65, 57, 205], [255, 255, 255]],
+    [[106, 246, 197], [0, 148, 98], [255, 255, 255]],
+    [[255, 189, 41], [255, 255, 255], [255, 8, 8]],
+    [[115, 222, 90], [255, 255, 255], [0, 148, 0]],
+    [[180, 180, 189], [98, 98, 106], [255, 255, 255]],
+];
+
+/// FireRed's `animStatId` of each of `STAT_WORDS` (ATK, DEF, SPD, SPA, SPE, ACC, EVA); the several-stats look is 7.
+const STAT_ANIM_IDS: [usize; 7] = [0, 1, 3, 5, 6, 2, 4];
+
+/// What the stripes of a stat change look show (FireRed's AnimTask_StatsChange, battle_anim_utility_funcs.c): the arrows' colours, whether
+/// they point and run down (a fall) or up (a rise) and whether it is sharply (two stages: the stripes come in to 13/16 and stay 30
+/// frames, else 10/16 and 20).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatStripe {
+    pub colours: [[u8; 3]; 3],
+    pub down: bool,
+    pub sharply: bool,
+}
+
+/// The stripes of a stat look's id (`stat_look_id`); None for any other id.
+pub fn stat_stripe_of(id: &str) -> Option<StatStripe> {
+    let rest = id.strip_prefix("STAT_")?;
+    let (way, stat) = rest.split_once('_')?;
+    let (down, sharply) = match way {
+        "UP" => (false, false),
+        "UP2" => (false, true),
+        "DOWN" => (true, false),
+        "DOWN2" => (true, true),
+        _ => return None,
+    };
+    let anim = match STAT_WORDS.iter().position(|w| *w == stat) {
+        Some(i) => STAT_ANIM_IDS[i],
+        None if stat == "ALL" => 7,
+        None => return None,
+    };
+    Some(StatStripe { colours: STAT_STRIPE_COLOURS[anim], down, sharply })
+}
+
+/// How strongly the stripes show at game frame `f` of the look, as FireRed's StatsChangeAnimation_Step3 blends them (the blend's own
+/// number out of 16 grows one every two frames to 10 (13 sharply), holds 20 (30) frames, and goes down again at the same pace),
+/// and how far the stripes have scrolled by then in FireRed's pixels (3 a frame, up or down).
+pub fn stat_stripe_at(s: &StatStripe, f: f32) -> (f32, f32) {
+    let peak = if s.sharply { 13. } else { 10. };
+    let hold = if s.sharply { 30. } else { 20. };
+    let rise = 2. * peak;
+    let blend = if f < rise {
+        (f / 2.).floor()
+    } else if f < rise + hold {
+        peak
+    } else {
+        (peak - ((f - rise - hold) / 2.).floor()).max(0.)
+    };
+    (blend / 16., if s.down { -3. } else { 3. } * f)
+}
+
+/// The length in frames of a stat look: the stripes come in, hold and go out (FireRed's 60, sharply 82).
+pub fn stat_look_frames(sharply: bool) -> u32 {
+    if sharply { 82 } else { 60 }
+}
+
+impl Looks {
+    /// The row of a stat change's look (`stat_look_id`): it has no parts of the kit; the stripes over the Pokemon are the stage's
+    /// (`stat_stripe_of`). Built on the row of a stat-raising move for its place in the kit.
+    pub fn stat_row(&self, id: &str) -> Option<Row> {
+        let st = stat_stripe_of(id)?;
+        let mut row = self.moves.get("MOVE_SWORDS_DANCE")?.clone();
+        row.recipe = "stat_change".into();
+        row.kind = "NORMAL".into();
+        row.size = if st.sharply { "medium".into() } else { "small".into() };
+        row.start = "user.feet".into();
+        row.end = "user.over".into();
+        row.body = "spot".into();
+        row.motion = "plain".into();
+        (row.fast, row.hit, row.length, row.dir, row.multi, row.two_turn) = (false, 30, stat_look_frames(st.sharply), if st.down { -1 } else { 1 }, false, false);
+        row.sound = Vec::new();
+        row.why = "a stat stage changed".into();
+        row.view = "user".into();
+        row.push = 0.;
+        row.parts = Vec::new();
+        Some(row)
+    }
+}
+
+/// Every stat change look's row (for the kit's warm-up: the materials it will ask for are made before the look plays).
+pub fn stat_rows() -> Vec<Row> {
+    let looks = looks();
+    let mut rows = Vec::new();
+    for down in [false, true] {
+        for by_two in [false, true] {
+            for stat in (0..STAT_WORDS.len()).map(Some).chain([None]) {
+                rows.extend(looks.stat_row(&stat_look_id(down, by_two, stat)));
+            }
+        }
+    }
+    rows
+}
+
+/// The id the director gives the look of a Mega Evolution (MG-10): this and the form's key (`MEGA:charizard_mega_x`). Its row is
+/// not a move's: `mega_scene` makes it from the pieces below, in the same parts as every move's, so the one stage draws it.
+pub const MEGA_SCENE: &str = "MEGA:";
+
+/// The pieces of the Mega Evolution scene, in the row's own parts (a piece's times are parts of the 300 frames at 60 a second,
+/// 5 seconds, and the form's model is put on at frame 150, the row's `hit`). The order of what happens is Let's Go's own
+/// timeline for its Mega Evolution (em000_0.bseq, read by tools/letsgo/lg_timeline.py: a storm and fire round the Pokemon, a
+/// start and energy at the user, the ball of light appearing, the ball's break model, the shine and the burst, then the Mega
+/// mark and its aura), its pieces here are the kit's, as Let's Go's particle files are not drawn by this game: the stones
+/// glow (frames 0 to 100), light gathers (30 to 150), the sphere of light closes round the Pokemon (36 to 162, the model
+/// changes inside it at 150), the sphere breaks with a flash, rings and a burst (150 to 246), a shine rises, and the mark
+/// shines over its head (204 to 300).
+const MEGA_SCENE_PARTS: &str = r#"[
+ {"kind":"mesh","shape":"glow","from":"start","to":"start","t0":0.0,"t1":0.34,"r":0.2,"ref":"user","grow":[0.8,1.4],"alpha":[0.95,0.95],"pulse":true,"white":0.7},
+ {"kind":"emitter","from":"end","to":"start","t0":0.0,"t1":0.22,"count":16,"life":0.14,"speed":0.3,"spread":10,"size":[0.08,0.02],"alpha":[1,0.4],"ref":"user","aim":"path","gravity":0,"picture":"spark","frames":1,"trail":false,"white":0.7,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"emitter","from":"start","to":"start","t0":0.1,"t1":0.5,"count":28,"life":0.22,"speed":0.5,"spread":60,"size":[0.05,0.012],"alpha":[0.9,0],"ref":"user","aim":"up","gravity":-0.15,"picture":"spark","frames":1,"trail":false,"white":0.6,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"mesh","shape":"sphere","from":"start","to":"start","t0":0.12,"t1":0.54,"r":0.62,"ref":"user","grow":[0.25,1.0],"alpha":[0.1,0.95],"white":0.9},
+ {"kind":"mesh","shape":"glow","from":"start","to":"start","t0":0.12,"t1":0.54,"r":0.8,"ref":"user","grow":[0.5,1.3],"alpha":[0.0,0.9],"white":1.0},
+ {"kind":"mesh","shape":"ring","from":"start","to":"start","t0":0.14,"t1":0.5,"r":0.55,"ref":"user","grow":[1.3,0.7],"alpha":[0.0,0.8],"pulse":true,"plane":"ground","count":3,"lag":0.1,"white":0.9},
+ {"kind":"mesh","shape":"glow","from":"start","to":"start","t0":0.5,"t1":0.68,"r":1.0,"ref":"user","grow":[0.7,1.9],"alpha":[1.0,0.0],"white":1.0},
+ {"kind":"mesh","shape":"sphere","from":"start","to":"start","t0":0.54,"t1":0.68,"r":0.62,"ref":"user","grow":[1.0,1.8],"alpha":[0.9,0.0],"white":0.9},
+ {"kind":"mesh","shape":"ring","from":"start","to":"start","t0":0.5,"t1":0.82,"r":0.5,"ref":"user","grow":[0.6,2.6],"alpha":[1.0,0.0],"plane":"screen","count":2,"lag":0.07,"white":0.9},
+ {"kind":"emitter","from":"start","to":"start","t0":0.5,"t1":0.56,"count":36,"life":0.32,"speed":1.5,"spread":180,"size":[0.1,0.02],"alpha":[1,0],"ref":"user","aim":"out","gravity":0.5,"picture":"shard","frames":1,"trail":false,"white":0.6,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"emitter","from":"start","to":"start","t0":0.54,"t1":0.95,"count":30,"life":0.3,"speed":0.35,"spread":70,"size":[0.09,0.015],"alpha":[1,0],"ref":"user","aim":"up","gravity":-0.2,"picture":"spark","frames":1,"trail":false,"white":0.8,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"mesh","shape":"ring","from":"end","to":"end","t0":0.68,"t1":1.0,"r":0.24,"ref":"user","grow":[0.4,1.0],"alpha":[1.0,1.0],"pulse":true,"plane":"screen","white":0.8},
+ {"kind":"mesh","shape":"glow","from":"end","to":"end","t0":0.68,"t1":1.0,"r":0.3,"ref":"user","grow":[0.6,1.1],"alpha":[0.8,0.8],"pulse":true,"white":0.9}
+]"#;
+
+/// A type's name from FireRed's own number for it (the order of the battle's type table, 9 the unnamed ???).
+pub fn type_name_of(number: u8) -> &'static str {
+    const NAMES: [&str; 18] = [
+        "NORMAL", "FIGHTING", "FLYING", "POISON", "GROUND", "ROCK", "BUG", "GHOST", "STEEL", "???", "FIRE", "WATER", "GRASS", "ELECTRIC",
+        "PSYCHIC", "ICE", "DRAGON", "DARK",
+    ];
+    NAMES.get(usize::from(number)).copied().unwrap_or("NORMAL")
+}
+
+/// The row of the Mega Evolution scene of the form `key` (MG-10): the pieces above, light in the colour of the form's first type,
+/// on the Pokemon's centre and over its head, the Pokemon staying on its spot. Its `hit` is the moment the model changes. None
+/// for a key that is no form.
+pub fn mega_scene(key: &str) -> Option<Row> {
+    static ROW: OnceLock<Row> = OnceLock::new();
+    let form = crate::mega::form_named(key)?;
+    let mut row = ROW
+        .get_or_init(|| {
+            serde_json::from_value(serde_json::json!({
+                "recipe": "aura", "type": "NORMAL", "size": "medium", "start": "user.center", "end": "user.over", "body": "spot",
+                "motion": "bite", "fast": false, "hit": 150, "length": 300, "dir": 1, "multi": false, "two_turn": false,
+                "why": "the Mega Evolution scene (MG-10)", "parts": [], "view": "user", "push": 0.0,
+            }))
+            .map(|r: Row| Row { parts: mega_scene_parts().to_vec(), ..r })
+            .expect("the Mega Evolution scene's row")
+        })
+        .clone();
+    row.kind = type_name_of(form.types[0]).to_string();
+    Some(row)
+}
+
+/// The scene's pieces, read once (the same for every form: only the light's colour differs by the row's type).
+pub fn mega_scene_parts() -> &'static [Piece] {
+    static PARTS: OnceLock<Vec<Piece>> = OnceLock::new();
+    PARTS.get_or_init(|| {
+        let parts: Vec<Piece> = serde_json::from_str(MEGA_SCENE_PARTS).expect("the Mega Evolution scene's pieces");
+        check_pieces("the Mega Evolution scene", &parts).expect("the Mega Evolution scene's pieces are in time");
+        parts
+    })
 }
 
 /// Every piece's times are inside the look, in order, and an emitter makes a sensible number of particles.
@@ -465,10 +699,36 @@ mod tests {
         let fly = looks().row("MOVE_FLY").unwrap();
         assert!(fly.two_turn);
         let (first, second) = (looks().row_for("MOVE_FLY", true).unwrap(), looks().row_for("MOVE_FLY", false).unwrap());
-        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("aura", "spot", "user.center"));
+        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("charge", "spot", "user.center"));
         assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
         assert_eq!(second.length, fly.length);
         assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());
+    }
+
+    /// MG-10: the Mega Evolution scene has a row for each of the 15 forms, in the colour of the form's first type, the model
+    /// changing inside the sphere (after it has closed, before it breaks) and the scene inside the six seconds a look may last;
+    /// the row's joints are the file's; a key that is no form has none; and a move's id is never taken for a scene's.
+    #[test]
+    fn every_mega_form_has_a_scene_that_changes_the_model_inside_the_sphere() {
+        let looks = looks();
+        for f in crate::mega::forms() {
+            let id = format!("{MEGA_SCENE}{}", f.key);
+            let row = looks.row_for(&id, false).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(row.kind, type_name_of(f.types[0]), "{id}");
+            assert!(TYPES.contains(&row.kind.as_str()), "{id}: {}", row.kind);
+            assert!(row.length_secs() <= MAX_LOOK_SECS && row.hit < row.length, "{id}");
+            // The sphere (the first sphere piece) closes before the model changes and breaks after it.
+            let spheres: Vec<&Part> = row.parts.iter().filter_map(|p| if let Piece::Mesh(m) = p { Some(m).filter(|m| m.shape == Shape::Sphere) } else { None }).collect();
+            let at = row.hit as f32 / row.length as f32;
+            assert!(spheres[0].t1 > at && spheres[0].t0 < at && spheres[1].t0 >= at, "{id}: the model changes while the sphere is whole");
+            for a in [&row.start, &row.end] {
+                assert!(anchor(a).is_some_and(|a| looks.joints.contains_key(&a.joint)), "{id}: {a}");
+            }
+            check_pieces(&id, &row.parts).unwrap();
+            assert_eq!(length_secs(&id, false), row.length_secs());
+        }
+        assert!(looks.row_for("MEGA:pikachu", false).is_none() && looks.row_for("MOVE_TACKLE", false).is_some());
+        assert!(looks.row("MEGA:charizard_mega_x").is_none(), "a scene is no move's row");
     }
 
     /// A row that points at nothing the file holds is refused with its move named, never played.

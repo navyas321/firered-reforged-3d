@@ -200,6 +200,20 @@ pub fn heights(m: &Machine, tops: Option<&rooms::Tops>, spots: &[[f32; 2]], top:
         .collect()
 }
 
+/// The piece of furniture the machine's places lie over when the plan has no machine piece of its own (a Center built from Let's Go's
+/// things whose nurse's counter stands on the machine's cells, as Pewter's and Route 4's): the balls rest on ITS surface, never on the
+/// floor under it. None where the machine is a piece, or nothing stands there (a Center drawn as FireRed's flat blocks).
+pub fn piece_under<'a>(plan: &'a rooms::Plan, m: &Machine) -> Option<&'a rooms::Piece> {
+    if plan.pieces.iter().any(|p| p.kind == KIND) {
+        return None;
+    }
+    plan.pieces.iter().filter(|p| p.class == rooms::Class::Piece).max_by(|a, b| cover(a, m).total_cmp(&cover(b, m))).filter(|p| cover(p, m) > 0.)
+}
+
+fn cover(p: &rooms::Piece, m: &Machine) -> f32 {
+    p.cells.iter().map(|c| m.rect.covers(*c)).sum()
+}
+
 /// The way a person at `from` faces to look at `to`: the longer way of the two, as FireRed's four facings go.
 pub fn facing_toward(from: [f32; 2], to: [f32; 2]) -> Cell {
     let (dx, dz) = (to[0] - from[0], to[1] - from[1]);
@@ -345,5 +359,24 @@ mod tests {
         let c = found.rect.centre();
         // FireRed turns her left (Common_Movement_WalkInPlaceFasterLeft) there.
         assert_eq!(facing_toward([nurse.at.0 as f32, nurse.at.1 as f32], c), Cell(-1, 0), "machine at {c:?}, nurse {:?}", nurse.at);
+    }
+
+    /// Every Center whose plan has no machine piece (the nurse's counter stands on the machine's cells) puts its balls over the
+    /// counter: the piece under the machine is found, and the six places lie inside it, so the balls rest on its top.
+    #[test]
+    fn a_center_with_a_counter_over_its_machine_rests_the_balls_on_the_counter() {
+        let w = world();
+        let mut found_any = 0;
+        for m in &w.maps {
+            for n in m.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) {
+                let (plan, mach) = (rooms::plan(m), machine(m, n.at).unwrap());
+                let Some(under) = piece_under(&plan, &mach) else { continue };
+                found_any += 1;
+                for at in places(&mach, PLACES) {
+                    assert!(at[0] > under.rect.lo[0] && at[0] < under.rect.hi[0] && at[1] > under.rect.lo[1] && at[1] < under.rect.hi[1], "{}: ball place {at:?} is off the {} {:?}", m.source, under.kind, under.rect);
+                }
+            }
+        }
+        assert!(found_any > 0, "no Center with a counter over its machine");
     }
 }

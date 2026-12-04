@@ -130,9 +130,11 @@ if (!$Arguments) { $Arguments = @("--$Mode") }
 # Keep this list equal to TEST_FLAGS in src/main.rs, plus --check (no window) and every --battle... flag.
 $testFlags = @('--capture', '--pad-smoke', '--motion-probe', '--grass-smoke', '--roam-smoke', '--model-sheet',
     '--model-load-probe', '--look-sheet', '--style-sheet', '--bot', '--smoke', '--diagonal-smoke', '--free-smoke',
-    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--check')
+    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--dense-smoke', '--check')
 # (-InPlace is the runner's own test with a stand-in program, tools/test-run-smoke.ps1: no game is started.)
-if (!$InPlace -and !($Arguments | Where-Object { $testFlags -contains $_ -or $_ -like '--battle*' })) {
+# A flag must be a whole argument: `powershell -File run-smoke.ps1 -Arguments a,b` hands over ONE string 'a,b', and the
+# game, not knowing '--battle-flow-smoke,refused', opened as a plain hidden game for a whole run (2026-12-04, #432).
+if (!$InPlace -and !($Arguments | Where-Object { $testFlags -contains $_ -or $_ -match '^--battle[a-z0-9-]*$' })) {
     throw "${Mode}: -Arguments names no test mode ($($Arguments -join ' ')). It replaces '--$Mode', so add that flag; without one the game would open as an ordinary, visible game."
 }
 if (!$InPlace -and $Arguments -contains '--fullscreen') { throw "${Mode}: --fullscreen shows the window; the runner never starts one." }

@@ -11,22 +11,55 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, gfbmdl, gfbanm, bntx
 from gf2glb import GLB, quat_xyz, decode_vertices, tex_name
 
-KIND_CHAR, KIND_FIRE = 8, 9
+KIND_CHAR, KIND_FIRE, KIND_GAS = 8, 9, 10
+
+def gas_extras(g, m, mat, texdir, tex_of):
+    """The gas of Gastly, Koffing and Weezing (BL-2931 E2, D-82 X-1 to X-3). Let's Go draws it in two
+    passes: a smoke-mask mesh (PokeSmokeMaskShader1) alpha-tests its mask atlas of wisps or puffs into a
+    stencil, and a fire-core mesh (PokeFireCoreShader1, the same MatLinkID) fills that stencil with two
+    smoke textures between a base and a layer colour. The game draws the mask mesh itself in the gas
+    style (src/letsgo_material.rs, KIND_GAS): the mask as soft see-through edges, the fill's smoke
+    texture in two layers at its two UV scales, its colours. The fill meshes stay out (they only fill
+    the stencil). None when no fill material goes with it."""
+    link = mat['values'].get('MatLinkID')
+    cores = [x for x in m['materials'] if (x['shader'] or '').startswith('PokeFireCore')]
+    core = next((x for x in cores if x['values'].get('MatLinkID') == link), cores[0] if cores else None)
+    if core is None:
+        return None
+    c, v = core['colors'], core['values']
+    col = lambda k, d: list(c.get(k, d))
+    return dict(kind=KIND_GAS, shader=mat['shader'], tex=[-1, -1, tex_of(mat, 'Mask0Texture'), -1, tex_of(core, 'Blend0Tex'), tex_of(core, 'Blend1Tex')],
+                cloud=-1, discard=0.0, blend5=False, side_uv=0, rim=[0, 0, 0],
+                # base/deep: the first colour pair (BaseColor0, LayerColor0); shadow/rim_color carry the second.
+                base_color=col('BaseColor0', (0.2, 0.1, 0.25)), deep_color=col('LayerColor0', (0.3, 0.2, 0.35)),
+                shadow=col('BaseColor1', (0.2, 0.1, 0.25)), rim_color=col('LayerColor1', (0.3, 0.2, 0.35)),
+                scroll=[v.get('Blend0UVScaleU', 2.0), v.get('Blend0UVScaleV', 1.0), v.get('Blend1UVScaleU', 4.0), v.get('Blend1UVScaleV', 2.0), 0, 0, 0, 0])
+
+def is_floor_pool(mat):
+    """Mega Gengar's pack holds a ground shadow pool beside its body: a material named Yuka (floor) on the default shader,
+    in no other of the 209 Pokemon packs. It is a part of the stage, never drawn with the Pokemon or measured with it."""
+    return (mat.get('name') or '') == 'Yuka' and (mat.get('shader') or '').startswith('PokeDefault')
+
 
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
-    if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
-        return None   # stencil-only pass
-    if shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']):
-        # Gastly, Koffing and Weezing draw gas with the fire shader through a smoke stencil; baked
-        # like a flame it became a large yellow blob (look report). Left out until gas is drawn properly.
-        return None
-    def tex(sampler):
-        t = tex_name(m, mat, sampler)
+    if is_floor_pool(mat):
+        return None   # the floor's shadow pool (Mega Gengar's "Yuka"), not part of the Pokemon (look report: it sat 1.6 m under it)
+    def tex_of(mm, sampler):
+        t = tex_name(m, mm, sampler)
         if not t or t.startswith('dummy'): return -1
         path = os.path.join(texdir, t + '.png')
-        return g.wrapped(g.image(path), mat.get('wraps', {}).get(sampler)) if os.path.exists(path) else -1
+        return g.wrapped(g.image(path), mm.get('wraps', {}).get(sampler)) if os.path.exists(path) else -1
+    tex = lambda sampler: tex_of(mat, sampler)
+    gas_model = any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials'])
+    if shader.startswith('PokeSmokeMask'):
+        return gas_extras(g, m, mat, texdir, tex_of)
+    if shader.startswith('PokeFireMask'):
+        return None   # a flame's stencil-only pass
+    if shader.startswith('PokeFireCore') and gas_model:
+        # The gas's fill pass: drawn through the mask mesh instead (gas_extras).
+        return None
     c = mat['colors']
     if shader.startswith('PokeFireCore'):
         return dict(kind=KIND_FIRE, shader=shader, tex=[tex('Blend0Tex'), tex('Blend1Tex'), tex('LerpTex'), -1, -1, -1], cloud=-1,
@@ -43,6 +76,8 @@ def char_extras_drawn(mat, m):
     """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
     shader = mat['shader'] or ''
     if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
+        return False
+    if is_floor_pool(mat):
         return False
     return not (shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']))
 
@@ -914,7 +949,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None):
+            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -923,7 +958,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     size_rule: optional function from the native height (metres at `scale`, first Idle frame, whole
     body) to the height to draw; overrides target_height (decision D-33).
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
-    for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking)."""
+    for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking).
+    max_raise_m: the most a kind that usually stands below the floor is raised onto it (10 cm; a kind on the importer's list more)."""
     global CURRENT_PACK
     CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
@@ -931,9 +967,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     if not os.path.isdir(texdir):
         for _, d in files:
             if d[:4] == b'BNTX': bntx.export(d, texdir)
-    # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one.
+    # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one (shiny=True: the shiny one).
     cands = [gfbmdl.load(d) for _, d in files if d[:4] == b'\x20\x00\x00\x00']
-    m = min(cands, key=lambda c: (sum('_rare' in n for n in c['textures']), -len(c['meshes'])))
+    m = min(cands, key=lambda c: ((-1 if shiny else 1) * sum('_rare' in n for n in c['textures']), -len(c['meshes'])))
     anims = []
     for i, (_, d) in enumerate(files):
         if d[:4] == b'\x04\x00\x00\x00' and gfbanm.is_gfbanm(d):
@@ -1029,7 +1065,11 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
-            if ex['kind'] == KIND_FIRE:
+            if ex['kind'] == KIND_GAS:
+                # See-through, both faces, no colour map of its own (the shader samples the mask and smoke).
+                mid = g.material(mat['name'], None, False, True, None, ex)
+                g.j['materials'][mid]['alphaMode'] = 'BLEND'
+            elif ex['kind'] == KIND_FIRE:
                 flame = flame_texture(m, mat, texdir)
                 if flame is None:
                     continue  # no mask to shape it: leave the flame out rather than draw a white shape
@@ -1092,7 +1132,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         idle = clips.get('Idle')
         def drawn(mat):
             sh = mat['shader'] or ''
-            if sh.startswith('PokeFireMask') or sh.startswith('PokeSmokeMask'):
+            if sh.startswith('PokeFireMask') or sh.startswith('PokeSmokeMask') or is_floor_pool(mat):
                 return False
             gas = sh.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials'])
             return not gas
@@ -1102,7 +1142,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 continue
             mesh = m['meshes'][grp['mesh']]
             mats = [m['materials'][q['material']] for q in mesh['polys']]
-            body = any((x['shader'] or '').startswith('PokeDefault') for x in mats)
+            # Mega Gengar's body has its own shader (PokeMegaGangarShader); its floor pool does not count as a body.
+            body = any((x['shader'] or '').startswith(('PokeDefault', 'PokeMegaGangar')) and not is_floor_pool(x) for x in mats)
             shown = any(drawn(x) for x in mats)
             if not (body or shown):
                 continue
@@ -1143,7 +1184,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         usual = float(np.median(lows))
         unraised = 0.0
         if usual < 0:
-            if -usual * scale <= 0.10:
+            if -usual * scale <= max_raise_m:
                 lift = -usual * scale
             else:
                 unraised = round(-usual * scale, 3)
