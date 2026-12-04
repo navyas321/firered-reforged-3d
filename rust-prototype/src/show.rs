@@ -117,6 +117,11 @@ impl ShowEvent {
             _ => false,
         }
     }
+    /// Whether the event changes only what a battle box shows (its health bar, HP number, status icon or experience bar), so the
+    /// HUD can play it for any of the four battlers of a double battle while the stage cannot yet (R-2 D-8).
+    pub fn only_changes_a_box(&self) -> bool {
+        matches!(self, Self::HealthBarUpdate { .. } | Self::DataHpUpdate { .. } | Self::UpdateStatusIcon { .. } | Self::ExpBar { .. })
+    }
     /// The script command an event stands for (None for a line, and for the events the battle itself makes).
     pub fn command(&self) -> Option<&'static str> {
         Some(match self {

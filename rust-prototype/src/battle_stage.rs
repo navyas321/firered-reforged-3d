@@ -962,11 +962,11 @@ pub(super) fn hud_style(
     (field_hud, shown): (Query<&ChildOf, With<Hud>>, Res<TextBoxShown>),
     mut c: Commands,
     mut hud_hidden: Local<bool>,
-    mut last: Local<Option<bool>>,
+    mut last: Local<Option<(bool, bool)>>,
     director: Res<super::battle_director::Director>,
     mut cards_hidden: Local<(bool, bool)>,
     mut log_vis: Query<&mut Visibility, With<battle_screen::LogBox>>,
-    cards: Query<(&battle_screen::MonImage, &ChildOf)>,
+    (cards, parts): (Query<(&battle_screen::MonImage, &ChildOf)>, Query<(Entity, &battle_screen::CardPart)>),
 ) {
     // No line up in the opening: no box (an empty one showed as a grey bar in the wipe).
     let empty = screen.active && ((director.opening() && !director.player.showing_line()) || director.player.line_cleared);
@@ -1006,30 +1006,36 @@ pub(super) fn hud_style(
             }
         }
     }
-    if *last == Some(on) || !screen.active {
+    if *last == Some((on, screen.battle.double)) || !screen.active {
         return;
     }
-    *last = Some(on);
+    *last = Some((on, screen.battle.double));
     let panel_color = super::ui_tokens::BATTLE_GROUND;
     let card_color = super::ui_tokens::BATTLE_CARD_FILL;
     let text_color = super::ui_tokens::BATTLE_INFO_FILL;
-    let mut cards = Vec::new();
-    for (mut node, parent) in &mut images {
+    // The cards by the one rule of their layout (battle_screen::card_geometry): a single battle's two, or a double battle's four,
+    // over the stage or on the flat panel.
+    let geo = battle_screen::card_geometry(on, screen.battle.double);
+    for (mut node, _) in &mut images {
         node.display = if on { Display::None } else { Display::Flex };
-        cards.push(parent.parent());
+        node.width = px(geo.image);
+        node.height = px(geo.image);
     }
-    let rows: Vec<Entity> = cards.iter().filter_map(|e| boxes.get(*e).ok().and_then(|b| b.2.map(|p| p.parent()))).collect();
-    for card in &cards {
-        if let Ok((mut node, mut bg, ..)) = boxes.get_mut(*card) {
-            node.width = if on { px(360) } else { percent(50) };
-            node.padding = UiRect::all(px(if on { 12 } else { 16 }));
-            bg.0 = card_color;
-        }
-    }
-    for row in &rows {
-        if let Ok((mut node, ..)) = boxes.get_mut(*row) {
-            node.height = if on { Val::Auto } else { px(255) };
-            node.justify_content = if on { JustifyContent::SpaceBetween } else { JustifyContent::Default };
+    for (part, kind) in &parts {
+        let Ok((mut node, mut bg, ..)) = boxes.get_mut(part) else { continue };
+        match kind {
+            battle_screen::CardPart::Card(_) => {
+                node.padding = UiRect::all(px(geo.pad));
+                bg.0 = card_color;
+            }
+            battle_screen::CardPart::Half(_) => {
+                node.width = geo.half_width;
+                node.row_gap = px(geo.gap);
+            }
+            battle_screen::CardPart::Row => {
+                node.height = if on { Val::Auto } else { px(battle_screen::ROW_H) };
+                node.justify_content = if on { JustifyContent::SpaceBetween } else { JustifyContent::Default };
+            }
         }
     }
     for (mut node, mut bg) in &mut panel {

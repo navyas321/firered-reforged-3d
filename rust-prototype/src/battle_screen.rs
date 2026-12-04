@@ -610,6 +610,38 @@ impl Screen {
     pub(super) fn chooser(&self) -> usize {
         self.double_pick.as_ref().map_or(0, |p| p.battler).min(self.battle.mons.len().saturating_sub(1))
     }
+    /// R-2 D-8: the battler whose command is being asked, when a double battle's choices are being made (its card is outlined and its
+    /// name is in the prompt).
+    pub(super) fn acting(&self) -> Option<usize> {
+        self.double_pick.as_ref().filter(|_| self.battle.double && self.battle.winner.is_none()).map(|p| p.battler)
+    }
+    /// R-2 D-8: the battler the target marker stands on while a move is being aimed (`double_pick.aiming`'s cursor), None when no move
+    /// is. The marker is on the card (outlined) now; the stage's own marker under the Pokemon (R-2 D-9) reads this.
+    pub(super) fn marked(&self) -> Option<usize> {
+        self.double_pick.as_ref().filter(|_| self.battle.double).and_then(|p| p.aiming.as_ref()).map(|(_, cursor, _)| *cursor)
+    }
+    /// R-2 D-8: the question of a double battle's command bar, FireRed's own line for the battler choosing ("What will PIKACHU do?",
+    /// gText_WhatWillPkmnDo), or, with a move picked whose target is being chosen, who the move is aimed at. `ui`: a controller is in use, `back` and `pick` name its buttons.
+    pub(super) fn double_question(&self, ui: bool, back: &str, pick: &str) -> Option<String> {
+        let p = self.double_pick.as_ref().filter(|_| self.battle.double && self.battle.winner.is_none())?;
+        let name = |b: usize| self.battle.mons[b].name.clone();
+        Some(match &p.aiming {
+            Some((slot, cursor, _)) => {
+                let mv = self.battle.mons[p.battler].moves.get(*slot).map_or_else(String::new, |m| battle_move_label(m));
+                let keys = if ui { format!("D-pad: Aim   {pick}: Pick   {back}: Back") } else { "Arrows: Aim   Space: Pick   Shift: Back".to_string() };
+                format!("{} uses {mv} on {}?   {keys}", name(p.battler), name(*cursor))
+            }
+            None => {
+                let can_go_back = p.battler == 2 && !self.battle.absent[0];
+                let keys = match (ui, can_go_back) {
+                    (true, true) => format!("{back}: Back"),
+                    (false, true) => "Shift: Back".to_string(),
+                    _ => String::new(),
+                };
+                format!("What will {} do?   {keys}", name(p.battler))
+            }
+        })
+    }
     /// B-2: the turn's choices begin with battler 0 (battle_main.c 3097-3390). A place with nobody in it, and one whose move is
     /// chosen for it (a locked move, ENCORE, STRUGGLE), are settled without asking; when both are, the turn plays at once.
     pub(super) fn double_begin(&mut self) {
@@ -920,17 +952,31 @@ pub(super) struct Log;
 #[derive(Component)]
 pub(super) struct LogBox;
 #[derive(Component)]
-/// A battle box's text: (side, false) the name and level line, (side, true) your own Pokemon's HP line.
+/// A battle box's text: (battler, false) the name and level line, (battler, true) your own Pokemon's HP line. The battler is
+/// FireRed's number: 0 the player's left, 1 the foe's left, 2 the player's right, 3 the foe's right (R-2 S-1).
 pub(super) struct MonLabel(usize, bool);
+/// The parts the cards stand in (R-2 D-8): the row (255 px high in the flat panel), a half of it (the player's, the foe's: each holds
+/// the left battler's card above the right battler's) and a card (by battler).
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum CardPart {
+    Row,
+    Half(usize),
+    Card(usize),
+}
 /// Where a battle box's status badge stands, beside its level line: always its full size, so the box and the HP line
-/// stay where they are when a status comes or goes (BL-3224).
+/// stay where they are when a status comes or goes (BL-3224). 0 to 3 are the four cards (by battler), `CHOOSER_BADGES` and up the
+/// team chooser's rows.
 #[derive(Component)]
 pub(super) struct BadgeSlot(usize);
+/// Where the team chooser's badge slots begin: after the four cards'.
+const CHOOSER_BADGES: usize = 4;
 /// CM-2: the small Poke Ball left of the foe's name when the POKeDEX has its kind as caught; shown with or without a status.
 #[derive(Component)]
 pub(super) struct CaughtMark;
+/// A bar's fill: 0 to 3 a card's HP bar (by battler), `EXP_BARS` + battler the experience bar of the player's battler 0 or 2.
 #[derive(Component)]
 pub(super) struct HpBar(usize);
+const EXP_BARS: usize = 4;
 #[derive(Component)]
 pub(super) struct MonImage(pub(super) usize);
 #[derive(Component)]
@@ -964,6 +1010,73 @@ pub(super) enum Action {
     Bag,
     BagItem(usize),
     BagBack,
+}
+/// The height of the row the cards stand in on the flat panel (a double battle keeps it: the stage's camera rules read the room the
+/// cards leave).
+pub(super) const ROW_H: f32 = 255.;
+/// R-2 D-8: a double battle's cards. Each half holds two, one above the other, 121 px high with a 96 px picture (the row's 255 px
+/// less the gap, halved), the same type, bars and badges; over the 3D stage the cards are the compact ones of a single battle, a
+/// little tighter.
+pub(super) const DOUBLE_GAP: f32 = 13.;
+pub(super) const DOUBLE_IMAGE: f32 = 96.;
+pub(super) const DOUBLE_PAD: f32 = 12.;
+/// The outline of the card of the battler choosing, and of the card the target marker is on.
+const ACTOR_OUTLINE: Color = super::ui_tokens::SKY;
+const TARGET_OUTLINE: Color = super::ui_tokens::GOLD;
+/// How the cards are laid out for a battle: over the flat panel or over the stage (`stage`), a single or a double. The one place
+/// that says it: the stage's `hud_style` applies it, and the layout test measures it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CardGeometry {
+    /// A half's width (the flat panel's 50 % each; over the stage the cards' own 360 px).
+    pub half_width: Val,
+    /// The gap between a half's two cards.
+    pub gap: f32,
+    /// The padding of a card, all round.
+    pub pad: f32,
+    /// A card's picture, square (hidden over the stage).
+    pub image: f32,
+}
+pub(super) fn card_geometry(stage: bool, double: bool) -> CardGeometry {
+    match (stage, double) {
+        (false, false) => CardGeometry { half_width: percent(50), gap: 0., pad: 16., image: 192. },
+        (true, false) => CardGeometry { half_width: px(360), gap: 0., pad: 12., image: 192. },
+        (false, true) => CardGeometry { half_width: percent(50), gap: DOUBLE_GAP, pad: DOUBLE_PAD, image: DOUBLE_IMAGE },
+        (true, true) => CardGeometry { half_width: px(360), gap: 6., pad: 10., image: DOUBLE_IMAGE },
+    }
+}
+/// A card by battler is shown when the battle has that battler and its place is not left empty (B-8: nobody left for it; the cards
+/// of a battle the director is playing show what it plays, so a place stays until its faint has been seen).
+pub(super) fn card_shown(battle: &Battle, battler: usize, directing: bool) -> bool {
+    battler < battle.mons.len() && (directing || !battle.absent.get(battler).copied().unwrap_or(false))
+}
+/// Each card's display and outline (R-2 D-8): the places in use show their card, the battler choosing has its card outlined, and the
+/// card the target marker is on has the marker's outline.
+pub(super) fn cards(
+    screen: Res<Screen>,
+    director: Res<super::battle_director::Director>,
+    mut cards: Query<(&CardPart, &mut Node, &mut Outline)>,
+) {
+    if !screen.active {
+        return;
+    }
+    let (actor, marked) = (screen.acting(), screen.marked());
+    for (part, mut node, mut outline) in &mut cards {
+        let CardPart::Card(b) = *part else { continue };
+        let display = if card_shown(&screen.battle, b, director.directing()) { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        let want = if marked == Some(b) {
+            TARGET_OUTLINE
+        } else if actor == Some(b) {
+            ACTOR_OUTLINE
+        } else {
+            Color::NONE
+        };
+        if outline.color != want {
+            outline.color = want;
+        }
+    }
 }
 /// What the battle's buttons say besides a move's or a Pokémon's name: in capitals, as FireRed writes its
 /// own choices (owner: "Do what pkmn actual uses", D-185; FireRed's own lower-case e with an accent kept).
@@ -1040,7 +1153,7 @@ fn battle_button_high(row: &mut ChildSpawnerCommands, action: Action, label: &st
         button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: 18., ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
         // The team chooser's status badge (BL-3224), after the words; slots 2 and up of the badge slots.
         if let Action::Slot(s) = action {
-            button.spawn((BadgeSlot(2 + s), Node { width: px(super::ui_tokens::CHOOSER_BADGE_H * super::ui_tokens::BADGE_ASPECT), height: px(super::ui_tokens::CHOOSER_BADGE_H), flex_shrink: 0., align_items: AlignItems::Center, ..default() }));
+            button.spawn((BadgeSlot(CHOOSER_BADGES + s), Node { width: px(super::ui_tokens::CHOOSER_BADGE_H * super::ui_tokens::BADGE_ASPECT), height: px(super::ui_tokens::CHOOSER_BADGE_H), flex_shrink: 0., align_items: AlignItems::Center, ..default() }));
         }
     });
 }
@@ -1053,35 +1166,44 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     .with_children(|panel| {
         panel.spawn((Header,Text::new("FIRST RIVAL BATTLE"),TextFont{font_size:28.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));
         panel.spawn((Subtitle,Text::new("Original FireRed trainer AI and four opening moves. Fixed test starter and random seed."),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
-        panel.spawn(Node{width:percent(100),height:px(255),column_gap:px(24),..default()}).with_children(|row| {
-            for (index,name) in [(0,"charmander"),(1,"squirtle")] {
-                row.spawn((Node{width:percent(50),padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL),BorderRadius::all(px(super::ui_tokens::BATTLE_CARD_RADIUS)))).with_children(|card| {
-                    card.spawn((MonImage(index),ImageNode::new(server.load(format!("battle/{name}.png"))),Node{width:px(192),height:px(192),..default()}));
-                    card.spawn(Node{flex_direction:FlexDirection::Column,flex_grow:1.,row_gap:px(12),..default()}).with_children(|info| {
-                        // The text lines stand as one block, as the one text did before (no gap); the badge sits right after
-                        // "Lv. N" in a slot with no height of its own, so the box is exactly as tall as with the text alone.
-                        info.spawn(Node{flex_direction:FlexDirection::Column,..default()}).with_children(|lines| {
-                            lines.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
-                                if index==1 {
-                                    line.spawn((CaughtMark,ImageNode::default(),Node{width:px(22),height:px(22),margin:UiRect::top(px(2)),flex_shrink:0.,display:Display::None,..default()}));
+        panel.spawn((CardPart::Row,Node{width:percent(100),height:px(ROW_H),column_gap:px(24),..default()})).with_children(|row| {
+            // Two halves, the player's and the foe's; each holds the left battler's card above the right battler's (FireRed stacks its
+            // boxes so, battle_interface.c 737-754). A single battle shows the first card of each half alone, which fills it.
+            for side in 0..2usize {
+                row.spawn((CardPart::Half(side),Node{width:percent(50),flex_direction:FlexDirection::Column,..default()})).with_children(|half| {
+                    for index in [side, side + 2] {
+                        let name = if side == 0 { "charmander" } else { "squirtle" };
+                        let own = index % 2 == 0;
+                        half.spawn((CardPart::Card(index),Node{width:percent(100),flex_grow:1.,padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,margin:if index >= 2 { UiRect::top(Val::Auto) } else { UiRect::ZERO },display:if index >= 2 { Display::None } else { Display::Flex },..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL),BorderRadius::all(px(super::ui_tokens::BATTLE_CARD_RADIUS)),Outline::new(px(3),px(0),Color::NONE))).with_children(|card| {
+                            card.spawn((MonImage(index),ImageNode::new(server.load(format!("battle/{name}.png"))),Node{width:px(192),height:px(192),..default()}));
+                            card.spawn(Node{flex_direction:FlexDirection::Column,flex_grow:1.,row_gap:px(12),..default()}).with_children(|info| {
+                                // The text lines stand as one block, as the one text did before (no gap); the badge sits right after
+                                // "Lv. N" in a slot with no height of its own, so the box is exactly as tall as with the text alone.
+                                info.spawn(Node{flex_direction:FlexDirection::Column,..default()}).with_children(|lines| {
+                                    lines.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
+                                        if index==1 {
+                                            line.spawn((CaughtMark,ImageNode::default(),Node{width:px(22),height:px(22),margin:UiRect::top(px(2)),flex_shrink:0.,display:Display::None,..default()}));
+                                        }
+                                        line.spawn((MonLabel(index,false),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                                        line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(0),margin:UiRect::top(px(super::ui_tokens::BATTLE_BADGE_LINE/2.)),flex_shrink:0.,align_items:AlignItems::Center,..default()}));
+                                    });
+                                    if own {
+                                        lines.spawn((MonLabel(index,true),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                                    }
+                                });
+                                info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
+                                    track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
+                                });
+                                // WS-7: your own Pokemon's experience bar (the fill is HpBar(EXP_BARS + battler), drawn with the HP bars); a
+                                // double battle's right battler has one too.
+                                if own {
+                                    info.spawn((Node{width:percent(100),height:px(super::ui_tokens::EXP_BAR_H),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
+                                        track.spawn((HpBar(EXP_BARS + index),Node{width:percent(0),height:percent(100),..default()},BackgroundColor(super::ui_tokens::SKY),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
+                                    });
                                 }
-                                line.spawn((MonLabel(index,false),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
-                                line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(0),margin:UiRect::top(px(super::ui_tokens::BATTLE_BADGE_LINE/2.)),flex_shrink:0.,align_items:AlignItems::Center,..default()}));
                             });
-                            if index == 0 {
-                                lines.spawn((MonLabel(index,true),Node{height:px(super::ui_tokens::BATTLE_BADGE_LINE),..default()},Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
-                            }
                         });
-                        info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
-                            track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
-                        });
-                        // WS-7: your own Pokemon's experience bar (the fill is HpBar(2), drawn with the HP bars).
-                        if index == 0 {
-                            info.spawn((Node{width:percent(100),height:px(super::ui_tokens::EXP_BAR_H),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
-                                track.spawn((HpBar(2),Node{width:percent(0),height:percent(100),..default()},BackgroundColor(super::ui_tokens::SKY),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
-                            });
-                        }
-                    });
+                    }
                 });
             }
         });
@@ -1571,7 +1693,7 @@ pub(super) fn draw(
         Query<(&KeyText, &mut Text), (Without<ButtonLabel>, Without<MonLabel>, Without<Log>, Without<Status>, Without<Header>, Without<Subtitle>)>,
         Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>)>,
         // The status badges (BL-3224): the slots, and what each shows now.
-        (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; 8]>, Query<(Entity, &BadgeSlot)>),
+        (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; CHOOSER_BADGES + 6]>, Query<(Entity, &BadgeSlot)>),
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
@@ -1658,10 +1780,11 @@ pub(super) fn draw(
     // when ready while retaining stable text shaping between actions.
     if screen.active {
         for (img, mut node) in &mut images {
-            let name = &screen.battle.mons[img.0].species;
-            let image = if p.pokemon_models && super::models::preview_ready(&models, img.0, name) {
+            // A double battle's second pair has no model to draw a portrait from until its stage (R-2 D-9): the flat picture stands.
+            let Some(name) = screen.battle.mons.get(img.0).map(|m| &m.species) else { continue };
+            let image = if img.0 < 2 && p.pokemon_models && super::models::preview_ready(&models, img.0, name) {
                 previews.images[img.0].clone()
-            } else { server.load(sprite_path(name, img.0 == 1)) };
+            } else { server.load(sprite_path(name, img.0 % 2 == 1)) };
             if node.image != image { node.image = image; }
         }
     }
@@ -1792,7 +1915,8 @@ pub(super) fn draw(
     // shows the battle's own.
     let lesson = screen.demo.is_some();
     let shown = |side: usize| {
-        let m = &screen.battle.mons[side];
+        // A card the battle has no battler for is hidden; its numbers are never read.
+        let m = &screen.battle.mons[side.min(screen.battle.mons.len() - 1)];
         match director.player.box_of(side).filter(|_| director.directing()) {
             Some(b) => (b.name.clone(), b.level, b.hp, b.max, firered_native_prototype::battle::status_label_of(b.status)),
             None => (m.name.clone(), m.level, m.hp, m.stats[0], m.status_label()),
@@ -1807,12 +1931,12 @@ pub(super) fn draw(
     // The status shows as a badge in its slot (the one part the menus' cards use), drawn again only when it changes.
     for (slot_entity, slot) in &badge_slots {
         // Slots 0 and 1 are the battle boxes; 2 and up the team chooser's rows (a fainted one is FNT, not a word).
-        let want = if slot.0 < 2 {
+        let want = if slot.0 < CHOOSER_BADGES {
             shown(slot.0).4
         } else {
-            session.state.party.get(slot.0 - 2).and_then(|m| if m.hp == 0 { Some("FNT") } else { firered_native_prototype::battle::status_label_of(m.status) })
+            session.state.party.get(slot.0 - CHOOSER_BADGES).and_then(|m| if m.hp == 0 { Some("FNT") } else { firered_native_prototype::battle::status_label_of(m.status) })
         };
-        let height = if slot.0 < 2 { super::ui_tokens::BATTLE_BADGE_H } else { super::ui_tokens::CHOOSER_BADGE_H };
+        let height = if slot.0 < CHOOSER_BADGES { super::ui_tokens::BATTLE_BADGE_H } else { super::ui_tokens::CHOOSER_BADGE_H };
         if badge_shown[slot.0] != Some(want) {
             badge_shown[slot.0] = Some(want);
             commands.entity(slot_entity).despawn_related::<Children>();
@@ -1822,12 +1946,16 @@ pub(super) fn draw(
         }
     }
     // The experience bar: the director's fill while it plays one, else your Pokemon's own.
-    let exp = director.player.exp_bar.filter(|_| director.directing()).unwrap_or_else(|| {
-        let m = &screen.battle.mons[0];
-        screen.data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&m.species)).map_or((0, 1), |i| m.exp_bar(&screen.data, i))
-    });
+    // (A double battle's right battler has its own: the director's fill is for the battler it names.)
+    let exp = |b: usize| {
+        director.player.exp_bar.filter(|_| director.directing() && director.player.exp_side == b).unwrap_or_else(|| {
+            let m = &screen.battle.mons[b.min(screen.battle.mons.len() - 1)];
+            screen.data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&m.species)).map_or((0, 1), |i| m.exp_bar(&screen.data, i))
+        })
+    };
     for (bar, mut node, mut colour) in &mut bars {
-        if bar.0 == 2 {
+        if bar.0 >= EXP_BARS {
+            let exp = exp(bar.0 - EXP_BARS);
             node.width = percent(100. * exp.0 as f32 / exp.1.max(1) as f32);
             continue;
         }
@@ -1876,7 +2004,11 @@ pub(super) fn draw(
         };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
         format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
-    })).or(bag_prompt);
+    })).or(bag_prompt).or_else(|| {
+        // A double battle's command bar: whose command it is, or whom the move is aimed at (R-2 D-8).
+        let (back, pick) = (n(Gb::East), n(Gb::South));
+        if screen.integrated && director.choosing() { screen.double_question(ui, back, pick) } else { None }
+    });
     for mut text in &mut log {
         text.0 = if screen.integrated {
             // The one message being said now (FireRed's printstring clears the window for each message: battle_message.c
@@ -1899,6 +2031,9 @@ pub(super) fn draw(
             String::new()
         } else if screen.integrated && !director.choosing() {
             // The director plays the lines and returns by itself.
+            String::new()
+        } else if screen.battle.double && screen.battle.winner.is_none() {
+            // A double battle asks in the battle text (the prompt above), not here.
             String::new()
         } else if screen.battle.winner.is_some() {
             if screen.battle.caught {
@@ -2291,6 +2426,177 @@ mod tests {
         assert!(text.contains("HP 20/31") && text.contains("ATTACK 11") && text.contains("DEFENSE 12"), "{text}");
         assert!(text.contains("SP. ATK 14") && text.contains("SP. DEF 15") && text.contains("SPEED 13"), "{text}");
         assert!(text.contains("Lv10") && text.contains("MOVES"), "{text}");
+    }
+
+    /// R-2 D-8: a double battle's four cards (two a side, one above the other) stand inside the 255 px row, at 1280x720 and 1920x1080, on
+    /// the flat panel and over the stage, and no text of a card is clipped: the widest name line (the longest kind's name, or
+    /// the widest ten letters of a nickname on the flat panel, at "Lv. 100", with its status badge) and the HP line, measured in
+    /// the game's own font at the card's size, fit the room the card's text has; the picture and the card's lines fit its height; and two
+    /// cards with their gap are no taller than the row. (The numbers are `card_geometry`'s, the ones the stage's `hud_style` applies;
+    /// the row is `ROW_H`, which `setup` spawns.)
+    #[test]
+    fn a_double_battles_four_cards_fit_the_row_and_clip_no_text() {
+        use super::{card_geometry, ROW_H};
+        use crate::ui_tokens as t;
+        let faces: Vec<ttf_parser::Face> = [t::POPPINS_MEDIUM, t::POPPINS_BOLD].iter().map(|f| ttf_parser::Face::parse(f, 0).unwrap()).collect();
+        // The wider of the two weights, whichever the UI draws with.
+        let width = |text: &str, size: f32| -> f32 {
+            faces
+                .iter()
+                .map(|face| text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0., f32::from)).sum::<f32>() / f32::from(face.units_per_em()) * size)
+                .fold(0., f32::max)
+        };
+        let rules = firered_native_prototype::battle::Data::source();
+        let longest_kind = rules.species.iter().map(|s| s.name.to_uppercase()).max_by(|a, b| width(a, 22.).total_cmp(&width(b, 22.))).unwrap();
+        let ten_widest = "W".repeat(10);
+        let badge = t::BATTLE_BADGE_H * t::BADGE_ASPECT;
+        // A card's lines: the name line (the name, the level, the badge after it, a gap of 10), the HP line of the player's, the HP bar,
+        // the experience bar, and the 12 px between those blocks (setup's `info`).
+        let name_line = |name: &str| width(&format!("{name}  Lv. 100"), 22.) + 10. + badge;
+        let hp_line = width("HP  999 / 999", 22.);
+        let own_content_h = 2. * t::BATTLE_BADGE_LINE + 12. + 12. + 12. + t::EXP_BAR_H;
+        let foe_content_h = t::BATTLE_BADGE_LINE + 12. + 12.;
+        for (w, h) in [(1280., 720.), (1920., 1080.)] {
+            let _ = h;
+            // The flat panel: 28 px of padding each side of the panel, 24 px between the halves.
+            let flat = card_geometry(false, true);
+            let half = (w - 2. * 28. - 24.) / 2.;
+            let info = half - 2. * flat.pad - flat.image - 16.;
+            assert!(name_line(&longest_kind) <= info, "{w}: {longest_kind} Lv. 100 and its badge need {} of the {info} the flat card's text has", name_line(&longest_kind));
+            assert!(name_line(&ten_widest) <= info, "{w}: a nickname of ten wide letters needs {} of {info}", name_line(&ten_widest));
+            assert!(hp_line <= info, "{w}: the HP line needs {hp_line} of {info}");
+            let card_h = (ROW_H - flat.gap) / 2.;
+            assert!(2. * card_h + flat.gap <= ROW_H + 0.001, "two cards and their gap stand in the row");
+            assert!(flat.image <= card_h - 2. * flat.pad + 0.001, "the {} px picture fits the {card_h} px card's inside", flat.image);
+            assert!(own_content_h <= card_h - 2. * flat.pad + 0.001, "the player's card's lines ({own_content_h}) fit the card's inside ({})", card_h - 2. * flat.pad);
+            assert!(foe_content_h <= own_content_h);
+            // Over the stage: the compact cards, 360 wide, no picture; two a side, the stack no taller than the row.
+            let stage = card_geometry(true, true);
+            let inside = 360. - 2. * stage.pad;
+            assert!(name_line(&longest_kind) <= inside, "{w}: {longest_kind} Lv. 100 and its badge need {} of the {inside} the stage card's text has", name_line(&longest_kind));
+            assert!(hp_line <= inside, "the stage card's HP line");
+            let stack = 2. * (own_content_h + 2. * stage.pad) + stage.gap;
+            assert!(stack <= ROW_H, "{w}: the player's two stage cards ({stack}) stand inside the {ROW_H} px row");
+            // The two halves, side by side, and nothing else in the row: the stage's cards leave the middle to the stage.
+            assert!(2. * 360. + 2. * 20. < w, "{w}: both halves of cards fit across the window");
+        }
+        // A single battle's cards are what they were: 192 px pictures, 16 px padding on the panel; 12 px over the stage.
+        assert_eq!((card_geometry(false, false).image, card_geometry(false, false).pad, card_geometry(true, false).pad), (192., 16., 12.));
+    }
+
+    /// R-2 D-8: the cards are built as the layout says: two halves, the left battler's card above the right's, in the row of `ROW_H`; the
+    /// battle of two shows the first card of each half, a double all four, a place left empty none, and the battler choosing has its
+    /// card outlined (the target marker's card in the marker's colour).
+    #[test]
+    fn the_cards_follow_the_battle_and_outline_the_battler_choosing() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.insert_resource(super::Screen::new(true));
+        app.insert_resource(super::super::battle_director::Director::default());
+        app.add_systems(Update, super::cards);
+        app.update();
+        let shown = |app: &mut App| -> [Display; 4] {
+            let world = app.world_mut();
+            let mut q = world.query::<(&super::CardPart, &Node)>();
+            let mut out = [Display::Flex; 4];
+            for (part, node) in q.iter(world) {
+                if let super::CardPart::Card(b) = part {
+                    out[*b] = node.display;
+                }
+            }
+            out
+        };
+        let outlines = |app: &mut App| -> [Color; 4] {
+            let world = app.world_mut();
+            let mut q = world.query::<(&super::CardPart, &Outline)>();
+            let mut out = [Color::NONE; 4];
+            for (part, o) in q.iter(world) {
+                if let super::CardPart::Card(b) = part {
+                    out[*b] = o.color;
+                }
+            }
+            out
+        };
+        // The halves hold the cards by battler: the player's (0, 2), then the foe's (1, 3), in the row.
+        {
+            let world = app.world_mut();
+            let mut parts = world.query::<(Entity, &super::CardPart, Option<&ChildOf>)>();
+            let rows: Vec<Entity> = parts.iter(world).filter(|(_, p, _)| **p == super::CardPart::Row).map(|(e, ..)| e).collect();
+            assert_eq!(rows.len(), 1);
+            for (side, cards) in [(0usize, [0usize, 2]), (1, [1, 3])] {
+                let half = parts.iter(world).find(|(_, p, _)| **p == super::CardPart::Half(side)).map(|(e, _, parent)| (e, parent.map(ChildOf::parent))).unwrap();
+                assert_eq!(half.1, Some(rows[0]), "half {side} is in the row");
+                for b in cards {
+                    let parent = parts.iter(world).find(|(_, p, _)| **p == super::CardPart::Card(b)).and_then(|(_, _, parent)| parent.map(ChildOf::parent));
+                    assert_eq!(parent, Some(half.0), "card {b} stands in half {side}");
+                }
+            }
+            let row = world.get::<Node>(rows[0]).unwrap();
+            assert_eq!(row.height, px(super::ROW_H));
+        }
+        assert_eq!(shown(&mut app), [Display::Flex, Display::Flex, Display::None, Display::None], "a single battle: its two cards");
+        // A double battle: the Twins as the field builds them.
+        let rules = app.world().resource::<super::Screen>().data.clone();
+        let core = firered_native_prototype::core::Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let make = |name: &str, rng: &mut firered_native_prototype::core::Rng| {
+            let id = core.ids[&format!("SPECIES_{}", name.to_uppercase())];
+            firered_native_prototype::core::Pokemon::create(&core, rng, id, 20, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap()
+        };
+        let mon = |name: &str, rng: &mut firered_native_prototype::core::Rng| firered_native_prototype::battle::Mon::from_pokemon(&rules, &core, &make(name, rng)).unwrap();
+        let mine = vec![mon("Pidgey", &mut rng), mon("Pikachu", &mut rng)];
+        let foes = vec![mon("Clefairy", &mut rng), mon("Jigglypuff", &mut rng)];
+        let battle = firered_native_prototype::battle::Battle::from_double(&rules, mine, foes, 5).unwrap();
+        {
+            let mut screen = app.world_mut().resource_mut::<super::Screen>();
+            screen.battle = battle;
+            screen.integrated = true;
+        }
+        app.update();
+        assert_eq!(shown(&mut app), [Display::Flex; 4], "a double battle: four cards");
+        assert_eq!(outlines(&mut app), [Color::NONE; 4], "nobody is choosing yet");
+        // Battler 0 chooses: its card is outlined; a move with a target to pick puts the marker on the foe's card, then the partner's.
+        {
+            let mut screen = app.world_mut().resource_mut::<super::Screen>();
+            screen.double_begin();
+            assert_eq!(screen.acting(), Some(0));
+            let name = screen.battle.mons[0].name.clone();
+            assert!(screen.double_question(false, "B", "A").unwrap().starts_with(&format!("What will {name} do?")), "{:?}", screen.double_question(false, "B", "A"));
+            assert_eq!(screen.marked(), None);
+        }
+        app.update();
+        assert_eq!(outlines(&mut app), [super::ACTOR_OUTLINE, Color::NONE, Color::NONE, Color::NONE], "battler 0's card is outlined");
+        // The place of battler 3 is left empty (B-8): its card is hidden, once the director is not showing a turn.
+        {
+            let mut screen = app.world_mut().resource_mut::<super::Screen>();
+            screen.battle.absent[3] = true;
+        }
+        app.update();
+        assert_eq!(shown(&mut app), [Display::Flex, Display::Flex, Display::Flex, Display::None], "an empty place shows no card");
+        // The marker's card has its own colour while a move is aimed.
+        {
+            let mut screen = app.world_mut().resource_mut::<super::Screen>();
+            screen.battle.absent[3] = false;
+            if let Some(p) = screen.double_pick.as_mut() {
+                p.aiming = Some((0, 1, vec![2, 3, 1]));
+            }
+            assert_eq!(screen.marked(), Some(1));
+            let question = screen.double_question(false, "B", "A").unwrap();
+            assert!(question.contains(&screen.battle.mons[1].name), "{question}");
+        }
+        app.update();
+        assert_eq!(outlines(&mut app), [super::ACTOR_OUTLINE, super::TARGET_OUTLINE, Color::NONE, Color::NONE], "the marker is on the foe's card");
+        {
+            let mut screen = app.world_mut().resource_mut::<super::Screen>();
+            if let Some(p) = screen.double_pick.as_mut() {
+                p.aiming = Some((0, 2, vec![2, 3, 1]));
+            }
+        }
+        app.update();
+        assert_eq!(outlines(&mut app), [super::ACTOR_OUTLINE, Color::NONE, super::TARGET_OUTLINE, Color::NONE], "the marker is on the partner's card");
     }
 
     /// D-467: the bar's labels are one size for every cell: 18 while the longest fits its cell, a point smaller at a time until it

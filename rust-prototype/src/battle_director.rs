@@ -187,12 +187,12 @@ pub(super) fn string_sounds(id: &str) -> Vec<String> {
 /// The pan of a battler's sound effects (PlayerHandlePlaySE / OpponentHandlePlaySE: SOUND_PAN_ATTACKER -64 for the
 /// player's side, SOUND_PAN_TARGET 63 for the other; SE_FAINT the same in each controller's faint).
 pub(super) fn effect_pan(side: usize) -> i32 {
-    if side == 0 { -64 } else { 63 }
+    if side & 1 == 0 { -64 } else { 63 }
 }
 
 /// FireRed's pan for a side's cries (battle_controller_player.c -25, battle_controller_opponent.c 25).
 fn side_pan(side: usize) -> i32 {
-    if side == 0 { -25 } else { 25 }
+    if side & 1 == 0 { -25 } else { 25 }
 }
 
 /// ShouldPlayNormalMonCry (battle_gfx_sfx_util.c 1045): a Pokemon with a status condition, or whose HP bar is yellow
@@ -786,7 +786,9 @@ pub(super) struct Player {
     pub view: Option<View>,
     /// What each side's battle box shows: the Pokemon, its HP, its status icon. `None` until the director has set
     /// it, and then the screen shows the battle's own.
-    pub boxes: [Option<BoxMon>; 2],
+    /// A double battle has four (FireRed's battler numbers: 0 player left, 1 foe left, 2 player right, 3 foe right); a single
+    /// battle only the first two.
+    pub boxes: [Option<BoxMon>; 4],
     /// The sounds asked for and not yet handed to the sound player (W-3), and those due later (seconds left).
     pub sounds: Vec<Ask>,
     later: Vec<(f32, Ask)>,
@@ -814,9 +816,19 @@ pub(super) struct Player {
     pub demo: bool,
     /// The experience bar while the director fills it: (the experience within the level, the level's span).
     pub exp_bar: Option<(u32, u32)>,
+    /// The battler whose card the experience bar above is for: 0, or 2 in a double battle.
+    pub exp_side: usize,
 }
 
 /// The experience bar as it stood before the turn's first fill: its start and its size (None: the turn gives no experience).
+/// The battler the turn's first experience fill is for.
+fn exp_side_of(beats: &[Beat]) -> Option<usize> {
+    beats.iter().find_map(|b| match b {
+        Beat::ExpFill { side, .. } => Some(*side),
+        _ => None,
+    })
+}
+
 fn exp_bar_before(beats: &[Beat]) -> Option<(u32, u32)> {
     beats.iter().find_map(|b| match b {
         Beat::ExpFill { from, max, .. } => Some((*from, *max)),
@@ -832,6 +844,7 @@ impl Player {
     pub fn begin(&mut self, beats: Vec<Beat>) {
         *self = Self::default();
         self.exp_bar = exp_bar_before(&beats);
+        self.exp_side = exp_side_of(&beats).unwrap_or(0);
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
     }
@@ -930,7 +943,10 @@ impl Player {
         for side in battle.battlers() {
             let m = &battle.mons[side];
             self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
-            self.balls[side] = m.poke_ball;
+            // The stage's ball and spots are for two battlers (the second pair's are R-2 D-9's).
+            if let Some(ball) = self.balls.get_mut(side) {
+                *ball = m.poke_ball;
+            }
         }
     }
     /// How long a send-out on `side` lasts, from its start (the line's, or the switch's) to the Pokemon standing: the
@@ -1349,6 +1365,7 @@ impl Player {
                 let now = (self.t * 60.) as u32;
                 let value = show::exp_bar_value(*max, *from, *to, now.saturating_sub(13));
                 self.exp_bar = Some((value, *max));
+                self.exp_side = *side;
                 let fill_end = 13 + (0..100_000).find(|f| show::exp_bar_value(*max, *from, *to, *f) == *to).unwrap_or(0);
                 if now >= fill_end && ((before * 60.) as u32) < fill_end {
                     self.sounds.push(Ask::Stop("exp"));
@@ -1492,6 +1509,7 @@ impl Player {
         // move, the faint and the line (BL-3272: FireRed's order is the attack, the faint, then the experience).
         if let Some(bar) = exp_bar_before(&beats) {
             self.exp_bar = Some(bar);
+            self.exp_side = exp_side_of(&beats).unwrap_or(0);
         }
         self.queue.extend(beats);
     }
@@ -1607,7 +1625,9 @@ pub(super) fn run(
         let added = if changed { new_since(&screen.battle.show_events(), screen.battle.log_starts, d.seen, d.starts_seen) } else { None };
         if let Some(mut new) = added {
             // A double battle's second pair has no place on this stage yet (R-2 D-9): what is shown of it is left out, its lines stay.
-            new.retain(|e| !e.is_beyond_two_battlers());
+            // Its cards' numbers are the exception (R-2 D-8): a bar, an HP number, a status icon and an experience fill only change a
+            // battle box, which the HUD draws for all four.
+            new.retain(|e| !e.is_beyond_two_battlers() || e.only_changes_a_box());
             d.seen = screen.battle.show_len();
             d.starts_seen = screen.battle.log_starts;
             // A move waiting to be learned keeps the battle open for its question (BL-2967).
@@ -1767,7 +1787,7 @@ fainted!".into(), id: None },
     /// that never answers, so each act ends short), with what each side's box shows.
     fn sounds_of(events: Vec<ShowEvent>, boxes: [Option<BoxMon>; 2]) -> Vec<Ask> {
         let mut p = Player::default();
-        p.boxes = boxes;
+        p.boxes = four(boxes);
         p.queue.extend(turn_beats(&events, false, "PIDGEY", true));
         let mut asked = Vec::new();
         for _ in 0..2400 {
@@ -1781,7 +1801,7 @@ fainted!".into(), id: None },
     fn opening_sounds(beats: Vec<Beat>, boxes: [Option<BoxMon>; 2]) -> Vec<Ask> {
         let mut p = Player::default();
         p.queue.extend(beats);
-        p.boxes = boxes;
+        p.boxes = four(boxes);
         let mut asked = Vec::new();
         for _ in 0..2400 {
             p.step(1. / 60., p.waiting_for_button(), false);
@@ -1815,7 +1835,7 @@ fainted!".into(), id: None },
         use crate::sound_proof::Moment;
         let data = firered_native_prototype::core::Data::source();
         let mut p = Player::default();
-        p.boxes = boxes;
+        p.boxes = four(boxes);
         p.queue.extend(beats);
         let mut sounds = firered_native_prototype::sound::Sounds::new(None);
         let (mut timeline, mut seen) = (Vec::new(), 0);
@@ -1908,7 +1928,7 @@ fainted!".into(), id: None },
         let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 20, 20, 0)];
         assert_eq!(hooks(&sounds_of(vec![bar(1, 20, 2)], boxes.clone())), Vec::<&str>::new(), "the foe's bar");
         let mut p = Player::default();
-        p.boxes = boxes;
+        p.boxes = four(boxes);
         p.queue.extend(turn_beats(&[bar(0, 20, 3)], false, "PIDGEY", true));
         p.queue.extend(turn_beats(&[bar(0, 3, 15)], true, "PIDGEY", true));
         let mut asked = Vec::new();
@@ -1921,7 +1941,7 @@ fainted!".into(), id: None },
         }
         assert_eq!(asked, [Ask::Hook("hp.low"), Ask::Stop("hp.low")]);
         let mut p = Player::default();
-        p.boxes = [mon(0, "Bulbasaur", 20, 20, 0), None];
+        p.boxes = four([mon(0, "Bulbasaur", 20, 20, 0), None]);
         p.queue.extend(turn_beats(&[bar(0, 20, 2)], true, "PIDGEY", true));
         let mut asked = Vec::new();
         for _ in 0..1200 {
@@ -1960,7 +1980,7 @@ fainted!".into(), id: None },
         let mut p = Player::default();
         p.begin(vec![Beat::Choose]);
         p.step(0.01, false, false);
-        p.boxes = [mon(0, "charmander", 20, 20, 0), mon(1, "pidgey", 20, 20, 0)];
+        p.boxes = four([mon(0, "charmander", 20, 20, 0), mon(1, "pidgey", 20, 20, 0)]);
         p
     }
 
@@ -2129,6 +2149,11 @@ fainted!".into(), id: None },
 
     fn hooks(asked: &[Ask]) -> Vec<&'static str> {
         asked.iter().filter_map(|a| match a { Ask::Hook(h) | Ask::HookAt(h, _) => Some(*h), _ => None }).collect()
+    }
+    /// A single battle's two boxes as the player holds them (a double battle has four).
+    fn four(two: [Option<BoxMon>; 2]) -> [Option<BoxMon>; 4] {
+        let [a, b] = two;
+        [a, b, None, None]
     }
     fn mon(side: usize, species: &str, hp: u16, max: u16, status: u32) -> Option<BoxMon> {
         Some(BoxMon { side, name: species.to_uppercase(), species: species.into(), level: 10, hp, max, status })

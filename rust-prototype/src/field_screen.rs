@@ -1330,6 +1330,26 @@ pub(super) fn begin_trainer_battle_for_smoke(
     Ok(())
 }
 
+/// The battle-flow smoke's double battle (R-2 D-8's pictures): started as the trainerbattle of mode 4 would start it, the left foe on
+/// 1 HP so the first move empties its place.
+pub(super) fn begin_double_battle_for_smoke(
+    trainer: u16,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
+    field.vm = Some(Vm::start(&field.data, "EventScript_Return")?);
+    field.selected = 0;
+    field.waiting = Some(Host::TrainerBattle { mode: 4, trainer, flags: 0 });
+    field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
+    simulation.game.script_locked = true;
+    start_double_battle(field, battle, session, trainer)?;
+    battle.battle.ground = rule_ground(simulation);
+    battle.battle.mons[1].hp = 1;
+    Ok(())
+}
+
 /// The old man's lesson smoke (BL-3248): a script started as an object's script is, the player where he stands.
 pub(super) fn begin_script_for_smoke(label: &str, field: &mut Field, simulation: &mut Simulation) -> Result<(), String> {
     field.vm = Some(Vm::start(&field.data, label)?);
@@ -7762,9 +7782,33 @@ mod twins_battle_tests {
             let Some(pick) = screen.double_pick.clone() else { continue };
             if pick.aiming.is_some() {
                 let mut screen = app.world_mut().resource_mut::<Screen>();
+                // R-2 D-8: the marker starts on a foe, goes to the partner and back with the arrows (and so does the question's word).
+                if turns == 0 {
+                    let arrow = |screen: &mut Screen, key: KeyCode| {
+                        let mut keys = ButtonInput::<KeyCode>::default();
+                        keys.press(key);
+                        assert!(screen.double_keys(&keys));
+                    };
+                    let first = screen.marked().expect("a marker while a target is picked");
+                    assert_eq!(first % 2, 1, "the marker starts on a foe, not on the partner");
+                    arrow(&mut screen, KeyCode::ArrowRight);
+                    let moved = screen.marked().unwrap();
+                    assert_eq!((moved % 2, moved), (0, pick.battler ^ 2), "the marker is on the partner");
+                    assert!(screen.double_question(false, "B", "A").unwrap().contains(&screen.battle.mons[moved].name));
+                    arrow(&mut screen, KeyCode::ArrowLeft);
+                    assert_eq!(screen.marked(), Some(first), "the marker is back on the foe");
+                }
                 confirm(&mut screen);
                 turns += 1;
             } else {
+                // R-2 D-8: the prompt names the battler choosing (FireRed's "What will X do?"), and that battler's card is the outlined one.
+                {
+                    let screen = app.world().resource::<Screen>();
+                    let name = &screen.battle.mons[pick.battler].name;
+                    assert!(screen.double_question(false, "B", "A").is_some_and(|q| q.starts_with(&format!("What will {name} do?"))), "battler {}: {:?}", pick.battler, screen.double_question(false, "B", "A"));
+                    assert_eq!(screen.acting(), Some(pick.battler));
+                    assert_eq!(screen.marked(), None);
+                }
                 act(&mut app, Action::Move(0));
             }
         }
