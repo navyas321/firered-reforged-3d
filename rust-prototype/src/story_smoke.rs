@@ -942,6 +942,11 @@ pub(super) fn drive(
                 if sm.act_t % 600 == 1 {
                     sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell));
                 }
+                // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
+                if person_now(&field, &at.map, "CutTree", at.cell).is_some() {
+                    let here = at.map.clone();
+                    talk(sm, &s, &at, &here, "CutTree", &mut keys, &p);
+                }
             }
         },
         Act::Talk(map, script) => {
