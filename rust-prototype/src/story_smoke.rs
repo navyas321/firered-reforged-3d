@@ -204,7 +204,7 @@ const SHOES_FIRERED: &[Beat] = &[
     Beat {
         name: "FireRed original: B runs after the aide",
         reached: |w| w.sprint.len() >= SPRINT_STEPS && w.sprint.iter().all(|t| *t == 8) && w.s.game.running_shoes,
-        acts: &[Act::Sprint("route3", None)],
+        acts: &[Act::Sprint("pewter", Some((28, 19)))], // back west from where the aide left him (Route 3)
     },
 ];
 
