@@ -83,6 +83,7 @@ mod motion_probe;
 mod grass_smoke;
 mod roaming;
 mod shiny_sparkle;
+mod size_aura;
 mod roam_smoke;
 mod walk_stills;
 mod script_stills;
@@ -1365,6 +1366,7 @@ fn main() {
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
+        .add_systems(Update, size_aura::field_auras.after(roaming::update))
         .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
         .init_resource::<pc_screen::PcDraw>()
@@ -1782,6 +1784,12 @@ fn input(
         if pick == Some(KeyCode::F32) {
             let mut r = session.state.rules();
             r.regional_forms = Some(!r.regional_forms());
+            session.state.rules = Some(r);
+        }
+        // WILD SIZE AND AURA (SZ-6): wild Pokemon in five sizes with an aura on the largest and smallest, or every one average.
+        if pick == Some(KeyCode::F35) {
+            let mut r = session.state.rules();
+            r.wild_size = Some(!r.wild_size());
             session.state.rules = Some(r);
         }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.

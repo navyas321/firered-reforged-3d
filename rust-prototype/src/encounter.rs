@@ -218,6 +218,11 @@ pub fn create_land_mon(
         state.trainer_id,
     )?;
     owe_unclaimed_moves(data, &mut mon, state.rules().split);
+    // SZ-1, SZ-6: under the rules' WILD POKeMON'S SIZE AND AURA a wild Pokemon rolls its height scalar as it is made (from its own
+    // numbers, so the game's random sequence is not touched); without it every wild Pokemon is average.
+    if state.rules().wild_size() {
+        mon.size = crate::size::roll(mon.personality, mon.ot_id);
+    }
     Ok(mon)
 }
 
@@ -477,6 +482,26 @@ mod tests {
         assert!(create_land_mon(&core, &mut state, "UNOWN", 4).is_err());
         assert!(create_land_mon(&core, &mut state, "MISSING", 4).is_err());
         assert_eq!(state.rng.calls, before);
+    }
+
+    /// SZ-1, SZ-6: a wild Pokemon rolls its height scalar as it is made under the rules' WILD SIZE AND AURA, mostly average with the ends
+    /// rare, and is average without it; the rule changes nothing else about it and takes nothing from the game's random numbers.
+    #[test]
+    fn a_wild_pokemon_rolls_its_size_under_the_rule_and_is_average_without_it() {
+        use crate::size::{AVERAGE, Class};
+        let core = crate::core::Data::source();
+        let make = |wild_size: bool| {
+            let mut state = crate::core::State::new(&core, 42, 1234);
+            state.rules = Some(crate::core::Rules { wild_size: Some(wild_size), ..crate::core::Rules::modern() });
+            let mons: Vec<_> = (0..400).map(|_| create_land_mon(&core, &mut state, "Pidgey", 4).unwrap()).collect();
+            (mons, state.rng.calls)
+        };
+        let ((on, on_calls), (off, off_calls)) = (make(true), make(false));
+        assert_eq!(on_calls, off_calls, "the game's random numbers are used as before");
+        assert!(off.iter().all(|m| m.size == AVERAGE), "without the rule every wild Pokemon is average");
+        assert!(on.iter().zip(&off).all(|(a, b)| (a.personality, a.ivs, a.moves) == (b.personality, b.ivs, b.moves)), "nothing else changes");
+        assert!(on.iter().any(|m| m.size != AVERAGE), "with it they differ");
+        assert!(on.iter().filter(|m| Class::of(m.size) == Class::Av).count() * 10 > on.len() * 7, "most are AV");
     }
 
     #[test]

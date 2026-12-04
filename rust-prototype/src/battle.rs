@@ -471,6 +471,10 @@ pub struct Mon {
     pub ot_id: u32,
     #[serde(skip)]
     pub ot_name: Option<String>,
+    /// SZ-1: its height scalar (size.rs), 128 (average) for one made for the battle (a trainer's); a wild one's decides the experience it
+    /// is worth (SZ-5) and the size it is drawn at (SZ-3).
+    #[serde(skip)]
+    pub size: u8,
     /// Cmd_getmoneyreward: a participating holder doubles trainer prize money.
     pub double_prize: bool,
     /// gDisableStructs[].mimickedMoves: the slots MIMIC filled this battle. Their move and PP are the battle's
@@ -627,6 +631,7 @@ impl Mon {
             // SH-2: a Pokemon made for a battle (a trainer's) is never shiny, as OT_ID_RANDOM_NO_SHINY makes it (pokemon.c 1775-1800).
             ot_id: if crate::core::shiny_value(0, personality) >= crate::core::SHINY_ODDS_MODERN { 0 } else { 0x8000_0000 },
             ot_name: None,
+            size: crate::size::AVERAGE,
         })
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -782,6 +787,7 @@ impl Mon {
             smoke_ball,
             ot_id: pokemon.ot_id,
             ot_name: pokemon.ot_name.clone(),
+            size: pokemon.size,
             double_prize,
             mimicked: 0,
             sketched: 0,
@@ -4295,6 +4301,8 @@ impl Battle {
             .position(|s| s.name.eq_ignore_ascii_case(&self.mons[0].species))
             .unwrap_or(0);
         let base_exp = data.species[rival_idx].exp_yield * self.mons[1].level as u32 / 7;
+        // SZ-5: a wild Pokemon's size is worth more (1.5 times for S and L, 4 times for XS and XL); a trainer's is always average.
+        let base_exp = if self.is_wild { crate::size::exp_for(base_exp, self.mons[1].size) } else { base_exp };
         let standing = self.benched_standing + u32::from(self.mons[0].hp > 0);
         // The held items of Cmd_getexp and MonGainEVs on the new engine's battles (D-275; today's rules are not
         // patched, D-221): EXP SHARE (its holders on the team share half), LUCKY EGG, MACHO BRACE, and the EV caps.
@@ -5633,6 +5641,43 @@ mod tests {
         let before = beaten.mons[0].experience;
         beaten.resolve_faint(&d, 0);
         assert_eq!(beaten.mons[0].experience - before, gain, "a catch is worth a defeat");
+    }
+
+    /// SZ-5, SZ-8: a wild Pokemon's size is worth more experience when it is defeated or, under Modern, caught: 1.5 times for S and L, 4 times for
+    /// XS and XL, the plain amount for AV; a trainer's Pokemon never counts its scalar.
+    #[test]
+    fn a_wild_pokemon_s_size_changes_its_experience() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        let caught = |size: u8| {
+            let mut weak = foe.clone();
+            (weak.size, weak.hp, weak.status) = (size, 1, 2);
+            let mut b = Battle::wild(&d, me.clone(), weak, 255, 7);
+            b.modern_catch = true;
+            let _ = b.catch(2).unwrap();
+            b.caught = true;
+            let before = b.mons[0].experience;
+            b.give_catch_exp(&d);
+            b.mons[0].experience - before
+        };
+        let plain = caught(crate::size::AVERAGE);
+        assert!(plain > 0);
+        assert_eq!(caught(250), plain * 4, "an XL");
+        assert_eq!(caught(3), plain * 4, "an XS");
+        assert_eq!((caught(220), caught(30)), (plain * 3 / 2, plain * 3 / 2), "an L and an S");
+        // Beaten, the same; a trainer's Pokemon of any scalar gives the plain amount.
+        let beaten = |size: u8, wild: bool| {
+            let mut foe = foe.clone();
+            (foe.size, foe.hp) = (size, 0);
+            let mut b = Battle::wild(&d, me.clone(), foe, 255, 7);
+            b.is_wild = wild;
+            let before = b.mons[0].experience;
+            b.resolve_faint(&d, 0);
+            b.mons[0].experience - before
+        };
+        assert_eq!(beaten(250, true), plain * 4);
+        assert_eq!(beaten(250, false), beaten(crate::size::AVERAGE, false), "a trainer's Pokemon is always average");
     }
 
     #[test]

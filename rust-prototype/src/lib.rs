@@ -12,6 +12,7 @@ pub mod added_items;
 pub mod added_moves;
 pub mod mega;
 pub mod shiny;
+pub mod size;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
