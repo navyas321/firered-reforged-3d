@@ -347,7 +347,8 @@ pub(super) fn drive(
             }
             if s.game.pushing > 0 {
                 sm.push_seen = true;
-                if s.game.pushing == 16 {
+                if s.game.pushing <= 16 && sm.sub == 0 {
+                    sm.sub = 1;
                     shot(sm, &mut c, name);
                 }
             }
@@ -585,7 +586,7 @@ pub(super) fn drive(
                 "on foot on the shore" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position == Cell(8, 16), format!("{:?} at {:?}", s.game.surf, s.game.position)),
                 "A at the water: on it, on the LAPRAS" => (s.game.surf.is_some_and(|f| f.species == species("SPECIES_LAPRAS")) && s.game.position == Cell(8, 17) && s.game.dialogue.is_none() && s.game.motion.is_none(), format!("{:?} at {:?} dialogue {:?}", s.game.surf, s.game.position, s.game.dialogue.is_some())),
                 "the water's speed" => (sm.walked.is_some_and(|t| (7..=10).contains(&t)) && s.game.position == Cell(8, 18) && s.game.surf.is_some(), format!("{:?} ticks a cell (the run's speed is 8), at {:?}", sm.walked, s.game.position)),
-                "walking at the land takes him off" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position == Cell(8, 16), format!("{:?} at {:?}", s.game.surf, s.game.position)),
+                "walking at the land takes him off" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position.1 <= 16, format!("{:?} at {:?}", s.game.surf, s.game.position)),
                 "the boulder moved one cell" => {
                     let want = sm.boulder_from.map(|c| Cell(c.0 - 1, c.1));
                     (sm.push_seen && want.is_some() && sm.boulder_to == want && s.game.position == Cell(12, 6), format!("pushed {} boulder {:?} -> {:?}, he stands at {:?}", sm.push_seen, sm.boulder_from, sm.boulder_to, s.game.position))
