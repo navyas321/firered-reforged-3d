@@ -59,7 +59,11 @@ impl Layout {
     }
     /// A battler's spot, by FireRed's number (a single battle has 0 and 1).
     pub(super) fn battler(self, b: usize) -> Vec3 {
-        self.frame.world(if self.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] })
+        self.frame.world(if self.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] }) + Vec3::Y * self.lift(b)
+    }
+    /// How far the ground under a place of the world's strip lies above the frame's origin (0 on the far stage).
+    fn lift(self, place: usize) -> f32 {
+        if self.frame == Frame::STAGE { 0. } else { battle_strip::lift(place) }
     }
     /// A person's spot: 0 RED, 1 the person the battle is with (behind the foe's left battler), 2 the second foe person (behind the
     /// foe's right one).
@@ -68,7 +72,7 @@ impl Layout {
             (false, i) => SINGLE_PEOPLE[i.min(1)],
             (true, 1) if !self.pair => DOUBLE_LONE_PERSON,
             (true, i) => DOUBLE_PEOPLE[i],
-        })
+        }) + Vec3::Y * self.lift(4 + i.min(3))
     }
     /// The point the foe's people stand around: the middle of the two, or the one.
     pub(super) fn foe_people(self) -> Vec3 {
@@ -1342,10 +1346,30 @@ pub(super) fn sync(
     if !state.decided {
         state.decided = true;
         state.world = world_frame(&p, &s, &scenery, &screen, &field);
+        battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
     }
     let versus = director.player.view == Some(super::battle_director::View::Versus);
     battle_strip::set(state.world.filter(|_| !versus));
     battle_strip::set_world_battle(state.world.is_some());
+}
+
+/// How far the ground under each place of the strip lies above the frame's origin (battlers 0 to 3, people 0 to 3), within a metre
+/// either way: every Pokemon and person stands on the ground under it, not on the origin's level.
+fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> [f32; 8] {
+    let layout = Layout { double: screen.battle.double, pair: screen.second_person(), frame };
+    let on = |local: Vec3| (scenery.ground(p.letsgo_scenery, &s.game.map, frame.world(local).x, frame.world(local).z) - frame.origin.y).clamp(-1., 1.);
+    let mut lifts = [0.; 8];
+    for b in 0..layout.count() {
+        lifts[b] = on(if layout.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] });
+    }
+    for i in 0..if layout.double { 3 } else { 2 } {
+        lifts[4 + i] = on(match (layout.double, i) {
+            (false, i) => SINGLE_PEOPLE[i.min(1)],
+            (true, 1) if !layout.pair => DOUBLE_LONE_PERSON,
+            (true, i) => DOUBLE_PEOPLE[i],
+        });
+    }
+    lifts
 }
 
 /// The strip of the world a battle at the player's place stands on (BS-2): the frame that lays the row on the ground RED stands on, turned
@@ -1455,7 +1479,7 @@ pub(super) fn clear_strip(
         }
         let rel = Vec2::new(t.translation.x - a.x, t.translation.z - a.z);
         let u = (rel.dot(along) / len2).clamp(0., 1.);
-        if (rel - along * u).length() < STRIP_CLEAR_HALF_WIDTH {
+        if (rel - along * u).length() < STRIP_CLEAR_NEAR - (STRIP_CLEAR_NEAR - STRIP_CLEAR_HALF_WIDTH) * u {
             c.entity(e).insert(Visibility::Hidden);
             hidden.push(e);
         }
@@ -1463,6 +1487,8 @@ pub(super) fn clear_strip(
 }
 /// Half the width of the strip the grass is cleared from, in metres (the row's own half width, with a little over).
 const STRIP_CLEAR_HALF_WIDTH: f32 = 1.8;
+/// And near the camera, where what stands in front of the lens is cleared in a wider way.
+const STRIP_CLEAR_NEAR: f32 = 3.0;
 /// How far round the far stage the versus set reaches (the camera stands 5.6 m from its middle, the foe's person 4.5 m the other way).
 const SET_RADIUS: f32 = 40.;
 

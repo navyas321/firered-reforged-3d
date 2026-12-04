@@ -56,6 +56,18 @@ impl Frame {
 
 /// Whether this battle stands on the world (the far stage is then used for the versus shot only): the field's own RED and the foe's person
 /// are not drawn, the stage has no scenery of its own.
+/// How far each place of a battle on the world stands above (or below) the frame's origin: the ground under it (battlers 0 to 3, then
+/// people 0 to 3), set when the frame is chosen; all zero on the far stage.
+static LIFTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+pub(super) fn set_lifts(lifts: [f32; 8]) {
+    for (b, v) in LIFTS.iter().zip(lifts) {
+        b.store(v.to_bits(), Ordering::Relaxed);
+    }
+}
+pub(super) fn lift(i: usize) -> f32 {
+    if WORLD.load(Ordering::Relaxed) { f32::from_bits(LIFTS[i.min(7)].load(Ordering::Relaxed)) } else { 0. }
+}
+
 static WORLD_BATTLE: AtomicBool = AtomicBool::new(false);
 pub(super) fn world_battle() -> bool {
     WORLD_BATTLE.load(Ordering::Relaxed)
@@ -105,6 +117,11 @@ pub(super) const HALF_WIDTH_DOUBLE: f32 = 2.8;
 pub(super) const LEVEL: f32 = 0.35;
 /// The most it may when no row is that level (a slope of a route: the row on its gentlest turn, the Pokemon a little above or below it).
 pub(super) const LEVEL_SLOPE: f32 = 0.5;
+/// A last turn for a narrow shelf of a route (a terrace of three cells, Route 4): a row of half the width on ground that steps up to
+/// a metre; the places stand each on the ground under them (`lift`), so a step does not bury or lift a Pokemon.
+pub(super) const LEVEL_STEP: f32 = 1.0;
+pub(super) const HALF_WIDTH_NARROW: f32 = 1.0;
+pub(super) const HALF_WIDTH_DOUBLE_NARROW: f32 = 2.2;
 /// The steps the row is turned in, in degrees, tried from the wanted way outwards, both sides.
 const TURN_STEP: f32 = 15.;
 
@@ -119,8 +136,13 @@ pub(super) struct Ground<'a> {
 }
 
 /// Whether the row laid by `frame` stands whole on `ground`.
-pub(super) fn fits(frame: Frame, double: bool, ground: &Ground, level: f32) -> bool {
-    let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH };
+pub(super) fn fits(frame: Frame, double: bool, ground: &Ground, level: f32, narrow: bool) -> bool {
+    let half = match (double, narrow) {
+        (false, false) => HALF_WIDTH,
+        (true, false) => HALF_WIDTH_DOUBLE,
+        (false, true) => HALF_WIDTH_NARROW,
+        (true, true) => HALF_WIDTH_DOUBLE_NARROW,
+    };
     let mut z = REACH_FRONT;
     while z <= REACH_BACK + 1e-3 {
         let mut x = -half;
@@ -158,14 +180,14 @@ pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: 
         }
     }
     options.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.abs().cmp(&b.1.abs())).then(a.2.abs().cmp(&b.2.abs())));
-    [LEVEL, LEVEL_SLOPE].into_iter().find_map(|level| options.iter().find_map(|&(_, k, slide)| {
+    [(LEVEL, false), (LEVEL_SLOPE, false), (LEVEL_STEP, true)].into_iter().find_map(|(level, narrow)| options.iter().find_map(|&(_, k, slide)| {
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         // RED's place slides along the row (towards the foe when positive): the frame is laid so he stands where he is, then its origin
         // moves by the slide, so the row (and its camera) lies elsewhere and he is moved to his own place on it.
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let frame = Frame { origin: base.origin + along * slide as f32, yaw };
-        fits(frame, double, ground, level).then_some(frame)
+        fits(frame, double, ground, level, narrow).then_some(frame)
     }))
 }
 
@@ -222,7 +244,7 @@ mod tests {
         let g = open(&|_, _| true, &wall, &|_, _| 0.);
         let f = find(red, local, Vec2::new(1., 0.), false, &g).unwrap();
         assert!(f.yaw != Frame::yaw_towards(Vec2::new(1., 0.)));
-        assert!(fits(f, false, &g, LEVEL));
+        assert!(fits(f, false, &g, LEVEL, false));
         // Only RED's own cell stands free: no turn fits.
         let cell = |x: i32, z: i32| (x, z) == (16, 9);
         assert!(find(red, local, Vec2::new(1., 0.), false, &open(&cell, &|_, _| false, &|_, _| 0.)).is_none());

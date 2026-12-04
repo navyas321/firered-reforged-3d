@@ -267,15 +267,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (lg.alpha_cut > 0.0 && pbr_input.material.base_color.a < lg.alpha_cut) {
         discard;
     }
-    // BS-2: the encounter grass above the ground of a battle's strip (from the camera's place to the foe's person) is cleared.
-    if (fade_data.d.w > 0.0 && (lg.flags & F_GRASS) != 0u) {
+    // BS-2: on a battle's strip (from the camera's place to the foe's person) the encounter grass is cleared above the ground, and what
+    // stands between the camera and the battlers (a rail, a plank, a bush: above a third of a metre over the strip's ground) is
+    // cleared in a wider way, wide near the camera and narrowing towards the foe.
+    if (fade_data.d.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
         let a = fade_data.c.xyz;
         let seg = fade_data.d.xyz - a;
         let flat = vec2<f32>(seg.x, seg.z);
-        let u = clamp(dot(vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z), flat) / max(dot(flat, flat), 1e-4), 0.0, 1.0);
+        let t = dot(vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z), flat) / max(dot(flat, flat), 1e-4);
+        let u = clamp(t, 0.0, 1.0);
         let on = a + seg * u;
         let side = length(vec2<f32>(in.world_position.x - on.x, in.world_position.z - on.z));
-        if (side < fade_data.c.w && in.world_position.y > on.y + 0.12) {
+        let above = in.world_position.y - on.y;
+        if ((lg.flags & F_GRASS) != 0u && side < fade_data.c.w && above > 0.12) {
+            discard;
+        }
+        if (t > 0.02 && t < 0.8 && above > 0.3 && side < 3.2 - 1.6 * t) {
             discard;
         }
     }
