@@ -2064,9 +2064,28 @@ pub struct ScriptedThrow {
     pub pause_frames: u16,
 }
 
+/// A battler's number is FireRed's (include/constants/battle.h 28-31): 0 player left, 1 foe left, 2 player right, 3 foe
+/// right. The side is bit 0 (BIT_SIDE) and the partner is the other flank, bit 1 (BIT_FLANK). A single battle is battlers 0
+/// and 1, so `side_of(b) == b` there and every side-indexed array reads exactly as it did.
+pub fn side_of(battler: usize) -> usize {
+    battler & 1
+}
+/// The foe facing a battler (battler ^ BIT_SIDE): in a single battle, "the other one".
+pub fn opposite(battler: usize) -> usize {
+    battler ^ 1
+}
+/// The battler beside a battler on its own side (battler ^ BIT_FLANK); only a double battle has one.
+pub fn partner(battler: usize) -> usize {
+    battler ^ 2
+}
+/// A field of `Battle` kept per battler (gBattleMons, gDisableStructs, gProtectStructs, gStatuses3, gLastMoves,
+/// gWishFutureKnock by battler): four places, indexed by the battler number. A single battle uses places 0 and 1.
+pub type Each<T> = [T; 4];
+/// A field of `Battle` kept per side (gSideTimers, gSideStatuses): indexed by `side_of(battler)`.
+pub type Side<T> = [T; 2];
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
-    pub mons: [Mon; 2],
+    pub mons: Vec<Mon>,
     pub rng: Rng,
     pub turn: u32,
     /// OAK's lessons in FireRed's first battle (BtlCtrl_OakOldMan state2 flags, battle_controllers.h 287-293): 1 the
@@ -2433,6 +2452,10 @@ fn plain_ground() -> u8 {
     crate::ground::PLAIN
 }
 impl Battle {
+    /// The battlers in this battle, 0 to gBattlersCount: 2 in a single battle, 4 in a double.
+    pub fn battlers(&self) -> std::ops::Range<usize> {
+        0..self.mons.len()
+    }
     /// E-2 (D-308 point 2): the battle under the Modern rules or FireRed's, every row at once (MB-1 to MB-8: the
     /// split, the formula, critical hits, fractions, status, the types' immunities, the details), never one by one.
     /// Modern's numbers come with the data the battle is given (Data::with_modern_numbers, engine::set_modern).
@@ -2478,7 +2501,7 @@ impl Battle {
 
     pub fn new(data: &Data, seed: u32) -> Self {
         Self {
-            mons: [
+            mons: vec![
                 // The tests' and tools' pair; the game never calls Battle::new (battle_screen's test), and every kind of
                 // the battle data is made at 5 and 50 by every_kind_is_made_at_5_and_50.
                 Mon::create(data, 0, [31; 6], [0; 6], 0).expect("the battle data's first kind"),
@@ -2618,7 +2641,7 @@ impl Battle {
         let came_in = [Some(player_mon.clone()), Some(rival_mon.clone())];
         Self {
             came_in,
-            mons: [player_mon, rival_mon],
+            mons: vec![player_mon, rival_mon],
             rng: Rng {
                 state: seed,
                 calls: 0,
@@ -2745,7 +2768,7 @@ impl Battle {
         let came_in = [Some(player_mon.clone()), Some(wild_mon.clone())];
         Self {
             came_in,
-            mons: [player_mon, wild_mon],
+            mons: vec![player_mon, wild_mon],
             rng: Rng {
                 state: seed,
                 calls: 0,
