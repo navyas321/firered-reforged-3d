@@ -74,7 +74,7 @@ pub fn forms() -> &'static [Form] {
                 let forme = row["forme"].as_str()?;
                 Some(Form {
                     key: (*key).to_string(),
-                    kind_key: row["kind"].as_str()?.trim_start_matches("SPECIES_").to_lowercase(), // kind-key-source: the importer's own key
+                    kind_key: row["kind"].as_str()?.trim_start_matches("SPECIES_").to_lowercase(), // kind-key-source: Modern's table names it, no Pokemon name goes through here
                     stone: row["stone"].as_str()?.to_string(),
                     stone_name: row["stone_name"].as_str()?.to_string(),
                     types: [types[0].as_u64()? as u8, types[1].as_u64()? as u8],
@@ -182,7 +182,21 @@ pub struct MegaState {
     pub trainer: [String; 2],
 }
 
+/// The suffix a form's shiny model's key has (`charizard_mega_x_shiny`): the model catalog holds the manifest's `shiny_file` under it.
+pub const SHINY: &str = "_shiny";
+
 impl Mon {
+    /// FireRed's IsShinyOtIdPersonality (pokemon.c): the trainer id's two halves and the personality's two halves, exclusive-or'd,
+    /// are under 8.
+    pub fn is_shiny(&self) -> bool {
+        ((self.ot_id >> 16) ^ (self.ot_id & 0xFFFF) ^ (self.personality >> 16) ^ (self.personality & 0xFFFF)) < 8
+    }
+    /// The model key the Pokemon wears beyond its kind's own: its Mega Evolution's (`charizard_mega_x`, with the shiny suffix for a
+    /// shiny Pokemon), None for a Pokemon that is not Mega.
+    pub fn form_key(&self) -> Option<String> {
+        let key = self.mega.as_ref()?;
+        Some(if self.is_shiny() { format!("{key}{SHINY}") } else { key.clone() })
+    }
     /// MG-6 (Showdown formeChange, sim/pokemon.ts 1449): the stats other than HP from the form's base stats with the Pokemon's
     /// own IVs, EVs, level and nature; the types; the ability (by its number in the game's table); HP, its current value,
     /// level, moves, PP, status and stat stages stay. Returns the Record the battle keeps.
@@ -289,7 +303,7 @@ impl Battle {
             .ok_or("the line STRINGID_MODERN_MEGA_REACT is not in the added lines")?;
         self.say(react, Some("STRINGID_MODERN_MEGA_REACT"));
         // The scene between the two lines: the stones glow, the sphere, the new model (director and stage).
-        self.show(ShowEvent::MegaEvolve { side: side as u8, key: form.key.clone() });
+        self.show(ShowEvent::MegaEvolve { side: side as u8, key: form.key.clone(), shiny: self.mons[side].is_shiny() });
         let record = self.mons[side].mega_apply(form, &data.natures, ability);
         self.mega.evolved[s] = Some(record);
         self.mega.used[s] = true;
@@ -382,7 +396,7 @@ mod tests {
         let events = b.show_events();
         let at = |f: &dyn Fn(&ShowEvent) -> bool| events.iter().position(|e| f(e)).unwrap_or_else(|| panic!("{events:#?}"));
         let react = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_MODERN_MEGA_REACT"));
-        let scene = at(&|e| matches!(e, ShowEvent::MegaEvolve { side: 0, key } if key == "charizard_mega_x"));
+        let scene = at(&|e| matches!(e, ShowEvent::MegaEvolve { side: 0, key, .. } if key == "charizard_mega_x"));
         let done = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_MODERN_MEGA_DONE"));
         let used = at(&|e| matches!(e, ShowEvent::Line { text, .. } if text.contains("used SCRATCH")));
         assert!(react < scene && scene < done && done < used, "{events:#?}");

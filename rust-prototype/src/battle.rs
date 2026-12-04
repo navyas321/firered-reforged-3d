@@ -4149,7 +4149,7 @@ impl Battle {
     /// switchinanim's event for the Pokemon on `side` now.
     pub fn switch_in_event(&self, side: usize) -> ShowEvent {
         let m = &self.mons[side];
-        ShowEvent::SwitchInAnim { side: side as u8, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, ball: m.poke_ball }
+        ShowEvent::SwitchInAnim { side: side as u8, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, ball: m.poke_ball, form: m.form_key() }
     }
     /// tryfaintmon's faint (BattleScript_FaintTarget): the cry, then the faint animation, then the line.
     fn show_faint(&mut self, side: usize) {

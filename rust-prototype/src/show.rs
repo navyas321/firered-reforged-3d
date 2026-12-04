@@ -76,7 +76,9 @@ pub enum ShowEvent {
     /// returntoball / returnatktoball: the Pokemon goes back into its ball.
     ReturnToBall { side: u8, ball: u16 },
     /// switchinanim: the Pokemon comes out of its ball; what the battle box shows of it as it stands.
-    SwitchInAnim { side: u8, name: String, species: String, level: u16, hp: u16, max: u16, status: u32, ball: u16 },
+    /// `form` is the model key it wears beyond its kind's own (a Mega Evolution's, `_shiny` after it for a shiny one): None for a
+    /// Pokemon that is not in a form, and so for every Pokemon of a battle without the Mega Evolution rule.
+    SwitchInAnim { side: u8, name: String, species: String, level: u16, hp: u16, max: u16, status: u32, ball: u16, form: Option<String> },
     /// The catch's five beats (WS-5): the throw (the ball item's number), one rock per shake, then the click or the
     /// break-out.
     BallThrow { ball: u16 },
@@ -94,8 +96,8 @@ pub enum ShowEvent {
     /// ball (its item number) flies to it, the GHOST winds back and lunges, and the ball drops. Nothing is caught.
     BallDodged { ball: u16 },
     /// A Mega Evolution (MG-10, G2): the scene between its two lines. `key` is the form (`charizard_mega_x`), whose model the
-    /// Pokemon on `side` has from here on.
-    MegaEvolve { side: u8, key: String },
+    /// Pokemon on `side` has from here on (`shiny`: its shiny model, the form's own shiny textures).
+    MegaEvolve { side: u8, key: String, shiny: bool },
 }
 
 impl ShowEvent {
