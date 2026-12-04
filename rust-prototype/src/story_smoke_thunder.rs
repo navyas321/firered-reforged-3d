@@ -63,6 +63,8 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| has_item(w.session, "ITEM_SS_TICKET"),
         acts: &[Act::Meet("route25_sea_cottage", "Bill")],
     },
+    // 0.16.0 (LEFT-OUT row 56): BILL gives the LINKING CORD the next time he is talked to (the ticket first, the cord on the second word).
+    Beat { name: "BILL's LINKING CORD", reached: |w| has_item(w.session, "ITEM_LINKING_CORD"), acts: &[Act::Meet("route25_sea_cottage", "Bill")] },
     // Back through Cerulean: the way south is through the robbed house's wall, and the Rocket stands behind it.
     Beat {
         name: "The Rocket behind the robbed house and TM28",

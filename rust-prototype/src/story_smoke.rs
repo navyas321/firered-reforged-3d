@@ -28,7 +28,7 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_thunder, welcome_screen};
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_thunder, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -79,6 +79,8 @@ pub(super) enum Goal {
     /// Pokémon among the trainers that see the player on the smoke's own way there (a trainer the way does not pass
     /// does not count).
     Way(&'static str),
+    /// A level named (0.16.0 R-12): for a stretch whose hardest foe is not a trainer the way passes (a SNORLAX asleep on the road).
+    Level(u8),
 }
 
 /// What the smoke looks at to know a beat is reached.
@@ -146,6 +148,15 @@ const BEATS: &[Beat] = &[
     },
     Beat { name: "Down the ladder to Mt. Moon's basement", reached: |w| w.s.game.map == "mt_moon_b1f", acts: &[Act::Go("mt_moon_b1f", None)] },
     Beat { name: "Down again, where the Rockets are", reached: |w| w.s.game.map == "mt_moon_b2f", acts: &[Act::Go("mt_moon_b2f", None)] },
+    // 0.16.0 (LEFT-OUT row 57): both fossils are on the floor to be taken; only the picture runs' flags hide them.
+    Beat {
+        name: "Both fossils lie on Mt. Moon's floor",
+        reached: |w| {
+            let there = |s: &str| w.field.actors.map == "mt_moon_b2f" && w.field.actors.actors.iter().any(|a| a.object.script.ends_with(s) && a.present);
+            w.s.game.map == "mt_moon_b2f" && there("DomeFossil") && there("HelixFossil")
+        },
+        acts: &[],
+    },
     // MIGUEL fights where the fossils lie and lets the player take one first: the YES / NO is answered YES.
     Beat {
         name: "A fossil from Mt. Moon",
@@ -246,6 +257,7 @@ fn way_cells(world: &firered_native_prototype::World, at: &At, map: &str) -> Opt
 /// The level a training stop trains to (G-2) and the line that says how it was read, from the game's own trainer data.
 fn goal_level(goal: Goal, world: &firered_native_prototype::World, field: &field_screen::Field, session: &persistence::Session, at: &At) -> Result<(u8, String), String> {
     match goal {
+        Goal::Level(level) => Ok((level, format!("training rule: the lead trains to level {level}"))),
         Goal::Leader(key) => {
             let level = leader_level(session, key).ok_or_else(|| format!("no trainer {key} in the game's trainer data"))?;
             Ok((level, format!("training rule: {key}'s highest Pokemon is level {level}: the lead trains to {level}")))
@@ -353,7 +365,7 @@ impl StorySmoke {
         let from = std::env::var_os("FR3D_STORY_FROM").map(PathBuf::from);
         let first_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "first");
         let second_only = std::env::var("FR3D_STORY_HALF").is_ok_and(|v| v == "second");
-        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).collect();
+        let mut beats: Vec<&'static Beat> = BEATS.iter().chain(story_smoke_cascade::BEATS.iter()).chain(story_smoke_thunder::BEATS.iter()).chain(story_smoke_flute::BEATS.iter()).collect();
         if first_only {
             beats.truncate(BEATS.len());
         } else if second_only {
@@ -688,7 +700,7 @@ pub(super) fn drive(
                 sm.fought.push(s.game.map.clone());
             }
             let foe = &battle.battle.mons[1];
-            sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
+            sm.note(format!("battle on {}: {} Lv{}{}", s.game.map, foe.name, foe.level, if battle.battle.double { " (a DOUBLE battle)" } else { "" }));
         } else {
             sm.note(format!("battle over: winner {:?}", battle.battle.winner));
             if battle.battle.winner == Some(1) && !battle.battle.is_wild {
