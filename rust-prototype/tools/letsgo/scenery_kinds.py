@@ -62,6 +62,11 @@ def is_floor_face(material, ny, cave=False):
     return is_ground(material, cave) or (cave and kind(material) == 'rock' and ny > FLOOR_NORMAL)
 
 
+def is_floor_or_wall(material, cave=False):
+    """MC-10: a cave's floor and walls: ground, paving and rock of any slope (a part made only of these is bent to the levelled floor)."""
+    return is_ground(material, cave) or (cave and kind(material) == 'rock')
+
+
 def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
     k = kind(material)
@@ -138,7 +143,7 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-SCENERY_RECIPE = 16  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
+SCENERY_RECIPE = 19  # the letsgo_scenery recipe this importer makes (installer/recipes.json)
 
 
 def import_recipe(letsgo_dir):

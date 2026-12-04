@@ -507,8 +507,21 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
     return moved
 
 
+def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
+    """MC-10: the vertices `pos` [(x, y, z)] moved: each by its part's `dy[owner[v]]`, and a vertex of a part in `bent` (a part made only
+    of floor and wall) then set by bend_fn(x, z, y, is_floor_vertex): a floor vertex lands on the walking height where one walks, a wall
+    vertex moves with the floor at its foot (never a step in the floor, never a hole)."""
+    out = []
+    for v, (x, y, z) in enumerate(pos):
+        y = y + dy[owner[v]]
+        if owner[v] in bent:
+            y = bend_fn(x, z, y, v in floor_v)
+        out.append((x, y, z))
+    return out
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -523,6 +536,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
     bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
     whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
+    bend(x, z, y, is_floor_vertex) -> y, floor_face(material, normal y): with thing_lift and is_ground, the parts made only of ground
+    materials (a cave's floor and walls) are bent vertex by vertex (model units), never dropped and never moved whole (MC-10).
+    collapsed(material, normal y, a, b, c) (bent corners, model units): True for a wall triangle the bend laid flat on the floor, which is
+    then not drawn (it would only lie in the floor's own plane and flicker with it).
     leave_out(material): True for a material that is not drawn at all (MC-5: a cave's rock-edge cards).
     soft(name): True for a material that is blended by its vertex alpha, not cut out (MC-5: a cave's light cards).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
@@ -564,6 +581,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             pos = moved
         if shift:
             pos = apply_shift(pos, mesh_parts(mesh, len(pos)), gi, shift, seat, seat_keys)
+        bent_all = False
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
             # middle, so a tree across a step is set down whole rather than sheared (BL-3047 option B).
@@ -580,6 +598,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     sz += pos[v][2]
                 sums[ci] = (sx, sz, len(comp))
             dy = {r: lift(sx / k, sz / k) for r, (sx, sz, k) in sums.items()}
+            bent = set()
             if thing_lift is not None and is_ground is not None:
                 solid = set()
                 for poly in mesh['polys']:
@@ -588,12 +607,25 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 for r in solid:
                     sx, sz, k = sums[r]
                     dy[r] += thing_lift(sx / k, sz / k)
+                if bend is not None:
+                    bent = set(range(len(comps))) - solid
             if bridge is not None and bridge_dy is not None:
                 for poly in mesh['polys']:
                     if bridge(m['materials'][poly['material']]['name'] or ''):
                         for r in {owner[v] for v in poly['faces']}:
                             dy[r] = bridge_dy
-            pos = [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
+            floor_v = set()
+            if bent and floor_face is not None:
+                nv = cols.get(1)
+                for poly in mesh['polys']:
+                    f = poly['faces']
+                    name = m['materials'][poly['material']]['name'] or ''
+                    for t in range(0, len(f) - 2, 3):
+                        ny = sum(abs(nv[u][1]) / (math.sqrt(sum(c * c for c in nv[u])) or 1) for u in f[t:t + 3]) / 3 if nv else 1.0
+                        if floor_face(name, ny):
+                            floor_v.update(f[t:t + 3])
+            bent_all = bool(bent)
+            pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
@@ -747,6 +779,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                                                   max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
                                                                   ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]),
                                                                    (cols[0][c][0], cols[0][c][2])))):
+                    continue
+                if collapsed is not None and bent_all and collapsed(mat['name'] or '', (abs(nrm[a][1]) + abs(nrm[b2][1]) + abs(nrm[c][1])) / 3,
+                                                                    pos[a], pos[b2], pos[c]):
                     continue
                 mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
                 if (pi, t) in cuts:
