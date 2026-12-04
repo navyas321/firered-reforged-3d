@@ -64,8 +64,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyG, "3D BATTLE STAGE", "Battles on a 3D stage with models. Off: the flat battle screen."),
         // BL-3098 (D-255): read once at start; the game never changes it by itself.
         row(KeyCode::F20, "GPU PREPROCESSING", "Turn it OFF if the game closes with an error as it starts."),
-        // 0.11.0 L7 (ML-9): the moves' fire, smoke, spray and sparks as thousands of small particles.
-        row(KeyCode::F34, "DENSE PARTICLES", "Fire, smoke, water spray and sparks in moves as thousands of small particles. Off: plainer effects."),
+        // DENSE PARTICLES (F34, 0.11.0 L7) has no row until the particles show in a battle (the library's emitters are made but not drawn there yet):
+        // the setting stays off, and only an old settings file can turn it on.
     ]),
     ("CONTROLS", &[
         row(KeyCode::Digit3, "CAMERA WITH THE MOUSE OR STICK", "Look around with the mouse or the right stick. Off: a fixed camera above."),
@@ -525,29 +525,10 @@ mod tests {
         assert!(!ACTIONS.contains(&KeyCode::F20));
     }
 
-    /// 0.11.0 L7 (ML-9): DENSE PARTICLES is a DISPLAY row (the page that holds FULLSCREEN, EFFECTS and GPU PREPROCESSING) with
-    /// ON and OFF, changing at once (no restart line), and its name and help are no wider than the widest the screen shows.
-    /// F34 is not a key a player has: every row is named by an internal key code that only the options handler reads (F29,
-    /// F34 and the other F keys here are such names; the player uses the page's cursor, A, or the mouse).
+    /// DENSE PARTICLES is not on the menu until it draws in a battle: no row names it, and the key it had is on no row.
     #[test]
-    fn dense_particles_is_a_display_row_with_on_and_off() {
-        let rows: Vec<&Row> = GROUPS.iter().find(|g| g.0 == "DISPLAY").unwrap().1.iter().collect();
-        let r = rows.iter().find(|r| r.label == "DENSE PARTICLES").expect("a DISPLAY row");
-        assert_eq!(r.key, KeyCode::F34);
-        let i = all().position(|x| x.key == KeyCode::F34).unwrap();
-        let mine = |s: &Shown| s.rows.iter().find(|(n, _, _)| n == "DENSE PARTICLES").cloned().unwrap();
-        assert_eq!(mine(&shown(i, |k| k == KeyCode::F34, |_| None, false, &Pad::default())).1, "ON");
-        assert_eq!(mine(&shown(i, |_| false, |_| None, false, &Pad::default())).1, "OFF");
-        assert!(!ACTIONS.contains(&KeyCode::F34), "it switches, it is no action");
-        assert_eq!(help_for(r, false), r.help, "no 'next start' line: it takes effect for the next look");
-        let width = |font: &[u8], text: &str| {
-            let face = ttf_parser::Face::parse(font, 0).unwrap();
-            text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).unwrap_or(0) as u32).sum::<u32>()
-        };
-        let (bold, medium) = (super::super::ui_tokens::POPPINS_BOLD, super::super::ui_tokens::POPPINS_MEDIUM);
-        let others = || all().filter(|x| x.key != KeyCode::F34);
-        assert!(width(bold, r.label) <= others().map(|x| width(bold, x.label)).max().unwrap());
-        assert!(width(medium, r.help) <= others().map(|x| width(medium, x.help)).max().unwrap());
+    fn dense_particles_is_not_on_the_menu_until_it_draws() {
+        assert!(all().all(|x| x.label != "DENSE PARTICLES" && x.key != KeyCode::F34));
     }
 
     /// The new row name and both of its help lines are no wider than texts the screen already shows (the
