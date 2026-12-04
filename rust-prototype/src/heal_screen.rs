@@ -193,14 +193,25 @@ pub(super) fn update(
             if let Some(machine) = heal_scene::machine(map, nurse.at) {
                 let built = rooms.look(map).filter(|_| p.letsgo_scenery && map.indoor);
                 let art = built.and_then(|(look, _)| look.pieces.get("healing machine"));
-                let drawn = art.map(|a| a.size.y);
+                // A built Center with no machine piece (its nurse's counter stands on the machine's cells) rests the balls on the piece
+                // that stands there, at its own measured top and in its own frame: never on the floor under it.
+                let under = built.and_then(|(look, plan)| {
+                    let piece = heal_scene::piece_under(plan, &machine)?;
+                    Some((look.pieces.get(&piece.kind).filter(|a| a.scene.is_some())?, Machine { rect: piece.rect, front: piece.front }))
+                });
+                let (art, surface) = match (art, &under) {
+                    (Some(a), _) => (Some(a), machine.clone()),
+                    (None, Some((a, piece))) => (Some(*a), piece.clone()),
+                    (None, None) => (None, machine.clone()),
+                };
+                let drawn = art.map(|a| if under.is_some() { a.rest.unwrap_or(a.size.y + a.bottom) } else { a.size.y });
                 let tops = art.and_then(|a| a.tops.as_ref());
                 let keys = ball_models(&team, &|k| catalog.has(k));
                 let timeline = Timeline::new(team.len());
                 let spots = heal_scene::places(&machine, timeline.mons);
                 // BL-3269: each ball stands on the machine's surface where it lies (its back panel is higher than its tray); the machine's
                 // highest point only where its surface is not known (an import from before).
-                let levels = heal_scene::heights(&machine, tops, &spots, drawn.unwrap_or(FLAT_TOP));
+                let levels = heal_scene::heights(&surface, tops, &spots, drawn.unwrap_or(FLAT_TOP));
                 let top = if levels.is_empty() { drawn.unwrap_or(FLAT_TOP) } else { levels.iter().sum::<f32>() / levels.len() as f32 };
                 heal.seen = Seen { started: true, keys: keys.clone(), top, centre: machine.rect.centre(), ..default() };
                 let [cx, cz] = machine.rect.centre();
@@ -221,7 +232,7 @@ pub(super) fn update(
                     balls.push(Ball { plain: keys.get(k).copied().flatten().is_none(), root, halo, halo_material });
                 }
                 let pad_material = glow_material(&mut materials);
-                let (tilt, pad_at) = pad_lie(&machine, tops, top);
+                let (tilt, pad_at) = pad_lie(&surface, tops, top);
                 let pad = c.spawn((Mesh3d(meshes.add(Cuboid::new(1., 1., 1.))), MeshMaterial3d(pad_material.clone()), Transform::from_xyz(cx, pad_at + 0.006, cz).with_rotation(tilt).with_scale(Vec3::new(w * 0.92, 0.012, d * 0.92)), hidden())).id();
                 let light = c
                     .spawn((
