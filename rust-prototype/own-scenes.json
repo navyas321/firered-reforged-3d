@@ -21,7 +21,11 @@
     {"name": "VAR_TEMP_1", "number": "0x4001", "access": "scratch"},
     {"name": "VAR_RESULT", "number": "0x800D", "access": "scratch"},
     {"name": "LOCALID_PLAYER", "number": "255", "access": "constant"},
-    {"name": "NPC_TEXT_COLOR_MALE", "number": "0", "access": "constant"}
+    {"name": "NPC_TEXT_COLOR_MALE", "number": "0", "access": "constant"},
+    {"name": "ITEM_REPEL", "number": "86", "access": "constant"},
+    {"name": "ITEM_SUPER_REPEL", "number": "83", "access": "constant"},
+    {"name": "ITEM_MAX_REPEL", "number": "84", "access": "constant"},
+    {"name": "VAR_REPEL_STEP_COUNT", "number": "0x4020", "access": "scratch"}
   ],
   "people": [
     {
@@ -371,7 +375,11 @@
         "release",
         "end"
       ]
-    }
+    },
+    {"label": "OwnScene_RepelAgain_Repel", "commands": ["lockall", "msgbox Text_RepelWoreOff, MSGBOX_DEFAULT", "msgbox OwnScene_Text_RepelAgain_Repel, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_RepelAgain_Declined", "removeitem ITEM_REPEL, 1", "setvar VAR_REPEL_STEP_COUNT, 100", "msgbox OwnScene_Text_RepelUsed_Repel, MSGBOX_DEFAULT", "releaseall", "end"]},
+    {"label": "OwnScene_RepelAgain_Super", "commands": ["lockall", "msgbox Text_RepelWoreOff, MSGBOX_DEFAULT", "msgbox OwnScene_Text_RepelAgain_Super, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_RepelAgain_Declined", "removeitem ITEM_SUPER_REPEL, 1", "setvar VAR_REPEL_STEP_COUNT, 200", "msgbox OwnScene_Text_RepelUsed_Super, MSGBOX_DEFAULT", "releaseall", "end"]},
+    {"label": "OwnScene_RepelAgain_Max", "commands": ["lockall", "msgbox Text_RepelWoreOff, MSGBOX_DEFAULT", "msgbox OwnScene_Text_RepelAgain_Max, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_RepelAgain_Declined", "removeitem ITEM_MAX_REPEL, 1", "setvar VAR_REPEL_STEP_COUNT, 250", "msgbox OwnScene_Text_RepelUsed_Max, MSGBOX_DEFAULT", "releaseall", "end"]},
+    {"label": "OwnScene_RepelAgain_Declined", "commands": ["releaseall", "end"]}
   ],
   "texts": [
     {"label": "OwnScene_Text_CeruleanGirlOffer", "line": "You beat MISTY? Wow!\\pI have a BULBASAUR I can't keep.\\nWill you take it?"},
@@ -390,7 +398,13 @@
     {"label": "OwnScene_Text_VermilionWomanGiven", "line": "SQUIRTLE loves the water.\\nPlease be kind to it!"},
     {"label": "OwnScene_Text_VermilionWomanOwnKind", "line": "You have a SQUIRTLE, too!\\nRaise it well."},
     {"label": "OwnScene_Text_BillLinkingCord", "line": "BILL: One more thing, bud!\\nTake this LINKING CORD.\\pIt makes a POKéMON that evolves\\nby trade evolve without one.\\pUse it from your BAG on a\\nPOKéMON of that kind."},
-    {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."}
+    {"label": "OwnScene_Text_ReceivedLinkingCord", "line": "{PLAYER} received the\\nLINKING CORD from BILL."},
+    {"label": "OwnScene_Text_RepelAgain_Repel", "line": "Use another REPEL?"},
+    {"label": "OwnScene_Text_RepelUsed_Repel", "line": "{PLAYER} used the REPEL."},
+    {"label": "OwnScene_Text_RepelAgain_Super", "line": "Use another SUPER REPEL?"},
+    {"label": "OwnScene_Text_RepelUsed_Super", "line": "{PLAYER} used the SUPER REPEL."},
+    {"label": "OwnScene_Text_RepelAgain_Max", "line": "Use another MAX REPEL?"},
+    {"label": "OwnScene_Text_RepelUsed_Max", "line": "{PLAYER} used the MAX REPEL."}
   ],
   "hooks": [
     {"label": "Route25_SeaCottage_EventScript_BillGoToSSAnne", "to": "OwnScene_Route25_Bill_AfterTicket"},

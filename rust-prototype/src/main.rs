@@ -1729,6 +1729,22 @@ fn input(
             r.premier_bonus = Some(!r.premier_ball_bonus());
             session.state.rules = Some(r);
         }
+        // The Modern rows: TMs not used up, no bag limit, a REPEL asked for again.
+        if pick == Some(KeyCode::F32) {
+            let mut r = session.state.rules();
+            r.tms_kept = Some(!r.tms_kept());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F33) {
+            let mut r = session.state.rules();
+            r.bag_unlimited = Some(!r.bag_unlimited());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F34) {
+            let mut r = session.state.rules();
+            r.repel_again = Some(!r.repel_again());
+            session.state.rules = Some(r);
+        }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
         session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {

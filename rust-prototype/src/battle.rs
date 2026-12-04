@@ -946,6 +946,35 @@ pub struct Doubles {
     /// A MOVE_TARGET_BOTH move with both of the target's side's places occupied: `damage /= 2`, after the screen and before
     /// the weather, in the physical branch (pokemon.c 2552-2554) and the special one (2603-2605). Not MOVE_TARGET_FOES_AND_ALLY.
     pub spread_half: bool,
+    /// AB-1: the battle's ABILITIES row is MODERN (`Battle::modern_abilities`): the attacking stat's abilities are the
+    /// newest games' (`Today`), in place of FireRed's lines for THICK FAT and FLASH FIRE here.
+    pub today: Today,
+}
+/// AB-1, the damage abilities in today's form: the simulator's ModifyAtk / ModifySpA event, one chain for the attacker's
+/// handlers (FLASH FIRE's condition, the pinch abilities: priority 5) and the target's (THICK FAT, priority 6), applied
+/// once to the attacking stat after its stage (battle-actions.ts getDamage, `modify(atk, chain)`). FireRed's are a
+/// halving of the raw stat (THICK FAT), a x1.5 of the damage after the weather (FLASH FIRE) and of the move's power (the
+/// pinch abilities), none of them through this chain.
+#[derive(Clone, Copy, Debug)]
+pub struct Today {
+    pub on: bool,
+    /// The chain as a fraction of 4096 (4096 for none).
+    pub atk_chain: u32,
+}
+impl Default for Today {
+    fn default() -> Self {
+        Today { on: false, atk_chain: 4096 }
+    }
+}
+impl Today {
+    /// The chain after one more handler's factor (chainModify: previous times next, rounded, over 4096).
+    pub fn chained(self, factor: u32) -> Self {
+        Today { on: true, atk_chain: (self.atk_chain * factor + 2048) >> 12 }
+    }
+    /// The attacking stat through the chain.
+    pub fn apply(self, atk: u32) -> u32 {
+        if self.on && self.atk_chain != 4096 { modern_modify(atk, self.atk_chain, 4096) } else { atk }
+    }
 }
 /// `base_damage_screened` in a double battle (`doubles`).
 #[allow(clippy::too_many_arguments)]
@@ -991,7 +1020,7 @@ fn base_damage_core(
     let mut attack = attacker.stats[attack_stat];
     // THICK FAT (pokemon.c 2480-2481): a FIRE or ICE move against it has the SP. ATK halved, on the stat before its
     // stage (FireRed's FIRE and ICE are special).
-    if engine && !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+    if engine && !physical && defender.ability == 47 && matches!(move_type, 10 | 15) && !doubles.today.on {
         attack /= 2;
     }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
@@ -1002,6 +1031,7 @@ fn base_damage_core(
     } else {
         stage(attack, attacker.stages[attack_stage])
     };
+    let atk = doubles.today.apply(atk);
     let def = if critical && defender.stages[defense_stage] >= 6 {
         defender.stats[defense_stat] as u32
     } else {
@@ -1044,7 +1074,7 @@ fn base_damage_core(
             }
         }
         // FLASH FIRE (pokemon.c 2643-2645): after the weather, a FIRE move of a battler whose flag is set.
-        if attacker.flash_fire && move_type == 10 {
+        if attacker.flash_fire && move_type == 10 && !doubles.today.on {
             damage = 15 * damage / 10;
         }
     }
@@ -1078,19 +1108,25 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
 /// `this.battle.modify(baseDamage, 0.75)`; the simulator's gen 3 mod has 0.5 for allAdjacentFoes only, which MODERN does not take).
 #[allow(clippy::too_many_arguments)]
 pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool, spread: bool) -> u32 {
+    base_damage_modern_today(attacker, defender, power, move_type, critical, crit, physical, weather, solar_beam, modern_burn, defense_x2, spread, Today::default())
+}
+/// `base_damage_modern_spread` with a battle's ABILITIES row (`today`, AB-1).
+#[allow(clippy::too_many_arguments)]
+pub fn base_damage_modern_today(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool, spread: bool, today: Today) -> u32 {
     if move_type == 9 {
         return 2;
     }
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if physical { (1, 2, 0, 1) } else { (4, 5, 3, 4) };
     let mut attack = attacker.stats[attack_stat];
-    // THICK FAT, FireRed's rule under both rule sets (D-380): the SP. ATK of a special FIRE or ICE move halved.
-    if !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+    // THICK FAT, FireRed's form (AB-1: the ABILITIES row MODERN has it in `today`'s chain instead): the SP. ATK of a special FIRE or ICE move halved.
+    if !physical && defender.ability == 47 && matches!(move_type, 10 | 15) && !today.on {
         attack /= 2;
     }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
     let atk = if critical && attacker.stages[attack_stage] <= 6 { u32::from(attack) } else { stage(attack, attacker.stages[attack_stage]) };
+    let atk = today.apply(atk);
     let def = if critical && defender.stages[defense_stage] >= 6 {
         u32::from(defender.stats[defense_stat])
     } else {
@@ -1114,9 +1150,9 @@ pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, mov
         (10, true, _) | (11, _, true) => damage = modern_modify(damage, 1, 2),
         _ => {}
     }
-    // FLASH FIRE, FireRed's rule under both rule sets (D-380): after the weather, x1.5 (the simulator's gen3 and gen4
+    // FLASH FIRE, FireRed's form (AB-1: MODERN has it in `today`'s chain): after the weather, x1.5 (the simulator's gen3 and gen4
     // onModifyDamagePhase1, mods/gen4/abilities.ts 143-152).
-    if attacker.flash_fire && move_type == 10 {
+    if attacker.flash_fire && move_type == 10 && !today.on {
         damage = modern_modify(damage, 3, 2);
     }
     if critical {
@@ -1356,7 +1392,7 @@ pub fn accuracy_roll(
     // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
     // list, in accuracy_roll_in).
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None, false)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
@@ -1386,9 +1422,26 @@ pub fn accuracy_roll_held(
     weather: u16,
     target_item: Option<&crate::engine_items::Held>,
 ) -> bool {
+    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false)
+}
+/// `accuracy_roll_held` for a battle's ABILITIES row (AB-1): with `today` the accuracy abilities are the newest games'
+/// (COMPOUND EYES 5325/4096, SAND VEIL 3277/4096, chained in one modifier as the simulator's ModifyAccuracy event does),
+/// else FireRed's own lines (130 and 80 percent, each rounded down).
+#[allow(clippy::too_many_arguments)]
+pub fn accuracy_roll_for(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+    target_item: Option<&crate::engine_items::Held>,
+    today: bool,
+) -> bool {
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
         || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item, today)
 }
 #[allow(clippy::too_many_arguments)]
 fn accuracy_roll_with(
@@ -1402,6 +1455,7 @@ fn accuracy_roll_with(
     script_skips_accuracy: bool,
     engine: bool,
     target_item: Option<&crate::engine_items::Held>,
+    today: bool,
 ) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
@@ -1427,17 +1481,34 @@ fn accuracy_roll_with(
         let (numerator, denominator) = RATIOS[combined];
         let move_accuracy = if thunder && weather & (0b11 << 5) != 0 { 50 } else { u32::from(mv.accuracy) };
         let mut accuracy = move_accuracy * numerator / denominator;
-        // COMPOUND EYES (battle_script_commands.c 1069-1070), the new engine's: today's rules are not patched.
-        if engine && attacker.ability == 14 {
-            accuracy = accuracy * 130 / 100;
-        }
-        if defender.ability == 8 && weather & (0b11 << 3) != 0 {
-            accuracy = accuracy * 80 / 100;
-        }
-        // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
-        // move at it in hail has its accuracy 3277/4096.
-        if defender.ability == 81 && weather & (1 << 7) != 0 {
-            accuracy = modern_modify(accuracy, 3277, 4096);
+        if today && engine {
+            // AB-1, today's form (the simulator's ModifyAccuracy event, one chain for the attacker's and the target's
+            // handlers, then one modify at the end): COMPOUND EYES 5325/4096 (data/abilities.ts 666), SAND VEIL in a sandstorm
+            // 3277/4096 (4007-4017), SNOW CLOAK in hail the same (4371). FireRed floors each (x130 / 100, x80 / 100).
+            let mut chain = 4096u32;
+            let mut chained = |f: u32| chain = (chain * f + 2048) >> 12;
+            if attacker.ability == 14 {
+                chained(5325);
+            }
+            if (defender.ability == 8 && weather & (0b11 << 3) != 0) || (defender.ability == 81 && weather & (1 << 7) != 0) {
+                chained(3277);
+            }
+            if chain != 4096 {
+                accuracy = modern_modify(accuracy, chain, 4096);
+            }
+        } else {
+            // COMPOUND EYES (battle_script_commands.c 1069-1070), the new engine's: today's rules are not patched.
+            if engine && attacker.ability == 14 {
+                accuracy = accuracy * 130 / 100;
+            }
+            if defender.ability == 8 && weather & (0b11 << 3) != 0 {
+                accuracy = accuracy * 80 / 100;
+            }
+            // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
+            // move at it in hail has its accuracy 3277/4096.
+            if defender.ability == 81 && weather & (1 << 7) != 0 {
+                accuracy = modern_modify(accuracy, 3277, 4096);
+            }
         }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
         if u32::from(rng.told("hit", told_hit) % 100 + 1) > accuracy {
@@ -2497,6 +2568,10 @@ pub struct Battle {
     /// and RECYCLE (D-275).
     #[serde(default)]
     pub used_held_item: Each<Option<String>>,
+    /// AB-6 (c): the battler used a held item up this turn (the simulator's `usedItemThisTurn`; set at Cmd_removeitem, cleared
+    /// at the end of the turn after PICKUP's step), which today's PICKUP reads.
+    #[serde(default)]
+    pub used_item_turn: Each<bool>,
     /// gBattleWeather (B_WEATHER_* bits) and gWishFutureKnock.weatherDuration: the weather the new engine's moves
     /// set (RAIN DANCE, SUNNY DAY, SANDSTORM, HAIL) and its turns left. Today's rules know no weather.
     #[serde(default)]
@@ -2784,6 +2859,7 @@ impl Battle {
             rollout_timer: [0; 4],
             fury_cutter: [0; 4],
             used_held_item: Default::default(),
+            used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
             protected: [false; 4],
@@ -2932,6 +3008,7 @@ impl Battle {
             rollout_timer: [0; 4],
             fury_cutter: [0; 4],
             used_held_item: Default::default(),
+            used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
             protected: [false; 4],
@@ -3068,6 +3145,7 @@ impl Battle {
             rollout_timer: [0; 4],
             fury_cutter: [0; 4],
             used_held_item: Default::default(),
+            used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
             protected: [false; 4],
@@ -4981,7 +5059,7 @@ mod tests {
     /// skipped by core's outside_tests); the list only shrinks, and at the end holds only lines FireRed does not have (MODERN BATTLES' own).
     #[test]
     fn every_battle_line_firered_has_is_said_by_its_id() {
-        const WITHOUT_ID: usize = 5;
+        const WITHOUT_ID: usize = 6;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
         let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")).collect();

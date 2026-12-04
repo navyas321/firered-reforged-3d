@@ -1220,6 +1220,10 @@ mod tests {
 
 /// Each frame: the session's base stats follow its rules (Session::follow_rules); nothing is touched while they agree.
 pub(super) fn follow_rules(mut session: ResMut<Session>) {
+    // NO BAG LIMIT: the bag takes the rule each frame (a plain flag; nothing is touched while they agree).
+    if session.state.bag.unlimited != session.state.rules().bag_unlimited() {
+        session.state.follow_bag_rule();
+    }
     let modern = session.state.rules().split;
     if modern != session.data.modern_numbers || modern != session.state.pp_modern {
         session.follow_rules();

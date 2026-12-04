@@ -2881,8 +2881,8 @@ pub(super) fn update(
                 if !firered_native_prototype::encounter::forced_movement(behavior)
                     && session.state.events.update_repel_counter(false, false)?
                 {
-                    simulation.game.pending_script =
-                        Some(("EventScript_RepelWoreOff".into(), "Repel".into()));
+                    let script = firered_native_prototype::item_use::repel_again_script(&session.data, &session.state).unwrap_or("EventScript_RepelWoreOff");
+                    simulation.game.pending_script = Some((script.into(), "Repel".into()));
                     simulation.game.script_locked = true;
                     return Ok(());
                 }

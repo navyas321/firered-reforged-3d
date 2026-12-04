@@ -45,6 +45,10 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F30, "NICKNAME AFTER A CATCH", "ON: as in FireRed, after every catch the game asks whether to give the POKéMON a nickname. OFF: no question; a nickname can be given from the POKéMON screen."),
         // BL-3276: today's games' free PREMIER BALL for every ten POKé BALLS bought, or FireRed's plain purchase.
         row(KeyCode::F31, "FREE PREMIER BALL", "ON: buying ten POKé BALLS at a time throws in a PREMIER BALL for every ten, as in today's games. OFF: as in FireRed, you get only what you buy."),
+        // BAG. The Modern rows (RULES-modern-mechanics section 4): today's games' item rules, or FireRed's.
+        row(KeyCode::F32, "TMS NOT USED UP", "ON: a TM teaches its move and stays in your BAG, as in today's games. OFF: as in FireRed, a TM is used up."),
+        row(KeyCode::F33, "NO BAG LIMIT", "ON: a BAG pocket takes as many kinds of item as you find, as in today's games. OFF: as in FireRed, a pocket has a fixed number of places."),
+        row(KeyCode::F34, "REPEL: USE ANOTHER", "ON: when a REPEL wears off and you hold another, the game asks whether to use it, as in today's games. OFF: as in FireRed, it only says it wore off."),
         // TEAM
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "MOVE MEMORY", "ON: on a POKéMON's MOVES page, A can make it remember any move it has known or could know by its level, or forget one. OFF: neither."),
@@ -112,9 +116,10 @@ const RULES_GROUP: &str = "RULES";
 /// can carry five headings, and the page's height holds the PRESET row, six rows, four headings and the scroll line.
 pub(super) const RULES_SHOWN: usize = 5;
 /// The headings of the RULES page and the rules under each, in the order the rows are in.
-pub(super) const SECTIONS: [(&str, &[&str]); 5] = [
+pub(super) const SECTIONS: [(&str, &[&str]); 6] = [
     ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES"]),
     ("CATCHING", &["CATCH FORMULA", "NICKNAME AFTER A CATCH", "FREE PREMIER BALL"]),
+    ("BAG", &["TMS NOT USED UP", "NO BAG LIMIT", "REPEL: USE ANOTHER"]),
     ("TEAM", &["BOXES FROM THE MENU", "MOVE MEMORY"]),
     ("THE FIELD", &["POISON IN THE FIELD"]),
     ("SAVING", &["AUTOSAVE"]),
@@ -136,6 +141,9 @@ fn rule_value(label: &str, r: firered_native_prototype::core::Rules) -> Option<b
         "POISON IN THE FIELD" => r.poison_in_field(),
         "NICKNAME AFTER A CATCH" => r.nickname_after_catch(),
         "FREE PREMIER BALL" => r.premier_ball_bonus(),
+        "TMS NOT USED UP" => r.tms_kept(),
+        "NO BAG LIMIT" => r.bag_unlimited(),
+        "REPEL: USE ANOTHER" => r.repel_again(),
         _ => return None,
     })
 }
@@ -354,6 +362,9 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "POISON IN THE FIELD" => Some(on_off(rules.poison_in_field())),
         "NICKNAME AFTER A CATCH" => Some(on_off(rules.nickname_after_catch())),
         "FREE PREMIER BALL" => Some(on_off(rules.premier_ball_bonus())),
+        "TMS NOT USED UP" => Some(on_off(rules.tms_kept())),
+        "NO BAG LIMIT" => Some(on_off(rules.bag_unlimited())),
+        "REPEL: USE ANOTHER" => Some(on_off(rules.repel_again())),
         _ => None,
     }
 }
