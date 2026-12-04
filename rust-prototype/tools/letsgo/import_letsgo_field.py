@@ -910,7 +910,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
-        md['bridge_skip'] = lambda x, z, seam=md['seam']: area_rules.beyond(seam, x, z)
+        md['bridge_skip'] = lambda x, z: False      # CE-10: a bridge piece is never cut at a seam between two models of one frame
         for (j, i), y in deck_surface(models.aparts(md['rec']), maps[mid], md['res'], md['bridge_skip']).items():
             md['grid'][j][i] = y
             md['holes'][j][i] = False
@@ -1186,7 +1186,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
-            if area_rules.beyond(seam, x, z):
+            if area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
                 return True
             kind = scenery_kinds.kind(name)
             cell = area_rules.cell_of(x, z)

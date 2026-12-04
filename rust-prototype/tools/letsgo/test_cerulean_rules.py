@@ -268,3 +268,9 @@ def test_ce9_a_building_of_a_carried_model_is_drawn_by_exactly_one_map():
     assert drawn(west) == {(0, 1)} and drawn(east) == {(1, 1), (2, 1)}
     assert not (drawn(west) & drawn(east))
     assert area_rules.parts_beyond(parts, west) == {(1, 1), (2, 1)}          # ground and bridge pieces keep their own rules
+
+
+def test_ce10_a_bridge_piece_is_never_cut_at_a_seam_between_two_models():
+    import area_rules
+    assert area_rules.seam_cuts('tree', True) and not area_rules.seam_cuts('tree', False)
+    assert not area_rules.seam_cuts('bridge', True)          # the deck and its rails run on past the seam to the other model's pieces
