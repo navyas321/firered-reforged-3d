@@ -412,12 +412,14 @@ pub(super) fn drive(
                     return;
                 }
                 battle.battle.mons[0].stats[3] = 999;
-                if director.choosing() {
-                    match sheet.frames % 10 {
-                        0 => keys.press(KeyCode::Digit5),
-                        5 => keys.release(KeyCode::Digit5),
-                        _ => {}
+                // Run when the buttons are up; confirm the lines after it ("Got away safely!").
+                match sheet.frames % 10 {
+                    0 => keys.press(if director.choosing() { KeyCode::Digit5 } else { KeyCode::Space }),
+                    5 => {
+                        keys.release(KeyCode::Digit5);
+                        keys.release(KeyCode::Space);
                     }
+                    _ => {}
                 }
             }
             _ => {}
