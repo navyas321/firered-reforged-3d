@@ -853,6 +853,9 @@ pub(super) fn drive(
         return;
     }
     if battle.active {
+        if sm.frames % 1200 == 0 {
+            sm.note(format!("in battle: winner {:?}, learn {}, team {}, bag {}, switch {:?}, after {}, evolve_after {}, opening {}, error {:?}, last log {:?}", battle.battle.winner, battle.learn.len(), battle.team.is_some(), battle.bag.is_some(), battle.switch_to, battle.after.is_some(), battle.evolve_after.len(), battle.opening.len(), battle.error, battle.battle.log.last()));
+        }
         if sm.frames % 20 == 0 {
             let k = if !battle.learn.is_empty() {
                 // "Forget which move?": B is "do not learn", then A.
