@@ -72,7 +72,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
 | Pewter City | Done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
 | Route 3 | Done | Yes | Yes | No buildings | Yes |
-| Mt. Moon | Partly done | TEAM ROCKET and the fossils | In part | No buildings | Yes |
+| Mt. Moon | Done | TEAM ROCKET and the fossils | Yes | No buildings | Yes |
 | Route 4 | Done | Yes | Yes | All 2 | Yes |
 | Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 9 | No wild Pokémon |
 | Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |

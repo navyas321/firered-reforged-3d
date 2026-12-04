@@ -82,9 +82,9 @@
   {
     "area": "Mt. Moon",
     "buildings": "None",
-    "lets_go_scenery": "In part",
+    "lets_go_scenery": "Yes",
     "rooms_built": "No buildings",
-    "state": "Partly done",
+    "state": "Done",
     "story": "TEAM ROCKET and the fossils",
     "walk_around": "Yes",
     "wild_battles": "Yes"
