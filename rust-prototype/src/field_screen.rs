@@ -1756,9 +1756,9 @@ pub(super) const STORY_END_LINE: &str =
     "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
 
 /// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
-/// BOULDERBADGE, 2 the CASCADEBADGE, 3 the THUNDERBADGE), the map whose arrival says the line, the game's own flag that remembers it was
-/// said, the line, and whether the stretch is in the game. Only the furthest built row is said, once, in a Story game;
-/// FireRed's own blocked ways do the rest.
+/// BOULDERBADGE, 2 the CASCADEBADGE, 3 the THUNDERBADGE, 4 the RAINBOWBADGE), the map whose arrival says the line, the game's own flag that remembers it was
+/// said, the line, and whether the stretch is in the game. Only the furthest built stretch is said (its rows: a stretch with
+/// two far ends has a row for each, the same badge, a flag each), once a row, in a Story game; FireRed's own blocked ways do the rest.
 pub(super) struct StoryEnd {
     pub badge: u16,
     pub place: &'static str,
@@ -1766,7 +1766,7 @@ pub(super) struct StoryEnd {
     pub line: &'static str,
     pub built: bool,
 }
-pub(super) const STORY_ENDS: [StoryEnd; 3] = [
+pub(super) const STORY_ENDS: [StoryEnd; 5] = [
     // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
     StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
     // 0.12.0 (G-4): the story plays on to the CASCADEBADGE and Bill's scene (his S.S. TICKET), so the line moves to the first
@@ -1778,13 +1778,45 @@ pub(super) const STORY_ENDS: [StoryEnd; 3] = [
     // cells in from the west edge, which a player holding HM01 (the S.S. ANNE's gift) and the CASCADEBADGE can cut: the way on is open, the story
     // after it is not in the game. The other way out, Route 11's east end onto Route 12, is FireRed's own blocked way (the
     // sleeping SNORLAX at its (14, 70), which only the POKe FLUTE of a later stretch wakes), so it needs no line.
-    StoryEnd { badge: 3, place: "route9", said: "FLAG_GAME_STORY_END_SAID_THUNDER", line: STORY_END_LINE, built: true },
+    // 0.15.0 (R-11): the CASCADEBADGE's Route 5 row went the same way for the THUNDERBADGE; this stretch (the Pokemon Tower, Lavender Town,
+    // Rock Tunnel, Mr. Fuji and the POKe FLUTE, then the RAINBOWBADGE) is in the game, so Route 9's row is no longer said. The
+    // world of this stretch ends where the two sleeping SNORLAX stood: the first map past each is the next stretch's (the Cycling
+    // Road and the south). Route 12's SNORLAX at (14, 70) blocks the road south to Route 13 (Route 12's `down` connection); Route
+    // 16's at (31, 13) blocks the road west of Celadon City to Route 17 (Route 16's `down` connection, the Cycling Road). Once
+    // the FLUTE has woken a SNORLAX the way is open, so arriving on Route 13 or on Route 17 says the line once (a flag each).
+    // Saffron City's four gates are not here: they refuse in their own words (SAFFRON_GATE_CLOSED) until Saffron is built.
+    StoryEnd { badge: 4, place: "route13", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13", line: STORY_END_LINE, built: true },
+    StoryEnd { badge: 4, place: "route17", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17", line: STORY_END_LINE, built: true },
 ];
+
+/// Saffron City is not built: its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's west) keep the guard's
+/// own refusal ("I'm on guard duty. Gee, I'm thirsty, though! Oh, wait there, the road's closed.") whatever the player holds, and
+/// do not take the TEA. Each row: FireRed's three trigger scripts of the gate (the cells in front of the guard) and the own script
+/// that says the refusal as FireRed's `GuardTrigger` does without the TEA. Set to true when Saffron City is in the game.
+pub(super) const SAFFRON_BUILT: bool = false;
+pub(super) const SAFFRON_GATES: [([&str; 3], &str); 4] = [
+    (["Route5_SouthEntrance_EventScript_GuardTriggerLeft", "Route5_SouthEntrance_EventScript_GuardTriggerMid", "Route5_SouthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route5Gate_Closed"),
+    (["Route6_NorthEntrance_EventScript_GuardTriggerLeft", "Route6_NorthEntrance_EventScript_GuardTriggerMid", "Route6_NorthEntrance_EventScript_GuardTriggerRight"], "OwnScene_Route6Gate_Closed"),
+    (["Route7_EastEntrance_EventScript_GuardTriggerTop", "Route7_EastEntrance_EventScript_GuardTriggerMid", "Route7_EastEntrance_EventScript_GuardTriggerBottom"], "OwnScene_Route7Gate_Closed"),
+    (["Route8_WestEntrance_EventScript_GuardTriggerTop", "Route8_WestEntrance_EventScript_GuardTriggerMid", "Route8_WestEntrance_EventScript_GuardTriggerBottom"], "OwnScene_Route8Gate_Closed"),
+];
+/// The script to start for `label`: a Saffron gate's trigger gives its refusal while Saffron is not built, any other as it is.
+pub(super) fn saffron_gate_in(label: String, built: bool) -> String {
+    if built {
+        return label;
+    }
+    match SAFFRON_GATES.iter().find(|(triggers, _)| triggers.contains(&label.as_str())) {
+        Some((_, closed)) => (*closed).to_string(),
+        None => label,
+    }
+}
 
 /// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
 /// not said before.
 fn story_end_in<'a>(rows: &'a [StoryEnd], map: &str, state: &firered_native_prototype::core::State) -> Option<&'a StoryEnd> {
-    let row = rows.iter().rev().find(|r| r.built)?;
+    // The furthest built stretch: the highest badge among the built rows; its rows (one a far end) are the ones that speak.
+    let furthest = rows.iter().filter(|r| r.built).map(|r| r.badge).max()?;
+    let row = rows.iter().find(|r| r.built && r.badge == furthest && r.place == map)?;
     (map == row.place
         && state.play() == firered_native_prototype::core::Play::Story
         && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + row.badge - 1)
@@ -2106,7 +2138,7 @@ pub(super) fn update(
         let lines = top_up_balls(&mut session);
         simulation.game.dialogue = Some((name, lines, 0));
     }
-    let started = if let Some((script, name)) = simulation.game.pending_script.take() {
+    let started = if let Some((script, name)) = simulation.game.pending_script.take().map(|(script, name)| (saffron_gate_in(script, SAFFRON_BUILT), name)) {
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
@@ -4581,36 +4613,47 @@ mod map_load_tests {
 mod trainer_battle_tests {
     use super::*;
 
-    /// S-9 (Y-12), moved by G-4 and again by T-8: the end-for-now line is due on Route 9 in a Story game with the THUNDERBADGE, once;
-    /// not before the badge, not elsewhere (not on Route 3 with the BOULDERBADGE, not on Route 5 with the CASCADEBADGE, not in
-    /// Bill's cottage), not in Free play.
+    /// S-9 (Y-12), moved by G-4, T-8 and R-11: the end-for-now line is due on Route 13 and on Route 17 (the first maps past the two
+    /// sleeping SNORLAX) in a Story game with the RAINBOWBADGE, once on each; not before the badge, not elsewhere (not on Route 3, 5 or
+    /// 9 with the earlier badges, not on Route 12 or 16 where the SNORLAX sleep, not in Bill's cottage), not in Free play.
     #[test]
     fn the_story_says_where_it_ends_for_now_once() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
-        let said = firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER");
-        assert!(story_ends_here("route9", st).is_none(), "not before the badge");
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert!(story_ends_here("route3", st).is_none(), "not on Route 3 any more");
-        assert!(story_ends_here("route5", st).is_none(), "nor on Route 5 any more");
-        assert!(story_ends_here("route9", st).is_none(), "not before the THUNDERBADGE");
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
-        assert!(story_ends_here("route9", st).is_some(), "today's end: Route 9");
-        assert!(story_ends_here("route5", st).is_none(), "Route 5 says nothing once the THUNDERBADGE's stretch is in");
-        assert!(story_ends_here("route12", st).is_none(), "Route 12 is FireRed's own blocked way: no line");
-        assert!(story_ends_here("route25_sea_cottage", st).is_none(), "not said in the cottage");
-        st.events.flag_set(said);
-        assert!(story_ends_here("route9", st).is_none(), "once");
+        let (said13, said17) = (firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"), firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"));
+        for far in ["route13", "route17"] {
+            assert!(story_ends_here(far, st).is_none(), "{far}: not before the badge");
+        }
+        for n in 0..3 {
+            st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + n);
+        }
+        for old in ["route3", "route5", "route9"] {
+            assert!(story_ends_here(old, st).is_none(), "{old} says nothing once the RAINBOWBADGE's stretch is in");
+        }
+        for far in ["route13", "route17"] {
+            assert!(story_ends_here(far, st).is_none(), "{far}: not before the RAINBOWBADGE");
+        }
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 3);
+        for old in ["route3", "route5", "route9", "route12", "route16", "route25_sea_cottage"] {
+            assert!(story_ends_here(old, st).is_none(), "{old}: no line");
+        }
+        assert_eq!(story_ends_here("route13", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"), "today's end: Route 13");
+        assert_eq!(story_ends_here("route17", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"), "and Route 17");
+        st.events.flag_set(said13);
+        assert!(story_ends_here("route13", st).is_none(), "once on Route 13");
+        assert!(story_ends_here("route17", st).is_some(), "Route 17 has its own flag");
+        st.events.flag_set(said17);
+        assert!(story_ends_here("route17", st).is_none(), "once on Route 17");
         st.play = Some(firered_native_prototype::core::Play::Free);
-        st.events.flag_clear(said);
-        assert!(story_ends_here("route9", st).is_none(), "not in Free play");
+        st.events.flag_clear(said13);
+        assert!(story_ends_here("route13", st).is_none(), "not in Free play");
     }
 
-    /// G-4: the story's end is the table's furthest built row. With the THUNDERBADGE's stretch built, Route 3 and Route 5 say
-    /// nothing any more and Route 9 says the line after the third badge, once; every row's flag is the game's own.
+    /// G-4: the story's end is the table's furthest built stretch. With the RAINBOWBADGE's stretch built, Route 3, Route 5 and Route 9 say
+    /// nothing any more and Routes 13 and 17 say the line after the fourth badge, once each; with it not built, before the badge's
+    /// stretch is in the game, the old row (Route 9, the THUNDERBADGE) stands; every row's flag is the game's own.
     #[test]
     fn only_the_furthest_built_stretch_says_where_the_story_ends() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -4618,38 +4661,70 @@ mod trainer_battle_tests {
             assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
             let _ = firered_native_prototype::game_flags::id(row.said);
         }
-        // The built rows are the table's first ones, so exactly one is the furthest built; today it is the THUNDERBADGE's
-        // row, Route 9 (the first map east of Cerulean City, past the stretch's way on).
+        // The built rows are the table's first ones, so the furthest stretch is the last badge's: today the RAINBOWBADGE's, with its two
+        // far ends (Route 13 past the Route 12 SNORLAX, Route 17 past the Route 16 SNORLAX).
         let built = STORY_ENDS.iter().take_while(|r| r.built).count();
         assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
-        assert_eq!(STORY_ENDS.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"), "today's end: Route 9");
-        // With every row built the furthest one speaks; with the THUNDERBADGE's stretch not built (the CASCADEBADGE's row last) Route 5 does.
-        let both = [
+        let last = STORY_ENDS.iter().filter(|r| r.built).map(|r| r.badge).max();
+        assert_eq!(last, Some(4), "today's end: the RAINBOWBADGE's stretch");
+        let mut ends: Vec<&str> = STORY_ENDS.iter().filter(|r| r.built && Some(r.badge) == last).map(|r| r.place).collect();
+        ends.sort();
+        assert_eq!(ends, ["route13", "route17"]);
+        let all = STORY_ENDS.each_ref().map(|r| StoryEnd { built: true, ..*r });
+        // The THUNDERBADGE's stretch last (the RAINBOWBADGE's two rows not built): Route 9 says it, 0.13.0's end.
+        let without_rainbow = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
             StoryEnd { built: true, ..STORY_ENDS[2] },
+            StoryEnd { built: false, ..STORY_ENDS[3] },
+            StoryEnd { built: false, ..STORY_ENDS[4] },
         ];
+        // And the CASCADEBADGE's last: Route 5, 0.12.0's.
         let without_thunder = [
             StoryEnd { built: true, ..STORY_ENDS[0] },
             StoryEnd { built: true, ..STORY_ENDS[1] },
             StoryEnd { built: false, ..STORY_ENDS[2] },
+            StoryEnd { built: false, ..STORY_ENDS[3] },
+            StoryEnd { built: false, ..STORY_ENDS[4] },
         ];
-        assert_eq!(both.iter().rev().find(|r| r.built).map(|r| r.place), Some("route9"));
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
         let st = &mut session.state;
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_end_in(&both, "route3", st).is_none(), "Route 3's row is no longer said");
-        assert!(story_end_in(&both, "route5", st).is_none(), "not before the CASCADEBADGE");
+        assert!(story_end_in(&all, "route3", st).is_none(), "Route 3's row is no longer said");
+        assert!(story_end_in(&all, "route5", st).is_none(), "not before the CASCADEBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert!(story_end_in(&both, "route25_sea_cottage", st).is_none(), "not said in the cottage");
-        assert!(story_end_in(&both, "route5", st).is_none(), "Route 5's row is no longer said once the THUNDERBADGE's is built");
+        assert!(story_end_in(&all, "route25_sea_cottage", st).is_none(), "not said in the cottage");
+        assert!(story_end_in(&all, "route5", st).is_none(), "Route 5's row is no longer said once the later stretches are built");
         assert_eq!(story_end_in(&without_thunder, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"), "0.12.0's end, while the stretch is not built");
-        assert!(story_end_in(&both, "route9", st).is_none(), "not before the THUNDERBADGE");
         st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
-        assert_eq!(story_end_in(&both, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"));
-        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER"));
-        assert!(story_end_in(&both, "route9", st).is_none(), "once");
+        assert!(story_end_in(&all, "route9", st).is_none(), "Route 9's row is no longer said once the RAINBOWBADGE's stretch is built");
+        assert_eq!(story_end_in(&without_rainbow, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"), "0.13.0's end: the old row stands while the stretch is not built");
+        assert!(story_end_in(&without_rainbow, "route13", st).is_none(), "Route 13 says nothing while the stretch is not built");
+        assert!(story_end_in(&all, "route13", st).is_none(), "not before the RAINBOWBADGE");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 3);
+        assert_eq!(story_end_in(&all, "route13", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"));
+        assert_eq!(story_end_in(&all, "route17", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"));
+        assert!(story_end_in(&without_rainbow, "route13", st).is_none(), "an unbuilt row says nothing");
+        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"));
+        assert!(story_end_in(&all, "route13", st).is_none(), "once");
+    }
+
+    /// R-11, the Saffron gates: while Saffron City is not built, a trigger of each of the four gates gives the guard's own refusal and
+    /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives).
+    #[test]
+    fn a_saffron_gate_gives_its_refusal_until_saffron_is_built() {
+        let scripts = firered_native_prototype::field::Data::source();
+        for (triggers, closed) in &SAFFRON_GATES {
+            assert!(scripts.labels.contains_key(*closed), "{closed} is an own script");
+            for t in triggers {
+                assert!(scripts.labels.contains_key(*t), "{t} is one of FireRed's");
+                assert_eq!(saffron_gate_in((*t).to_string(), false), *closed, "{t}");
+                assert_eq!(saffron_gate_in((*t).to_string(), true), *t, "{t}: Saffron built, FireRed's own");
+            }
+        }
+        assert_eq!(saffron_gate_in("Route5_SouthEntrance_EventScript_Guard".to_string(), false), "Route5_SouthEntrance_EventScript_Guard", "the guard's talk is FireRed's");
+        assert!(!SAFFRON_BUILT);
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
@@ -6964,6 +7039,8 @@ mod tower_tests;
 
 #[cfg(test)]
 mod flute_tests;
+#[cfg(test)]
+mod end_row_tests;
 
 #[cfg(test)]
 mod vermilion_gym_tests {
