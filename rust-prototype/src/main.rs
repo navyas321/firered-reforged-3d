@@ -1354,7 +1354,7 @@ fn main() {
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
-        .add_systems(Update, (move_screen::update, move_screen::apply_wash).chain().after(move_look::body).before(models::update))
+        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))

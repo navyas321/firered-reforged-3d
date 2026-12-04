@@ -15,7 +15,7 @@
 //! engine's own word about who is away; a look that played to its end with its user hidden bridges the text lines until that word).
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, letsgo_material, models};
-use firered_native_prototype::move_tasks;
+use firered_native_prototype::{move_looks, move_tasks};
 
 /// The tint quad of the whole view (spawned on first use).
 #[derive(Component)]
@@ -110,7 +110,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
             }
         }
         player.mon_pose = out.pose;
-        player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop };
+        player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe: None };
         return out;
     };
     let target_side = if look.at_self { look.side } else { look.target };
@@ -137,7 +137,12 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         }
     }
     player.mon_pose = out.pose;
-    player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop };
+    // A stat change's look is stripes over its Pokemon (FireRed's own: `move_looks::stat_stripe_of`), blended as FireRed blends them.
+    let stripe = move_looks::stat_stripe_of(&look.move_id).map(|stripe| {
+        let (alpha, scroll_px) = move_looks::stat_stripe_at(&stripe, look.t * move_tasks::FRAMES_PER_SEC);
+        battle_director::Stripe { side: look.side, stripe, alpha, scroll_px }
+    });
+    player.screen_fx = battle_director::ScreenFx { tint: out.tint, battler_tint: out.battler_tint, camera: out.camera, ground: out.ground, backdrop: out.backdrop, stripe };
     out
 }
 
@@ -347,6 +352,70 @@ pub(super) fn apply_wash(
     }
 }
 
+/// A stat change's stripes on one battler: its meshes get copies of their materials with FireRed's stripes (colours, direction, how much
+/// they show, how far they have run) set for this frame; when they are over the very handles they had are put back and the copies
+/// dropped. Only Let's Go materials (the character shader draws the stripes).
+#[derive(Component)]
+pub(super) struct Striped {
+    original: Handle<letsgo_material::FieldMaterial>,
+    copy: Handle<letsgo_material::FieldMaterial>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_stripes(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    catalog: Res<models::Catalog>,
+    roots: Query<(Entity, &models::Character)>,
+    children: Query<&Children>,
+    field: Query<(&MeshMaterial3d<letsgo_material::FieldMaterial>, Option<&Striped>, Option<&Washed>)>,
+    mut assets: ResMut<Assets<letsgo_material::FieldMaterial>>,
+    mut on: Local<bool>,
+) {
+    let want = director.player.screen_fx.stripe.clone().filter(|_| screen.active);
+    if want.is_none() && !*on {
+        return;
+    }
+    *on = want.is_some();
+    for (root, ch) in &roots {
+        let Some(side) = ch.battle_side() else { continue };
+        let mine = want.as_ref().filter(|w| w.side == side);
+        // FireRed's tile is 32 pixels of a 64 pixel Pokemon: half its height; a pixel is a 64th of it.
+        let height = catalog.height(&ch.key).max(0.2);
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Ok(kids) = children.get(e) {
+                stack.extend(kids.iter());
+            }
+            let Ok((m, had, washed)) = field.get(e) else { continue };
+            if washed.is_some() {
+                continue;
+            }
+            match (mine, had) {
+                (Some(w), Some(h)) => {
+                    if let Some(mat) = assets.get_mut(&h.copy) {
+                        letsgo_material::set_stripe(mat, w.alpha, w.scroll_px * height / 64., height * 0.5, w.stripe.down, w.stripe.colours);
+                    }
+                }
+                (Some(w), None) => {
+                    let Some(src) = assets.get(&m.0).cloned() else { continue };
+                    let mut copy = src;
+                    letsgo_material::set_stripe(&mut copy, w.alpha, w.scroll_px * height / 64., height * 0.5, w.stripe.down, w.stripe.colours);
+                    let copy = assets.add(copy);
+                    c.entity(e).insert((Striped { original: m.0.clone(), copy: copy.clone() }, MeshMaterial3d(copy)));
+                }
+                (None, Some(h)) => {
+                    c.entity(e).insert(MeshMaterial3d(h.original.clone()));
+                    assets.remove(&h.copy);
+                    c.entity(e).remove::<Striped>();
+                }
+                (None, None) => {}
+            }
+        }
+    }
+}
+
 fn restore(
     c: &mut Commands,
     e: Entity,
@@ -375,6 +444,43 @@ mod tests {
     fn m() -> Measure {
         let l = battle_stage::Layout::SINGLE;
         Measure { ground_px: 0.02, view_px: 0.02, spots: [l.battler(0), l.battler(1), l.battler(0), l.battler(1)] }
+    }
+
+    /// A stat change's look is FireRed's stripes over the Pokemon, through the real path (the engine's event, the beats, the player
+    /// stepping them): a fall (GROWL-like: DEFENSE down) shows downward stripes that run down, a rise two stages up (ATTACK sharply) shows
+    /// upward ones that run up, each in the stat's own colours, blended as FireRed blends them (10/16 at most, 13/16 sharply) and gone
+    /// again at the look's end.
+    #[test]
+    fn a_stat_change_shows_fire_reds_stripes_over_its_pokemon_down_for_a_fall_and_up_for_a_rise() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.step(0.01, false, false);
+        let mut last = Last::default();
+        let mut run = |p: &mut Player, side: u8, stat: u8, down: bool, by_two: bool| -> Vec<battle_director::Stripe> {
+            let e = ShowEvent::PlayStatChangeAnimation { side, stats: vec![stat], down, by_two, multiple: false, plays: true };
+            p.chosen(battle_director::turn_beats(&[e], false, "", true));
+            let mut seen = Vec::new();
+            for _ in 0..4000 {
+                p.step(1. / 60., false, false);
+                drive(p, true, [1.; move_tasks::SIDES], m(), &mut last);
+                seen.extend(p.screen_fx.stripe.clone());
+                if p.choosing() && p.look.is_none() {
+                    break;
+                }
+            }
+            seen
+        };
+        let fall = run(&mut p, 1, 2, true, false);
+        assert!(!fall.is_empty() && fall.iter().all(|s| s.side == 1 && s.stripe.down && !s.stripe.sharply), "DEFENSE down: stripes on the target, running down");
+        assert_eq!(fall[0].stripe.colours, move_looks::STAT_STRIPE_COLOURS[1], "DEFENSE has its own colours");
+        let peak = fall.iter().map(|s| s.alpha).fold(0., f32::max);
+        assert!((peak - 10. / 16.).abs() < 1e-4, "10/16 at most: {peak}");
+        assert!(fall.last().unwrap().scroll_px < 0. && fall.last().unwrap().alpha < 0.1, "they ran down and faded");
+        let rise = run(&mut p, 0, 1, false, true);
+        assert!(rise.iter().all(|s| s.side == 0 && !s.stripe.down && s.stripe.sharply), "ATTACK up two: stripes on the user, running up");
+        assert_eq!(rise[0].stripe.colours, move_looks::STAT_STRIPE_COLOURS[0]);
+        assert!(rise.iter().any(|s| (s.alpha - 13. / 16.).abs() < 1e-4) && rise.last().unwrap().scroll_px > 0.);
+        assert_eq!(p.screen_fx.stripe, None, "nothing is left after the look");
     }
 
     /// The restore rule through the real path: a move's events become beats, the player steps them, and each frame `drive` shows what

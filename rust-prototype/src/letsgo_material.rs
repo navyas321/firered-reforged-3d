@@ -143,6 +143,13 @@ pub(super) struct LgParams {
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
     white: Vec4,
+    /// A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show (0 none, 1 all), y how far they
+    /// have scrolled (metres), z the length of one tile (metres), w 1 for the downward arrows. The three colours: the field, the
+    /// arrows' edge, their middle (linear).
+    stripe: Vec4,
+    stripe_field: Vec4,
+    stripe_edge: Vec4,
+    stripe_middle: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -473,6 +480,10 @@ pub(super) fn swap(
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::ZERO,
+                    stripe: Vec4::ZERO,
+                    stripe_field: Vec4::ZERO,
+                    stripe_edge: Vec4::ZERO,
+                    stripe_middle: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -557,6 +568,19 @@ pub(super) fn fade(
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
 pub(super) fn set_white(m: &mut FieldMaterial, amount: f32) {
     m.extension.p.white.x = amount.clamp(0., 1.);
+}
+
+/// A stat change's stripes on this material (a character's): `alpha` how much they show (0 takes them off), `scroll` how far they have
+/// run and `tile` the length of one tile (metres), `down` the downward arrows, `colours` (sRGB) the field, the edge and the middle.
+pub(super) fn set_stripe(m: &mut FieldMaterial, alpha: f32, scroll: f32, tile: f32, down: bool, colours: [[u8; 3]; 3]) {
+    let lin = |c: [u8; 3]| {
+        let l = bevy::color::LinearRgba::from(bevy::color::Color::srgb_u8(c[0], c[1], c[2]));
+        Vec4::new(l.red, l.green, l.blue, 1.)
+    };
+    m.extension.p.stripe = Vec4::new(alpha.clamp(0., 1.), scroll, tile.max(0.01), if down { 1. } else { 0. });
+    m.extension.p.stripe_field = lin(colours[0]);
+    m.extension.p.stripe_edge = lin(colours[1]);
+    m.extension.p.stripe_middle = lin(colours[2]);
 }
 
 /// Settings toggle: flip the shading flag on every field material.
