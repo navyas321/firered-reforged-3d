@@ -684,7 +684,12 @@ def floor_tint(m, root, texdir, decode, choose, tex_name, is_ground):
     cave's sand and not the kit's green. None when the model has no ground picture."""
     import os
     tx, tz, s = root
-    kit = picture_mean(os.path.join(texdir, KIT_GRASS + '.png'))
+    import glob
+    # a cave's own area folder has no kit grass picture: the first area folder of the import that has one
+    kit_path = next((p for p in [os.path.join(texdir, KIT_GRASS + '.png')] + sorted(glob.glob(os.path.join(os.path.dirname(texdir), '*', KIT_GRASS + '.png'))) if os.path.exists(p)), None)
+    if kit_path is None:
+        return None
+    kit = picture_mean(kit_path)
     total, acc = 0.0, [0.0, 0.0, 0.0]
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
