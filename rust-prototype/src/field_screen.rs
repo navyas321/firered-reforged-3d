@@ -116,6 +116,8 @@ pub(super) struct Field {
     before_actors: Option<Actors>,
     actor_time: f64,
     pub(super) script_label: String,
+    /// The song a shown text ends with ({PLAY_BGM}{MUS_x}): played when its last page is on the screen (`note_text_song`).
+    text_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
@@ -253,6 +255,7 @@ impl Field {
             before_actors: None,
             actor_time: 0.,
             script_label: String::new(),
+            text_song: None,
             money_box: false,
             exhibit: None,
             sighting: None,
@@ -573,7 +576,45 @@ impl Field {
             let line = firered_native_prototype::own_words::fill(line, &|name| self.buttons.get(name).cloned())?;
             return decode_pages(&line, &vm.strings, &self.names);
         }
-        decode_pages(self.data.text(address)?, &vm.strings, &self.names)
+        let (raw, _) = split_text_song(self.data.text(address)?);
+        decode_pages(&raw, &vm.strings, &self.names)
+    }
+    /// The song the original text at `address` starts as it ends ({PLAY_BGM}{MUS_x}, a gym leader's intro), if it has one.
+    fn song_of_text(&self, address: u32) -> Option<u16> {
+        self.data.text(address).ok().and_then(|t| split_text_song(t).1)
+    }
+}
+
+/// FireRed's text control {PLAY_BGM}{MUS_x} (the text printer's EXT_CTRL_CODE_PLAY_BGM: PlayBGM of the song, with nothing saved; one
+/// text spells it {PLAY_BGM MUS_x}): the words without it, and the song's number. A gym leader's intro ends with it
+/// (`MUS_ENCOUNTER_GYM_LEADER`), which is why his script says NO_MUSIC: the song is the text's. A name the song table does not know
+/// is left in the text (not ported, an error as every control not ported is).
+fn split_text_song(raw: &str) -> (String, Option<u16>) {
+    let whole = |raw: &str| (raw.to_string(), None);
+    let Some(at) = raw.find("{PLAY_BGM") else { return whole(raw) };
+    let after = &raw[at + "{PLAY_BGM".len()..];
+    let (name, end) = if let Some(rest) = after.strip_prefix("}{") {
+        let Some(close) = rest.find('}') else { return whole(raw) };
+        (&rest[..close], at + "{PLAY_BGM}{".len() + close + 1)
+    } else if let Some(rest) = after.strip_prefix(' ') {
+        let Some(close) = rest.find('}') else { return whole(raw) };
+        (&rest[..close], at + "{PLAY_BGM ".len() + close + 1)
+    } else {
+        return whole(raw);
+    };
+    let Some(song) = firered_native_prototype::sound::song_number(name) else { return whole(raw) };
+    (format!("{}{}", &raw[..at], &raw[end..]), Some(song))
+}
+
+/// A shown text's song starts when its last page is on the screen (FireRed's printer reaches the control as it prints the end), or
+/// when the box is gone.
+fn note_text_song(field: &mut Field, simulation: &Simulation, script_music: &mut super::script_music::ScriptMusic) {
+    let Some(song) = field.text_song else { return };
+    let on_last = simulation.game.dialogue.as_ref().is_none_or(|(_, pages, at)| *at + 1 >= pages.len());
+    if on_last {
+        field.text_song = None;
+        let default = simulation.world.map(&simulation.game.map).music;
+        script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);
     }
 }
 
@@ -611,7 +652,15 @@ fn strip_look_controls(text: &str) -> String {
 }
 
 fn is_look_control(inner: &str) -> bool {
-    inner.starts_with("FONT_") && !inner.contains(' ') || inner.starts_with("COLOR ") || inner.starts_with("SHADOW ")
+    // {KUN} is FireRed's empty string in English (gExpandedPlaceholder_Kun); {PAUSE n}, {PAUSE_MUSIC} and {RESUME_MUSIC} are the
+    // printer's waits and the song's pause (the game shows its pages at once, so they leave nothing in the words).
+    inner.starts_with("FONT_") && !inner.contains(' ')
+        || inner.starts_with("COLOR ")
+        || inner.starts_with("SHADOW ")
+        || inner == "KUN"
+        || inner == "PAUSE_MUSIC"
+        || inner == "RESUME_MUSIC"
+        || inner.strip_prefix("PAUSE 0x").is_some_and(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// An original text as the field shows it: split into pages, line breaks, the player's and rival's
@@ -1799,6 +1848,7 @@ pub(super) fn update(
             simulation.game.pending_script = Some((script, name));
         }
     }
+    note_text_song(&mut field, &simulation, &mut script_music);
     // A shop clerk with story scripts off (BL-2861 T6, D-41): Poke Balls topped up to 10, free.
     if let Some(name) = simulation.game.pending_clerk.take() {
         let lines = top_up_balls(&mut session);
@@ -2490,6 +2540,7 @@ pub(super) fn update(
                     Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
+                        field.text_song = field.song_of_text(address);
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                         field.message_ack = false;
                     }
@@ -5974,5 +6025,190 @@ mod pc_back_out_tests {
         pad(&mut app, Gb::East);
         until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
         assert!(!app.world().resource::<Field>().pc.lit(), "the screen is dark again");
+    }
+}
+
+/// 0.11.3: the gym leaders of the first two badges can be fought, and every text the first maps' scripts show can be shown.
+#[cfg(test)]
+mod gym_leader_text_tests {
+    use super::*;
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// The player talks to a gym leader (the cell below him, facing up, A) in a Story game, the lines are read (A every fourth frame):
+    /// the battle with that leader starts. FireRed's two leaders' intros end with {PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}.
+    fn talk_to(map: &str, script: &str, key: &str) {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let core = firered_native_prototype::core::Data::source();
+        let leader: u16 = core.trainers.iter().find(|(_, t)| t.key == key).map(|(id, _)| id.parse().unwrap()).expect("the leader's trainer number");
+        let mut game = Game::new(&world, map);
+        game.map = map.into();
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 60, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        // The other trainers of the gym have been fought (none of them stops the player); the leader has not.
+        let probe = Field::new(0);
+        for npc in &world.map(map).npcs {
+            if let Some(id) = Vm::start(&probe.data, &npc.script).ok().and_then(|vm| vm.peek_trainer(&probe.data)) {
+                if id != leader {
+                    session.state.events.flag_set(0x500 + id);
+                }
+            }
+        }
+        let at = world.map(map).npcs.iter().find(|n| n.script == script).expect("the leader stands in his gym").at;
+        game.position = Cell(at.0, at.1 + 1);
+        game.facing = Cell(0, -1);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = true;
+        prefs.music = false;
+        let dir = std::env::temp_dir().join(format!("fr3d-gym-leader-{}-{}", key, std::process::id()));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .insert_resource(super::super::music::Music::new(dir.clone(), true))
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .add_systems(Update, (update, super::super::music::update).chain());
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        let frame = |app: &mut App, press: bool| {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            if press {
+                keys.press(KeyCode::Space);
+            }
+            drop(keys);
+            app.update();
+        };
+        // The map's entry is over before A is pressed on him.
+        for _ in 0..200 {
+            frame(&mut app, false);
+        }
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let sim = &mut *sim;
+            sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+            assert!(sim.game.pending_script.as_ref().is_some_and(|s| s.0 == script), "A on {key}: {:?}", sim.game.pending_script);
+        }
+        let mut began = false;
+        for n in 0..6000u32 {
+            frame(&mut app, n % 4 == 0);
+            if app.world().resource::<super::super::battle_screen::Screen>().active {
+                began = true;
+                break;
+            }
+        }
+        let field = app.world().resource::<Field>();
+        let game = &app.world().resource::<Simulation>().game;
+        assert!(
+            began,
+            "{key}'s battle never began: script {:?} waits on {}; line {:?}; error {:?}",
+            field.script_label,
+            field.waiting_on(),
+            game.dialogue.as_ref().map(|d| d.1.clone()),
+            app.world().resource::<Session>().error
+        );
+        assert!(field.waiting_on().contains(&format!("trainer: {leader}")), "the battle is {key}'s: {}", field.waiting_on());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// {PLAY_BGM}{MUS_x} (and Erika's {PLAY_BGM MUS_x}) is the song of the text's end and leaves the words; the pauses and {KUN} leave
+    /// nothing; a control not known stays an error.
+    #[test]
+    fn a_text_s_song_and_pauses_leave_the_words() {
+        let (words, song) = split_text_song("Hi.\\p{PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}$");
+        assert_eq!((words.as_str(), song), ("Hi.\\p$", firered_native_prototype::sound::song_number("MUS_ENCOUNTER_GYM_LEADER")));
+        let (words, song) = split_text_song("Fine.{PLAY_BGM MUS_ENCOUNTER_GYM_LEADER}$");
+        assert_eq!((words.as_str(), song.is_some()), ("Fine.$", true));
+        assert_eq!(split_text_song("Hi{PLAY_BGM}{MUS_NOT_A_SONG}$"), ("Hi{PLAY_BGM}{MUS_NOT_A_SONG}$".to_string(), None));
+        let names = ["RED".to_string(), "BLUE".to_string()];
+        let said = decode_pages("{PLAYER}{KUN}!{PAUSE_MUSIC}{PLAY_BGM}{MUS_OBTAIN_BADGE}{PAUSE 0xFE}{RESUME_MUSIC}$", &[], &names);
+        assert!(said.is_err(), "a song inside a text that is not split first stays an error: {said:?}");
+        let said = decode_pages("{PLAYER}{KUN}!{PAUSE_MUSIC}{PAUSE 0xFE}{PAUSE 0x56}{RESUME_MUSIC}$", &[], &names).unwrap();
+        assert_eq!(said, ["RED!"]);
+        assert!(decode_pages("A {PLUS} B$", &[], &names).is_err());
+    }
+
+    #[test]
+    fn brock_can_be_fought() {
+        talk_to("pewter_gym", "PewterCity_Gym_EventScript_Brock", "TRAINER_LEADER_BROCK");
+    }
+
+    #[test]
+    fn misty_can_be_fought() {
+        talk_to("cerulean_gym", "CeruleanCity_Gym_EventScript_Misty", "TRAINER_LEADER_MISTY");
+    }
+
+    /// Every text of the maps from Pallet Town to Cerulean City and Routes 24 and 25 (their buildings, and the shared texts the
+    /// scripts call) decodes as the game shows it: with no placeholder or control left that the game does not know.
+    #[test]
+    fn every_text_of_the_first_maps_decodes() {
+        let data = Data::source();
+        let prefixes = [
+            "PalletTown", "Route1_", "ViridianCity", "Route2_", "ViridianForest", "Route22_", "PewterCity", "Route3_", "MtMoon", "Route4_", "CeruleanCity", "Route24_",
+            "Route25_", "Text_",
+        ];
+        let strings: Vec<String> = ["one", "two", "three", "four"].iter().map(|s| s.to_string()).collect();
+        let names = ["RED".to_string(), "BLUE".to_string()];
+        let mut failures: Vec<String> = Vec::new();
+        let mut checked = 0;
+        let mut labels: Vec<(&String, &u32)> = data.labels.iter().collect();
+        labels.sort();
+        for (label, at) in labels {
+            let Some(raw) = data.texts.get(at) else { continue };
+            // (The Dodrio berry-picking game's text is no map's script: its {PLUS} is not a story text.)
+            if !prefixes.iter().any(|p| label.starts_with(p)) || label == "Text_DodrioBerryPickingInfo" {
+                continue;
+            }
+            checked += 1;
+            let raw = split_text_song(raw).0;
+            if let Err(e) = decode_pages(&raw, &strings, &names) {
+                let mut left = Vec::new();
+                let mut rest = strip_look_controls(&raw);
+                while let Some(open) = rest.find('{') {
+                    match rest[open..].find('}') {
+                        Some(close) => {
+                            left.push(rest[open..open + close + 1].to_string());
+                            rest = rest[open + close + 1..].to_string();
+                        }
+                        None => break,
+                    }
+                }
+                failures.push(format!("{label}: {e} {left:?}"));
+            }
+        }
+        assert!(checked > 500, "the texts are looked at: {checked}");
+        assert!(failures.is_empty(), "{} of {checked} texts do not decode:\n{}", failures.len(), failures.join("\n"));
     }
 }
