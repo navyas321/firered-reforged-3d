@@ -59,9 +59,9 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 }
 
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
-/// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check. tools/
+/// rematch question with no VS SEEKER in the game, whether a trainer has been fought, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 14] = [
+pub const VM_SPECIALS: [&str; 17] = [
     "CheckAddCoins",
     "GetRandomSlotMachineId",
     "Script_HasTrainerBeenFought",
@@ -76,6 +76,9 @@ pub const VM_SPECIALS: [&str; 14] = [
     "ShouldShowBoxWasFullMessage",
     "ListMenu",
     "ReturnToListMenu",
+    "HasEnoughMonsForDoubleBattle",
+    "ShowTrainerCantBattleSpeech",
+    "GetTrainerBattleMode",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -247,12 +250,34 @@ impl Vm {
     /// the battle whenever a beaten trainer was talked to.) A rematch is the VS SEEKER's, which is not in the game.
     fn battle_script(mode: u8, fought: bool) -> &'static str {
         match (fought, mode) {
-            (true, 4) => "EventScript_TryDoDoubleTrainerBattle",
+            // trainerbattle_double (TRAINER_BATTLE_DOUBLE): always FireRed's own script, fought or not (battle_setup.c
+            // BattleSetup_ConfigureTrainerBattle returns EventScript_TryDoDoubleTrainerBattle).
+            (_, 4) => "EventScript_TryDoDoubleTrainerBattle",
             (true, _) => "EventScript_TryDoNormalTrainerBattle",
             (false, _) => "EventScript_DoNoIntroTrainerBattle",
         }
     }
 }
+/// PLAYER_HAS_TWO_USABLE_MONS, PLAYER_HAS_ONE_MON and PLAYER_HAS_ONE_USABLE_MON (pokemon.h 197-199).
+pub const PLAYER_HAS_TWO_USABLE_MONS: u16 = 0;
+pub const PLAYER_HAS_ONE_MON: u16 = 1;
+pub const PLAYER_HAS_ONE_USABLE_MON: u16 = 2;
+
+/// GetMonsStateToDoubles (pokemon.c 3769-3787): one Pokemon in the party is 1; otherwise two or more with HP above 0 that are
+/// neither empty nor an EGG give 0, and fewer give 2.
+pub fn mons_state_to_doubles(party: &[crate::core::Pokemon]) -> u16 {
+    const SPECIES_EGG: u16 = 412;
+    if party.len() == 1 {
+        return PLAYER_HAS_ONE_MON;
+    }
+    let alive = party.iter().filter(|p| p.hp != 0 && p.species != 0 && p.species != SPECIES_EGG).count();
+    if alive > 1 {
+        PLAYER_HAS_TWO_USABLE_MONS
+    } else {
+        PLAYER_HAS_ONE_USABLE_MON
+    }
+}
+
 pub struct Vm {
     pub pc: Option<u32>,
     pub comparison: u8,
@@ -272,6 +297,9 @@ pub struct Vm {
     /// the intro has been shown: FireRed's EventScript_DoTrainerBattle shows it (ShowTrainerIntroSpeech, waitmessage,
     /// waitbuttonpress) before dotrainerbattle (BL-3274: BROCK, and every trainer, began with no words).
     pub battle_intro: u32,
+    /// A double trainer battle's third text (its address): the line for a player without two usable Pokemon
+    /// (sTrainerCantBattleSpeech, ShowTrainerCantBattleSpeech). 0 when the command has none.
+    pub battle_not_enough_text: u32,
     intro_stage: u8,
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
@@ -336,6 +364,7 @@ impl Vm {
             battle_defeat_text: 0,
             battle_victory_text: 0,
             battle_intro: 0,
+            battle_not_enough_text: 0,
             intro_stage: 0,
             text_override: None,
             field_effect_arguments: [0; 8],
@@ -968,6 +997,13 @@ impl Vm {
                         state.events.var_set(result, 0)?;
                         return Ok(None);
                     }
+                    // GetTrainerBattleMode (battle_setup.c 855-858): the mode of the battle command being run (sTrainerBattleMode;
+                    // EventScript_DoTrainerBattle, trainer_battle.inc 115, reads it after the battle: a double's 4 matches none of the
+                    // continue-script modes and ends the script as a single battle's does).
+                    "GetTrainerBattleMode" => {
+                        state.events.var_set(result, u16::from(self.battle_mode))?;
+                        return Ok(None);
+                    }
                     // Script_HasTrainerBeenFought (battle_setup.c 865-868): the flag of the trainer of the battle
                     // command being run, TRAINER_FLAGS_START + its number.
                     "Script_HasTrainerBeenFought" => {
@@ -1021,6 +1057,13 @@ impl Vm {
                         return Ok(None);
                     }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
+                    // HasEnoughMonsForDoubleBattle (script_pokemon_util.c 91-108): GetMonsStateToDoubles in VAR_RESULT.
+                    "HasEnoughMonsForDoubleBattle" => {
+                        state.events.var_set(0x800d, mons_state_to_doubles(&state.party))?;
+                        return Ok(None);
+                    }
+                    // ShowTrainerCantBattleSpeech (battle_setup.c): the third text of the trainer talked to.
+                    "ShowTrainerCantBattleSpeech" => return Ok(Some(Host::Message(self.battle_not_enough_text))),
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
                         return Ok(None);
@@ -1186,12 +1229,15 @@ impl Vm {
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
-                    // trainerbattle_single (asm/macros/event.inc 739-747): the intro text, then the loss text.
+                    // trainerbattle_single (asm/macros/event.inc 739-747): the intro text, then the loss text. Mode 4,
+                    // trainerbattle_double (749-759), carries the intro, the loss text and the text for a player without
+                    // two usable Pokemon (battle_setup.c sDoubleBattleParams); FireRed's script does the rest.
                     0 | 4 => {
                         let intro = self.word(data)?;
                         self.battle_intro = if state.events.flag_get(0x500 + trainer) { 0 } else { intro };
                         self.intro_stage = 0;
-                        self.battle_defeat_text = if mode == 0 { self.word(data)? } else { 0 };
+                        self.battle_defeat_text = self.word(data)?;
+                        self.battle_not_enough_text = if mode == 4 { self.word(data)? } else { 0 };
                         self.battle_victory_text = 0;
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;

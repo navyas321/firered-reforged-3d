@@ -358,7 +358,7 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
     let names = [norm(case["p1"]["species"].as_str().unwrap_or("")), norm(case["p2"]["species"].as_str().unwrap_or(""))];
     let mut b = Battle::new(data, 1);
     let modern = rules_modern(case);
-    b.mons = [mon(data, all, &case["p1"], modern)?, mon(data, all, &case["p2"], modern)?];
+    b.mons = vec![mon(data, all, &case["p1"], modern)?, mon(data, all, &case["p2"], modern)?];
     // A case's bench ("bench": [Pokemon], #109): it stands behind the side's Pokemon. A move after which the user
     // leaves takes the first of it (the simulator's "switch 2"); a forced switch draws from it by the case's roll.
     let mut bench_names: [Vec<String>; 2] = Default::default();
@@ -452,7 +452,7 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
         let mut order: Vec<&str> = b.used.iter().skip(used_from).map(|(_, s)| if *s == 0 { "p1" } else { "p2" }).collect();
         // A side that charged a two-turn move this turn moved too in the simulator's report ("|move|...|[still]"):
         // before the other side if the turn's first line is not the other side's move (MB-8).
-        for side in 0..2 {
+        for side in b.battlers() {
             let tag = if side == 0 { "p1" } else { "p2" };
             if charging(&b, side).is_some() && !order.contains(&tag) {
                 let other = b.mons[1 - side].name.to_uppercase();
