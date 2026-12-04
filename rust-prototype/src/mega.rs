@@ -74,7 +74,7 @@ pub fn forms() -> &'static [Form] {
                 let forme = row["forme"].as_str()?;
                 Some(Form {
                     key: (*key).to_string(),
-                    kind_key: row["kind"].as_str()?.trim_start_matches("SPECIES_").to_lowercase(),
+                    kind_key: row["kind"].as_str()?.trim_start_matches("SPECIES_").to_lowercase(), // kind-key-source: the importer's own key
                     stone: row["stone"].as_str()?.to_string(),
                     stone_name: row["stone_name"].as_str()?.to_string(),
                     types: [types[0].as_u64()? as u8, types[1].as_u64()? as u8],
