@@ -6,18 +6,18 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.16.0: Vermilion City in Let's Go's look
+### What's new in 0.16.1: battles where you stand, and the fixes you asked for
 
-- **Vermilion City and its routes** (#403): Vermilion City, the harbour and Routes 5, 6 and 11 outdoors in Let's Go's look.
-- **Mt. Moon and Diglett's Cave** (#401, #405): Mt. Moon's lowest floor and Diglett's Cave's south entrance in Let's Go's look.
-- **Held items** (#404): GIVE and TAKE in the team screen, and BILL's LINKING CORD.
-- **Alolan forms (Modern)** (#406, #421): ten traders across Kanto trade Alolan forms, with Let's Go's models, stats and abilities; the Pokédex shows both forms.
-- **Mega Evolution, first part** (#421): the 15 Mega models and the battle rule; the Key Stone is handed over in a later release.
-- **No HMs (Modern)** (#412): CUT, FLASH and FLY are your own techniques with no question asked; one ride button, tap to ride and hold for the BICYCLE.
-- **Smaller things** (#408, #411): "Use next POKéMON?" after a faint, places not built yet say they are closed for now, the level-up panel, the FLY icons, the BERRY POWDER seller, the caught ball and held-item icons.
+- **Battles in the world** (#429): a battle happens where you stand, with the route's own ground, grass, trees and sky around it; a trainer battle opens with FireRed's red sky.
+- **Pokémon colours** (#436): every Pokémon, in battle and out, has Let's Go's brighter colours.
+- **Wild Pokémon in the grass** (#419): how many appear, and how often, now follow Let's Go's own numbers for each area.
+- **No invisible walls** (#413): outdoors you can walk wherever FireRed lets you.
+- **Battle looks** (#407, #434): move effects leave at the moment the attacker strikes (EMBER and the rest), and a raised or lowered stat shows on the Pokémon in its own colour.
+- **Screens** (#426, #432): A in the team screen opens the Pokémon's menu, and the Pokémon picked to SWITCH glows. The switch screen has a button for every Pokémon that can go in. When a Pokémon learns a move, the new move shows as its own card with its type, PP, power and accuracy.
+- **Smaller fixes** (#428, #430, #431): the healing balls show on every Pokémon Center machine, quitting asks to save only when something changed, and the camera stays above the ground when a trainer spots you.
 
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup imports the new places and models once.
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup imports the new grass numbers and models once.
 
-**Not yet (next, 0.16.1):** the healing balls on the Pokémon Center machine, the switch screen's buttons, the stutter when changing areas, wild Pokémon in the grass by Let's Go's numbers, no invisible walls, and the rest of the battle looks.
+**Not yet (next, 0.17.0):** the stutter when changing areas, the camera inside trees and bushes, and the story from the POKé FLUTE to the SOULBADGE.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.

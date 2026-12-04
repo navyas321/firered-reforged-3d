@@ -40,6 +40,8 @@ const F_EYE: u32 = 131072;
 /// painted dark in the picture. Thirteen kinds paint their eyes into a body picture, with no eye material of their own
 /// (Let's Go has no separate eye layer or mask for them), so no material name tells their eye; the picture does.
 const F_PAINTED_DARKS: u32 = 262144;
+/// The encounter grass's own pieces (their tufts are cleared off a battle's strip, BS-2).
+const F_GRASS: u32 = 524288;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -158,6 +160,10 @@ pub(super) struct LgParams {
 pub(super) struct FadeParams {
     a: Vec4,
     b: Vec4,
+    /// A battle on the world's strip (BS-2): c the camera's place on the ground and the strip's half width, d the foe's person's place and
+    /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
+    c: Vec4,
+    d: Vec4,
 }
 
 #[derive(Resource)]
@@ -441,6 +447,7 @@ pub(super) fn swap(
         if keeps_painted_darks(kind, lg["shader"].as_str().unwrap_or("")) { flags |= F_PAINTED_DARKS; }
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
+        if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
@@ -526,6 +533,8 @@ fn uses_ramp(tex1: Option<&str>) -> bool {
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
 /// player's head, and how quickly the fade comes in (seconds).
 const FADE_RADIUS: f32 = 1.7;
+/// Half the width of the strip of encounter grass a battle clears (the row's own half width, with a little over).
+const CLEAR_HALF_WIDTH: f32 = 1.6;
 const FADE_SECONDS: f32 = 0.15;
 
 /// S-12: what stands between the camera and the player is drawn faded (a dither that leaves about 15 percent), on every
@@ -543,25 +552,64 @@ pub(super) fn fade(
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
 ) {
-    let outdoors = p.letsgo_scenery && p.third_person && !battle.active && !s.world.map(&s.game.map).indoor;
+    // (A battle on the world keeps the field's fade: what stands between the camera and RED thins out, BS-8.)
+    let in_battle = battle.active && !super::battle_stage::world_battle();
+    let outdoors = p.letsgo_scenery && p.third_person && !in_battle && !s.world.map(&s.game.map).indoor;
     // FR3D_NO_FADE (a measuring run): the fade stays off, to time the game without it.
     let goal = if outdoors && std::env::var_os("FR3D_NO_FADE").is_none() { 1. } else { 0. };
     let before = *strength;
     let step = time.delta_secs() / FADE_SECONDS;
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
-    if *strength == 0. && before == 0. && last.is_none_or(|l| l.a.w == 0.) {
+    let clearing = battle.active && super::battle_stage::world_battle();
+    if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
-    let head = s.displayed + Vec3::Y * 1.15;
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS) };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b) {
+    let head = if battle.active && super::battle_stage::world_battle() {
+        super::battle_stage::Layout::of(&battle).person(0) + Vec3::Y * 1.15
+    } else {
+        s.displayed + Vec3::Y * 1.15
+    };
+    let (c, d) = if clearing {
+        let layout = super::battle_stage::Layout::of(&battle);
+        let (red, foe) = (layout.person(0), layout.person(1));
+        {
+            // (The main view's own eye, which holds for the battle: the clearing volume is written once.)
+            let lens = layout.eye();
+            (Vec3::new(lens.x, red.y, lens.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
+        }
+    } else {
+        (Vec4::ZERO, Vec4::ZERO)
+    };
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
+    }
+    if last.is_none_or(|l| l.c != want.c || l.d != want.d) {
+        REBIND.store(4, std::sync::atomic::Ordering::Relaxed);
     }
     *last = Some(want);
     if let Some(buf) = buffers.get_mut(&buffer.0) {
         buf.set_data(want);
+    }
+}
+
+/// Frames left before the field materials are touched once (set by `fade` when a battle's clearing volume is written).
+static REBIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// A storage buffer written again is a new buffer on the GPU, and a material's bind group keeps the one it was made with until the
+/// material itself changes: after the battle's clearing volume is written (it holds for the whole battle), every field material is
+/// touched once, a few frames on (the buffer is ready by then), so they bind it. (The fade's own line changes every frame and is not
+/// touched: it follows the camera as it can; `fade` itself reaches no material.)
+pub(super) fn rebind(mut field: ResMut<Assets<FieldMaterial>>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let left = REBIND.load(Relaxed);
+    if left > 0 {
+        REBIND.store(left - 1, Relaxed);
+        if left == 1 {
+            for (_, _) in field.iter_mut() {}
+        }
     }
 }
 
@@ -781,7 +829,8 @@ pub(super) fn sky(
         }
         return;
     }
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !battle.active && !shots.probe();
+    // (A battle on the world keeps the world's sky; the far stage has its own.)
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };

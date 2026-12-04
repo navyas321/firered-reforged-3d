@@ -5,8 +5,8 @@
 use super::*;
 use std::collections::HashMap;
 
-/// Far from every map so the field never shows through.
-pub(super) const STAGE: Vec3 = Vec3::new(4000., 0., 4000.);
+pub(super) use super::battle_strip::{world_battle, STAGE};
+use super::battle_strip::{self, Frame};
 /// The stage GLBs already carry the 0.01 (cm to tile) root scale.
 const LG_SCALE: f32 = 1.0;
 /// A single battle's places (stage-local metres): the player's Pokemon and the foe's. A person stands behind its Pokemon and a
@@ -27,16 +27,31 @@ const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -4.7);
 
 /// Where a battle's Pokemon and people stand and where its camera looks from: a single battle's two and two, or a double's four and
 /// three. `pair`: the foe's two people are both on the stage (a double with a second person on the map).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Layout {
     pub double: bool,
     pub pair: bool,
+    /// Where the stage's own frame lies: the far stage, or the world where the player stands (BS-1, `battle_strip`).
+    pub frame: Frame,
+}
+impl Default for Layout {
+    fn default() -> Self {
+        Layout::SINGLE
+    }
 }
 impl Layout {
-    pub(super) const SINGLE: Layout = Layout { double: false, pair: false };
+    pub(super) const SINGLE: Layout = Layout { double: false, pair: false, frame: Frame::STAGE };
     /// The layout of the battle on screen.
     pub(super) fn of(screen: &battle_screen::Screen) -> Self {
-        Layout { double: screen.battle.double, pair: screen.second_person() }
+        Layout { double: screen.battle.double, pair: screen.second_person(), frame: battle_strip::current() }
+    }
+    /// The same battle written in the far stage's own frame (the camera's shots are worked out there, and laid on the world after).
+    pub(super) fn local(self) -> Self {
+        Layout { frame: Frame::STAGE, ..self }
+    }
+    /// RED's own place in the frame (a person stands where the finder lays him on the ground he stood on).
+    pub(super) fn red_local(double: bool) -> Vec3 {
+        if double { DOUBLE_PEOPLE[0] } else { SINGLE_PEOPLE[0] }
     }
     /// How many battlers stand (FireRed's gBattlersCount).
     pub(super) fn count(self) -> usize {
@@ -44,17 +59,20 @@ impl Layout {
     }
     /// A battler's spot, by FireRed's number (a single battle has 0 and 1).
     pub(super) fn battler(self, b: usize) -> Vec3 {
-        STAGE + if self.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] }
+        self.frame.world(if self.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] }) + Vec3::Y * self.lift(b)
+    }
+    /// How far the ground under a place of the world's strip lies above the frame's origin (0 on the far stage).
+    fn lift(self, place: usize) -> f32 {
+        if self.frame == Frame::STAGE { 0. } else { battle_strip::lift(place) }
     }
     /// A person's spot: 0 RED, 1 the person the battle is with (behind the foe's left battler), 2 the second foe person (behind the
     /// foe's right one).
     pub(super) fn person(self, i: usize) -> Vec3 {
-        STAGE
-            + match (self.double, i) {
-                (false, i) => SINGLE_PEOPLE[i.min(1)],
-                (true, 1) if !self.pair => DOUBLE_LONE_PERSON,
-                (true, i) => DOUBLE_PEOPLE[i],
-            }
+        self.frame.world(match (self.double, i) {
+            (false, i) => SINGLE_PEOPLE[i.min(1)],
+            (true, 1) if !self.pair => DOUBLE_LONE_PERSON,
+            (true, i) => DOUBLE_PEOPLE[i],
+        }) + Vec3::Y * self.lift(4 + i.min(3))
     }
     /// The point the foe's people stand around: the middle of the two, or the one.
     pub(super) fn foe_people(self) -> Vec3 {
@@ -62,22 +80,26 @@ impl Layout {
     }
     /// The main view's eye: a single battle's 0.9 m to the side puts its one Pokemon beside the foe; a double's pair frames the foes.
     pub(super) fn eye(self) -> Vec3 {
-        STAGE + if self.double { Vec3::new(0., 1.5, 5.6) } else { MAIN_EYE }
+        self.frame.world(if self.double { Vec3::new(0., 1.5, 5.6) } else { MAIN_EYE })
     }
     /// What the main view looks at.
     pub(super) fn aim(self) -> Vec3 {
-        STAGE + if self.double { Vec3::new(0., 0.45, -1.0) } else { Vec3::new(-0.1, 0.45, -1.0) }
+        self.frame.world(if self.double { Vec3::new(0., 0.45, -1.0) } else { Vec3::new(-0.1, 0.45, -1.0) })
     }
 }
 
+/// The height of the frame's origin: the ground the battle stands on (0 on the far stage).
+pub(super) fn current_origin_y() -> f32 {
+    battle_strip::current().origin.y
+}
 /// A single battle's spot of battler `i` (0 the player's, 1 the foe's).
 pub(super) fn spot(i: usize) -> Vec3 {
-    Layout::SINGLE.battler(i)
+    Layout { frame: battle_strip::current(), ..Layout::SINGLE }.battler(i)
 }
 pub(super) fn facing(i: usize) -> Quat {
     // models face +Z; the player's side (and its trainer) looks towards the foe (-Z), the foe's towards the player: the battler's
     // side is its number's low bit (FireRed's)
-    if i & 1 == 1 { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) }
+    battle_strip::current().rot() * if i & 1 == 1 { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) }
 }
 /// Which way a person faces: RED (0) towards the foes, the foe's people (1, 2) towards the player.
 pub(super) fn person_facing(i: usize) -> Quat {
@@ -124,6 +146,10 @@ pub(super) struct StagePart;
 #[derive(Resource, Default)]
 pub(super) struct StageState {
     spawned: bool,
+    /// The battle's place was settled (at its first frame): the world where the player stands (`world`) or the far stage (BS-1).
+    decided: bool,
+    /// The frame of the strip of the world the battle stands on; None on the far stage.
+    pub world: Option<Frame>,
     started: f32,
     shake: f32,
     /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
@@ -658,31 +684,15 @@ pub(super) fn update(
     balls: Query<Entity, With<BallPart>>,
     director: Res<super::battle_director::Director>,
     catalog: Res<models::Catalog>,
-    mut marker: Query<(&mut Transform, &mut Visibility), (With<TargetMarker>, Without<SpeedLines>)>,
-    mut images: ResMut<Assets<Image>>,
-    mut lines: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<SpeedLines>, Without<TargetMarker>)>,
+    mut marker: Query<(&mut Transform, &mut Visibility), (With<TargetMarker>, Without<StagePart>)>,
+    mut part_vis: Query<&mut Visibility, (With<StagePart>, Without<TargetMarker>)>,
 ) {
-    // The speed lines stand behind the foe's trainer, once; the versus shot shows them (and only it).
-    if lines.is_empty() {
-        let material = materials.add(StandardMaterial {
-            base_color_texture: Some(images.add(speed_lines_image())),
-            unlit: true,
-            fog_enabled: false,
-            ..default()
-        });
-        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(60., 8.))), MeshMaterial3d(material), Transform::from_translation(STAGE + Vec3::new(0., 1.6, -7.5)), Visibility::Hidden));
-    }
+    // The versus shot stands in a set of its own (`backdrop`): the stage's scenery is not drawn while it is on.
     let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
-    for (material, mut visibility) in &mut lines {
-        let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
+    for mut visibility in &mut part_vis {
+        let want = if versus { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != want {
             *visibility = want;
-        }
-        if versus {
-            if let Some(m) = materials.get_mut(&material.0) {
-                // Three pictures across the backdrop, moving sideways.
-                m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::new(3., 1.), 0., Vec2::new(time.elapsed_secs() * 0.6, 0.));
-            }
         }
     }
     // The balls exist once each (a single battle's one, and a double's second), hidden until a catch or a send-out plays.
@@ -726,13 +736,16 @@ pub(super) fn update(
     }
     let want = screen.active && enabled(&p, &stages);
     if want && !state.spawned {
-        let name = stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into());
-        let scene = stages.scenes.get(&name).or_else(|| stages.scenes.values().next()).cloned();
-        if let Some(scene) = scene {
-            c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
-        }
-        if let Some(sky) = stages.sky.clone() {
-            c.spawn((StagePart, SceneRoot(sky), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
+        // Outdoors, where the strip of the world fits, the world is the stage (BS-1): nothing of the far stage is drawn.
+        if state.world.is_none() {
+            let name = stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into());
+            let scene = stages.scenes.get(&name).or_else(|| stages.scenes.values().next()).cloned();
+            if let Some(scene) = scene {
+                c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
+            }
+            if let Some(sky) = stages.sky.clone() {
+                c.spawn((StagePart, SceneRoot(sky), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
+            }
         }
         state.spawned = true;
         state.started = time.elapsed_secs();
@@ -780,7 +793,7 @@ pub(super) fn ghost_board(
     }
     // Where it stands: the foe's spot, its step toward the player when it dodges, narrower while the unveiling pinches it away.
     let (lunge, width) = if directed { (director.player.lunge[1], (1. - director.player.squeezed[1]).max(0.02)) } else { (0., 1.) };
-    let at = spot(1) + Vec3::Y * (GHOST_BOARD_HEIGHT * 0.5) + Vec3::Z * lunge;
+    let at = spot(1) + Vec3::Y * (GHOST_BOARD_HEIGHT * 0.5) + battle_strip::current().dir(Vec3::Z * lunge);
     if boards.is_empty() {
         let super::ui_parts::Portrait::Battle(picture) = super::portraits::fallback(&server, &key) else { return };
         let material = materials.add(StandardMaterial { base_color_texture: Some(picture), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });
@@ -1205,12 +1218,15 @@ pub(super) fn camera(
             return;
         }
     }
-    let layout = Layout::of(&screen);
+    // The shots are worked out in the far stage's own frame and laid on the world after (`frame`).
+    let frame = Layout::of(&screen).frame;
+    let layout = Layout::of(&screen).local();
+    let world = |p: Vec3| frame.from_stage(p);
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
-    // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on stage.
+    // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on the far stage (the world keeps its own).
     if let Some(fog) = camera.2.as_mut() {
-        let falloff = if on { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
+        let falloff = if on && !battle_strip::in_world() { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
         if format!("{:?}", fog.falloff) != format!("{falloff:?}") { fog.falloff = falloff; }
     }
     // A new battle starts with no height kept from the last one's views.
@@ -1224,8 +1240,8 @@ pub(super) fn camera(
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
         if let Some((_, b)) = ball.iter().find(|(p, _)| p.0 == 0) {
-            let (eye, aim) = catch_view(b.translation, STAGE + MAIN_EYE, safe_bottom());
-            *camera.0 = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
+            let (eye, aim) = catch_view(frame.to_stage(b.translation), STAGE + MAIN_EYE, safe_bottom());
+            *camera.0 = Transform::from_translation(world(eye)).looking_at(world(aim), Vec3::Y);
             *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
             return;
         }
@@ -1243,7 +1259,7 @@ pub(super) fn camera(
             }
         }
         let shot = trainer_shot(view, latched.1.map(trainer_height), layout);
-        *camera.0 = Transform::from_translation(shot.eye).looking_at(shot.look, Vec3::Y);
+        *camera.0 = Transform::from_translation(world(shot.eye)).looking_at(world(shot.look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: shot.fov, near: 0.05, far: 600., ..default() });
         return;
     }
@@ -1308,9 +1324,202 @@ pub(super) fn camera(
     }
     // FireRed's whole-screen shakes (the screen tasks that shake every sprite), nothing else.
     eye += Vec3::from(director.player.screen_fx.camera);
-    *camera.0 = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+    *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
 }
+
+/// Settles where the battle stands (BS-1, BS-2) at its first frame and keeps the frame in use up to date every frame: outdoors the
+/// strip of the world the finder lays the row on (`world_frame`); anywhere else, and during the versus shot (which stands in a set of
+/// its own, `backdrop`), the far stage. Runs before everything that places a Pokemon, a person or the camera.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync(
+    p: Res<Preferences>,
+    stages: Res<Stages>,
+    screen: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
+    s: Res<Simulation>,
+    scenery: Res<models::Scenery>,
+    field: Res<field_screen::Field>,
+    mut state: ResMut<StageState>,
+) {
+    if !screen.active || !enabled(&p, &stages) {
+        if state.decided || state.world.is_some() {
+            state.decided = false;
+            state.world = None;
+        }
+        battle_strip::set(None);
+        battle_strip::set_world_battle(false);
+        return;
+    }
+    if !state.decided {
+        state.decided = true;
+        state.world = world_frame(&p, &s, &scenery, &screen, &field);
+        battle_strip::set_lifts(state.world.map_or([0.; 8], |frame| place_lifts(&p, &s, &scenery, &screen, frame)));
+    }
+    let versus = director.player.view == Some(super::battle_director::View::Versus);
+    battle_strip::set(state.world.filter(|_| !versus));
+    battle_strip::set_world_battle(state.world.is_some());
+}
+
+/// How far the ground under each place of the strip lies above the frame's origin (battlers 0 to 3, people 0 to 3), within a metre
+/// either way: every Pokemon and person stands on the ground under it, not on the origin's level.
+fn place_lifts(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, frame: Frame) -> [f32; 8] {
+    let layout = Layout { double: screen.battle.double, pair: screen.second_person(), frame };
+    let on = |local: Vec3| (scenery.ground(p.letsgo_scenery, &s.game.map, frame.world(local).x, frame.world(local).z) - frame.origin.y).clamp(-1., 1.);
+    let mut lifts = [0.; 8];
+    for b in 0..layout.count() {
+        lifts[b] = on(if layout.double { DOUBLE_SPOTS[b] } else { SINGLE_SPOTS[b] });
+    }
+    for i in 0..if layout.double { 3 } else { 2 } {
+        lifts[4 + i] = on(match (layout.double, i) {
+            (false, i) => SINGLE_PEOPLE[i.min(1)],
+            (true, 1) if !layout.pair => DOUBLE_LONE_PERSON,
+            (true, i) => DOUBLE_PEOPLE[i],
+        });
+    }
+    lifts
+}
+
+/// The strip of the world a battle at the player's place stands on (BS-2): the frame that lays the row on the ground RED stands on, turned
+/// to the nearest way (from the one the foe's person stands in, or the way RED faces) whose whole length is walkable, level and clear of
+/// solid scenery; None when the place is not outdoors or no turn fits (the far stage then, BS-3).
+pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Scenery, screen: &battle_screen::Screen, field: &field_screen::Field) -> Option<Frame> {
+    use firered_native_prototype::Cell;
+    if screen.demo.is_some() {
+        return None;
+    }
+    let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
+    // FireRed's own map type says what a place is (towns, cities and routes are outdoors; an import from before it says nothing).
+    let outdoors = !map.indoor && (map.map_type.is_empty() || matches!(map.map_type.as_str(), "MAP_TYPE_TOWN" | "MAP_TYPE_CITY" | "MAP_TYPE_ROUTE"));
+    if !outdoors {
+        return None;
+    }
+    let red = s.displayed;
+    // The way the row runs: towards the foe's person where the map has one, else the way RED faces.
+    let facing = if s.free_active && !s.game.script_locked { Vec2::new(s.free.yaw.sin(), s.free.yaw.cos()) } else { Vec2::new(s.game.facing.0 as f32, s.game.facing.1 as f32) };
+    let person = (screen.trainer_graphics.is_some() && field.selected_person() != 0).then(|| field.actors.displayed(field.selected_person())).flatten();
+    let way = person.map(|(at, _)| Vec2::new(at[0] - red.x, at[1] - red.z)).filter(|w| w.length() > 0.5).unwrap_or(facing);
+    let letsgo = p.letsgo_scenery;
+    let heights = scenery.heights.get(&map.id).filter(|_| letsgo);
+    let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
+    let solid = |x: f32, z: f32| {
+        heights.is_some_and(|h| {
+            h.covered(x.round() as i32, z.round() as i32) > 0.2
+                || h.trees.iter().any(|t| (t.x - x).hypot(t.y - z) < 0.8)
+                || h.buildings.iter().any(|b| x >= b[0] - 0.3 && x <= b[1] + 0.3 && z >= b[2] - 0.3 && z <= b[3] + 0.3)
+        })
+    };
+    let height = |x: f32, z: f32| scenery.ground(letsgo, &map.id, x, z);
+    let ground = battle_strip::Ground { walkable: &walkable, solid: &solid, height: &height };
+    let double = screen.battle.double;
+    battle_strip::find(red, Layout::red_local(double), way, double, &ground)
+}
+
+/// The versus shot's set (BL-3233, the owner's report of 2026-12-04): Let's Go's versus shot shows the two trainers against streaks all
+/// round, no ground and no horizon, so the set is a sphere of speed lines round the far stage, drawn on its inside; nothing else stands
+/// there while the shot is on (the stage's scenery is hidden, a battle on the world stands elsewhere). It moves sideways as the lines
+/// of Let's Go's do.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn backdrop(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
+    time: Res<Time>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut lines: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<SpeedLines>>,
+) {
+    if lines.is_empty() {
+        let material = materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(speed_lines_image())),
+            unlit: true,
+            fog_enabled: false,
+            cull_mode: Some(bevy::render::render_resource::Face::Front),
+            ..default()
+        });
+        c.spawn((SpeedLines, Mesh3d(meshes.add(Sphere::new(SET_RADIUS).mesh().uv(48, 24))), MeshMaterial3d(material), Transform::from_translation(STAGE + Vec3::Y * 1.5), Visibility::Hidden));
+        return;
+    }
+    let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
+    for (material, mut visibility) in &mut lines {
+        let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
+        if *visibility != want {
+            *visibility = want;
+        }
+        if versus {
+            if let Some(m) = materials.get_mut(&material.0) {
+                // The picture repeats four times round the sphere and runs sideways.
+                m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::new(4., 1.), 0., Vec2::new(time.elapsed_secs() * 0.6, 0.));
+            }
+        }
+    }
+}
+/// BS-2: the grass pressed flat under a battle on the world. The kit's grass tufts (and flowers: every piece that sways) that stand on the
+/// strip, from the camera's place to the foe's person and a little wider than the row, are hidden while the battle lasts and shown again
+/// after it; the finder keeps trees off the strip, so nothing else sways there.
+pub(super) fn clear_strip(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
+    lips: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &MeshMaterial3d<StandardMaterial>, &Visibility), With<super::presentation::Geometry>>,
+    art: Res<super::presentation::Art>,
+    (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
+) {
+    if !(screen.active && battle_strip::world_battle()) {
+        *done = false;
+        for e in hidden.drain(..) {
+            if let Ok(mut e) = c.get_entity(e) {
+                e.insert(Visibility::Inherited);
+            }
+        }
+        return;
+    }
+    if *done {
+        return;
+    }
+    *done = true;
+    let layout = Layout::of(&screen);
+    let (a, b) = (layout.eye(), layout.person(1));
+    let along = Vec2::new(b.x - a.x, b.z - a.z);
+    let len2 = along.length_squared().max(1e-4);
+    for (e, t, v) in &pieces {
+        if *v == Visibility::Hidden {
+            continue;
+        }
+        let rel = Vec2::new(t.translation.x - a.x, t.translation.z - a.z);
+        let u = (rel.dot(along) / len2).clamp(0., 1.);
+        if (rel - along * u).length() < STRIP_CLEAR_NEAR - (STRIP_CLEAR_NEAR - STRIP_CLEAR_HALF_WIDTH) * u {
+            c.entity(e).insert(Visibility::Hidden);
+            hidden.push(e);
+        }
+    }
+    // A ledge's lip (the light rim along its upper edge, a long mesh the game draws) that comes within four metres of the lens, ahead of
+    // it or to its sides, would cross the corner of the picture like a plank: it is hidden for the battle.
+    let lens = Vec2::new(a.x, a.z);
+    let toward = along.normalize_or_zero();
+    for (e, gt, aabb, material, v) in &lips {
+        if *v == Visibility::Hidden || !art.is_lip(&material.0) {
+            continue;
+        }
+        let centre = gt.affine().transform_point3a(aabb.center);
+        let half = Vec3::from(aabb.half_extents) * gt.scale();
+        let (lo, hi) = (Vec2::new(centre.x - half.x, centre.z - half.z), Vec2::new(centre.x + half.x, centre.z + half.z));
+        let near = lens.clamp(lo, hi);
+        if (near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR {
+            c.entity(e).insert(Visibility::Hidden);
+            hidden.push(e);
+        }
+    }
+}
+/// How near the lens a game-drawn block must stand to be hidden from a battle's picture, in metres.
+const NEAR_LENS_CLEAR: f32 = 4.2;
+/// Half the width of the strip the grass is cleared from, in metres (the row's own half width, with a little over).
+const STRIP_CLEAR_HALF_WIDTH: f32 = 1.8;
+/// And near the camera, where what stands in front of the lens is cleared in a wider way.
+const STRIP_CLEAR_NEAR: f32 = 3.0;
+/// How far round the far stage the versus set reaches (the camera stands 5.6 m from its middle, the foe's person 4.5 m the other way).
+const SET_RADIUS: f32 = 40.;
 
 /// Battle HUD over the 3D stage: compact translucent cards at the top, the latest log
 /// lines and the buttons at the bottom; restores the flat panel layout when off.
@@ -1505,7 +1714,7 @@ mod tests {
             }
         }
         // A double: four subjects, whole between the cards (a Pokemon under a column of them stays below its stack) and the text box.
-        let layout = Layout { double: true, pair: true };
+        let layout = Layout { double: true, pair: true, frame: Frame::STAGE };
         let (w, h) = window_size();
         let cards = card_columns_for(w, h);
         let four = |heights: [f32; 4]| -> Vec<(Vec3, f32)> { (0..4).map(|b| (layout.battler(b), heights[b])).collect() };
@@ -1554,7 +1763,7 @@ mod tests {
             [SIZES[6], SIZES[5], SIZES[0], SIZES[5]],
         ];
         for pair in [true, false] {
-            let layout = Layout { double: true, pair };
+            let layout = Layout { double: true, pair, frame: Frame::STAGE };
             for sizes in &sets {
                 for from in 0..4 {
                     for to in (0..4).filter(|t| *t != from) {
@@ -1591,7 +1800,7 @@ mod tests {
     fn a_doubles_pose_and_versus_shots_frame_both_foe_people_and_stand_clear_of_red() {
         use super::super::battle_director::View;
         for heights in [[1.7, 1.7, 1.9], [1.5, 1.2, 1.2], [1.8, 1.0, 2.4]] {
-            let layout = Layout { double: true, pair: true };
+            let layout = Layout { double: true, pair: true, frame: Frame::STAGE };
             let people = [0, 1, 2].map(|i| Body::new(layout.person(i), heights[i], Some(PERSON_RADIUS)));
             let pose = trainer_shot(View::Pose, heights, layout);
             for (i, o) in people.iter().enumerate() {
@@ -1641,7 +1850,7 @@ mod tests {
     /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.18, +0.19 of the half-width at 16:9).
     #[test]
     fn a_doubles_places_are_the_designs_and_no_pokemon_covers_another() {
-        let layout = Layout { double: true, pair: true };
+        let layout = Layout { double: true, pair: true, frame: Frame::STAGE };
         let at = |b: usize| layout.battler(b) - STAGE;
         assert_eq!(at(0).x - at(2).x, -2.0);
         assert_eq!(at(1).x - at(3).x, 2.0);
@@ -1660,5 +1869,35 @@ mod tests {
         let mut sorted = across.clone();
         sorted.sort_by(f32::total_cmp);
         assert!(sorted.windows(2).all(|p| p[1] - p[0] > 0.05), "{sorted:?}");
+    }
+
+    /// BS-1, BS-2 at the owner's spot (Route 3, 2026-12-04: LASS JANICE stands at (19, 9) facing west, RED comes from the west): from FireRed's
+    /// own map data the finder lays the row on Route 3's own ground, every place of it (both Pokemon, both people, the camera) on a cell a
+    /// person can stand on, the foe's side the way JANICE stands; and the versus shot's set is the far stage, not the world.
+    #[test]
+    fn a_battle_on_route_3_stands_on_its_own_ground_and_the_versus_shot_has_a_set_of_its_own() {
+        use firered_native_prototype::{Cell, World};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let map = world.maps.iter().find(|m| m.id == "route3").unwrap();
+        let janice = map.npcs.iter().find(|n| n.script.contains("Janice")).unwrap().at;
+        let walkable = |x: i32, z: i32| map.terrain_walkable(Cell(x, z));
+        let ground = battle_strip::Ground { walkable: &walkable, solid: &|_, _| false, height: &|_, _| 0. };
+        let red = Vec3::new(15., 0., 9.);
+        let way = Vec2::new(janice.0 as f32 - red.x, janice.1 as f32 - red.z);
+        let frame = battle_strip::find(red, Layout::red_local(false), way, false, &ground).expect("the row fits on Route 3 at the owner's spot");
+        let layout = Layout { frame, ..Layout::SINGLE };
+        for (what, p) in [("the player's Pokemon", layout.battler(0)), ("the foe's Pokemon", layout.battler(1)), ("RED", layout.person(0)), ("the foe's person", layout.person(1)), ("the camera", layout.eye())] {
+            assert!(walkable(p.x.round() as i32, p.z.round() as i32), "{what} stands at {p:?}, not on a cell of Route 3 a person can stand on");
+        }
+        // The row runs the way JANICE stands, and RED stays within the finder's reach of where he stood.
+        let ahead = layout.battler(1) - layout.battler(0);
+        assert!(ahead.x > 3.5 && ahead.z.abs() < 0.5, "the foe's Pokemon is {ahead:?} from the player's, JANICE stands east");
+        assert!((layout.person(0) - red).length() <= 5.1, "RED was put {:?} from where he stood", layout.person(0) - red);
+        // The camera's own shots are worked out in the far stage's frame and laid on the world: the same lengths either way.
+        let local = layout.local();
+        assert!(((layout.battler(1) - layout.battler(0)).length() - (local.battler(1) - local.battler(0)).length()).abs() < 1e-3);
+        assert!((frame.from_stage(local.eye()) - layout.eye()).length() < 1e-3);
+        // The versus shot's set is the far stage.
+        assert_eq!(Layout { frame: Frame::STAGE, ..layout }.person(0), STAGE + SINGLE_PEOPLE[0]);
     }
 }

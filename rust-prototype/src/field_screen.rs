@@ -218,6 +218,12 @@ pub(super) struct Field {
     pub(super) departure: firered_native_prototype::ss_anne_scene::Departure,
 }
 impl Field {
+    /// The present person nearest to this place (a map object's local id), for a run that starts a battle with them.
+    pub(super) fn person_nearest(&self, at: [f32; 2]) -> Option<u16> {
+        self.actors.actors.iter().filter(|a| a.present && a.visible && a.object.local_id != 0)
+            .filter_map(|a| self.actors.displayed(a.object.local_id).map(|(p, _)| (a.object.local_id, (p[0] - at[0]).hypot(p[1] - at[1]))))
+            .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
     /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
     pub(super) fn lift_shake(&self) -> f32 {
         if self.elevator_frames == 0 {
@@ -1387,9 +1393,22 @@ pub(super) fn begin_trainer_battle_for_smoke(
     session: &mut Session,
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
+    begin_trainer_battle_from_person_for_smoke(trainer, 0, weak, field, simulation, session, battle)
+}
+
+/// The same, started as the script of the person `person` (a map object's local id; 0 none) would start it: the person stands in the
+/// battle as the foe's trainer does (the battle scene's own run, 0.16.0).
+pub(super) fn begin_trainer_battle_from_person_for_smoke(
+    trainer: u16,
+    person: u16,
+    weak: bool,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
     field.vm = Some(Vm::start(&field.data, "EventScript_Return")?);
-    // Started as no object's script would start it.
-    field.selected = 0;
+    field.selected = person;
     field.waiting = Some(Host::TrainerBattle { mode: 0, trainer, flags: 0 });
     field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
     simulation.game.script_locked = true;
@@ -3810,10 +3829,19 @@ pub(super) fn update(
                             let dest = destination.unwrap_or(0x800d);
                             session.state.events.var_set(dest, 0)?;
                         }
-                        "UpdatePickStateFromSpecialVar8005" => {
-                            if replay.scene {
-                                return Err("Oak's still-unported Fame Checker boundary".into());
+                        // The FAME CHECKER's two specials (fame_checker.rs; fame_checker.c 1222-1244): VAR_0x8004 the person, VAR_0x8005 the
+                        // fact (SetFlavorTextFlagFromSpecialVars, which leaves VAR_0x8005 at FCPICKSTATE_SILHOUETTE as FireRed does) or the
+                        // pick state (UpdatePickStateFromSpecialVar8005).
+                        "SetFlavorTextFlagFromSpecialVars" => {
+                            let (who, fact) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8005)?);
+                            let fame = session.state.fame_checker.get_or_insert_with(firered_native_prototype::fame_checker::FameChecker::new);
+                            if fame.set_flavor(who, fact) {
+                                session.state.events.var_set(0x8005, u16::from(firered_native_prototype::fame_checker::SILHOUETTE))?;
                             }
+                        }
+                        "UpdatePickStateFromSpecialVar8005" => {
+                            let (who, state) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8005)?);
+                            session.state.fame_checker.get_or_insert_with(firered_native_prototype::fame_checker::FameChecker::new).update_pick(who, state);
                         }
                         "SetVermilionTrashCans" => {
                             let first = ((session.state.rng.next16() % 15) + 1) as i16;
@@ -4134,7 +4162,6 @@ pub(super) fn update(
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
-                        | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
                         | "SetUsedPkmnCenterQuestLogEvent"
                         | "DrawWholeMapView"
@@ -4960,8 +4987,8 @@ pub(super) fn replay(
                 } else if simulation.game.dialogue.is_some() {
                     fail = Some("Repeat sign-lady event failed");
                 } else {
-                    // Exercise automatic original coordinate dispatch and the safe end (Y-11)
-                    // at Oak's still-unported Fame Checker boundary.
+                    // Exercise automatic original coordinate dispatch: Oak's trigger starts by itself (the safe end of a
+                    // script that cannot finish (Y-11) has its own test, a_script_that_cannot_finish_ends_safely_keeping_what_it_did).
                     simulation.game.position = firered_native_prototype::Cell(13, 1);
                     simulation.game.facing = firered_native_prototype::Cell(0, -1);
                     simulation.free =
@@ -4969,12 +4996,11 @@ pub(super) fn replay(
                     replay.phase = 3;
                 }
             }
-            3 if !field.active() && simulation.game.dialogue.is_some() => {
-                let ended = simulation.game.dialogue.as_ref().is_some_and(|(_, pages, _)| pages.first().map(String::as_str) == Some(ENDS_EARLY));
-                if simulation.game.script_locked || !ended || !session.state.events.flag_get(2) {
-                    fail = Some("Coordinate script's safe end failed");
+            3 if field.active() && field.script_label.starts_with("PalletTown_EventScript_OakTrigger") => {
+                if !session.state.events.flag_get(2) {
+                    fail = Some("Coordinate script's dispatch failed");
                 } else {
-                    let _=crate::smoke_report::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch_and_safe_end":true,"frames":replay.frame}).to_string());
+                    let _=crate::smoke_report::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch":true,"frames":replay.frame}).to_string());
                     replay.active = false;
                     exit.write(AppExit::Success);
                 }
@@ -7090,6 +7116,7 @@ mod no_save_tests {
         .init_resource::<super::super::start_menu::StartMenu>()
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
@@ -7765,6 +7792,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::start_menu::StartMenu>()
         .init_resource::<super::super::bag_screen::BagScreen>()
         .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::fame_screen::FameScreen>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
@@ -8047,6 +8075,8 @@ mod tower_tests;
 
 #[cfg(test)]
 mod flute_tests;
+#[cfg(test)]
+mod fame_tests;
 #[cfg(test)]
 mod end_row_tests;
 
