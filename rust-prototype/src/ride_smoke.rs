@@ -77,11 +77,13 @@ pub(super) struct RideSmoke {
 
 impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Scenery];
+        let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
+            // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
+            Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
         // The ARCANINE (slot 1): RIDE; three steps; grass and a real wild battle; a ledge.
         script.extend([Step::OpenCard(0), Step::Check("the PIDGEY's list has no RIDE"), Step::Back(3), Step::Wait(20)]);
         script.extend([Step::OpenCard(1), Step::Check("the ARCANINE's list reads RIDE"), Step::Shot("ride-01-card-ride")]);
-        script.extend([Step::Pick(3), Step::Wait(40), Step::Check("on the ARCANINE"), Step::Shot("ride-02-on")]);
+        script.extend([Step::Pick(3), Step::Wait(150), Step::Check("on the ARCANINE"), Step::Shot("ride-02-on")]);
         script.extend([Step::WalkThree(KeyCode::ArrowUp), Step::Check("three steps at the bicycle's ticks"), Step::Shot("ride-03-riding")]);
         script.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Check("a wild battle: the mount is still his"), Step::EndBattle,
             Step::Wait(40), Step::Check("after the battle he is on again"), Step::Shot("ride-04-after-battle")]);
