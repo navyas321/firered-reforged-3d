@@ -1532,8 +1532,10 @@ def main(romfs, out, work, only=None, log=print):
         manifest[mid] = import_map(mid, rows, maps, models, out, made, kept_by_model, log, later)
         # The models of an area folder no later map draws are never read again: drop them (their parts and triangles were most of the
         # run's memory, which grew with every area folder and peaked over 6 GB by Cerulean). What a model keeps standing is in kept_by_model.
-        later_areas = {r['area'] for k in wanted[wanted.index(mid) + 1:] for r in plan()[k]}
-        for key in [k for k in models.cache if k[0] not in later_areas]:
+        # Finer than the area folder: a model of a folder a later map also draws from, but that no later map draws itself, goes too
+        # (area04 is drawn by five maps in a row, and its models were all kept until the last: V-1's Route 5 went over 6 GB).
+        later_models = {(r['area'], r['model']) for k in wanted[wanted.index(mid) + 1:] for r in plan()[k]}
+        for key in [k for k in models.cache if (k[0], k[1]) not in later_models]:
             del models.cache[key]
         for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
             cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
