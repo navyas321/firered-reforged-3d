@@ -2,7 +2,7 @@
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::list_move::{Shape, Wrap};
-use firered_native_prototype::battle::{Battle, Data};
+use firered_native_prototype::battle::{Aim, Battle, Data, DoubleAction};
 
 #[derive(Resource)]
 pub(super) struct Screen {
@@ -52,6 +52,20 @@ pub(super) struct Screen {
     /// BL-3150: the battle as the turn began, while the player chooses who BATON PASS (or U-TURN) brings in: the turn was
     /// played on a copy up to Cmd_openpartyscreen, whose lines are on screen; the pick plays it again from here.
     baton_turn: Option<Battle>,
+    /// B-2 (R-2 D-7): a double battle's choices of the turn, in the order FireRed asks them (battle_main.c 3097-3390).
+    pub double_pick: Option<DoublePick>,
+}
+
+/// A double battle's choices for one turn: battler 0 first, then battler 2 (who may go back to 0 with B), each a move and, for a
+/// move with a target to pick, the target (HandleInputChooseMove and HandleInputChooseTarget, battle_controller_player.c 320-497).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct DoublePick {
+    /// The battler choosing now: 0 or 2.
+    pub battler: usize,
+    /// What battler 0 and battler 2 have chosen (index battler / 2).
+    pub chosen: [Option<DoubleAction>; 2],
+    /// A move picked whose target the player is picking: (the move's slot, the cursor, the places that can be picked).
+    pub aiming: Option<(usize, usize, Vec<usize>)>,
 }
 
 /// The open BAG in a battle (CH-1): the pocket (0 ITEMS, 1 KEY ITEMS, 2 POKe BALLS, and 4 the BERRY POUCH's own list, which
@@ -252,6 +266,7 @@ impl Screen {
             data,
             error: String::new(),
             baton_turn: None,
+            double_pick: None,
             team: None,
             summary_of: None,
             switch_to: None,
@@ -327,12 +342,22 @@ impl Screen {
             Err(e) => self.error = e,
         }
         // The one in battle keeps its battle copy's moves in step (the field copies PP back at the end).
-        if ask.slot == self.party_slot {
+        // A double battle has two of the player's battlers (0 and 2).
+        let owners: Vec<usize> = if self.battle.double {
+            [0usize, 2].into_iter().filter(|&b| b < self.battle.mons.len() && self.battle.party_active[b] == ask.slot).collect()
+        } else if ask.slot == self.party_slot {
+            vec![0]
+        } else {
+            Vec::new()
+        };
+        if !owners.is_empty() {
             if let Ok(fresh) = firered_native_prototype::battle::Mon::from_pokemon(&self.data, data, mon) {
-                self.battle.mons[0].moves = fresh.moves;
-                self.battle.mons[0].pp = fresh.pp;
-                // VARIOUS_UPDATE_CHOICE_MOVE_ON_LVL_UP: a CHOICE BAND's hold ends with the move it held to.
-                self.battle.update_choice_after_learning(0);
+                for b in owners {
+                    self.battle.mons[b].moves = fresh.moves.clone();
+                    self.battle.mons[b].pp = fresh.pp.clone();
+                    // VARIOUS_UPDATE_CHOICE_MOVE_ON_LVL_UP: a CHOICE BAND's hold ends with the move it held to.
+                    self.battle.update_choice_after_learning(b);
+                }
             }
         }
         if let Some(next) = self.learn.front() {
@@ -520,7 +545,10 @@ impl Screen {
         }
     }
     /// A pick in the open chooser: FireRed's refusals, else the switch is asked of the field.
-    fn pick(&mut self, slot: usize, session: &super::persistence::Session) {
+    pub(super) fn pick(&mut self, slot: usize, session: &super::persistence::Session) {
+        if self.battle.double {
+            return self.pick_double(slot, session);
+        }
         let Some(team) = self.team.as_mut() else { return };
         let Some(m) = session.state.party.get(slot) else { return };
         team.cursor = slot;
@@ -555,9 +583,172 @@ impl Screen {
             self.team = None;
         }
     }
-    fn act(&mut self, action: Action, session: &mut super::persistence::Session) {
+    /// A pick in a double battle's chooser, for a place whose Pokemon fainted (Cmd_openpartyscreen, battle_script_commands.c 4800-4870
+    /// with PARTY_ACTION_SEND_OUT: no way back): FireRed's refusals, never a Pokemon of the team that is out already (either of the
+    /// player's battlers) or one that is down; else the field is asked to send it in (`switch_to`).
+    fn pick_double(&mut self, slot: usize, session: &super::persistence::Session) {
+        let Some(team) = self.team.as_mut() else { return };
+        let Some(m) = session.state.party.get(slot) else { return };
+        team.cursor = slot;
+        let name = party_name(session, slot);
+        let out = self.battle.battlers().any(|b| firered_native_prototype::battle::side_of(b) == 0 && self.battle.party_active[b] == slot);
+        team.note = if out {
+            Some(format!("{name} is already in battle!"))
+        } else if m.hp == 0 {
+            Some(format!("{name} has no energy left to battle!"))
+        } else if firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_err() {
+            Some(format!("{name} can't battle yet."))
+        } else {
+            None
+        };
+        if team.note.is_none() {
+            self.switch_to = Some((slot, true));
+            self.team = None;
+        }
+    }
+    /// The battler whose move the buttons are for: the one choosing in a double battle (B-2), else battler 0.
+    pub(super) fn chooser(&self) -> usize {
+        self.double_pick.as_ref().map_or(0, |p| p.battler).min(self.battle.mons.len().saturating_sub(1))
+    }
+    /// B-2: the turn's choices begin with battler 0 (battle_main.c 3097-3390). A place with nobody in it, and one whose move is
+    /// chosen for it (a locked move, ENCORE, STRUGGLE), are settled without asking; when both are, the turn plays at once.
+    pub(super) fn double_begin(&mut self) {
+        self.double_pick = Some(DoublePick { battler: 0, chosen: [None, None], aiming: None });
+        self.double_advance();
+    }
+    fn double_advance(&mut self) {
+        let Some(mut pick) = self.double_pick.take() else { return };
+        for b in [0usize, 2] {
+            if pick.chosen[b / 2].is_some() {
+                continue;
+            }
+            if self.battle.absent[b] || self.battle.mons[b].hp == 0 {
+                pick.chosen[b / 2] = Some(DoubleAction::Nothing);
+            } else if self.battle.double_auto(b) {
+                pick.chosen[b / 2] = Some(DoubleAction::Move { slot: 0, target: None });
+            } else {
+                pick.battler = b;
+                self.double_pick = Some(pick);
+                return;
+            }
+        }
+        self.double_play(pick);
+    }
+    /// Both of the player's choices are made: the foe's two decide (B-11), then the turn plays. A turn that stops at a faint waits in
+    /// the battle for the field (`field_screen::double_in_battle`); one that cannot start (a refusal) says why and the choices begin
+    /// again.
+    fn double_play(&mut self, pick: DoublePick) {
+        let [Some(first), Some(second)] = pick.chosen else { return };
+        let foes = match self.battle.foe_double_choices(&self.data) {
+            Ok(foes) => foes,
+            Err(e) => {
+                self.error = e;
+                self.double_pick = Some(DoublePick { battler: 0, chosen: [None, None], aiming: None });
+                return;
+            }
+        };
+        let [left, right] = foes;
+        if let Err(e) = self.battle.play_double(&self.data, [first, left, second, right]) {
+            if !self.battle.double_turn_waiting() {
+                self.error = e;
+                self.double_pick = Some(DoublePick { battler: 0, chosen: [None, None], aiming: None });
+            }
+        }
+    }
+    /// A move picked for the battler choosing (HandleInputChooseMove): FireRed's refusals first, then the move's aim.
+    fn double_move(&mut self, slot: usize) {
+        let Some(pick) = self.double_pick.clone() else { return };
+        if pick.aiming.is_some() {
+            return;
+        }
+        let b = pick.battler;
+        if slot >= self.battle.mons[b].moves.len() {
+            return;
+        }
+        if self.battle.mons[b].pp[slot] == 0 {
+            self.error = "That move has no PP".into();
+            return;
+        }
+        if let Some(line) = self.battle.move_refusal(b, slot) {
+            self.error = line;
+            return;
+        }
+        match self.battle.aim_for(b, slot) {
+            Aim::Fixed(target) => self.double_chosen(b, DoubleAction::Move { slot, target: Some(target) }),
+            Aim::Choose { cursor, list } => {
+                if let Some(p) = self.double_pick.as_mut() {
+                    p.aiming = Some((slot, cursor, list));
+                }
+            }
+        }
+    }
+    fn double_chosen(&mut self, battler: usize, action: DoubleAction) {
+        if let Some(p) = self.double_pick.as_mut() {
+            p.chosen[battler / 2] = Some(action);
+            p.aiming = None;
+        }
+        self.double_advance();
+    }
+    /// The target cursor moves to the next place that can be picked (HandleInputChooseTarget 355-436: LEFT and UP go back through the
+    /// list, RIGHT and DOWN forward).
+    fn double_cycle(&mut self, forward: bool) {
+        let Some((_, cursor, list)) = self.double_pick.as_mut().and_then(|p| p.aiming.as_mut()) else { return };
+        let at = list.iter().position(|&i| i == *cursor).unwrap_or(0);
+        let len = list.len().max(1);
+        let to = if forward { (at + 1) % len } else { (at + len - 1) % len };
+        if let Some(&next) = list.get(to) {
+            *cursor = next;
+        }
+    }
+    /// A on a target (HandleInputChooseTarget 338-345).
+    fn double_confirm(&mut self) {
+        let Some(pick) = self.double_pick.clone() else { return };
+        let Some((slot, cursor, _)) = pick.aiming else { return };
+        self.double_chosen(pick.battler, DoubleAction::Move { slot, target: Some(cursor) });
+    }
+    /// B: from the target back to the move (346-354); from the right battler's move back to the left one's choice, when that place
+    /// is in use (B_ACTION_CANCEL_PARTNER, 288-304 and battle_main.c 3349-3360).
+    pub(super) fn double_back(&mut self) {
+        let Some(pick) = self.double_pick.as_mut() else { return };
+        if pick.aiming.is_some() {
+            pick.aiming = None;
+        } else if pick.battler == 2 && !self.battle.absent[0] {
+            pick.chosen = [None, None];
+            pick.battler = 0;
+            self.double_advance();
+        }
+    }
+    /// The keys of a double battle's choices that the buttons do not have: the target cursor (arrows, A to confirm, B back) and B from
+    /// the right battler's move. True when the key was taken.
+    pub(super) fn double_keys(&mut self, keys: &ButtonInput<KeyCode>) -> bool {
+        let Some((aiming, battler)) = self.double_pick.as_ref().map(|p| (p.aiming.is_some(), p.battler)) else { return false };
+        let back = keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft);
+        if aiming {
+            if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::ArrowUp) {
+                self.double_cycle(false);
+            } else if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::ArrowDown) {
+                self.double_cycle(true);
+            } else if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+                self.double_confirm();
+            } else if back {
+                self.double_back();
+            }
+            return true;
+        }
+        if back && battler == 2 {
+            self.double_back();
+            return true;
+        }
+        false
+    }
+    pub(super) fn act(&mut self, action: Action, session: &mut super::persistence::Session) {
         self.error.clear();
         match action {
+            // A double battle's switches and items are not on the engine yet (D-3: `DoubleAction::Switch`).
+            Action::Team | Action::Bag if self.battle.double => {
+                self.error = "Switching and items are not on the double battles yet.".into();
+            }
+            Action::Move(slot) if self.battle.double => self.double_move(slot),
             // The "Pokémon" button: the chooser, when there is someone to switch to (D-42), in every battle
             // that uses the player's team, a trainer's as much as a wild one. (It was wild battles only, from the
             // time trainer battles did not use the team; the button was drawn and did nothing: the owner, playing
@@ -1095,6 +1286,8 @@ pub(super) fn controls(
         if let Some(b) = screen.bag.as_ref() {
             screen.bag_memory = b.remembered();
         }
+    } else if screen.integrated && screen.battle.double && screen.double_keys(&keys) {
+        // B-2: the target being picked, or B back to the left battler's choice.
     } else {
         let action = if keys.just_pressed(KeyCode::Digit6) {
             Some(Action::Team)
@@ -1260,7 +1453,7 @@ pub(super) fn fit_command_bar(
     if !screen.active {
         return;
     }
-    let cells = command_cells(screen.battle.mons[0].moves.len(), screen.battle.is_wild, screen.integrated, 0);
+    let cells = command_cells(screen.battle.mons[screen.chooser()].moves.len(), screen.battle.is_wild, screen.integrated, 0);
     let columns = grid_columns(&cells);
     let mut width = 0.;
     for (row, mut node, computed) in &mut rows {
@@ -1484,7 +1677,7 @@ pub(super) fn draw(
     *played = now;
     // A button for something this battle does not have (a fifth move slot, a ball against a trainer, the
     // rival battle's own two keys in a world battle) takes no room at all: no "-" pills (0.6.1).
-    let own_moves = screen.battle.mons[0].moves.len();
+    let own_moves = screen.battle.mons[screen.chooser()].moves.len();
     if screen.active {
         for (action, _, _, mut node) in &mut button_vis {
             let arrows = !matches!(action, Action::BallPrev | Action::BallNext) || several;
@@ -1839,7 +2032,7 @@ pub(super) fn draw(
                 (key, words)
             }
             Action::Move(slot) => {
-                let m = &screen.battle.mons[0];
+                let m = &screen.battle.mons[screen.chooser()];
                 if slot < m.moves.len() {
                     let move_name = battle_move_label(&m.moves[slot]);
                     let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };

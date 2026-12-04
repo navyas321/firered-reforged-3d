@@ -2159,6 +2159,41 @@ pub enum DoubleAction {
     /// An empty place (its Pokemon is down with none left to come in).
     Nothing,
 }
+/// A foe's place that fainted with its experience still to give (HandleFaintedMonActions case 1, BattleScript_GiveExp, getexp;
+/// battle_util.c 1159-1181): what Cmd_getexp reads of it (the foe's kind and level, gBattleMons[gBattlerFainted]) and
+/// `sent`, gSentPokesToOpponent[its flank] as it stood when it fell: the party-slot bits of the player's Pokemon that were
+/// out against that place (B-10). The field drains these (`Battle::exp_owed`) and gives the experience.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoubleExp {
+    pub battler: usize,
+    pub species: String,
+    pub level: u16,
+    pub sent: u8,
+}
+/// A double battle's turn that stopped at a faint (`Battle::play_double`): where it was, so `Battle::resume_double` goes on
+/// from there once the places are filled (HandleFaintedMonActions returns to HandleAction_TryFinish, which goes on to the
+/// next action, battle_main.c 4433-4440).
+#[derive(Clone, Debug)]
+pub struct DoubleTurn {
+    order: Vec<usize>,
+    /// The next action of `order` to run.
+    pos: usize,
+    /// 0 the actions, 1 the end of the turn's effects next, 2 HandleWishPerishSongOnTurnEnd next, 3 over.
+    stage: u8,
+    slots: [Option<usize>; 4],
+    aimed: [Option<usize>; 4],
+    reported: [bool; 4],
+    /// The faints after the last action (or end step) have not all been handled: they are, first, on resuming.
+    faints_pending: bool,
+}
+/// Where the player's move is aimed in a double battle (HandleInputChooseMove, battle_controller_player.c 441-497).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// No choice to make: the battler it is aimed at (a move at its user, at both foes, at a field; or the one place left).
+    Fixed(usize),
+    /// The player picks: the cursor starts at `cursor` and cycles through `list` (sTargetIdentities' order, the places in use).
+    Choose { cursor: usize, list: Vec<usize> },
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct Battle {
     pub mons: Vec<Mon>,
@@ -2196,6 +2231,27 @@ pub struct Battle {
     /// The places whose Pokemon fainted with another left to send in: the turn stopped at the faint (`handle_double_faints`).
     #[serde(default)]
     pub replacement_owed: Each<bool>,
+    /// B-10, gSentPokesToOpponent[2] (battle_util.c 239-283): for each foe place (flank 0 the left one, 1 the right), the party-slot
+    /// bits of the player's Pokemon that were out against it. A double battle only.
+    #[serde(skip)]
+    pub sent_to: Side<u8>,
+    /// gBattleStruct->givenExpMons: the foe party slots whose experience has been given (or owed) already.
+    #[serde(skip)]
+    pub given_exp: u8,
+    /// The foe places that fainted, their experience still to give (the field drains it). Filled by `handle_double_faints`.
+    #[serde(skip)]
+    pub exp_owed: Vec<DoubleExp>,
+    /// The field gives the experience: a turn stops at each faint that owes some (`handle_double_faints` returns an error naming
+    /// it) so its lines come between the faint and what follows, as HandleFaintedMonActions' case 1 runs before case 4. Off in
+    /// the engine's own tests, where the turn runs on and `exp_owed` collects.
+    #[serde(skip)]
+    pub exp_stops: bool,
+    /// HandleFaintedMonActions case 6 is due (a replacement came in): INTIMIDATE1, TRACE, the items, FORECAST.
+    #[serde(skip)]
+    pub case6_due: bool,
+    /// A turn that stopped at a faint, waiting for `resume_double`.
+    #[serde(skip)]
+    pub double_turn: Option<DoubleTurn>,
     #[serde(default)]
     pub caught: bool,
     /// How many times the log started afresh (each move turn clears it); the battle director uses it to
@@ -2626,6 +2682,12 @@ impl Battle {
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
+            sent_to: [0; 2],
+            given_exp: 0,
+            exp_owed: Vec::new(),
+            exp_stops: false,
+            case6_due: false,
+            double_turn: None,
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2768,6 +2830,12 @@ impl Battle {
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
+            sent_to: [0; 2],
+            given_exp: 0,
+            exp_owed: Vec::new(),
+            exp_stops: false,
+            case6_due: false,
+            double_turn: None,
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2897,6 +2965,12 @@ impl Battle {
             double: false,
             absent: [false; 4],
             replacement_owed: [false; 4],
+            sent_to: [0; 2],
+            given_exp: 0,
+            exp_owed: Vec::new(),
+            exp_stops: false,
+            case6_due: false,
+            double_turn: None,
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -3477,7 +3551,12 @@ impl Battle {
     /// it and in its party (S-8). The field gives them as a battle starts.
     pub fn set_badges(&mut self, badges: u8) {
         self.badges = badges;
-        self.mons[0].badges = badges;
+        // The player's battlers: 0 in a single battle, 0 and 2 in a double.
+        for (i, m) in self.mons.iter_mut().enumerate() {
+            if side_of(i) == 0 {
+                m.badges = badges;
+            }
+        }
         for m in &mut self.party_order[0] {
             m.badges = badges;
         }
@@ -3488,7 +3567,7 @@ impl Battle {
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
-        let badges = if side == 0 { self.badges } else { 0 };
+        let badges = if side_of(side) == 0 { self.badges } else { 0 };
         let new = &mut self.mons[side];
         new.badges = badges;
         new.flash_fire = false;
@@ -4155,6 +4234,10 @@ impl Battle {
         b.log.clear();
         b.party_active = [p0, f1, p2, f3];
         b.party_order = [player_party, foe_party];
+        // ResetSentPokesToOpponentValue (battle_util.c 239-252, from TryDoEventsBeforeFirstTurn, battle_main.c 2913): each foe
+        // place starts with both of the player's battlers out against it.
+        let bits = (1u8 << p0) | (1u8 << p2);
+        b.sent_to = [bits; 2];
         Ok(b)
     }
     /// The party slots of `side` that can still come in: standing, and not one of the side's battlers on the field (the
@@ -4169,13 +4252,31 @@ impl Battle {
     }
     /// HandleFaintedMonActions (battle_util.c 1144-1222), which HandleAction_TryFinish (battle_main.c 4433-4440, B_ACTION_TRY_FINISH
     /// from Cmd_end and Cmd_end2, battle_script_commands.c 3802-3808) runs after EVERY action, and BattleTurnPassed (battle_main.c
-    /// 2965) after the turn's end effects. For each fainted place (BattleScript_HandleFaintedMon, battle_scripts_1.s 2824):
-    /// checkteamslost, then Cmd_openpartyscreen: nobody left for the place and it is absent from that moment on (battle_script_commands.c
-    /// 4647-4870), so a later action of the same turn aimed at it goes to the other foe (battle_main.c 4028-4110); someone left and
-    /// a replacement comes in at once, which the caller supplies (the player's choice D-7, the foe's D-6): until then the turn
-    /// stops here with `replacement_owed` naming the places, as a named error. (The EXP of cases 1-2 is D-7's B-10, the
-    /// abilities and items of case 6 are those of whoever came in.) Ok(true): the battle is over.
+    /// 2965) after the turn's end effects. In its order:
+    /// - cases 1 and 2 (1159-1181): every fainted foe place whose experience is not given yet owes it (BattleScript_GiveExp, getexp
+    ///   with that place's gSentPokesToOpponent flank, Cmd_getexp battle_script_commands.c 3118-3210), then that flank's record is
+    ///   reset to the player's battlers still in (OpponentSwitchInResetSentPokesToOpponentValue, battle_util.c 254-270). The
+    ///   experience is the field's (`exp_owed`); with `exp_stops` the turn stops here so its lines come first;
+    /// - cases 4 and 5 (1183-1204), for each fainted place (BattleScript_HandleFaintedMon, battle_scripts_1.s 2824): checkteamslost, then
+    ///   Cmd_openpartyscreen: nobody left for the place and it is absent from that moment on (battle_script_commands.c 4647-4870), so a
+    ///   later action of the same turn aimed at it goes to the other foe (battle_main.c 4028-4110); someone left and a replacement
+    ///   comes in at once, which the caller supplies (`replace_double`: the player's choice D-7, the foe's D-6): until then the turn
+    ///   stops here with `replacement_owed` naming the places, as a named error;
+    /// - case 6 (1206-1215), once a replacement has come in: INTIMIDATE1, TRACE, ItemBattleEffects(ITEMEFFECT_NORMAL) and FORECAST.
+    /// Ok(true): the battle is over.
     fn handle_double_faints(&mut self) -> Result<bool, String> {
+        for b in self.battlers() {
+            if self.mons[b].hp == 0 && !self.absent[b] && side_of(b) == 1 && self.given_exp & (1 << self.party_active[b]) == 0 {
+                self.given_exp |= 1 << self.party_active[b];
+                let flank = (b & 2) >> 1;
+                self.exp_owed.push(DoubleExp { battler: b, species: self.mons[b].species.clone(), level: self.mons[b].level, sent: self.sent_to[flank] });
+                self.reset_sent_to(b);
+            }
+        }
+        if self.exp_stops && !self.exp_owed.is_empty() {
+            let owed: Vec<usize> = self.exp_owed.iter().map(|e| e.battler).collect();
+            return Err(format!("battlers {owed:?} are owed their experience: the field gives it before the turn goes on (D-7)"));
+        }
         for b in self.battlers() {
             if self.mons[b].hp != 0 || self.absent[b] {
                 continue;
@@ -4191,9 +4292,142 @@ impl Battle {
         }
         let owed: Vec<usize> = self.battlers().filter(|&b| self.replacement_owed[b]).collect();
         if !owed.is_empty() {
-            return Err(format!("battlers {owed:?} need a replacement: a double battle's replacements are not on the engine yet (D-7)"));
+            return Err(format!("battlers {owed:?} need a replacement: the turn waits for `replace_double` (D-7)"));
+        }
+        if self.case6_due {
+            self.case6_due = false;
+            crate::engine::fainted_actions_case6(self, engine_data()?)?;
         }
         Ok(self.settle_double())
+    }
+    /// OpponentSwitchInResetSentPokesToOpponentValue (battle_util.c 254-270) for the foe place `battler`: its flank's record
+    /// becomes the party slots of the player's battlers that are not absent.
+    fn reset_sent_to(&mut self, battler: usize) {
+        let mut bits = 0u8;
+        for i in [0usize, 2] {
+            if i < self.mons.len() && !self.absent[i] {
+                bits |= 1 << self.party_active[i];
+            }
+        }
+        self.sent_to[(battler & 2) >> 1] = bits;
+    }
+    /// A replacement comes in for a place whose Pokemon fainted (BattleScript_FaintedMonSendOutNew, battle_scripts_1.s 2866-2878):
+    /// the party slot `slot` of the battler's side, saying `line` ("Go! X!"), then Cmd_switchindataupdate and Cmd_switchineffects
+    /// (spikes, the items; INTIMIDATE and TRACE wait for HandleFaintedMonActions' case 6, which `resume_double` runs once every place
+    /// is filled). A double's replacement does not end the battle (battle_scripts_1.s 2876-2877) and is not a faint of its own: one
+    /// that falls on SPIKES as it comes in is a faint the turn finds next. Only a place that is owed one (`replacement_owed`)
+    /// and a party member that can still come in (`reserve`: standing, not out, so never one out already or one already picked).
+    /// The player's side also records it in gSentPokesToOpponent (UpdateSentPokesToOpponentValue, battle_util.c 273-285).
+    pub fn replace_double(&mut self, _data: &Data, battler: usize, slot: usize, line: String) -> Result<(), String> {
+        if !self.double || !self.replacement_owed.get(battler).copied().unwrap_or(false) {
+            return Err(format!("battler {battler} is not owed a replacement"));
+        }
+        let side = side_of(battler);
+        if !self.reserve(side).contains(&slot) {
+            return Err(format!("party slot {slot} cannot come in for battler {battler}: it is out, down or not on the side"));
+        }
+        let mon = self.party_order[side][slot].clone();
+        self.replacement_owed[battler] = false;
+        // The one that fell goes back to its party place as it is (down), so it is never offered again (`reserve`).
+        let out = self.party_active[battler];
+        if let Some(place) = self.party_order[side].get_mut(out) {
+            *place = self.mons[battler].clone();
+        }
+        self.say(line, Some("STRINGID_SWITCHINMON"));
+        self.enter(battler, mon);
+        self.set_active(battler, slot);
+        if side == 0 {
+            for i in 1..self.mons.len() {
+                self.sent_to[(i & 2) >> 1] |= 1 << slot;
+            }
+        }
+        let event = self.switch_in_event(battler);
+        self.show(event);
+        if let Some(trace) = self.show_trace.as_mut() {
+            trace.push("switchinanim");
+        }
+        // Cmd_switchineffects (battle_script_commands.c 5014-5018): the newcomer's own action this turn is cancelled
+        // (B_ACTION_CANCEL_PARTNER), so a replacement never moves in the turn it came in.
+        if let Some(turn) = self.double_turn.as_mut() {
+            turn.slots[battler] = None;
+        }
+        self.case6_due = true;
+        crate::engine::replacement_effects(self, engine_data()?, battler)
+    }
+    /// A battler whose move is chosen for it, so the player is never asked: a locked move or a recharge (battle_main.c 3118-3124),
+    /// ENCORE (3155-3160), no move that can be used (AreAllMovesUnusable, 3125-3134; STRUGGLE).
+    pub fn double_auto(&self, battler: usize) -> bool {
+        self.locked_slot(battler).is_some() || self.no_usable_move(battler) || self.encore_slot(battler).is_some()
+    }
+    /// TrySetCantSelectMoveBattleScript (battle_util.c 297-352) for battler `b` choosing slot `slot`: the line FireRed says when
+    /// the move cannot be chosen (the last that applies, as the single battle's `play` says it), or None. A move with no PP is
+    /// `play_double`'s own refusal.
+    pub fn move_refusal(&mut self, b: usize, slot: usize) -> Option<String> {
+        let (name, m) = (self.mons[b].name.to_uppercase(), self.mons[b].moves.get(slot)?.trim_start_matches("MOVE_").replace('_', " "));
+        let mut refusal = None;
+        if self.is_disabled(b, slot) {
+            refusal = Some(format!("{name}'s {m} is disabled!"));
+        }
+        if self.is_tormented_out(b, slot) {
+            self.cancel_multi_turn(b);
+            refusal = Some(format!("{name} can't use the same move in a row due to the TORMENT!"));
+        }
+        if self.is_taunted_out(b, slot) {
+            refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
+        }
+        if self.is_rules_out(b, slot) {
+            let m = crate::added_moves::name(&self.mons[b].moves[slot]).unwrap_or(m.as_str()).to_string();
+            refusal = Some(if self.split { format!("{name} can't use {m} in this battle yet!") } else { format!("{name} can't use {m} without MODERN BATTLES!") });
+        }
+        if self.is_imprisoned(b, slot) {
+            refusal = Some(format!("{name} can't use the sealed {m}!"));
+        }
+        if self.is_choiced_out(b, slot) {
+            let held = self.choiced_move[b].as_deref().unwrap_or("").trim_start_matches("MOVE_").replace('_', " ");
+            refusal = Some(format!("{}'s effect allows only {held} to be used!", self.mons[b].held_item_name.to_uppercase()));
+        }
+        refusal
+    }
+    /// HandleInputChooseMove (battle_controller_player.c 441-497) for battler `b` having picked move `slot`: where the move is aimed
+    /// and whether the player picks the target. The kind is the move's target (CURSE's is the user's for a Pokemon that is not
+    /// a GHOST, 446-454); one with no target to pick (RANDOM, BOTH, DEPENDS, FOES_AND_ALLY, OPPONENTS_FIELD, USER) is aimed at its user
+    /// (USER) or the foe on the player's left (the other side's position 0); a move with no PP, or no more than one place besides the
+    /// user's in use (CountAliveMonsInBattle(BATTLE_ALIVE_EXCEPT_ACTIVE) counts the places not absent), is aimed at once at
+    /// GetDefaultMoveTarget (pokemon.c 2684-2706: the left foe, the right one when that place is absent). Otherwise the player
+    /// picks, the cursor starting on the user for a USER_OR_SELECTED move, else the left foe (the right one when that is absent),
+    /// the places in sTargetIdentities' order (battle_controller_player.c 171: the player's left, the player's right, the foe's right,
+    /// the foe's left), never an absent place, never the user's own unless USER_OR_SELECTED (383-390).
+    pub fn aim_for(&self, b: usize, slot: usize) -> Aim {
+        let id = self.mons[b].moves.get(slot).cloned().unwrap_or_default();
+        let kind = if id == "MOVE_CURSE" {
+            if self.mons[b].types.contains(&7) { "MOVE_TARGET_SELECTED".to_string() } else { "MOVE_TARGET_USER".to_string() }
+        } else {
+            crate::engine::active().and_then(|all| all.moves.get(&id)).map_or_else(|| "MOVE_TARGET_SELECTED".to_string(), |m| m.target.clone())
+        };
+        let user = kind == "MOVE_TARGET_USER";
+        let user_or_selected = kind == "MOVE_TARGET_USER_OR_SELECTED";
+        let facing_left = side_of(b) ^ 1;
+        let default_foe = if self.absent[facing_left] { facing_left ^ 2 } else { facing_left };
+        let mut can_choose = !matches!(
+            kind.as_str(),
+            "MOVE_TARGET_RANDOM" | "MOVE_TARGET_BOTH" | "MOVE_TARGET_DEPENDS" | "MOVE_TARGET_FOES_AND_ALLY" | "MOVE_TARGET_OPPONENTS_FIELD" | "MOVE_TARGET_USER"
+        );
+        let mut cursor = if user { b } else { facing_left };
+        if self.mons[b].pp.get(slot).copied().unwrap_or(0) == 0 {
+            can_choose = false;
+        } else if !user && !user_or_selected && self.battlers().filter(|&i| i != b && !self.absent[i]).count() <= 1 {
+            cursor = default_foe;
+            can_choose = false;
+        }
+        if !can_choose {
+            return Aim::Fixed(cursor);
+        }
+        let start = if user_or_selected { b } else { default_foe };
+        let list: Vec<usize> = [0usize, 2, 3, 1]
+            .into_iter()
+            .filter(|&i| i < self.mons.len() && !self.absent[i] && (side_of(i) == 1 || i != b || user_or_selected))
+            .collect();
+        Aim::Choose { cursor: start, list }
     }
     /// The battle's outcome after a faint: a side that has lost ends it, the player winning when only the foe's has (a draw is
     /// a loss, as in a single battle). True when it is over.
@@ -4299,10 +4533,14 @@ impl Battle {
     }
     /// A turn of a double battle (D-3): the four battlers' actions, played in FireRed's order (SetActionsAndBattlersTurnOrder),
     /// each move at its target, the faints said as they happen, the end of the turn for four, and the win test. The foe's two
-    /// moves are given: the AI's choice for two (B-11) is D-6's, the player's choices (B-2) and the replacements D-7's.
+    /// moves are given (`foe_double_choices`, D-6), the player's two come from the choices (B-2, D-7). A turn that stops at a faint
+    /// (an error: `replacement_owed` names the places, or `exp_owed` the experience owed) waits in `double_turn`:
+    /// `replace_double` fills each place, then `resume_double` goes on from where it stopped.
     pub fn play_double(&mut self, _data: &Data, actions: [DoubleAction; 4]) -> Result<(), String> {
         let out = self.play_double_with(&actions);
-        self.drop_struggle();
+        if self.double_turn.is_none() {
+            self.drop_struggle();
+        }
         out
     }
     fn play_double_with(&mut self, actions: &[DoubleAction; 4]) -> Result<(), String> {
@@ -4314,12 +4552,12 @@ impl Battle {
         }
         self.foe_decided = None;
         self.last_ai = None;
-        if self.replacement_owed.iter().any(|&o| o) {
-            return Err("a replacement is owed: a double battle's replacements are not on the engine yet (D-7)".into());
+        if self.replacement_owed.iter().any(|&o| o) || self.double_turn.is_some() {
+            return Err("a replacement is owed: the turn waits for `replace_double` and `resume_double` (D-7)".into());
         }
         let all = engine_data()?;
         // A place whose Pokemon is down as the turn starts is empty (absentBattlerFlags): it does nothing, and says nothing.
-        let mut reported: [bool; 4] = std::array::from_fn(|b| self.mons[b].hp == 0);
+        let reported: [bool; 4] = std::array::from_fn(|b| self.mons[b].hp == 0);
         let absent = reported;
         let mut slots = [None::<usize>; 4];
         let mut aimed = [None::<usize>; 4];
@@ -4359,8 +4597,56 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         crate::engine::turn_starts(self)?;
         let order = crate::engine::action_order(self, all, [false; 4]);
-        for (pos, &actor) in order.iter().enumerate() {
-            let Some(slot) = slots[actor] else { continue };
+        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false })
+    }
+    /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
+    /// next faint that owes something. Ok when the turn is over (the battle may be, `winner`).
+    pub fn resume_double(&mut self, _data: &Data) -> Result<(), String> {
+        let Some(turn) = self.double_turn.take() else {
+            return Err("no double battle turn is waiting".into());
+        };
+        if self.replacement_owed.iter().any(|&o| o) {
+            let owed: Vec<usize> = self.battlers().filter(|&b| self.replacement_owed[b]).collect();
+            self.double_turn = Some(turn);
+            return Err(format!("battlers {owed:?} still need a replacement"));
+        }
+        let out = self.run_double_turn(turn);
+        if self.double_turn.is_none() {
+            self.drop_struggle();
+        }
+        out
+    }
+    /// Whether a turn waits for its replacements or its experience (`resume_double`).
+    pub fn double_turn_waiting(&self) -> bool {
+        self.double_turn.is_some()
+    }
+    fn run_double_turn(&mut self, mut turn: DoubleTurn) -> Result<(), String> {
+        let all = engine_data()?;
+        let out = self.double_turn_steps(all, &mut turn);
+        let stopped = self.replacement_owed.iter().any(|&o| o) || (self.exp_stops && !self.exp_owed.is_empty());
+        if out.is_err() && stopped && self.winner.is_none() {
+            self.double_turn = Some(turn);
+        }
+        out
+    }
+    /// The faints after an action or an end step (`handle_double_faints`); when it stops, the turn remembers they are not done.
+    fn turn_faints(&mut self, turn: &mut DoubleTurn) -> Result<bool, String> {
+        turn.faints_pending = true;
+        let over = self.handle_double_faints()?;
+        turn.faints_pending = false;
+        Ok(over)
+    }
+    fn double_turn_steps(&mut self, all: &'static crate::battle_data::BattleData, turn: &mut DoubleTurn) -> Result<(), String> {
+        if turn.faints_pending && self.turn_faints(turn)? {
+            return Ok(());
+        }
+        while turn.stage == 0 {
+            let Some(&actor) = turn.order.get(turn.pos) else {
+                turn.stage = 1;
+                break;
+            };
+            turn.pos += 1;
+            let Some(slot) = turn.slots[actor] else { continue };
             // A battler that went down earlier this turn does nothing (Cmd_attackcanceler: UNABLE_TO_USE_MOVE, no line).
             if self.mons[actor].hp == 0 {
                 continue;
@@ -4374,26 +4660,32 @@ impl Battle {
             let id = self.mons[actor].moves[slot].clone();
             let kind = all.moves.get(&id).map(|m| m.target.clone()).unwrap_or_default();
             let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
-            let target = self.double_target(actor, &kind, aimed[actor], &id, electric, &order)?;
-            let later = target != actor && order[pos + 1..].contains(&target);
+            let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
+            let later = target != actor && turn.order[turn.pos..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
             crate::engine::run_move_at(self, all, actor, slot, later, at)?;
-            self.report_double_faints(&mut reported);
+            self.report_double_faints(&mut turn.reported);
             // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
-            if self.handle_double_faints()? {
+            if self.turn_faints(turn)? {
                 return Ok(());
             }
         }
         // BattleTurnPassed: the end of the turn's effects, the faints they cause, then HandleWishPerishSongOnTurnEnd.
-        crate::engine::end_of_turn_effects(self, all)?;
-        self.report_double_faints(&mut reported);
-        if self.handle_double_faints()? {
-            return Ok(());
+        if turn.stage == 1 {
+            turn.stage = 2;
+            crate::engine::end_of_turn_effects(self, all)?;
+            self.report_double_faints(&mut turn.reported);
+            if self.turn_faints(turn)? {
+                return Ok(());
+            }
         }
-        crate::engine::turn_end_wishes(self, all)?;
-        self.report_double_faints(&mut reported);
-        self.handle_double_faints()?;
+        if turn.stage == 2 {
+            turn.stage = 3;
+            crate::engine::turn_end_wishes(self, all)?;
+            self.report_double_faints(&mut turn.reported);
+            self.turn_faints(turn)?;
+        }
         Ok(())
     }
     pub fn play(&mut self, data: &Data, player_slot: usize) -> Result<(), String> {

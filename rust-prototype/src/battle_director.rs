@@ -1605,7 +1605,9 @@ pub(super) fn run(
         // A choice made this frame: its events, then the buttons again or the ending.
         let changed = screen.active && d.player.choosing() && (screen.battle.log_starts != d.starts_seen || screen.battle.show_len() > d.seen);
         let added = if changed { new_since(&screen.battle.show_events(), screen.battle.log_starts, d.seen, d.starts_seen) } else { None };
-        if let Some(new) = added {
+        if let Some(mut new) = added {
+            // A double battle's second pair has no place on this stage yet (R-2 D-9): what is shown of it is left out, its lines stay.
+            new.retain(|e| !e.is_beyond_two_battlers());
             d.seen = screen.battle.show_len();
             d.starts_seen = screen.battle.log_starts;
             // A move waiting to be learned keeps the battle open for its question (BL-2967).

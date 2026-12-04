@@ -93,6 +93,30 @@ pub enum ShowEvent {
 }
 
 impl ShowEvent {
+    /// Whether the event is about a battler of a double battle's second pair (2 or 3: the player's right place or the foe's):
+    /// the stage and its director draw two battlers, so what it shows of the others waits for the double's stage (R-2 D-9).
+    /// The lines that tell of them are `Line` events and are kept.
+    pub fn is_beyond_two_battlers(&self) -> bool {
+        match self {
+            Self::AttackAnimation { side, target, .. } => *side >= 2 || *target >= 2,
+            Self::EffectivenessSound { side, .. }
+            | Self::HitAnimation { side, .. }
+            | Self::HealthBarUpdate { side, .. }
+            | Self::DataHpUpdate { side, .. }
+            | Self::PlayAnimation { side, .. }
+            | Self::PlayStatChangeAnimation { side, .. }
+            | Self::StatusAnimation { side, .. }
+            | Self::Status2Animation { side, .. }
+            | Self::MakeVisible { side }
+            | Self::PlayFaintCry { side }
+            | Self::FaintAnimation { side }
+            | Self::ReturnToBall { side, .. }
+            | Self::SwitchInAnim { side, .. }
+            | Self::ExpBar { side, .. } => *side >= 2,
+            Self::UpdateStatusIcon { icons } => icons.iter().any(|(side, _, _)| *side >= 2),
+            _ => false,
+        }
+    }
     /// The script command an event stands for (None for a line, and for the events the battle itself makes).
     pub fn command(&self) -> Option<&'static str> {
         Some(match self {

@@ -6751,6 +6751,26 @@ pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
 /// Cmd_switchineffects's abilities for a Pokémon just sent in (battle_script_commands.c 4961-5010:
 /// ABILITYEFFECT_ON_SWITCHIN), then the INTIMIDATE1 that follows the action (battle_util.c 1209), on the new engine.
 pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
+    switch_in_core(b, data, side, true)
+}
+
+/// Cmd_switchineffects for a double battle's replacement (BattleScript_FaintedMonSendOutNew, battle_scripts_1.s 2874): the spikes,
+/// the abilities' marks (INTIMIDATE, TRACE) and the switch-in items; the INTIMIDATE1 and TRACE that act on the marks are
+/// HandleFaintedMonActions' case 6 (`fainted_actions_case6`), run once every place is filled.
+pub fn replacement_effects(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
+    switch_in_core(b, data, side, false)
+}
+
+/// HandleFaintedMonActions case 6 (battle_util.c 1206-1215): AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1), then ABILITYEFFECT_TRACE,
+/// then ItemBattleEffects(ITEMEFFECT_NORMAL, 0, TRUE) (battler 0's held item, with moveTurn TRUE), then ABILITYEFFECT_FORECAST
+/// (FORECAST is not built: ability table, Forms::Waiting). Each repeats while it acts, as the case does.
+pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    intimidate(b, data)?;
+    trace(b, data)?;
+    items_normal(b, data, 0, true)
+}
+
+fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) -> Result<(), String> {
     // E-1b SPIKES (Cmd_switchineffects 4971-4998): one sent in to a side with SPIKES, not FLYING and not LEVITATE,
     // loses its most HP / ((5 - layers) * 2) (at least 1) with "... is hurt by SPIKES!" (BattleScript_PrintHurtBySpikes).
     if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && !b.mons[side].types.contains(&2) && b.mons[side].ability != 26 {
@@ -6787,8 +6807,10 @@ pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Resu
         }
     }
     on_switch_in(b, side);
-    intimidate(b, data)?;
-    trace(b, data)?;
+    if acts {
+        intimidate(b, data)?;
+        trace(b, data)?;
+    }
     // Cmd_switchineffects: then ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN) for the one switched in (D-275).
     items_switch_in(b, data, side)
 }
