@@ -2853,7 +2853,9 @@ pub(super) fn rebuild(
         }
     }
     let started = std::time::Instant::now();
+    let (mut t_scene, mut t_geo, mut made_scenes) = (0f32, 0f32, 0usize);
     for (id, o) in &maps {
+        let t0 = std::time::Instant::now();
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
@@ -2862,10 +2864,13 @@ pub(super) fn rebuild(
                     continue;
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
+                    made_scenes += 1;
                     c.spawn((SceneRoot(h.clone()), Transform::from_translation(*o + Vec3::Y * scenery.level(id)), LetsGoScene(id.clone(), i)));
                 }
             }
         }
+        t_scene += t0.elapsed().as_secs_f32() * 1000.;
+        let t1 = std::time::Instant::now();
         let overlay = scenery.overlay.contains(id.as_str());
         if !drawn.contains(&map_tag(id)) {
             // A map stands at its level (S2a, BL-3258), level with its neighbours; a height map's heights are above it.
@@ -2942,10 +2947,13 @@ pub(super) fn rebuild(
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
         }
+        t_geo += t1.elapsed().as_secs_f32() * 1000.;
     }
+    let t2 = std::time::Instant::now();
     if !inside {
         spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
     }
+    let t_border = t2.elapsed().as_secs_f32() * 1000.;
     match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
@@ -2973,7 +2981,7 @@ pub(super) fn rebuild(
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
-        eprintln!("[S1] crossed into {}: {} map(s) kept, {} made, {ms:.1} ms", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
+        eprintln!("[S1] crossed into {}: {} map(s) kept, {} made, {ms:.1} ms [parts: scene-queue {t_scene:.1} ({made_scenes} spawned), geometry {t_geo:.1}, border-fill {t_border:.1}]", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
     } else if !inside {
         eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
     }
