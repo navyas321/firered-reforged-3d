@@ -4403,7 +4403,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     (r.buff1, r.buff2) = (new.1.clone(), old.1.clone());
                     (b.mons[a].held_item, b.mons[a].held_item_name, b.mons[a].held_item_id) = new;
                     (b.mons[t].held_item, b.mons[t].held_item_name, b.mons[t].held_item_id) = old;
-                    b.choiced_move = [None, None];
+                    b.choiced_move = Default::default();
                 }
             }
             // Cmd_setforcedtarget: in a single battle FOLLOW ME draws nothing that was not already coming. MB-8: the
@@ -5842,7 +5842,7 @@ const BUILT: &[&str] = &[
 pub fn turn_starts(b: &mut Battle) -> Result<(), String> {
     let data = active().ok_or("The battle data (battle_all.json) could not be loaded.")?;
     // gProtectStructs' notFirstStrike, cleared with the turn's values.
-    b.not_first_strike = [false; 2];
+    b.not_first_strike = [false; 4];
     for side in 0..2 {
         let loafing = b.mons[side].ability == 54 && b.truant[side];
         if b.chosen_move[side].as_deref() == Some("MOVE_FOCUS_PUNCH") && b.mons[side].status & 7 == 0 && !loafing && b.mons[side].hp != 0 {

@@ -2145,48 +2145,48 @@ pub struct Battle {
     /// gWishFutureKnock's FUTURE SIGHT and DOOM DESIRE, by target: the turns left, the move, its user's side and the
     /// damage worked out when it was used (Cmd_trysetfutureattack).
     #[serde(default)]
-    pub future_counter: [u8; 2],
+    pub future_counter: Each<u8>,
     #[serde(default)]
-    pub future_move: [Option<String>; 2],
+    pub future_move: Each<Option<String>>,
     #[serde(default)]
-    pub future_attacker: [usize; 2],
+    pub future_attacker: Each<usize>,
     #[serde(default)]
-    pub future_damage: [i64; 2],
+    pub future_damage: Each<i64>,
     #[serde(skip)]
-    pub party_order: [Vec<Mon>; 2],
+    pub party_order: Side<Vec<Mon>>,
     #[serde(skip)]
-    pub party_active: [usize; 2],
+    pub party_active: [usize; 2], // per battler (Each), still 2 long: the single battle's tests assign it whole; 4 long in D-3
     /// A forced switch made this turn (ROAR, WHIRLWIND): the party index that came in on each side. The field writes
     /// the one that left back to its party slot with the same function a chosen switch uses, then clears this.
     #[serde(skip)]
-    pub forced_switch: [Option<usize>; 2],
+    pub forced_switch: [Option<usize>; 2], // per battler (Each), still 2 long: the single battle's tests assign it whole; 4 long in D-3
     /// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots (by party index, each side) whose status
     /// the engine cured; the field writes them to the team and clears this.
     #[serde(skip)]
-    pub party_healed: [u8; 2],
+    pub party_healed: Side<u8>,
     /// E-1b: gSideTimers[].spikesAmount, each side's SPIKES layers (0-3).
     #[serde(default)]
-    pub spikes: [u8; 2],
+    pub spikes: Side<u8>,
     /// E-1b: gDisableStructs[].substituteHP, each side's SUBSTITUTE HP.
     #[serde(default)]
-    pub substitute_hp: [u16; 2],
+    pub substitute_hp: Each<u16>,
     /// E-1b: gDisableStructs[].perishSongTimer (STATUS3_PERISH_SONG, bit 5, says it counts).
     #[serde(default)]
-    pub perish_timer: [u8; 2],
+    pub perish_timer: [u8; 2], // per battler (Each), still 2 long: the single battle's tests assign it whole; 4 long in D-3
     /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
     #[serde(skip)]
-    pub end_order: [usize; 2],
+    pub end_order: [usize; 2], // an ordered list of battlers, not indexed by one: a list of gBattlersCount in D-3
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
-    pub last_taken: [Option<String>; 2],
+    pub last_taken: Each<Option<String>>,
     /// D-374 ROOST: each side's types before it set its FLYING type aside this turn.
     #[serde(default)]
-    pub roost_types: [Option<[u8; 2]>; 2],
+    pub roost_types: Each<Option<[u8; 2]>>,
     /// D-374: the conditions on each side (design 2b CF-1's side scope), by the pinned source's names; STEALTH ROCK
     /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
     #[serde(default)]
-    pub side_conditions: [Vec<String>; 2],
+    pub side_conditions: Side<Vec<String>>,
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2213,19 +2213,19 @@ pub struct Battle {
     pub catch_context: CatchContext,
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
     #[serde(default)]
-    pub safeguard_turns: [u8; 2],
+    pub safeguard_turns: Side<u8>,
     /// gWishFutureKnock.wishCounter: the turns until a WISH comes true (2 when made, ENDTURN_WISH counts down).
     /// gDisableStructs' stockpileCounter: STOCKPILE's count (0 to 3), lost on a switch.
     #[serde(default)]
-    pub stockpile: [u8; 2],
+    pub stockpile: Each<u8>,
     /// MB-8: the DEFENSE and SP. DEF stages STOCKPILE gave under Modern's details, by side, for SPIT UP and SWALLOW
     /// to take back (Showdown's stockpile layers).
     #[serde(default)]
-    pub stockpile_gain: [[u8; 2]; 2],
+    pub stockpile_gain: Each<[u8; 2]>,
     /// KNOCK OFF's record for the whole battle (gWishFutureKnock.knockedOffMons): by side, a bit per party slot whose
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
-    pub knocked_off_slots: [u8; 2],
+    pub knocked_off_slots: Side<u8>,
     /// The player's trainer number and name (Battle::set_owner), None where the field gave none.
     #[serde(default)]
     pub owner: Option<(u32, String)>,
@@ -2234,7 +2234,7 @@ pub struct Battle {
     pub badges: u8,
     /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
     /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
-    pub not_first_strike: [bool; 2],
+    pub not_first_strike: Each<bool>,
     /// gPaydayMoney: PAY DAY's coins the player's side scattered (a u16, full at 0xFFFF), given at the battle's end by
     /// the field (Cmd_givepaydaymoney, times the AMULET COIN's two).
     #[serde(default)]
@@ -2242,11 +2242,11 @@ pub struct Battle {
     /// gLastPrintedMoves: the move each side's last "used" line named (MOVE_UNAVAILABLE after MIMIC, SKETCH...), for
     /// SKETCH; none since it came in.
     #[serde(default)]
-    pub last_printed: [Option<String>; 2],
+    pub last_printed: Each<Option<String>>,
     /// BATON PASS's incoming party slot as the player chose it on choosing the move (the battle screen's team chooser);
     /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
     #[serde(skip)]
-    pub baton_target: [Option<usize>; 2],
+    pub baton_target: Each<Option<usize>>,
     /// gCurrentMove as the last move's run left it (BL-3150): GetMostSuitableMonToSwitchInto's AI_CalcDmg reads it.
     #[serde(skip)]
     pub current_move: String,
@@ -2264,67 +2264,67 @@ pub struct Battle {
     /// Mon::left_field takes back when it leaves (#88 read, fix 2). Set where a battle is made and at every switch-in
     /// (Battle::enter); None in a battle made bare (tests), which falls back on the party order.
     #[serde(skip)]
-    pub came_in: [Option<Mon>; 2],
+    pub came_in: Each<Option<Mon>>,
     /// gProtectStructs[i].bounceMove: MAGIC COAT is up for side i this turn (the next move it is the target of with
     /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
     #[serde(default)]
-    pub bounce_move: [bool; 2],
+    pub bounce_move: Each<bool>,
     /// gProtectStructs[i].stealMove: SNATCH is up for side i this turn (the next FLAG_SNATCH_AFFECTED move another
     /// uses is taken and used by i instead).
     #[serde(default)]
-    pub steal_move: [bool; 2],
+    pub steal_move: Each<bool>,
     /// gLastLandedMoves: the last move that landed on side i (MOVE_UNAVAILABLE as that name when one reached it
     /// without effect), gLastHitByType its type, gLastHitBy who used it. Set at MOVEEND_UPDATE_LAST_MOVES, cleared
     /// when side i's own action ends (HandleAction_ActionFinished) and when it comes in. CONVERSION 2 reads them.
     #[serde(default)]
-    pub last_landed: [Option<String>; 2],
+    pub last_landed: Each<Option<String>>,
     #[serde(default)]
-    pub last_hit_type: [u8; 2],
+    pub last_hit_type: Each<u8>,
     #[serde(default)]
-    pub last_hit_by: [Option<usize>; 2],
+    pub last_hit_by: Each<Option<usize>>,
     #[serde(default)]
-    pub wish_counter: [u8; 2],
+    pub wish_counter: Each<u8>,
     /// The name the line gives the one who wished (PREPARE_MON_NICK_WITH_PREFIX_BUFFER of wishMonId).
     #[serde(default)]
-    pub wish_name: [String; 2],
+    pub wish_name: Each<String>,
     /// gLockedMoves: the move a side is locked into while STATUS2_MULTIPLETURNS or STATUS2_RECHARGE is on (the new
     /// engine's two-turn and recharge moves, M3); and gDisableStructs[].rechargeTimer.
     #[serde(default)]
-    pub locked_move: [Option<String>; 2],
+    pub locked_move: Each<Option<String>>,
     #[serde(default)]
-    pub recharge_timer: [u8; 2],
+    pub recharge_timer: Each<u8>,
     /// The move each side chose this turn (gChosenMoveByBattler), for the end of the turn's order; None for a
     /// switch, an item or a run.
     #[serde(default)]
-    pub chosen_move: [Option<String>; 2],
+    pub chosen_move: [Option<String>; 2], // per battler (Each), still 2 long: the single battle's tests assign it whole; 4 long in D-3
     /// gBattleStruct->wrappedMove: the move that trapped each side (WRAP, BIND), for its end-of-turn lines.
     #[serde(default)]
-    pub wrapped_move: [Option<String>; 2],
+    pub wrapped_move: Each<Option<String>>,
     /// gDisableStructs[].isFirstTurn: 2 when a Pokémon comes in, one less each turn (SPEED BOOST waits for it).
     #[serde(default)]
-    pub first_turn: [u8; 2],
+    pub first_turn: [u8; 2], // per battler (Each), still 2 long: the single battle's tests assign it whole; 4 long in D-3
     /// WasUnableToUseMove this turn (the protect struct's flags: fully paralysed, flinched, hurt in its confusion,
     /// or its move could not touch the target); cleared when a turn starts. THRASH's end of turn reads it.
     #[serde(default)]
-    pub unable: [bool; 2],
+    pub unable: Each<bool>,
     /// gDisableStructs[].truantCounter: a TRUANT Pokémon loafs while it is set; it flips at the end of each turn.
     #[serde(default)]
-    pub truant: [bool; 2],
+    pub truant: Each<bool>,
     /// gTakenDmg and gTakenDmgByBattler: the damage each side has taken since its BIDE began (setbide sets it to
     /// 0; the source never clears it otherwise), and from whom, for BIDE's double return.
     #[serde(default)]
-    pub taken_damage: [u32; 2],
+    pub taken_damage: Each<u32>,
     #[serde(default)]
-    pub taken_by: [usize; 2],
+    pub taken_by: Each<usize>,
     /// gDisableStructs[].rolloutTimer and furyCutterCounter (ROLLOUT, ICE BALL; FURY CUTTER).
     #[serde(default)]
-    pub rollout_timer: [u8; 2],
+    pub rollout_timer: Each<u8>,
     #[serde(default)]
-    pub fury_cutter: [u8; 2],
+    pub fury_cutter: Each<u8>,
     /// gBattleStruct->usedHeldItems: the item each side used up (Cmd_removeitem), for the AI's get_used_held_item
     /// and RECYCLE (D-275).
     #[serde(default)]
-    pub used_held_item: [Option<String>; 2],
+    pub used_held_item: Each<Option<String>>,
     /// gBattleWeather (B_WEATHER_* bits) and gWishFutureKnock.weatherDuration: the weather the new engine's moves
     /// set (RAIN DANCE, SUNNY DAY, SANDSTORM, HAIL) and its turns left. Today's rules know no weather.
     #[serde(default)]
@@ -2334,12 +2334,12 @@ pub struct Battle {
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
     /// starts (TurnValuesCleanUp) and with a send-in.
     #[serde(default)]
-    pub protected: [bool; 2],
+    pub protected: Each<bool>,
     #[serde(default)]
-    pub endured: [bool; 2],
+    pub endured: Each<bool>,
     /// gDisableStructs[].protectUses: PROTECT, DETECT and ENDURE in a row that worked.
     #[serde(default)]
-    pub protect_uses: [u8; 2],
+    pub protect_uses: Each<u8>,
     /// BATTLE_HISTORY->abilities for the player's side (RecordAbilityBattle, battle_ai_script_commands.c 481-485):
     /// the last ability the battle showed for a Pokémon of the player's (0: none yet), which the trainers'
     /// get_ability reads on the new engine. It is kept through switches, as FireRed keeps it.
@@ -2348,62 +2348,62 @@ pub struct Battle {
     /// The rest of each side's party, HP and status (side 0 the player's, side 1 the trainer's bench; empty in a
     /// wild battle), kept by the field screen: what count_alive_pokemon and if_status_in_party read.
     #[serde(default)]
-    pub party_others: [Vec<(u16, u32)>; 2],
+    pub party_others: Side<Vec<(u16, u32)>>,
     /// gLastResultingMoves: the move each side last used (MOVEEND_UPDATE_LAST_MOVES); None for MOVE_NONE and for
     /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
     #[serde(default)]
-    pub last_resulting_move: [Option<String>; 2],
+    pub last_resulting_move: Each<Option<String>>,
     /// gDisableStructs[].battlerWithSureHit: who took aim at each side (LOCK-ON, MIND READER); read with the
     /// side's STATUS3_ALWAYS_HITS bits.
     #[serde(default)]
-    pub sure_hit_by: [Option<usize>; 2],
+    pub sure_hit_by: Each<Option<usize>>,
     /// gDisableStructs[].chargeTimer: CHARGE's turns (2 from the move; at 0 STATUS3_CHARGED_UP goes).
     #[serde(default)]
-    pub charge_timer: [u8; 2],
+    pub charge_timer: Each<u8>,
     /// gRandomTurnNumber: drawn once a turn (HandleEndTurn_ContinueBattle, battle_main.c 2999) and at the battle's
     /// start (TryDoEventsBeforeFirstTurn, 2926), read by QUICK CLAW in GetWhoStrikesFirst. Drawn by the engine only.
     #[serde(default)]
     pub random_turn: u16,
     /// gDisableStructs[].disabledMove and disableTimer: the move DISABLE shut off and its turns left.
     #[serde(default)]
-    pub disabled_move: [Option<String>; 2],
+    pub disabled_move: Each<Option<String>>,
     /// gBattleStruct->choicedMove: the move a CHOICE BAND holds its holder to (MOVEEND_CHOICE_MOVE sets it, a send-in
     /// clears it, battle_main.c 2426-2427 and 2490-2491). Set only by the engine (D-275).
     #[serde(default)]
-    pub choiced_move: [Option<String>; 2],
+    pub choiced_move: Each<Option<String>>,
     #[serde(default)]
-    pub disable_timer: [u8; 2],
+    pub disable_timer: Each<u8>,
     /// gDisableStructs[].tauntTimer: TAUNT's turns left (no move without power while it runs).
     #[serde(default)]
-    pub taunt_timer: [u8; 2],
+    pub taunt_timer: Each<u8>,
     /// gDisableStructs[].encoredMove, encoredMovePos and encoreTimer: the move ENCORE holds a side to, its slot,
     /// and its turns left.
     #[serde(default)]
-    pub encored_move: [Option<String>; 2],
+    pub encored_move: Each<Option<String>>,
     #[serde(default)]
-    pub encore_pos: [usize; 2],
+    pub encore_pos: Each<usize>,
     #[serde(default)]
-    pub encore_timer: [u8; 2],
+    pub encore_timer: Each<u8>,
     /// gProtectStructs[].physicalDmg / specialDmg and who dealt them (physicalBattlerId, specialBattlerId): the HP
     /// the last physical and special hit of this turn took from each side (COUNTER, MIRROR COAT, REVENGE). Today's
     /// rules record them at their damage too. Physical or special by the move's type (IS_TYPE_PHYSICAL), or by
     /// its category under the split. Cleared as the turn starts and with a send-in.
     #[serde(default)]
-    pub physical_dmg: [u16; 2],
+    pub physical_dmg: Each<u16>,
     #[serde(default)]
-    pub physical_by: [usize; 2],
+    pub physical_by: Each<usize>,
     #[serde(default)]
-    pub special_dmg: [u16; 2],
+    pub special_dmg: Each<u16>,
     #[serde(default)]
-    pub special_by: [usize; 2],
+    pub special_by: Each<usize>,
     /// gSideTimers[].reflectTimer, lightscreenTimer, mistTimer: REFLECT, LIGHT SCREEN and MIST on each side and
     /// their turns left (five from the move; the end of the turn counts them down).
     #[serde(default)]
-    pub reflect_turns: [u8; 2],
+    pub reflect_turns: Side<u8>,
     #[serde(default)]
-    pub light_screen_turns: [u8; 2],
+    pub light_screen_turns: Side<u8>,
     #[serde(default)]
-    pub mist_turns: [u8; 2],
+    pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -2446,7 +2446,7 @@ pub struct Battle {
     pub modern_catch: bool,
     /// MB-8 (modern_details): MUD SPORT's and WATER SPORT's turns left as a field state, in that order.
     #[serde(default)]
-    pub modern_sports: [u8; 2],
+    pub modern_sports: [u8; 2], // per field: mud sport, water sport
 }
 fn plain_ground() -> u8 {
     crate::ground::PLAIN
@@ -2540,20 +2540,20 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
-            future_counter: [0; 2],
-            future_move: [None, None],
-            future_attacker: [0; 2],
-            future_damage: [0; 2],
+            future_counter: [0; 4],
+            future_move: Default::default(),
+            future_attacker: [0; 4],
+            future_damage: [0; 4],
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
             party_healed: [0; 2],
             spikes: [0; 2],
-            substitute_hp: [0; 2],
+            substitute_hp: [0; 4],
             perish_timer: [0; 2],
             end_order: [0, 1],
-            last_taken: [None, None],
-            roost_types: [None, None],
+            last_taken: Default::default(),
+            roost_types: Default::default(),
             side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2566,61 +2566,61 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
-            wish_counter: [0; 2],
-            stockpile: [0; 2],
-            stockpile_gain: [[0; 2]; 2],
+            wish_counter: [0; 4],
+            stockpile: [0; 4],
+            stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
             owner: None,
-            not_first_strike: [false; 2],
+            not_first_strike: [false; 4],
             payday_money: 0,
-            last_printed: [None, None],
-            baton_target: [None, None],
+            last_printed: Default::default(),
+            baton_target: Default::default(),
             current_move: String::new(),
             ask_mid_move: false,
             awaiting_pick: false,
             end_turn_owed: false,
-            came_in: [None, None],
-            bounce_move: [false; 2],
-            steal_move: [false; 2],
-            last_landed: [None, None],
-            last_hit_type: [0; 2],
-            last_hit_by: [None; 2],
-            wish_name: [String::new(), String::new()],
-            locked_move: [None, None],
-            recharge_timer: [0; 2],
+            came_in: Default::default(),
+            bounce_move: [false; 4],
+            steal_move: [false; 4],
+            last_landed: Default::default(),
+            last_hit_type: [0; 4],
+            last_hit_by: [None; 4],
+            wish_name: Default::default(),
+            locked_move: Default::default(),
+            recharge_timer: [0; 4],
             chosen_move: [None, None],
-            wrapped_move: [None, None],
+            wrapped_move: Default::default(),
             first_turn: [2, 2],
-            unable: [false; 2],
-            truant: [false; 2],
-            taken_damage: [0; 2],
-            taken_by: [1, 0],
-            rollout_timer: [0; 2],
-            fury_cutter: [0; 2],
-            used_held_item: [None, None],
+            unable: [false; 4],
+            truant: [false; 4],
+            taken_damage: [0; 4],
+            taken_by: [1, 0, 3, 2],
+            rollout_timer: [0; 4],
+            fury_cutter: [0; 4],
+            used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
-            protected: [false; 2],
-            endured: [false; 2],
-            protect_uses: [0; 2],
+            protected: [false; 4],
+            endured: [false; 4],
+            protect_uses: [0; 4],
             ability_record: 0,
             party_others: Default::default(),
-            charge_timer: [0; 2],
+            charge_timer: [0; 4],
             random_turn: 0,
-            disabled_move: [None, None],
-            choiced_move: [None, None],
-            disable_timer: [0; 2],
-            taunt_timer: [0; 2],
-            encored_move: [None, None],
-            encore_pos: [0; 2],
-            encore_timer: [0; 2],
-            last_resulting_move: [None, None],
-            sure_hit_by: [None, None],
-            physical_dmg: [0; 2],
-            physical_by: [1, 0],
-            special_dmg: [0; 2],
-            special_by: [1, 0],
+            disabled_move: Default::default(),
+            choiced_move: Default::default(),
+            disable_timer: [0; 4],
+            taunt_timer: [0; 4],
+            encored_move: Default::default(),
+            encore_pos: [0; 4],
+            encore_timer: [0; 4],
+            last_resulting_move: Default::default(),
+            sure_hit_by: Default::default(),
+            physical_dmg: [0; 4],
+            physical_by: [1, 0, 3, 2],
+            special_dmg: [0; 4],
+            special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
             mist_turns: [0; 2],
@@ -2638,7 +2638,7 @@ impl Battle {
         let p_name = player_mon.name.to_uppercase();
         let r_name = rival_mon.name.to_uppercase();
         let _ = data;
-        let came_in = [Some(player_mon.clone()), Some(rival_mon.clone())];
+        let came_in = [Some(player_mon.clone()), Some(rival_mon.clone()), None, None];
         Self {
             came_in,
             mons: vec![player_mon, rival_mon],
@@ -2676,20 +2676,20 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
-            future_counter: [0; 2],
-            future_move: [None, None],
-            future_attacker: [0; 2],
-            future_damage: [0; 2],
+            future_counter: [0; 4],
+            future_move: Default::default(),
+            future_attacker: [0; 4],
+            future_damage: [0; 4],
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
             party_healed: [0; 2],
             spikes: [0; 2],
-            substitute_hp: [0; 2],
+            substitute_hp: [0; 4],
             perish_timer: [0; 2],
             end_order: [0, 1],
-            last_taken: [None, None],
-            roost_types: [None, None],
+            last_taken: Default::default(),
+            roost_types: Default::default(),
             side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2702,60 +2702,60 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
-            wish_counter: [0; 2],
-            stockpile: [0; 2],
-            stockpile_gain: [[0; 2]; 2],
+            wish_counter: [0; 4],
+            stockpile: [0; 4],
+            stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
             owner: None,
-            not_first_strike: [false; 2],
+            not_first_strike: [false; 4],
             payday_money: 0,
-            last_printed: [None, None],
-            baton_target: [None, None],
+            last_printed: Default::default(),
+            baton_target: Default::default(),
             current_move: String::new(),
             ask_mid_move: false,
             awaiting_pick: false,
             end_turn_owed: false,
-            bounce_move: [false; 2],
-            steal_move: [false; 2],
-            last_landed: [None, None],
-            last_hit_type: [0; 2],
-            last_hit_by: [None; 2],
-            wish_name: [String::new(), String::new()],
-            locked_move: [None, None],
-            recharge_timer: [0; 2],
+            bounce_move: [false; 4],
+            steal_move: [false; 4],
+            last_landed: Default::default(),
+            last_hit_type: [0; 4],
+            last_hit_by: [None; 4],
+            wish_name: Default::default(),
+            locked_move: Default::default(),
+            recharge_timer: [0; 4],
             chosen_move: [None, None],
-            wrapped_move: [None, None],
+            wrapped_move: Default::default(),
             first_turn: [2, 2],
-            unable: [false; 2],
-            truant: [false; 2],
-            taken_damage: [0; 2],
-            taken_by: [1, 0],
-            rollout_timer: [0; 2],
-            fury_cutter: [0; 2],
-            used_held_item: [None, None],
+            unable: [false; 4],
+            truant: [false; 4],
+            taken_damage: [0; 4],
+            taken_by: [1, 0, 3, 2],
+            rollout_timer: [0; 4],
+            fury_cutter: [0; 4],
+            used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
-            protected: [false; 2],
-            endured: [false; 2],
-            protect_uses: [0; 2],
+            protected: [false; 4],
+            endured: [false; 4],
+            protect_uses: [0; 4],
             ability_record: 0,
             party_others: Default::default(),
-            charge_timer: [0; 2],
+            charge_timer: [0; 4],
             random_turn: 0,
-            disabled_move: [None, None],
-            choiced_move: [None, None],
-            disable_timer: [0; 2],
-            taunt_timer: [0; 2],
-            encored_move: [None, None],
-            encore_pos: [0; 2],
-            encore_timer: [0; 2],
-            last_resulting_move: [None, None],
-            sure_hit_by: [None, None],
-            physical_dmg: [0; 2],
-            physical_by: [1, 0],
-            special_dmg: [0; 2],
-            special_by: [1, 0],
+            disabled_move: Default::default(),
+            choiced_move: Default::default(),
+            disable_timer: [0; 4],
+            taunt_timer: [0; 4],
+            encored_move: Default::default(),
+            encore_pos: [0; 4],
+            encore_timer: [0; 4],
+            last_resulting_move: Default::default(),
+            sure_hit_by: Default::default(),
+            physical_dmg: [0; 4],
+            physical_by: [1, 0, 3, 2],
+            special_dmg: [0; 4],
+            special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
             mist_turns: [0; 2],
@@ -2765,7 +2765,7 @@ impl Battle {
         let p_name = player_mon.name.to_uppercase();
         let w_name = wild_mon.name.to_uppercase();
         let _ = data;
-        let came_in = [Some(player_mon.clone()), Some(wild_mon.clone())];
+        let came_in = [Some(player_mon.clone()), Some(wild_mon.clone()), None, None];
         Self {
             came_in,
             mons: vec![player_mon, wild_mon],
@@ -2799,20 +2799,20 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
-            future_counter: [0; 2],
-            future_move: [None, None],
-            future_attacker: [0; 2],
-            future_damage: [0; 2],
+            future_counter: [0; 4],
+            future_move: Default::default(),
+            future_attacker: [0; 4],
+            future_damage: [0; 4],
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
             party_healed: [0; 2],
             spikes: [0; 2],
-            substitute_hp: [0; 2],
+            substitute_hp: [0; 4],
             perish_timer: [0; 2],
             end_order: [0, 1],
-            last_taken: [None, None],
-            roost_types: [None, None],
+            last_taken: Default::default(),
+            roost_types: Default::default(),
             side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2825,60 +2825,60 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
-            wish_counter: [0; 2],
-            stockpile: [0; 2],
-            stockpile_gain: [[0; 2]; 2],
+            wish_counter: [0; 4],
+            stockpile: [0; 4],
+            stockpile_gain: [[0; 2]; 4],
             knocked_off_slots: [0; 2],
             badges: 0,
             owner: None,
-            not_first_strike: [false; 2],
+            not_first_strike: [false; 4],
             payday_money: 0,
-            last_printed: [None, None],
-            baton_target: [None, None],
+            last_printed: Default::default(),
+            baton_target: Default::default(),
             current_move: String::new(),
             ask_mid_move: false,
             awaiting_pick: false,
             end_turn_owed: false,
-            bounce_move: [false; 2],
-            steal_move: [false; 2],
-            last_landed: [None, None],
-            last_hit_type: [0; 2],
-            last_hit_by: [None; 2],
-            wish_name: [String::new(), String::new()],
-            locked_move: [None, None],
-            recharge_timer: [0; 2],
+            bounce_move: [false; 4],
+            steal_move: [false; 4],
+            last_landed: Default::default(),
+            last_hit_type: [0; 4],
+            last_hit_by: [None; 4],
+            wish_name: Default::default(),
+            locked_move: Default::default(),
+            recharge_timer: [0; 4],
             chosen_move: [None, None],
-            wrapped_move: [None, None],
+            wrapped_move: Default::default(),
             first_turn: [2, 2],
-            unable: [false; 2],
-            truant: [false; 2],
-            taken_damage: [0; 2],
-            taken_by: [1, 0],
-            rollout_timer: [0; 2],
-            fury_cutter: [0; 2],
-            used_held_item: [None, None],
+            unable: [false; 4],
+            truant: [false; 4],
+            taken_damage: [0; 4],
+            taken_by: [1, 0, 3, 2],
+            rollout_timer: [0; 4],
+            fury_cutter: [0; 4],
+            used_held_item: Default::default(),
             weather: 0,
             weather_turns: 0,
-            protected: [false; 2],
-            endured: [false; 2],
-            protect_uses: [0; 2],
+            protected: [false; 4],
+            endured: [false; 4],
+            protect_uses: [0; 4],
             ability_record: 0,
             party_others: Default::default(),
-            charge_timer: [0; 2],
+            charge_timer: [0; 4],
             random_turn: 0,
-            disabled_move: [None, None],
-            choiced_move: [None, None],
-            disable_timer: [0; 2],
-            taunt_timer: [0; 2],
-            encored_move: [None, None],
-            encore_pos: [0; 2],
-            encore_timer: [0; 2],
-            last_resulting_move: [None, None],
-            sure_hit_by: [None, None],
-            physical_dmg: [0; 2],
-            physical_by: [1, 0],
-            special_dmg: [0; 2],
-            special_by: [1, 0],
+            disabled_move: Default::default(),
+            choiced_move: Default::default(),
+            disable_timer: [0; 4],
+            taunt_timer: [0; 4],
+            encored_move: Default::default(),
+            encore_pos: [0; 4],
+            encore_timer: [0; 4],
+            last_resulting_move: Default::default(),
+            sure_hit_by: Default::default(),
+            physical_dmg: [0; 4],
+            physical_by: [1, 0, 3, 2],
+            special_dmg: [0; 4],
+            special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
             mist_turns: [0; 2],
@@ -3203,14 +3203,14 @@ impl Battle {
         for mon in &mut self.mons {
             mon.status2 &= !(1 << 3);
         }
-        self.unable = [false; 2];
+        self.unable = [false; 4];
         // TurnValuesCleanUp: the protect structs start each turn empty.
-        self.protected = [false; 2];
-        self.bounce_move = [false; 2];
-        self.steal_move = [false; 2];
-        self.endured = [false; 2];
-        self.physical_dmg = [0; 2];
-        self.special_dmg = [0; 2];
+        self.protected = [false; 4];
+        self.bounce_move = [false; 4];
+        self.steal_move = [false; 4];
+        self.endured = [false; 4];
+        self.physical_dmg = [0; 4];
+        self.special_dmg = [0; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
