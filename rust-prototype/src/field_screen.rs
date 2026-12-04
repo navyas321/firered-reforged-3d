@@ -7610,7 +7610,7 @@ mod twins_battle_tests {
                 return;
             }
         }
-        panic!("the game never settled: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
+        panic!("the game never settled: {said:?} waiting on {}; the script ended because: {:?}; error {:?}", app.world().resource::<Field>().waiting_on(), app.world().resource::<Field>().ended_because, app.world().resource::<Session>().error);
     }
     /// A button of the battle (what a click or its key does).
     fn act(app: &mut App, action: Action) {
