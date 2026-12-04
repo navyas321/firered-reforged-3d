@@ -107,13 +107,15 @@ def test_a_cave_leaves_no_game_ground_over_cells_one_cannot_stand_on():
     assert area_rules.cave_holes(holes, 2, lambda x, z: False) == [[False] * 4, [False] * 4]
 
 
-def test_a_light_card_is_blended_not_cut():
+def test_a_light_card_is_blended_and_a_rock_edge_card_left_out():
     import gf2glb
     assert scenery_kinds.is_soft_card('bm_comlight01_01') and not scenery_kinds.is_soft_card('bm_rock01')
     g = gf2glb.GLB()
     g.material('a', None, False, True, None, None, 0.5, True)
     g.material('b', None, True, True)
     assert g.j['materials'][0]['alphaMode'] == 'BLEND' and g.j['materials'][1]['alphaMode'] == 'MASK'
+    assert gf2glb.is_edge_card(dict(shader='FieldGrassShader02', values=dict(BlendMode=5)))
+    assert not gf2glb.is_edge_card(dict(shader='FieldGrassShader01', values=dict(BlendMode=0)))
 
 
 if __name__ == '__main__':
