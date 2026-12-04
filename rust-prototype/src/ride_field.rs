@@ -4,8 +4,8 @@
 //!   files, not fainted, and riding allowed where he stands (the map's `allow_cycling`, the tile). The card's entry, the BAG's
 //!   choice and `answer` all read it.
 //! - The BICYCLE (FieldUseFunc_Bike): where riding is allowed it puts RED on the first Pokemon of the party that may carry him,
-//!   and the same use gets him off. With no such Pokemon it answers FireRed's "can't" line: the bicycle's own look is a later step
-//!   (RD-7), until then it cannot be ridden by itself.
+//!   and the same use gets him off. With no such Pokemon he rides the bicycle itself (RD-7: Let's Go's own bicycle, RED posed on it by
+//!   the importer, bike_rule.py) where the player's import made it; a player whose import lacks it gets FireRed's "can't" line.
 //! - RIDE on a card gets RED on that Pokemon; while he rides THAT Pokemon the same entry reads GET OFF.
 //! - He rides a party Pokemon, not a kind: if it is gone, fainted, or no longer the one in that slot after a reorder, he is on foot
 //!   (`keep`, every frame).
@@ -42,7 +42,13 @@ pub(super) fn may_ride(game: &Game, world: &World, data: &Data, land_speed: &dyn
         return None;
     }
     let dex = data.species.get(&member.species).map_or(0, |s| s.dex);
-    land_speed(dex).map(|speed| Mount::new(member.species, speed, slot, member.personality))
+    // (Number 0 is the bicycle's, not a kind's.)
+    land_speed(dex).filter(|_| dex != Mount::BICYCLE).map(|speed| Mount::new(member.species, speed, slot, member.personality))
+}
+
+/// The bicycle itself (RD-7), where the made files have it and riding is allowed here: `land_speed(0)` is its speed.
+fn bicycle(game: &Game, world: &World, land_speed: &dyn Fn(u16) -> Option<f32>) -> Option<Mount> {
+    (game.can_ride_here(world) && land_speed(Mount::BICYCLE).is_some()).then(Mount::bicycle)
 }
 
 /// The card's entry for the Pokemon in `slot`.
@@ -75,7 +81,7 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
     }
     let mount = match asked {
         Ask::Slot(slot) => on(game, slot),
-        Ask::Bicycle => (0..party.len()).find_map(|slot| on(game, slot)),
+        Ask::Bicycle => (0..party.len()).find_map(|slot| on(game, slot)).or_else(|| bicycle(game, world, land_speed)),
     };
     match mount {
         Some(m) => {
@@ -294,5 +300,42 @@ mod tests {
         let mut g = fresh(Some(Ask::Bicycle));
         answer(&mut g, &world, &party, &data, &land, Ask::Slot(1), line);
         assert!(g.mount.is_none() && g.dialogue.is_none(), "the same entry gets him off");
+    }
+
+    /// RD-7: with no Pokemon he may ride, the BICYCLE puts him on the bicycle itself where the player's import made Let's Go's
+    /// (the manifest's `bicycle` model with its riding motions), at FireRed's bicycle speed, the same use gets him off, he stays on
+    /// it whatever the party does, and it asks the same of the map; a player whose import lacks it gets FireRed's refusal line.
+    #[test]
+    fn the_bicycle_alone_carries_red_where_the_import_made_it() {
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = Data::source();
+        let line = bag_screen::cant_use_line("RED");
+        let red = || models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"}));
+        let mut lacking: HashMap<String, models::Model> = HashMap::new();
+        lacking.insert("red".into(), red());
+        let mut made: HashMap<String, models::Model> = HashMap::new();
+        made.insert("red".into(), red());
+        made.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!(
+            {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
+        let (none, some) = (|dex: u16| models::land_mount_in(&lacking, dex).map(|r| r.speed), |dex: u16| models::land_mount_in(&made, dex).map(|r| r.speed));
+        assert!(none(0).is_none() && some(0) == Some(8.9) && some(16).is_none(), "number 0 is the bicycle's, and only where it was made");
+        let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20)];
+        let route = |ask: Ask, land: &dyn Fn(u16) -> Option<f32>, map: &str, game: Option<Game>| {
+            let mut g = game.unwrap_or_else(|| Game::new(&world, map));
+            answer(&mut g, &world, &party, &data, land, ask, line.clone());
+            g
+        };
+        let g = route(Ask::Bicycle, &none, "route1", None);
+        assert!(g.mount.is_none() && g.dialogue.is_some(), "no bicycle made: FireRed's line, as before");
+        let g = route(Ask::Bicycle, &some, "route1", None);
+        let on = g.mount.expect("on the bicycle");
+        assert!(on.species == Mount::BICYCLE && g.dialogue.is_none() && on.ticks_per_tile() == 6, "the bicycle's speed: six ticks a tile");
+        let p: Vec<(u16, u32, u16)> = party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
+        assert!(on.still_ridden(&p) && on.still_ridden(&[]), "no party Pokemon carries him: nothing ends it");
+        assert_eq!(entry(&g, &world, &data, &some, &party, 0), Entry::None, "the PIDGEY still has no RIDE");
+        let g = route(Ask::Bicycle, &some, "route1", Some(g));
+        assert!(g.mount.is_none(), "the same use gets him off");
+        let g = route(Ask::Bicycle, &some, "viridian_center", None);
+        assert!(g.mount.is_none() && g.dialogue.is_some(), "indoors FireRed's line, bicycle or not");
     }
 }
