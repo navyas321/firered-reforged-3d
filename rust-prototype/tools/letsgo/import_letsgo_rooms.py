@@ -1336,6 +1336,8 @@ def tint_of(model, texture):
     if total <= 0:
         return None
     t = [x / total for x in acc]
+    if min(t) < 0.3 * max(max(t), 1e-6):
+        return None  # RC-29: a channel baked near zero (the Fan Club's floor: blue 0 on most faces) is shading data, not a colour cast: drawn as a tint it made the floor neon
     # Only the hue: Let's Go's vertex colours are mostly baked shading (a darkening of 0.4 to 0.9 everywhere), which the game's
     # own indoor light stands for; the colour cast is kept (normalised by its brightest channel).
     t = [round(x / max(max(t), 1e-6), 3) for x in t]
