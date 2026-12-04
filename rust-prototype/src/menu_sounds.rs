@@ -65,7 +65,7 @@ pub(super) fn selection(
 #[derive(Default)]
 pub(super) struct Seen {
     windows: bool,
-    shape: [bool; 10],
+    shape: [bool; 11],
     selection: String,
     /// A confirm or back was pressed last frame.
     covered: bool,
@@ -77,7 +77,7 @@ pub(super) fn update(
     keys: Res<ButtonInput<KeyCode>>,
     p: Res<Preferences>,
     pad: Res<super::gamepad::Pad>,
-    (menu, bag, team, card, dex, boxes, launcher, shop): (
+    (menu, bag, team, card, dex, boxes, launcher, shop, fame): (
         Res<super::start_menu::StartMenu>,
         Res<super::bag_screen::BagScreen>,
         Res<super::team_screen::Team>,
@@ -86,19 +86,20 @@ pub(super) fn update(
         Res<super::boxes_screen::BoxesScreen>,
         Res<super::launcher::Launcher>,
         Res<super::shop_screen::ShopScreen>,
+        Res<super::fame_screen::FameScreen>,
     ),
     field: Res<super::field_screen::Field>,
     mut seen: Local<Seen>,
     mut sound: ResMut<SoundPlayer>,
 ) {
     // The windows that open on the field (the launcher is the title: FireRed's makes no opening sound).
-    let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || shop.shop.open || p.menu;
+    let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || shop.shop.open || fame.open || p.menu;
     // A list a script asks (choice_screen.rs, LP-6): FireRed plays SE_SELECT at its cursor, its confirm and its back, and no
     // opening sound; a press that answers nothing (B where B is ignored) is silent.
     let list = field.choice().filter(|_| field.wants_choice());
     let choice = list.is_some();
-    let shape = [menu.open, bag.open, team.open, card.open, dex.open, boxes.open, p.menu, launcher.open, shop.shop.open, choice];
-    let now = format!("{}|{}", selection(&menu, &bag, &team, &dex, &boxes, &shop.shop, pad.row, &launcher), list.map_or(String::new(), |l| l.selection()));
+    let shape = [menu.open, bag.open, team.open, card.open, dex.open, boxes.open, p.menu, launcher.open, shop.shop.open, choice, fame.open];
+    let now = format!("{}|{}|{}", selection(&menu, &bag, &team, &dex, &boxes, &shop.shop, pad.row, &launcher), list.map_or(String::new(), |l| l.selection()), if fame.open { format!("{}:{}:{:?}", fame.cursor, fame.slot, fame.page) } else { String::new() });
     if windows && !seen.windows {
         sound.sounds.hook("menu.open");
     } else if moved(&seen.selection, &now, shape == seen.shape && (windows || launcher.open || choice), seen.covered) {
