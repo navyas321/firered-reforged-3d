@@ -68,6 +68,8 @@ MAPS = {
     'route2': dict(),
     'mt_moon_1f': dict(),
     'mt_moon_b1f': dict(),
+    'digletts_cave_north_entrance': dict(),
+    'digletts_cave_b1f': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
@@ -926,7 +928,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         fm, closed = area_rules.with_closed_ledges_as_wall(fm)
         log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
     cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}
-    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and wp['map'] in cave_maps and wp['map'] != mid]
+    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and (wp['map'] in cave_maps or maps[wp['map']].get('map_type') == 'MAP_TYPE_UNDERGROUND') and wp['map'] != mid]
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)

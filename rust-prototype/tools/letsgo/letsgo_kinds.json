@@ -3,7 +3,7 @@
  "materials": [
   {"kind": "bridge", "patterns": ["^bridge", "^roadbrige"]},
   {"kind": "water", "patterns": ["^sea", "^wave", "water", "^river"]},
-  {"kind": "walk", "patterns": ["^grass_s", "^flower", "^grassdecoration", "^lighttable", "^bm_comlight", "shadow(?!table)", "^common_object_flower"]},
+  {"kind": "walk", "patterns": ["^grass_s", "^flower", "^grassdecoration", "^lighttable", "^bm_comlight", "^sandmask", "shadow(?!table)", "^common_object_flower"]},
   {"kind": "prop", "patterns": ["^streetlamp"]},
   {"kind": "tree", "patterns": ["miki", "^shadowtable", "tree", "^stem"]},
   {"kind": "building", "patterns": ["^bldg_", "^house", "^rooftile", "^roof", "^window", "^doorway", "^wall", "^lab", "^build", "^t\\d+_house", "^signboard_window", "^gate", "^cavegate", "^bike01_t004", "^signboard01_03_area04$", "^masaki_", "^sodateya"]},
