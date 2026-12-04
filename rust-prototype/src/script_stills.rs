@@ -320,7 +320,9 @@ fn drive_battle(
             }
             BStage::Opening => {
                 // Every page that waits for a button is turned; the versus shot is pictured once it has stood a moment.
-                if director.waiting_for_button() && st.frame % 12 == 0 {
+                // (The versus shot is let stand until it has been pictured.)
+                let versus_unshot = director.player.view == Some(battle_director::View::Versus) && !shot_taken(st, "versus");
+                if director.waiting_for_button() && st.frame % 12 == 0 && !versus_unshot {
                     keys.press(KeyCode::Space);
                 }
                 if director.player.view == Some(battle_director::View::Versus) {
