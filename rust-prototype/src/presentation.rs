@@ -1146,8 +1146,6 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             edges.push((dir.clone(), *t, false));
         }
     }
-    // A cave's fill is soil, tinted as the model's own floor looks against it (the import writes it on a map that has a fill).
-    let floor = scenery.heights.get(id).and_then(|own| own.floor_tint);
     if edges.is_empty() {
         for c in &m.connections {
             let opposite = match c.direction.as_str() { "up" => "down", "down" => "up", "left" => "right", _ => "left" };
@@ -1160,7 +1158,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => floor.unwrap_or([1., 1., 1.]),
+            None => [1., 1., 1.],
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);

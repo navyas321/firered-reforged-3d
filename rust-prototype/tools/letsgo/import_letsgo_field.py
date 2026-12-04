@@ -1500,16 +1500,6 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             heights['hole_cells'] = [list(c) for c in hole_cells]
             log(f'{mid}: walkable cells whose floor comes from the hole fill of the game (MC-2, must be 0): {len(hole_cells)}'
                 + (f' (first {hole_cells[:12]})' if hole_cells else ''))
-            if any('1' in r for r in heights['holes']):
-                # The game's fill in a cave is the kit's soil (presentation::ground_kind); it is tinted as the model's own floor looks
-                # against that soil, so the two match. Only a map that has a fill gets the key.
-                for md in md_list:
-                    t = world_fit.cave_floor_tint(md['rec']['m'], md['root'], md['rec']['texdir'], gf2glb.decode_vertices,
-                                                  gf2glb.choose, gf2glb.tex_name, lambda n, ny: scenery_kinds.is_floor_face(n, ny, True))
-                    if t:
-                        heights['floor_tint'] = t
-                        log(f'{mid}: the fill of the cave is tinted {t} against the kit soil')
-                        break
     made[mid] = heights
     # How much of each cell the area's models cover, as the game draws them (after every move).
     node_tris = [t for e in entries_out for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])))]

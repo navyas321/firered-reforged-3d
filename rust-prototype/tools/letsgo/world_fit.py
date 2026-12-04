@@ -619,50 +619,12 @@ def picture_mean(path):
     return _mean_cache[path]
 
 
-def _ground_look(m, root, texdir, kit_name, decode, choose, tex_name, accept):
-    """How a model's ground looks against a kit picture: the area-weighted mean of its triangles' picture times vertex colour
-    over the kit picture (per colour channel, linear light, with Let's Go's gain), or None when `accept` takes no triangle.
-    `accept(material, cx, cz, normal_y)` says which triangles count (their centre in tiles)."""
-    import os
-    tx, tz, s = root
-    kit = picture_mean(os.path.join(texdir, kit_name + '.png'))
-    total, acc = 0.0, [0.0, 0.0, 0.0]
-    for grp in m['groups']:
-        mesh = m['meshes'][grp['mesh']]
-        n, cols = decode(mesh)
-        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
-        nrm = cols.get(1)
-        colr = [cc[0] / 255.0 for cc in cols.get(7, [(0, 0, 0, 0)] * n)]
-        for poly in mesh['polys']:
-            mat = m['materials'][poly['material']]
-            f = poly['faces']
-            for t in range(0, len(f) - 2, 3):
-                a, b, cc = f[t], f[t + 1], f[t + 2]
-                cx, cz = (pos[a][0] + pos[b][0] + pos[cc][0]) / 3, (pos[a][2] + pos[b][2] + pos[cc][2]) / 3
-                tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
-                if not accept(mat, cx, cz, tn):
-                    continue
-                area = abs((pos[b][0] - pos[a][0]) * (pos[cc][2] - pos[a][2]) - (pos[cc][0] - pos[a][0]) * (pos[b][2] - pos[a][2])) / 2
-                if area <= 0:
-                    continue
-                sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
-                name = tex_name(m, mat, sampler) if sampler else None
-                path = os.path.join(texdir, name + '.png') if name else None
-                if not path or not os.path.exists(path):
-                    continue
-                tex = picture_mean(path)
-                vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
-                for k in range(3):
-                    acc[k] += area * tex[k] * vc[k]
-                total += area
-    if total > 0:
-        return [round(LG_GAIN * acc[k] / total / max(kit[k], 1e-4), 3) for k in range(3)]
-    return None
-
-
 def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, band=1.5):
     """For each FireRed connection of a map drawn by its own model: the tint of its ground along that edge (over the
     cells open in both maps, `band` tiles deep), against the kit grass. {direction: [r, g, b]}."""
+    import os
+    tx, tz, s = root
+    kit = picture_mean(os.path.join(texdir, KIT_GRASS + '.png'))
     out = {}
     for c in fm['connections']:
         nb = maps.get(c['map'])
@@ -672,7 +634,7 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
         if not cells:
             continue
         d = c['direction']
-        def inside(x, z, d=d, cells=cells):
+        def inside(x, z):
             if d in ('up', 'down'):
                 near = any(abs(x - cx) <= 0.5 for cx, _ in cells)
                 depth = (z + 0.5) if d == 'up' else (len(fm['tiles']) - 0.5 - z)
@@ -680,22 +642,40 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
                 near = any(abs(z - cz) <= 0.5 for _, cz in cells)
                 depth = (x + 0.5) if d == 'left' else (len(fm['tiles'][0]) - 0.5 - x)
             return near and 0 <= depth <= band
-        ground = lambda mat, cx, cz, tn, inside=inside: (inside(cx, cz) and is_ground(mat['name'] or '')
-                                                         and (mat['shader'] or '').startswith('FieldGroundShader'))
-        tint = _ground_look(m, root, texdir, KIT_GRASS, decode, choose, tex_name, ground)
-        if tint is not None:
-            out[d] = tint
+        total, acc = 0.0, [0.0, 0.0, 0.0]
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode(mesh)
+            pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+            nrm = cols.get(1)
+            colr = [cc[0] / 255.0 for cc in cols.get(7, [(0, 0, 0, 0)] * n)]
+            for poly in mesh['polys']:
+                mat = m['materials'][poly['material']]
+                if not is_ground(mat['name'] or '') or not (mat['shader'] or '').startswith('FieldGroundShader'):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b, cc = f[t], f[t + 1], f[t + 2]
+                    cx, cz = (pos[a][0] + pos[b][0] + pos[cc][0]) / 3, (pos[a][2] + pos[b][2] + pos[cc][2]) / 3
+                    if not inside(cx, cz):
+                        continue
+                    area = abs((pos[b][0] - pos[a][0]) * (pos[cc][2] - pos[a][2]) - (pos[cc][0] - pos[a][0]) * (pos[b][2] - pos[a][2])) / 2
+                    if area <= 0:
+                        continue
+                    tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
+                    sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
+                    name = tex_name(m, mat, sampler) if sampler else None
+                    path = os.path.join(texdir, name + '.png') if name else None
+                    if not path or not os.path.exists(path):
+                        continue
+                    tex = picture_mean(path)
+                    vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
+                    for k in range(3):
+                        acc[k] += area * tex[k] * vc[k]
+                    total += area
+        if total > 0:
+            out[d] = [round(LG_GAIN * acc[k] / total / max(kit[k], 1e-4), 3) for k in range(3)]
     return out
-
-
-KIT_SOIL = 'soil01_com'
-
-
-def cave_floor_tint(m, root, texdir, decode, choose, tex_name, is_floor_face):
-    """A cave's floor (what the game fills where the model has none) is the kit's soil picture; this is how the model's own floor
-    (ground and up-facing rock triangles, `is_floor_face(material name, normal y)`) looks against it, so the two match. [r, g, b] or None."""
-    floor = lambda mat, cx, cz, tn: is_floor_face(mat['name'] or '', tn)
-    return _ground_look(m, root, texdir, KIT_SOIL, decode, choose, tex_name, floor)
 
 
 # M1 (build session's review): a building's drawn box is its model's footprint on the ground, overhangs included. A
