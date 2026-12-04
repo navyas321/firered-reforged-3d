@@ -17,6 +17,14 @@
    "first": 640,
    "count": 84
   },
+  "secondary/fan_club_daycare": {
+   "first": 640,
+   "count": 170
+  },
+  "primary/general": {
+   "first": 0,
+   "count": 640
+  },
   "secondary/generic_building_1": {
    "first": 640,
    "count": 24
@@ -45,6 +53,10 @@
    "first": 640,
    "count": 255
   },
+  "secondary/ss_anne": {
+   "first": 640,
+   "count": 336
+  },
   "secondary/school": {
    "first": 640,
    "count": 46
@@ -52,6 +64,18 @@
   "secondary/sea_cottage": {
    "first": 640,
    "count": 59
+  },
+  "secondary/underground_path": {
+   "first": 640,
+   "count": 72
+  },
+  "secondary/vermilion_city": {
+   "first": 640,
+   "count": 168
+  },
+  "secondary/vermilion_gym": {
+   "first": 640,
+   "count": 75
   },
   "secondary/viridian_gym": {
    "first": 640,
@@ -122,9 +146,6 @@
    "class": "structure"
   },
   "gate": {
-   "class": "structure"
-  },
-  "electric barrier": {
    "class": "structure"
   },
   "railing": {
@@ -413,7 +434,8 @@
   "bin": {
    "class": "piece",
    "letsgo": [
-    "dustbox"
+    "dustbox",
+    "trash"
    ]
   },
   "lamp": {
@@ -571,6 +593,17 @@
    "letsgo": [
     "rock"
    ]
+  },
+  "pillar": {
+   "class": "piece",
+   "letsgo": [
+    "pillar"
+   ]
+  },
+  "electric barrier": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "beam"
   },
   "truck": {
    "class": "piece",
@@ -1305,8 +1338,8 @@
     "2a8",
     "2a9"
    ],
-   "kind": "unclear",
-   "note": "glass panel, 2x1: a glass counter top or a window"
+   "kind": "window",
+   "note": "RC-28: glass panel, 2x1: a glass counter top or a window"
   },
   {
    "tileset": "secondary/generic_building_2",
@@ -2537,6 +2570,578 @@
    "note": "red mat"
   },
   {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "281",
+    "3bf"
+   ],
+   "kind": "doorway",
+   "note": "1x2 wooden cabin door (warp)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "282",
+    "33a",
+    "33b",
+    "39b"
+   ],
+   "kind": "porthole",
+   "note": "round ship window"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "288"
+   ],
+   "kind": "void",
+   "note": "black outside the ship's rooms"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "283",
+    "284",
+    "285",
+    "286",
+    "287",
+    "28b",
+    "293",
+    "28c",
+    "28d",
+    "295",
+    "28e",
+    "28f",
+    "290",
+    "294",
+    "2a6",
+    "2a7",
+    "2ad",
+    "2ae",
+    "2b6",
+    "2be",
+    "2d0",
+    "2fb",
+    "354",
+    "356",
+    "365",
+    "366",
+    "373",
+    "374",
+    "37a",
+    "37b",
+    "37c",
+    "381",
+    "382",
+    "38b",
+    "393",
+    "39a",
+    "3a3",
+    "2e2",
+    "2e6",
+    "2e7",
+    "2f5",
+    "2f6",
+    "2d5",
+    "2d6",
+    "2d8",
+    "2d9"
+   ],
+   "kind": "wall",
+   "note": "ship walls, corridor walls, wall foot"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "289",
+    "28a"
+   ],
+   "kind": "bin",
+   "note": "rubbish bin"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "291"
+   ],
+   "kind": "wall",
+   "note": "RC-28: white striped panel, 2x1: a curtain or a blind (cabins)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "292"
+   ],
+   "kind": "wall",
+   "note": "RC-28: green patterned square (cabins): a rug or a bedspread"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2a8",
+    "2a9",
+    "2b5",
+    "2e5",
+    "2ab",
+    "2ac",
+    "2b3",
+    "2b4",
+    "2b0",
+    "2b1",
+    "2b8",
+    "2b9",
+    "2e0",
+    "2e1",
+    "2e8",
+    "2e9",
+    "2f0",
+    "2f1",
+    "2f8",
+    "2f9",
+    "355",
+    "3a0",
+    "3a1",
+    "3a2",
+    "3b8",
+    "3b9",
+    "3ba",
+    "3bb",
+    "394",
+    "395",
+    "3a8",
+    "3af",
+    "3b7",
+    "3bd",
+    "39c"
+   ],
+   "kind": "stairs",
+   "note": "ship stairs and their warp cells (up and down)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2ca",
+    "2cb",
+    "2cc"
+   ],
+   "kind": "exit opening",
+   "note": "black gap below the exit mat"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "33e",
+    "35e",
+    "35f"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2bf",
+    "2d1"
+   ],
+   "kind": "counter",
+   "note": "grey kitchen worktop"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2d2",
+    "2d3",
+    "2da",
+    "2db",
+    "2ea",
+    "2eb"
+   ],
+   "kind": "kitchen",
+   "note": "sinks and stove top"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2d4",
+    "2f2"
+   ],
+   "kind": "food",
+   "note": "pots and plates of food (kitchen)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "304"
+   ],
+   "kind": "chair",
+   "note": "RC-28: grey box in the kitchen: an oven or a bin"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2f3",
+    "2f4"
+   ],
+   "kind": "town map",
+   "note": "map on the wall (captain's office)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2fa",
+    "302"
+   ],
+   "kind": "bookshelf",
+   "note": "1x2 yellow (captain's office)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "305",
+    "306",
+    "307",
+    "30d",
+    "30e",
+    "30f"
+   ],
+   "kind": "desk",
+   "note": "3x2 captain's desk with an open book"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "309",
+    "311",
+    "329",
+    "331"
+   ],
+   "kind": "bed",
+   "note": "1x2 single bed (cabins)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "313",
+    "333",
+    "32b"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "338",
+    "339",
+    "340",
+    "341",
+    "348",
+    "349"
+   ],
+   "kind": "table",
+   "note": "2x3 cabin table with a cup, on a green rug"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "342",
+    "343",
+    "344",
+    "34a",
+    "34b",
+    "34c"
+   ],
+   "kind": "table",
+   "note": "3x2 table with a vase and cup (cabins)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "351",
+    "352",
+    "359",
+    "35a",
+    "370",
+    "371",
+    "379",
+    "358",
+    "360",
+    "368",
+    "369",
+    "36a",
+    "372",
+    "35b",
+    "35c",
+    "35d",
+    "36d",
+    "36e",
+    "375",
+    "376",
+    "37d",
+    "37e",
+    "380",
+    "385",
+    "388",
+    "389",
+    "38a",
+    "390",
+    "391",
+    "392",
+    "398",
+    "399",
+    "3ae",
+    "3b0",
+    "3b1",
+    "3b2",
+    "3b3",
+    "3b4"
+   ],
+   "kind": "ship hull",
+   "note": "the ship's hull, rails and the sea beside it (deck)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "377"
+   ],
+   "kind": "table",
+   "note": "RC-28: white dome on a stand (deck): a capstan or a vent"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "37f"
+   ],
+   "kind": "railing",
+   "note": "deck railing"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "38f",
+    "397"
+   ],
+   "kind": "crates",
+   "note": "wooden crates"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "396"
+   ],
+   "kind": "barrel",
+   "note": "wooden barrel"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "3a5"
+   ],
+   "kind": "floor",
+   "note": "wooden deck floor cell with a behaviour"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "281",
+    "289",
+    "283",
+    "28b",
+    "284",
+    "28c",
+    "286",
+    "28e",
+    "29d",
+    "29e",
+    "2a6",
+    "29f",
+    "2a5",
+    "2a7",
+    "2b2",
+    "2b3",
+    "2ba",
+    "2bb",
+    "2bf",
+    "2d0",
+    "2d8",
+    "2d7",
+    "2f5",
+    "2fc",
+    "2f7",
+    "2f6",
+    "2f2",
+    "302",
+    "304",
+    "2ff"
+   ],
+   "kind": "wall",
+   "note": "walls, pillars, wall foot"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "282",
+    "28a",
+    "285",
+    "28d"
+   ],
+   "kind": "window",
+   "note": "long window, 2x2 per pair"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "298",
+    "299",
+    "2a0",
+    "2a1",
+    "323",
+    "324",
+    "325",
+    "326"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2 green"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2ae",
+    "2e3"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2b4"
+   ],
+   "kind": "dresser",
+   "note": "2x1 chest of drawers"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2b5",
+    "2b6",
+    "2ea",
+    "2eb"
+   ],
+   "kind": "floor",
+   "note": "pink carpet runner edges (walkable)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2b7",
+    "2f9"
+   ],
+   "kind": "desk",
+   "note": "2x1 desk with an open book"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2b8",
+    "2b9",
+    "2d9",
+    "2da",
+    "2e1",
+    "30e",
+    "30f",
+    "310",
+    "2e9"
+   ],
+   "kind": "plant",
+   "note": "potted plant (2e1 30e 30f 310 round plant in a glass case)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2bd",
+    "2be",
+    "2c4",
+    "2c5",
+    "2c6",
+    "2cc"
+   ],
+   "kind": "cupboard",
+   "note": "3x2 yellow glass-front cupboard"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2c0",
+    "2c8",
+    "2c1",
+    "2c9"
+   ],
+   "kind": "chair",
+   "note": "orange armchair (walkable from the side)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2c2",
+    "2c3",
+    "2ca",
+    "2cb"
+   ],
+   "kind": "sofa",
+   "note": "2x2 orange sofa (walkable from the side)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2d3",
+    "2d4"
+   ],
+   "kind": "kitchen",
+   "note": "sink and stove"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "2e0"
+   ],
+   "kind": "machine",
+   "note": "RC-28: white rounded object: a pillow, a bed or a sink"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "311",
+    "312"
+   ],
+   "kind": "poster",
+   "note": "1x2 poster"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "313",
+    "314",
+    "315",
+    "31b",
+    "31c",
+    "31d"
+   ],
+   "kind": "doorway",
+   "note": "3x2 door in the back wall (Day Care)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "31a",
+    "319",
+    "321",
+    "320"
+   ],
+   "kind": "counter",
+   "note": "Day Care counter"
+  },
+  {
    "tileset": "secondary/cerulean_gym",
    "ids": [
     "288",
@@ -2724,6 +3329,285 @@
    ],
    "kind": "cupboard",
    "note": "yellow box cupboard"
+  },
+  {
+   "tileset": "secondary/underground_path",
+   "ids": [
+    "283",
+    "284",
+    "28b",
+    "28c",
+    "285",
+    "286",
+    "287",
+    "28f",
+    "28d",
+    "293",
+    "297",
+    "29f",
+    "2a6",
+    "2a7",
+    "2a5",
+    "2a3",
+    "2a4",
+    "29b"
+   ],
+   "kind": "wall",
+   "note": "tunnel walls and edges"
+  },
+  {
+   "tileset": "secondary/underground_path",
+   "ids": [
+    "2ae",
+    "29d"
+   ],
+   "kind": "lamp",
+   "note": "floor lamp"
+  },
+  {
+   "tileset": "secondary/underground_path",
+   "ids": [
+    "2af",
+    "2b6",
+    "2b7",
+    "2be",
+    "2bf",
+    "2b4",
+    "2b5",
+    "2bc",
+    "2bd",
+    "2c4",
+    "2c5",
+    "2b8",
+    "2b9",
+    "2c6",
+    "2c7",
+    "2c0",
+    "2c1",
+    "2c2",
+    "2c3"
+   ],
+   "kind": "stairs",
+   "note": "tunnel stairs with a yellow rail (2c0 to 2c3 the warp cells)"
+  },
+  {
+   "tileset": "primary/general",
+   "ids": [
+    "110",
+    "118",
+    "111",
+    "119",
+    "112",
+    "11a",
+    "113",
+    "11b",
+    "120",
+    "121",
+    "131",
+    "123",
+    "128",
+    "12a",
+    "12b",
+    "12c",
+    "130",
+    "1cb",
+    "1cc",
+    "1d3",
+    "1d4",
+    "1d0",
+    "1d2",
+    "1d9",
+    "1e0",
+    "1e2",
+    "212",
+    "213",
+    "21a",
+    "21b"
+   ],
+   "kind": "sea",
+   "note": "sea water, its shore edges and rocks in it (harbors, the SS Anne dock; MB_OCEAN_WATER)"
+  },
+  {
+   "tileset": "primary/general",
+   "ids": [
+    "1c1"
+   ],
+   "kind": "wall",
+   "note": "pale dock edge (SS Anne dock)"
+  },
+  {
+   "tileset": "secondary/vermilion_city",
+   "ids": [
+    "325"
+   ],
+   "kind": "unclear",
+   "note": "white post on the quay: a bollard"
+  },
+  {
+   "tileset": "secondary/vermilion_city",
+   "ids": [
+    "2d4",
+    "2d5",
+    "2d6",
+    "2ff",
+    "306",
+    "307",
+    "30b",
+    "30c",
+    "30d"
+   ],
+   "kind": "doorway",
+   "note": "3x3 dock gate with a shutter (2ff walkable)"
+  },
+  {
+   "tileset": "secondary/vermilion_city",
+   "ids": [
+    "2e1"
+   ],
+   "kind": "exit mat",
+   "note": "way out of the dock (walkable)"
+  },
+  {
+   "tileset": "secondary/vermilion_city",
+   "ids": [
+    "302",
+    "303",
+    "31b",
+    "31d",
+    "31e"
+   ],
+   "kind": "wall",
+   "note": "dock walls and quay edge"
+  },
+  {
+   "tileset": "secondary/vermilion_city",
+   "ids": [
+    "313",
+    "314",
+    "315",
+    "316",
+    "317",
+    "318",
+    "319",
+    "31a"
+   ],
+   "kind": "truck",
+   "note": "3x3 parked truck on the quay"
+  },
+  {
+   "tileset": "secondary/vermilion_city",
+   "ids": [
+    "31f"
+   ],
+   "kind": "planter",
+   "note": "wooden box with plants"
+  },
+  {
+   "tileset": "secondary/vermilion_city",
+   "ids": [
+    "320",
+    "321",
+    "322",
+    "323",
+    "324"
+   ],
+   "kind": "sea",
+   "note": "sea edge along the quay"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2a9",
+    "2aa",
+    "285",
+    "2ab",
+    "2ac",
+    "2b1",
+    "2b2",
+    "28d",
+    "2b3",
+    "2b4"
+   ],
+   "kind": "electric barrier",
+   "note": "5x2 glowing beam between two posts (the gym's barrier, closed until the switches are found)"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2c2",
+    "286"
+   ],
+   "kind": "machine",
+   "note": "1x2 machine with yellow warning lights"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "288",
+    "28f",
+    "290",
+    "292",
+    "297",
+    "298",
+    "29f"
+   ],
+   "kind": "wall",
+   "note": "gym walls"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2a0",
+    "2a8"
+   ],
+   "kind": "pillar",
+   "note": "RC-28: grey ribbed column: a transformer or a pipe"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2a3"
+   ],
+   "kind": "exit mat",
+   "note": "blue mat"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2ca",
+    "2a5",
+    "2a6",
+    "2a7"
+   ],
+   "kind": "wall",
+   "note": "back wall with the gym's emblem and a lit panel"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2b8"
+   ],
+   "kind": "bin",
+   "note": "grey rubbish bin (the switches hide in bins)"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2ba"
+   ],
+   "kind": "gym statue",
+   "note": "statue at the entrance"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2c0",
+    "2c1",
+    "2c8",
+    "2c9"
+   ],
+   "kind": "machine",
+   "note": "2x2 coil generator on a stand"
   },
   {
    "tileset": "secondary/bike_shop",
