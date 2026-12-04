@@ -420,6 +420,11 @@ pub(super) fn drive(
             sm.check("SWITCH picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
             // The picture of the screen mid-move: the picked card in its own halo, the selector ring on slot 3.
             shot(sm, &mut c, "team-move");
+            sm.step = 54;
+            sm.wait = 12;
+        }
+        // The picture is taken before this A moves the card.
+        54 => {
             keys.press(KeyCode::Space);
             sm.step = 9;
             sm.wait = 4;
