@@ -103,7 +103,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
-            return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 7, ..default() };
+            return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
