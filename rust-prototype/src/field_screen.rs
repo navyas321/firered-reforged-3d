@@ -2557,6 +2557,24 @@ pub(super) fn update(
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
+        // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
+        let script = match (script.as_str(), firered_native_prototype::field_move::tree_visit(&session.data, &session.state)) {
+            ("EventScript_CutTree", Some((effect, who))) => {
+                let ahead = simulation.game.position.offset(simulation.game.facing);
+                match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == "EventScript_CutTree") {
+                    Some(tree) => {
+                        field.field_move = Some((tree.object.local_id, who.slot()));
+                        field.field_lent = match who {
+                            firered_native_prototype::field_move::Doer::Lent(species) => Some(species),
+                            firered_native_prototype::field_move::Doer::Team(_) => None,
+                        };
+                        effect.to_string()
+                    }
+                    None => script.clone(),
+                }
+            }
+            _ => script.clone(),
+        };
         // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
         // front of the player (two trees share a script), else the first.
         let ahead = simulation.game.position.offset(simulation.game.facing);

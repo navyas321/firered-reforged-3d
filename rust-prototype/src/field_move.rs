@@ -107,11 +107,6 @@ pub fn technique(k: usize) -> Option<&'static Technique> {
     TECHNIQUES.get(k).filter(|t| t.k == k)
 }
 
-/// The field move number of a move id, if it is one of the seven techniques' moves.
-pub fn technique_of_move(data: &Data, mv: u16) -> Option<usize> {
-    TECHNIQUES.iter().find(|t| mv != 0 && data.ids.get(FIELD_MOVES[t.k].0) == Some(&mv)).map(|t| t.k)
-}
-
 /// The machine number of the technique's HM as CanMonLearnTMHM counts (0 is TM01, 50 is HM01).
 fn machine(data: &Data, t: &Technique) -> Option<usize> {
     let (hm, first) = (data.ids.get(t.hm)?, data.ids.get("ITEM_HM01")?);
@@ -122,7 +117,14 @@ fn machine(data: &Data, t: &Technique) -> Option<usize> {
 /// rule for all seven: a save that already holds the badge and the HM has the technique at once.
 pub fn is_on(data: &Data, state: &State, k: usize) -> bool {
     let Some(t) = technique(k).filter(|t| t.wired) else { return false };
-    !badge_missing(state, k) && data.ids.get(t.hm).is_some_and(|hm| state.bag.has(data, *hm, 1))
+    // FH-14: under FireRed original there are HMs, not techniques.
+    state.rules().no_hms() && !badge_missing(state, k) && data.ids.get(t.hm).is_some_and(|hm| state.bag.has(data, *hm, 1))
+}
+
+/// FH-5, FH-15 (Modern): A at a small tree with CUT on cuts it at once, no question (the question is FireRed's, and stays where the
+/// HMs do): the script that runs the effect (FireRed's own EventScript_FldEffCut, as the card's CUT does) and who does it.
+pub fn tree_visit(data: &Data, state: &State) -> Option<(&'static str, Doer)> {
+    doer(data, state, CUT, None).map(|d| ("EventScript_FldEffCut", d))
 }
 
 /// The techniques that are on, in FIELD_MOVES order.
@@ -321,6 +323,16 @@ mod tests {
             assert!(is_on(&d, &state, k), "{}: both", FIELD_MOVES[k].1);
             assert!(on_list(&d, &state).contains(&k));
         }
+        // FH-14: under FireRed original nothing of it: HMs are HMs, whatever is held.
+        let mut original = State::new(&d, 1, 2);
+        original.rules = Some(crate::core::Rules::firered());
+        assert!(!original.rules().no_hms() && State::new(&d, 1, 2).rules().no_hms());
+        for k in [CUT, FLASH, FLY] {
+            original.events.flag_set(FLAG_BADGE01_GET + k as u16);
+            original.bag.add(&d, &mut original.events, d.ids[TECHNIQUES[k].hm], 1);
+            assert!(!is_on(&d, &original, k) && doer(&d, &original, k, None).is_none(), "{}: FireRed original", FIELD_MOVES[k].1);
+        }
+        assert!(tree_visit(&d, &original).is_none() && on_card(&d, &original).is_empty());
         let mut state = State::new(&d, 1, 2);
         for k in [STRENGTH, SURF, ROCK_SMASH, WATERFALL] {
             state.events.flag_set(FLAG_BADGE01_GET + k as u16);

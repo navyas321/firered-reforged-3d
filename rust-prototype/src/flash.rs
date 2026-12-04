@@ -241,6 +241,9 @@ mod tests {
         assert!(!due(cave, &data, &state), "the HM alone");
         state.events.flag_set(0x820);
         assert!(due(cave, &data, &state) && !due(route, &data, &state), "both: in the dark cave, not outdoors");
+        state.rules = Some(crate::core::Rules::firered());
+        assert!(!due(cave, &data, &state), "FH-14: FireRed original lights nothing by itself");
+        state.rules = None;
         assert_eq!(doer(&data, &state, FLASH, None), Some(Doer::Lent(data.ids["SPECIES_STARYU"])), "an empty team: STARYU is lent");
         assert_eq!(Doer::Lent(0).slot(), LENT_SLOT);
         light(&mut state);

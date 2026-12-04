@@ -315,8 +315,8 @@ pub struct Vm {
     /// gFieldEffectArguments (field_effect.c): what `setfieldeffectargument` stored for the field effect that follows
     /// (a field move's party slot is argument 0).
     pub field_effect_arguments: [i16; 8],
-    /// The kind of the lent default Pokemon a technique's script found nobody else for (`checkpartymove`, field_move.rs FH-18): its
-    /// "slot" is LENT_SLOT; None when a team Pokemon does it.
+    /// The kind of the lent default Pokemon a technique's effect runs with (field_move.rs FH-18): its "slot" is LENT_SLOT; None when a
+    /// team Pokemon does it.
     pub lent: Option<u16>,
     /// What `setwildbattle` made (species, level, held item), for the battle a special or `dowildbattle` then starts.
     pub wild: Option<(u16, u8, u16)>,
@@ -695,22 +695,9 @@ impl Vm {
             "getpartysize" => Self::result(state, state.party.len() as u16)?,
             // scrcmd.c 1777: VAR_RESULT = the first party slot that knows the move (an egg never does: the game has none),
             // PARTY_SIZE when none; VAR_0x8004 = its species. The move is the script's own number, not a variable.
-            // A field technique that is ON (badge and HM, field_move.rs FH-15) is done by FH-17's Pokemon, who needs no knowledge of the move:
-            // the first on the learner list, else the technique's default, lent (slot LENT_SLOT, the kind in VAR_0x8004 and `lent`).
             "checkpartymove" => {
                 let mv = self.half(data)?;
-                self.lent = None;
-                let technique = crate::field_move::technique_of_move(core, mv).and_then(|k| crate::field_move::doer(core, state, k, None));
-                let found = match technique {
-                    Some(crate::field_move::Doer::Team(slot)) => Some(slot),
-                    Some(crate::field_move::Doer::Lent(species)) => {
-                        self.lent = Some(species);
-                        Self::result(state, crate::field_move::LENT_SLOT as u16)?;
-                        Self::write(state, 0x8004, species)?;
-                        return Ok(None);
-                    }
-                    None => state.party.iter().take(6).position(|m| m.moves.contains(&mv) && mv != 0),
-                };
+                let found = state.party.iter().take(6).position(|m| m.moves.contains(&mv) && mv != 0);
                 Self::result(state, found.map_or(6, |i| i as u16))?;
                 if let Some(i) = found {
                     Self::write(state, 0x8004, state.party[i].species)?;
@@ -732,10 +719,6 @@ impl Vm {
             "bufferpartymonnick" => {
                 let i = self.byte(data)? as usize;
                 let slot = usize::from(self.value(data, state)?);
-                if let (crate::field_move::LENT_SLOT, Some(species)) = (slot, self.lent) {
-                    *self.strings.get_mut(i).ok_or("Invalid string buffer")? = core.species_label(species);
-                    return Ok(None);
-                }
                 let m = state.party.get(slot).ok_or("Invalid party slot")?;
                 let name = m.nickname.clone().unwrap_or_else(|| {
                     core.ids.iter().find(|(k, v)| **v == m.species && k.starts_with("SPECIES_")).map_or_else(String::new, |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))

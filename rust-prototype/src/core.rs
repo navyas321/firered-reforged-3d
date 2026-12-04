@@ -1458,6 +1458,11 @@ impl Rules {
     pub fn firered() -> Self {
         Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false) }
     }
+    /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
+    /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
+    pub fn no_hms(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
         self.autosave.unwrap_or(true)

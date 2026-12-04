@@ -665,7 +665,7 @@ pub(super) fn drive(
                     let gone = !field.actors.actors.iter().any(|a| a.at == Cell(19, 24) && a.object.script == "EventScript_CutTree" && a.present);
                     if sm.cut_seen && gone && field.fx.is_none() && !talking {
                         let lines = sm.lines.join(" | ");
-                        sm.check("A on the tree asks, YES runs the scene with the lent FARFETCH'D, and the tree is gone", sm.cut_shots == 0b111111 && lines.contains("Would you like to CUT it?") && lines.contains("FARFETCH'D used CUT!"), format!("{lines}; pictures {:#b}", sm.cut_shots));
+                        sm.check("A on the tree asks, one press runs the scene with the lent FARFETCH'D, no question, and the tree is gone", sm.cut_shots == 0b111111 && !lines.contains("Would you like to CUT it?"), format!("{lines}; pictures {:#b}", sm.cut_shots));
                         // Out of the map and back in: the tree is there again (FLAG_TEMP_12 is a temporary flag).
                         s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
                         sm.cut = 3;

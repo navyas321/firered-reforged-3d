@@ -1818,9 +1818,19 @@ mod tests {
             game.interact_at(world, tree_cell);
             let (label, _) = game.pending_script.take().expect("A on the tree starts its script");
             assert_eq!(label, "EventScript_CutTree");
+            // Modern, CUT on (the badge and the HM): no question, the effect itself (field_screen.rs, field_move::tree_visit).
+            let lent = crate::field_move::tree_visit(&core, state);
             let tree = actors.actors.iter().find(|a| a.object.script == label && a.at == tree_cell && a.present).expect("the tree stands there").object.local_id;
+            let label = lent.map_or(label, |(effect, _)| effect.to_string());
             state.events.var_set(0x800f, tree).unwrap();
             let mut vm = crate::field::Vm::start(&scripts, &label).unwrap();
+            if let Some((_, who)) = lent {
+                vm.field_effect_arguments[0] = who.slot() as i16;
+                vm.lent = match who {
+                    crate::field_move::Doer::Lent(species) => Some(species),
+                    crate::field_move::Doer::Team(_) => None,
+                };
+            }
             let mut out = Visit { asked: false, effect_slot: None, cut_frames: 0, strings: Default::default(), lines: vec![] };
             for _ in 0..200 {
                 match vm.run(&scripts, &core, state, 10_000).unwrap() {
@@ -1891,15 +1901,15 @@ mod tests {
         assert!(standing(&actors), "the tree is back when the map is entered again");
 
         // No HMs (FIELD-no-hms.md FH-15 to FH-18, the owner 2026-12-04): the technique is the player's. With the badge AND the HM given (in the BAG)
-        // the same A on the tree asks and cuts with no Pokemon that knows CUT: the first team Pokemon on FireRed's learner list does it (here
-        // the Bulbasaur, which only could learn it), and with nobody on the list the technique's own default, FARFETCH'D, is lent (slot 7, never in the team).
+        // the same A on the tree cuts at once with no question (FH-5) and with no Pokemon that knows CUT: the first team Pokemon on FireRed's
+        // learner list does it (here the Bulbasaur, which only could learn it), and with nobody on the list the technique's own default,
+        // FARFETCH'D, is lent (slot 7, never in the team).
         let hm_given = |state: &mut State| assert!(state.bag.add(&core, &mut state.events, core.ids["ITEM_HM01"], 1));
         let (mut state, mut actors, mut game) = start();
         state.events.flag_set(0x821);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
-        assert!(v.asked && v.effect_slot == Some(0), "a team Pokemon that could learn it: asked {}, effect {:?}", v.asked, v.effect_slot);
-        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"));
+        assert!(!v.asked && v.effect_slot == Some(0), "a team Pokemon that could learn it, no question: asked {}, effect {:?}", v.asked, v.effect_slot);
         assert!(!standing(&actors), "the tree is gone");
         let cut_machine = 50; // CanMonLearnTMHM counts HM01 as 50
         let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, cut_machine)).min().expect("a kind that cannot learn CUT");
@@ -1908,8 +1918,7 @@ mod tests {
         state.events.flag_set(0x821);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
-        assert!(v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16), "nobody on the list: the lent default: effect {:?}", v.effect_slot);
-        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("FARFETCH'D", "CUT"));
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16), "nobody on the list: the lent default: effect {:?}", v.effect_slot);
         assert!(v.cut_frames > 0 && !standing(&actors), "the tree is cut all the same");
         assert_eq!(state.party.len(), 1, "a lent Pokemon never enters the team");
         // Refused: the HM alone (no badge), the badge alone (no HM): FireRed's one line, no question, the tree stays.
@@ -1923,5 +1932,22 @@ mod tests {
         state.events.flag_set(0x821);
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
         assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "no HM: {:?}", v.lines);
+        // FH-14: under FireRed original none of it. With the badge and the HM, no Pokemon that knows CUT: FireRed's refusal; one that knows
+        // it: FireRed's question, FireRed's own words and the Pokemon's slot.
+        let original = |state: &mut State| state.rules = Some(crate::core::Rules::firered());
+        let (mut state, mut actors, mut game) = start();
+        original(&mut state);
+        state.events.flag_set(0x821);
+        hm_given(&mut state);
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(!v.asked && v.effect_slot.is_none() && standing(&actors), "FireRed original, nobody knows CUT: {:?}", v.lines);
+        let (mut state, mut actors, mut game) = start();
+        original(&mut state);
+        state.events.flag_set(0x821);
+        hm_given(&mut state);
+        state.party[0].moves[1] = core.ids["MOVE_CUT"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(v.asked && v.effect_slot == Some(0), "FireRed original, a Pokemon that knows CUT: the question");
+        assert_eq!((v.strings[0].as_str(), v.strings[1].as_str()), ("SKY", "CUT"));
     }
 }
