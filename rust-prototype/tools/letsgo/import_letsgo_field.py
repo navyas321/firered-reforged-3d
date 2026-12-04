@@ -55,6 +55,8 @@ MAPS = {
     'route22': dict(),
     'route4': dict(),
     'cerulean': dict(),
+    'route24': dict(north=True),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
+    'route25': dict(north=True),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -62,6 +64,8 @@ MAPS = {
     'route2': dict(),
     'mt_moon_1f': dict(),
     'mt_moon_b1f': dict(),
+    'digletts_cave_north_entrance': dict(),
+    'digletts_cave_b1f': dict(),
 }
 
 # Drawn by the game but not yet fitted for a release: the README's column names only the maps of MAPS (tests/readme_facts.rs).
@@ -897,6 +901,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     """Import one map; kept_by_model holds what every model read so far keeps standing ({model: (area, things,
     rocks)}), from which SF-6 fills a blocking cell in RC-3's order."""
     fm = maps[mid]
+    north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seams = area_rules.band_seams([r['band'] for r in rows], w, h)
     md_list = []
@@ -919,7 +924,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         fm, closed = area_rules.with_closed_ledges_as_wall(fm)
         log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
     cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}
-    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and wp['map'] in cave_maps and wp['map'] != mid]
+    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and (wp['map'] in cave_maps or maps[wp['map']].get('map_type') == 'MAP_TYPE_UNDERGROUND') and wp['map'] != mid]
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)
@@ -938,7 +943,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         if decks:
             dshift = deck_shift(fm, md_list[0]['grid'], md_list[0]['res'], new, res)
             for (j, i), y in decks.items():
-                new[j][i] = round(y + dshift, 3)
+                # R24: a deck's own steps dive under the terrain at a bridge's end (Route 24's north end: 0.6 below the ground, a pit one walked
+                # into): the walking surface is the deck where it is above FireRed's ground there, else the ground.
+                new[j][i] = max(new[j][i], round(y + dshift, 3)) if north else round(y + dshift, 3)
         offset, residuals = edge_level(fm, new, res, maps, made, log, later)
         bridge_o = offset + dshift
         new = [[round(v + offset, 3) for v in row] for row in new]
@@ -1139,7 +1146,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
-        culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up)
+        culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north)
         culled_total += n_culled
         # CE-5: a fountain's water belongs to its fountain: it stays or goes with it, and SF-9 does not judge it.
         fountain_boxes = []
@@ -1336,12 +1343,13 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     things_by_model += [(n, v[1]) for n, v in others]
     rocks_by_model += [(n, v[2]) for n, v in others]
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
-                                      ground=lambda x, z: terrain.sample(res, grid, x, z))
+                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
     # written once), the last of its scenes.
     rows_by_model = {r['model']: r for rows_ in plan().values() for r in rows_}
+    rows_by_model.update({r['model']: r for r in rows})     # CE-8: a model that draws two maps (town004_00: Cerulean, Route 24) has this map's root here
     made_things = {}
 
     def place_fills(skip_cells):
