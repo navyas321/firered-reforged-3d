@@ -212,3 +212,16 @@ def test_b2f_is_a_fitted_map_of_recipe_16():
     import import_letsgo_field as imp
     assert 'mt_moon_b2f' in imp.MAPS and 'mt_moon_b2f' not in imp.UPCOMING
     assert scenery_kinds.SCENERY_RECIPE == 16
+
+
+def test_a_wall_foot_cell_on_a_rock_crest_takes_the_level_of_the_floor_it_joins():
+    import import_letsgo_field as imp
+    import terrain
+    # Floor at 2.0 for three cells, the rock crest falls to 1.0 inside the last cell (x 3), which touches the wall (x 4).
+    fm = made_map(['....X', '....X', '....X'])
+    grid = floor_grid(fm, lambda x, z: 2.0 if x < 2.9 else 1.0)
+    assert 1.0 < terrain.sample(4, grid, 3, 1) < 2.0
+    assert imp.snap_wall_foot(fm, grid, 4, log=lambda *_: None) == 1      # only the middle cell has an open neighbour of its own
+    assert terrain.sample(4, grid, 3, 1) == 2.0 and terrain.sample(4, grid, 2, 1) == 2.0
+    flat = floor_grid(fm, lambda x, z: 2.0)
+    assert imp.snap_wall_foot(fm, flat, 4, log=lambda *_: None) == 0       # one that already agrees is left alone

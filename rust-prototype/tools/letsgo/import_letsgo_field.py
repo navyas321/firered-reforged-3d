@@ -292,6 +292,40 @@ def riser_pairs(fm, grid, res, cap=RISER_LIMIT):
     return found
 
 
+def snap_wall_foot(fm, grid, res, cap=CENTRE_STEP, log=print):
+    """MC-11: a cave's walkable cell that touches a wall (a blocked or water cell beside it) and is more than `cap` from the cells it
+    joins that touch no wall is on a rock crest: Let's Go's plateau edge lies inside FireRed's cell. Every sample of such a cell takes the
+    median centre height of those open neighbours (stairs, one-way walls and ledges excepted); the floor and walls are bent with it.
+    Changes `grid` in place; returns the cells snapped."""
+    tiles = fm['tiles']
+    H, W = len(tiles), len(tiles[0])
+    touch = ledge_touch(tiles, stairs_cells(fm))
+    apart = no_step_pairs(fm)
+    walk = lambda c: 0 <= c[0] < W and 0 <= c[1] < H and tiles[c[1]][c[0]] not in 'XWL'
+    near = lambda c: [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    soft = lambda c: any(not walk(n) for n in near(c))
+    plan = {}
+    for z in range(H):
+        for x in range(W):
+            c = (x, z)
+            if not walk(c) or c in touch or not soft(c):
+                continue
+            firm = sorted(terrain.sample(res, grid, *n) for n in near(c)
+                          if walk(n) and n not in touch and not soft(n) and frozenset((c, n)) not in apart)
+            if not firm:
+                continue
+            level = firm[len(firm) // 2] if len(firm) % 2 else (firm[len(firm) // 2 - 1] + firm[len(firm) // 2]) / 2
+            if abs(terrain.sample(res, grid, x, z) - level) > cap:
+                plan[c] = level
+    for (x, z), level in plan.items():
+        for j in range(z * res, (z + 1) * res):
+            for i in range(x * res, (x + 1) * res):
+                grid[j][i] = round(level, 3)
+    if plan:
+        log(f"{fm['id']}: {len(plan)} wall-foot cell(s) on a rock crest take the level of the open cells they join (MC-11)")
+    return len(plan)
+
+
 def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print):
     """S-31 (see _level_once): repeated, since spreading the change between the centres moves a centre a little less than its
     share, until `riser_pairs` finds none (or a few rounds have passed); returns the cells moved in the first round."""
@@ -801,6 +835,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         level = [row[:] for row in grid]
         blend_edges(fm, grid, res, residuals)
         soften_edges(fm, grid, res, maps, made, log=log)
+        if cave:
+            snap_wall_foot(fm, grid, res, log=log)      # MC-11
         level_walkable(fm, grid, res, log=log)
         ledge_ground(fm, grid, res, log)
         level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
