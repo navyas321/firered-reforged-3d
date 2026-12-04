@@ -2128,6 +2128,9 @@ pub struct Battle {
     /// in the middle of a turn.
     #[serde(default)]
     pub absent: Each<bool>,
+    /// The places whose Pokemon fainted with another left to send in: the turn stopped at the faint (`handle_double_faints`).
+    #[serde(default)]
+    pub replacement_owed: Each<bool>,
     #[serde(default)]
     pub caught: bool,
     /// How many times the log started afresh (each move turn clears it); the battle director uses it to
@@ -2544,6 +2547,7 @@ impl Battle {
             is_wild: false,
             double: false,
             absent: [false; 4],
+            replacement_owed: [false; 4],
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2682,6 +2686,7 @@ impl Battle {
             is_wild: false,
             double: false,
             absent: [false; 4],
+            replacement_owed: [false; 4],
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -2807,6 +2812,7 @@ impl Battle {
             is_wild: true,
             double: false,
             absent: [false; 4],
+            replacement_owed: [false; 4],
             caught: false,
             log_starts: 0,
             events: Vec::new(),
@@ -3992,9 +3998,33 @@ impl Battle {
     fn side_lost(&self, side: usize) -> bool {
         self.battlers().filter(|&b| side_of(b) == side).all(|b| self.mons[b].hp == 0) && self.reserve(side).is_empty()
     }
-    /// A place whose Pokemon has fainted while its side has one to send in: the replacement (D-7) is owed.
-    fn replacement_pending(&self) -> bool {
-        self.battlers().any(|b| self.mons[b].hp == 0 && !self.reserve(side_of(b)).is_empty())
+    /// HandleFaintedMonActions (battle_util.c 1144-1222), which HandleAction_TryFinish (battle_main.c 4433-4440, B_ACTION_TRY_FINISH
+    /// from Cmd_end and Cmd_end2, battle_script_commands.c 3802-3808) runs after EVERY action, and BattleTurnPassed (battle_main.c
+    /// 2965) after the turn's end effects. For each fainted place (BattleScript_HandleFaintedMon, battle_scripts_1.s 2824):
+    /// checkteamslost, then Cmd_openpartyscreen: nobody left for the place and it is absent from that moment on (battle_script_commands.c
+    /// 4647-4870), so a later action of the same turn aimed at it goes to the other foe (battle_main.c 4028-4110); someone left and
+    /// a replacement comes in at once, which the caller supplies (the player's choice D-7, the foe's D-6): until then the turn
+    /// stops here with `replacement_owed` naming the places, as a named error. (The EXP of cases 1-2 is D-7's B-10, the
+    /// abilities and items of case 6 are those of whoever came in.) Ok(true): the battle is over.
+    fn handle_double_faints(&mut self) -> Result<bool, String> {
+        for b in self.battlers() {
+            if self.mons[b].hp != 0 || self.absent[b] {
+                continue;
+            }
+            if self.settle_double() {
+                return Ok(true);
+            }
+            if self.reserve(side_of(b)).is_empty() {
+                self.absent[b] = true;
+            } else {
+                self.replacement_owed[b] = true;
+            }
+        }
+        let owed: Vec<usize> = self.battlers().filter(|&b| self.replacement_owed[b]).collect();
+        if !owed.is_empty() {
+            return Err(format!("battlers {owed:?} need a replacement: a double battle's replacements are not on the engine yet (D-7)"));
+        }
+        Ok(self.settle_double())
     }
     /// The battle's outcome after a faint: a side that has lost ends it, the player winning when only the foe's has (a draw is
     /// a loss, as in a single battle). True when it is over.
@@ -4021,10 +4051,10 @@ impl Battle {
     /// change when the one aimed at is absent (battle_main.c 4028-4110): a foe absent goes to the other foe (BIT_FLANK), the
     /// partner absent to the foe facing the user, or its flank. "Absent" is gAbsentBattlerFlags, which the decomp sets only
     /// in Cmd_openpartyscreen (battle_script_commands.c 4647, 4676, 4698, 4719, 4741, 4804, 4820, 4870: no Pokemon left for the
-    /// place, after the turn) and clears at 4528 (switchinanim), battle_util.c 1159 and pokemon.c 4269-4276 (a revive); the
+    /// place, run by HandleFaintedMonActions after every action) and clears at 4528 (switchinanim), battle_util.c 1159 and pokemon.c 4269-4276 (a revive); the
     /// battle's start sets it to 0 (battle_main.c 2280). Nothing in HandleAction_UseMove, Cmd_attackcanceler (819-880) or
-    /// Cmd_accuracycheck (1003-1090) reads the target's HP: a foe that fainted earlier in the same turn is not absent, so a
-    /// move aimed at it still runs, against its 0 HP (its tryfaintmon, 2865-2872, finds HP 0 again and says the faint again).
+    /// Cmd_accuracycheck (1003-1090) reads the target's HP, so only absence redirects; but a foe that faints in an action is
+    /// handled right after it (`handle_double_faints`), so a place with nobody left is absent before the next action runs.
     /// FOLLOW ME and LIGHTNING ROD come with D-5. A move that hits many is D-4's: an error that says so.
     fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str) -> Result<usize, String> {
         let count = self.mons.len();
@@ -4085,6 +4115,9 @@ impl Battle {
         }
         self.foe_decided = None;
         self.last_ai = None;
+        if self.replacement_owed.iter().any(|&o| o) {
+            return Err("a replacement is owed: a double battle's replacements are not on the engine yet (D-7)".into());
+        }
         let all = engine_data()?;
         // A place whose Pokemon is down as the turn starts is empty (absentBattlerFlags): it does nothing, and says nothing.
         let mut reported: [bool; 4] = std::array::from_fn(|b| self.mons[b].hp == 0);
@@ -4145,41 +4178,22 @@ impl Battle {
             let later = target != actor && order[pos + 1..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
-            let out = crate::engine::run_move_at(self, all, actor, slot, later, at)?;
-            // tryfaintmon (battle_script_commands.c 2865-2872) faints a target at 0 HP that is not absent, so a move that hit
-            // one already down says its faint again.
-            if out.fainted && self.mons[target].hp == 0 && target != actor {
-                reported[target] = true;
-                self.show_faint(target);
-                let line = self.fainted_line(target);
-                self.say(line, Some("STRINGID_TARGETFAINTED"));
-            }
+            crate::engine::run_move_at(self, all, actor, slot, later, at)?;
             self.report_double_faints(&mut reported);
-            // A side that has lost ends the turn's actions (as a faint does in a single battle).
-            if self.settle_double() {
+            // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
+            if self.handle_double_faints()? {
                 return Ok(());
             }
         }
-        // BattleTurnPassed: the end of the turn's effects, then (the replacements first) HandleWishPerishSongOnTurnEnd.
+        // BattleTurnPassed: the end of the turn's effects, the faints they cause, then HandleWishPerishSongOnTurnEnd.
         crate::engine::end_of_turn_effects(self, all)?;
-        self.end_turn_owed = true;
         self.report_double_faints(&mut reported);
-        // HandleFaintedMonActions then Cmd_openpartyscreen: a place with nobody left to fill it becomes absent.
-        for b in self.battlers() {
-            if self.mons[b].hp == 0 && self.reserve(side_of(b)).is_empty() {
-                self.absent[b] = true;
-            }
-        }
-        if self.settle_double() {
-            self.end_turn_owed = false;
+        if self.handle_double_faints()? {
             return Ok(());
         }
-        if !self.replacement_pending() {
-            self.end_turn_owed = false;
-            crate::engine::turn_end_wishes(self, all)?;
-            self.report_double_faints(&mut reported);
-            self.settle_double();
-        }
+        crate::engine::turn_end_wishes(self, all)?;
+        self.report_double_faints(&mut reported);
+        self.handle_double_faints()?;
         Ok(())
     }
     pub fn play(&mut self, data: &Data, player_slot: usize) -> Result<(), String> {

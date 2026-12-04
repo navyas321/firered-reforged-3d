@@ -7117,23 +7117,26 @@ mod tests {
 
     /// D-3 (design R-2-double-battles, B-3, B-4, B-8): four battlers play one turn. The actions go in FireRed's order
     /// (SetActionsAndBattlersTurnOrder, battle_main.c 3532-3640: every pair by GetWhoStrikesFirst, a higher priority first,
-    /// then speed), the end of the turn walks the same four. The decomp sets gAbsentBattlerFlags only in Cmd_openpartyscreen
-    /// (battle_script_commands.c 4647-4870, after the turn) and reads no target HP before a move runs (HandleAction_UseMove
-    /// battle_main.c 3963-4150, Cmd_attackcanceler 819-880, Cmd_accuracycheck 1003-1090), so a move aimed at a foe that fainted
-    /// earlier in the same turn is NOT sent to the other foe: it runs against the 0 HP one and tryfaintmon (2865-2872) says
-    /// the faint again. Only an absent place (nobody left) sends it to the other foe (battle_main.c 4028-4110). A side with
-    /// both places empty and nobody left loses.
+    /// then speed), the end of the turn walks the same four. The faints are handled after EVERY action (Cmd_end sets
+    /// B_ACTION_TRY_FINISH, battle_script_commands.c 3802-3808; HandleAction_TryFinish, battle_main.c 4433-4440, runs
+    /// HandleFaintedMonActions, battle_util.c 1144-1222): a place with nobody left is absent at once (Cmd_openpartyscreen,
+    /// battle_script_commands.c 4647-4870), so a later move aimed at it goes to the other foe (battle_main.c 4028-4110); a place
+    /// with a Pokemon left owes a replacement and the turn stops there. A side with both places empty and nobody left loses.
     #[test]
     fn double_turn_runs_in_firered_order() {
         let (d, all) = data();
         let _ = DATA.set(Some(all.clone()));
-        let build = |speeds: [u16; 4], moves: [&str; 4]| {
+        let build = |speeds: [u16; 4], moves: [&str; 4], spare: bool| {
             // Battlers: 0 PIKACHU, 1 RATTATA (foe left), 2 PIDGEY, 3 SPEAROW (foe right).
             let party = |a: usize, b: usize| {
                 let names = ["Pikachu", "Rattata", "Pidgey", "Spearow"];
                 vec![mon(&d, names[a], 30, &[moves[a]], &all), mon(&d, names[b], 30, &[moves[b]], &all)]
             };
-            let mut b = Battle::from_double(&d, party(0, 2), party(1, 3), 11).unwrap();
+            let mut foes = party(1, 3);
+            if spare {
+                foes.push(mon(&d, "Rattata", 30, &["MOVE_POUND"], &all));
+            }
+            let mut b = Battle::from_double(&d, party(0, 2), foes, 11).unwrap();
             assert!(b.double && b.mons.len() == 4 && b.party_active == [0, 0, 1, 1]);
             for i in 0..4 {
                 (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, speeds[i]);
@@ -7144,24 +7147,23 @@ mod tests {
         let go = |slot_target: [usize; 4]| -> [battle::DoubleAction; 4] {
             std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some(slot_target[i]) })
         };
-        // Order: RATTATA's partner SPEAROW has QUICK ATTACK (priority +1) and is the slowest, so it goes first; then by speed.
-        let mut b = build([40, 60, 80, 20], ["MOVE_POUND", "MOVE_POUND", "MOVE_POUND", "MOVE_QUICK_ATTACK"]);
+        // Order: SPEAROW has QUICK ATTACK (priority +1) and is the slowest, so it goes first; then by speed.
+        let mut b = build([40, 60, 80, 20], ["MOVE_POUND", "MOVE_POUND", "MOVE_POUND", "MOVE_QUICK_ATTACK"], false);
         b.play_double(&d, go([1, 0, 3, 2])).unwrap();
         assert_eq!(used(&b), vec![3, 2, 1, 0], "{:?}", b.log);
         assert_eq!(b.end_order, vec![3, 2, 1, 0], "the end of the turn walks the same four");
         assert!(b.winner.is_none() && b.mons.iter().all(|m| m.hp < 999), "each aimed at its own target: {:?}", b.log);
 
-        // A chosen foe that faints first: PIKACHU (fastest) takes RATTATA down; PIDGEY, aimed at RATTATA too, is NOT sent to SPEAROW
-        // (RATTATA is not absent, battle_main.c 4028-4110 read gAbsentBattlerFlags): its move runs against RATTATA at 0 HP and the
-        // faint is said again (2 lines). RATTATA does nothing (it is down when its turn comes), SPEAROW hits PIDGEY.
-        let mut b = build([90, 10, 80, 5], ["MOVE_POUND"; 4]);
+        // A chosen foe that faints first with nobody left for its place: PIKACHU (fastest) takes RATTATA down, the place is absent
+        // at once, so PIDGEY's move aimed at RATTATA goes to SPEAROW; RATTATA does nothing, SPEAROW hits PIDGEY.
+        let mut b = build([90, 10, 80, 5], ["MOVE_POUND"; 4], false);
         b.mons[1].hp = 1;
         b.play_double(&d, go([1, 0, 1, 2])).unwrap();
         assert_eq!(used(&b), vec![0, 2, 3], "{:?}", b.log);
-        assert_eq!((b.mons[1].hp, b.mons[0].hp, b.mons[2].hp < 999, b.mons[3].hp), (0, 999, true, 999), "{:?}", b.log);
-        assert_eq!(b.log.iter().filter(|l| l.contains("fainted!")).count(), 2, "{:?}", b.log);
-        assert_eq!(b.absent, [false, true, false, false], "RATTATA's place is empty after the turn (nobody left to send in)");
-        assert!(b.winner.is_none() && !b.end_turn_owed, "one place is empty and the battle goes on two against one");
+        assert_eq!((b.mons[1].hp, b.mons[0].hp, b.mons[2].hp < 999, b.mons[3].hp < 999), (0, 999, true, true), "{:?}", b.log);
+        assert_eq!(b.log.iter().filter(|l| l.contains("fainted!")).count(), 1, "{:?}", b.log);
+        assert_eq!(b.absent, [false, true, false, false], "RATTATA's place is empty (nobody left to send in)");
+        assert!(b.winner.is_none(), "the battle goes on two against one");
 
         // The next turn: the empty place does nothing; a move aimed at it (absent now) goes to the other foe, which takes the last HP: the
         // foe's side has both places empty and nobody left, so the player wins.
@@ -7172,6 +7174,13 @@ mod tests {
         b.play_double(&d, actions).unwrap();
         assert_eq!((b.mons[3].hp, b.winner), (0, Some(0)), "{:?}", b.log);
         assert_eq!(used(&b), vec![0], "the turn ends when a side has lost: {:?}", b.log);
+
+        // With a Pokemon left for the place the turn stops at the faint, which names the place; nobody is absent.
+        let mut b = build([90, 10, 80, 5], ["MOVE_POUND"; 4], true);
+        b.mons[1].hp = 1;
+        let err = b.play_double(&d, go([1, 0, 1, 2])).unwrap_err();
+        assert!(err.contains("[1] need a replacement"), "{err}");
+        assert_eq!((b.replacement_owed, b.absent, used(&b)), ([false, true, false, false], [false; 4], vec![0]));
     }
 
     /// Held items part 5 (D-275), Cmd_getexp in a battle the engine plays: with an EXP SHARE on the bench, the one in
