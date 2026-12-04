@@ -31,7 +31,8 @@ Checks per kind (a kind passes when every check passes; "note" lines never fail 
   note); an airborne kind bobs while flying, so only sinking counts. A kind that roams on its idle
   (moves "hop") is still checked and named;
 - colour: a kind whose body colour (the game data's) is not black must not be mostly near-black
-  (Muk was drawn almost black when its slime layer covered the body);
+  (Muk was drawn almost black when its slime layer covered the body), unless its colour texture alone is
+  nearly as dark (Mega Gengar: dark by Let's Go's own texture; the gap between the two is 40 points or less);
 - effects: materials drawn with a special Let's Go shader (fire, ...) are listed, and a character
   material without a texture fails;
 Measured, never failing a kind (D-48: the owner kept the classic look, whose shaded side this flags):
@@ -231,6 +232,7 @@ def main(pics, models):
         e = manifest[key]
         r = dict(dex=dex, key=key, expected_m=e.get('height'), checks={}, notes=[])
         ok = lambda name, passed, text: r['checks'].__setitem__(name, dict(passed=bool(passed), detail=text))
+        dark_tex = 0.0   # the share of near-black pixels with the colour texture alone (set where the colour is checked)
         loaded = os.path.exists(os.path.join(pics, '%s_front_a.png' % key))
         ok('loaded', loaded, log.get(key, 'no pictures'))
         if loaded:
@@ -271,7 +273,17 @@ def main(pics, models):
             if body is not None and str(body).isdigit() and int(body) < len(COLOURS):
                 colour = COLOURS[int(body)]
                 dark = near_black(front[fm].astype(np.int32))
-                ok('colour', colour == 'black' or dark <= 0.5, 'body colour %s; %.0f%% of its pixels near black' % (colour, 100 * dark))
+                # Dark by its own texture (Mega Gengar) is not the fault the check hunts (shading or a layer blackening a
+                # lighter body): the same picture drawn with the colour texture alone must be much lighter.
+                alb = os.path.join(pics, '%s_look_albedo.png' % key)
+                if os.path.exists(alb):
+                    ai = load(alb)
+                    am = mask(ai, pal)
+                    dark_tex = near_black(ai[am].astype(np.int32))
+                else:
+                    dark_tex = 0.0
+                ok('colour', colour == 'black' or dark <= 0.5 or dark - dark_tex <= 0.40,
+                   'body colour %s; %.0f%% of its pixels near black%s' % (colour, 100 * dark, ('; its colour texture alone %.0f%%' % (100 * dark_tex)) if dark > 0.5 else ''))
             px = (front[fm] // 8)
             if px.size:
                 keys_, counts = np.unique(px, axis=0, return_counts=True)
@@ -307,6 +319,7 @@ def main(pics, models):
             fbody = species.get(str(dex), {}).get('fields', {}).get('bodyColor')
             fdark = near_black(fpx.astype(np.int32))
             fcolour_ok = fbody is None or not str(fbody).isdigit() or int(fbody) >= len(COLOURS) or COLOURS[int(fbody)] == 'black' or fdark <= 0.5
+            fcolour_ok = fcolour_ok or fdark - dark_tex <= 0.40
             ok('field', 0.015 <= fcover <= 0.60 and fflat < 0.40 and len(fkeys) >= 40 and fcolour_ok,
                'field idle picture: %.1f%% of the picture, %d colours, %.0f%% near black' % (100 * fcover, len(fkeys), 100 * fdark))
         if e.get('unraised_m'):
