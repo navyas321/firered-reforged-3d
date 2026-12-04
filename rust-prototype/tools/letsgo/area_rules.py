@@ -242,6 +242,16 @@ def stacked(props):
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
 
 
+KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws of a carried model past its own cells
+
+
+def parts_beyond(parts, inside):
+    """CE-9: of a model carried to a second map (drawn by two maps), the keys of the pieces that stand on no cell of THIS map
+    (by the piece's footprint centre): a building, door, sign, tree or prop belongs to exactly one map, the one whose cells it
+    stands on. The ground, water, bridges and rock faces keep their own rules."""
+    return {p['key'] for p in parts if p['kind'] not in KEEP_BEYOND and not inside(p['centre'])}
+
+
 def things(parts):
     """Things that stand and can be taken away whole. A tree is its trunk (parts of a `miki` material within
     TREE_REACH of each other) with the other tree parts whose middle lies within TRUNK_REACH of it, nearest trunk

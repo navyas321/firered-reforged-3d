@@ -1270,7 +1270,12 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
     }
 }
-fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool) {
+/// F2: the height of the own-ground floor sheet at a point: beside a lower neighbour it never lies above that neighbour's ground
+/// (the sheet reaches past the map's edge at the edge's height; a higher map's sheet lay on top of the lower one's ground).
+fn floor_height(own_clamped: f32, beyond: Option<f32>) -> f32 {
+    beyond.map_or(own_clamped, |b| b.min(own_clamped))
+}
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
@@ -1279,7 +1284,11 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
     if own {
         let (w, h) = (m.width() as i32, m.height() as i32);
         let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        let at = |x: f32, z: f32| g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+        let at = |x: f32, z: f32| {
+            let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+            let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
+            if outside { floor_height(own_h, beyond(x, z)) } else { own_h }
+        };
         // One height per tile corner (the lowest ground within a tile of it), shared by the four quads round it, so
         // the floor has no steps to see through.
         let corner = |x: i32, z: i32| {
@@ -2551,17 +2560,17 @@ pub(super) fn rebuild(
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
             if lg && kit.ready {
+                // The ground of the map beside this one at a point of this map's frame.
+                let beyond = |x: f32, z: f32| {
+                    cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
+                        .filter(|(n, _, _)| n.id != *id)
+                        .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
+                };
                 if let Some(g) = ground {
-                    spawn_floor(&mut c, &a, &mut meshes, map, g, own);
+                    spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond);
                     spawn_ponds(&mut c, &a, &mut meshes, g);
                 }
                 if let (false, Some(g)) = (overlay, ground) {
-                    // The ground of the map beside this one at a point of this map's frame.
-                    let beyond = |x: f32, z: f32| {
-                        cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
-                            .filter(|(n, _, _)| n.id != *id)
-                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
-                    };
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay, &bodies, scenery.signs.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
@@ -2873,6 +2882,15 @@ mod tests {
         assert_eq!(m.id, "viridian", "one row north of Route 1");
         assert_eq!(cell, Cell((10. - o.x).round() as i32, m.height() as i32 - 1));
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
+    }
+
+    /// F2: beside a lower neighbour the own-ground floor sheet lies under the neighbour's ground (Route 4 and Route 24 are higher
+    /// than Cerulean: their sheets lay on top of Cerulean's ground); where no map is beyond, the own clamped height as before.
+    #[test]
+    fn the_floor_sheet_lies_under_a_lower_neighbours_ground() {
+        assert_eq!(floor_height(14.0, Some(12.07)), 12.07, "a higher map's sheet drops to the lower neighbour's ground");
+        assert_eq!(floor_height(12.0, Some(12.5)), 12.0, "never raised by a higher neighbour");
+        assert_eq!(floor_height(14.0, None), 14.0, "no map beyond: as today");
     }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.
