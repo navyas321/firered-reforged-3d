@@ -196,7 +196,7 @@ pub(super) fn update(
                 // A built Center with no machine piece (its nurse's counter stands on the machine's cells) rests the balls on the piece
                 // that stands there, at its own measured top and in its own frame: never on the floor under it.
                 let under = built.and_then(|(look, plan)| {
-                    let piece = heal_scene::piece_under(plan, &machine)?;
+                    let piece = heal_scene::piece_under(&plan, &machine)?;
                     Some((look.pieces.get(&piece.kind).filter(|a| a.scene.is_some())?, Machine { rect: piece.rect, front: piece.front }))
                 });
                 let (art, surface) = match (art, &under) {
