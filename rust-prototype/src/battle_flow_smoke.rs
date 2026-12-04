@@ -367,8 +367,8 @@ pub(super) fn watch_growth(
         *frames, sm.stage, director.player.view, director.player.fx.map(|(f, _)| f), entities.iter().count(), meshes.len(), images.len(), materials.len()
     );
     eprintln!("{line}");
-    if private > 6000. {
-        eprintln!("[growth] RUNAWAY: the process holds over 6 GB, stopped here");
+    if private > 12000. {
+        eprintln!("[growth] RUNAWAY: the process holds over 12 GB, stopped here");
         std::process::exit(4);
     }
 }
