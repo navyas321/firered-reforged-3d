@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod escape;
 pub mod lift;
+pub mod spin_marks;
 pub mod fishing;
 pub mod added_moves;
 pub mod battle;

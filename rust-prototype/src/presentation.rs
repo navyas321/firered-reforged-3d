@@ -1931,6 +1931,32 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         }
     }
 }
+/// The spinner floor's marks (spin_marks.rs): on each spin tile a gold arrow pointing the way it carries RED, on each stop tile a red
+/// pad, each on a dark square so it reads on the floor's one picture. Flat on the floor, over what the room or the map draws there.
+fn spawn_spin_marks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
+    use firered_native_prototype::spin_marks::{self, Mark};
+    const BACK: f32 = 0.03;
+    const FACE: f32 = 0.045;
+    let (mut back, mut arrows, mut pads) = (Quads::default(), Quads::default(), Quads::default());
+    let lay = |q: &mut Quads, cell: Cell, y: f32, pts: [[f32; 2]; 4]| {
+        let p = pts.map(|v| Vec3::new(cell.0 as f32 + v[0], y, cell.1 as f32 + v[1]));
+        q.quad(p, Vec3::Y, [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]);
+    };
+    for (cell, mark) in spin_marks::marks(m) {
+        lay(&mut back, cell, BACK, spin_marks::backing());
+        match mark {
+            Mark::Arrow(d) => {
+                lay(&mut arrows, cell, FACE, spin_marks::shaft(d));
+                let h = spin_marks::head(d);
+                lay(&mut arrows, cell, FACE, [h[0], h[1], h[2], h[2]]);
+            }
+            Mark::Stop => lay(&mut pads, cell, FACE, spin_marks::pad()),
+        }
+    }
+    back.spawn(c, meshes, a.colors[DARK].clone());
+    arrows.spawn(c, meshes, a.colors[GOLD].clone());
+    pads.spawn(c, meshes, a.colors[RED].clone());
+}
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
@@ -2554,9 +2580,15 @@ pub(super) fn rebuild(
                     spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint);
                 }
                 // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
-                match rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor) {
+                let built = rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor);
+                // A built room with the gym's panels draws the spin and stop tiles with them (spawn_room); every other map gets our marks.
+                let panelled = built.as_ref().is_some_and(|(look, _)| !look.panels.is_empty());
+                match built {
                     Some((look, plan)) => spawn_room(&mut c, &a, &mut meshes, map, look, &plan),
                     None => spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own),
+                }
+                if !panelled {
+                    spawn_spin_marks(&mut c, &a, &mut meshes, map);
                 }
             }
             let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
