@@ -36,6 +36,9 @@ pub(super) enum Action {
     Cancel,
     /// The TM CASE's own word for leaving the context menu (gOtherText_Exit).
     Exit,
+    /// A key item's REGISTER and DESELECT (item_menu.c ITEMMENUACTION_REGISTER, _DESELECT): the item goes to or off SELECT.
+    Register,
+    Deselect,
 }
 impl Action {
     pub fn label(self) -> &'static str {
@@ -44,18 +47,26 @@ impl Action {
             Action::Toss => "TOSS",
             Action::Cancel => "CANCEL",
             Action::Exit => "EXIT",
+            Action::Register => "REGISTER",
+            Action::Deselect => "DESELECT",
         }
     }
 }
 
-/// The actions for an item in a pocket: Key Items cannot be tossed (D-61).
+/// The actions for an item in a pocket: Key Items cannot be tossed (D-61); they are used, registered and left (item_menu.c, the key
+/// items' context menu: USE, REGISTER, CANCEL).
 pub(super) fn actions(pocket: usize) -> Vec<Action> {
     match pocket {
-        1 => vec![Action::Use, Action::Cancel],
+        1 => vec![Action::Use, Action::Register, Action::Cancel],
         // The TM CASE's context menu: USE and EXIT (tm_case.c sMenuActions; GIVE waits for held items, D-61).
         3 => vec![Action::Use, Action::Exit],
         _ => vec![Action::Use, Action::Toss, Action::Cancel],
     }
+}
+
+/// ctions, with DESELECT in REGISTER's place for the item that is on SELECT already.
+pub(super) fn actions_for(pocket: usize, registered: bool) -> Vec<Action> {
+    actions(pocket).into_iter().map(|a| if registered && a == Action::Register { Action::Deselect } else { a }).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -82,6 +93,8 @@ pub(super) struct BagScreen {
     pub just_closed: bool,
     /// An item is being used on the POKéMON screen (item_flow.rs): the BAG waits, not drawn, and comes back.
     pub hidden: bool,
+    /// The highlighted item is the one on SELECT (set each frame by `controls`): its menu says DESELECT.
+    pub registered_here: bool,
 }
 
 /// One press on the open screen.
@@ -122,6 +135,8 @@ pub(super) enum Effect {
     Toss(u16),
     /// USE on an item that goes to a Pokemon: the chooser opens (item_flow.rs).
     Choose,
+    /// REGISTER or DESELECT on the highlighted key item: the one on SELECT is this one, or none (Task_ItemMenuAction_ToggleSelect).
+    Register,
 }
 
 /// An item's name as FireRed writes it.
@@ -158,7 +173,7 @@ pub(super) fn items(session: &persistence::Session, pocket: usize) -> Vec<(u16, 
         .bag
         .pockets
         .get(pocket)
-        .map(|slots| slots.iter().filter(|s| s.item != 0 && s.quantity > 0).map(|s| (s.item, s.quantity)).collect())
+        .map(|slots| slots.iter().filter(|s| s.holds()).map(|s| (s.item, s.quantity)).collect())
         .unwrap_or_default()
 }
 
@@ -167,12 +182,69 @@ pub(super) fn cant_use_line(player: &str) -> String {
     format!("OAK: {player}! This isn't the time to use that!")
 }
 
+/// One field use of an item, beyond the chooser: what USE does with it where FireRed has a use function of its own. A row is the
+/// use function's name in the item data and the function that does it; `true` ends the BAG (the effect has begun), `false` is
+/// FireRed's refusal ("not the time"). A new field use is a new row here (the fishing rods' is one: FieldUseFunc_Rod).
+type FieldUse = fn(&mut persistence::Session, &super::Simulation, &mut FieldScenes, u16) -> bool;
+const FIELD_USES: &[(&str, FieldUse)] = &[("ItemUseOutOfBattle_EscapeRope", use_escape_rope), ("FieldUseFunc_Rod", use_rod)];
+
+/// What a field use can start: the scenes it hands the effect to, and whether a roaming touch has begun.
+struct FieldScenes<'a> {
+    escape: &'a mut super::escape_scene::EscapeScene,
+    fishing: &'a mut super::fishing_scene::FishingScene,
+    roaming_touched: bool,
+}
+
+/// FieldUseFunc_Rod (item_use.c 286-295): used facing water it starts fishing (all three rods are this one part, fishing_scene.rs);
+/// anywhere else FireRed's own refusal.
+fn use_rod(session: &mut persistence::Session, sim: &super::Simulation, scenes: &mut FieldScenes, id: u16) -> bool {
+    let busy = scenes.fishing.busy() || scenes.roaming_touched;
+    match super::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, busy) {
+        Some(super::fishing_scene::RodUse::Cast(rod)) => {
+            scenes.fishing.start = Some(rod);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// ItemUseOutOfBattle_EscapeRope (item_use.c 622-632): used where the map allows it and there is an escape warp to go to, the rope
+/// is used up and the effect begins (escape_scene.rs); anywhere else FireRed's refusal and the rope is kept.
+fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, scenes: &mut FieldScenes, id: u16) -> bool {
+    let escape = &mut *scenes.escape;
+    if escape.busy() {
+        return false;
+    }
+    let persistence::Session { data, state, .. } = session;
+    match firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) {
+        Ok(dest) => {
+            let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
+            escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// What the BAG says after a REPEL: gText_UsedVar2WildRepelled ("{PLAYER} used the\n{STR_VAR_2}.\pWild POKéMON will be repelled.",
+/// strings.c 200; its two pages are one box here) or gText_RepelEffectsLingered (strings.c 198).
+pub(super) fn repel_line(used: firered_native_prototype::item_use::RepelUse, player: &str, item: &str) -> String {
+    match used {
+        firered_native_prototype::item_use::RepelUse::Used { .. } => format!("{player} used the\n{item}.\nWild POK\u{e9}MON will be repelled."),
+        firered_native_prototype::item_use::RepelUse::Lingered => "But the effects of a REPEL\nlingered from earlier.".to_string(),
+    }
+}
+
 /// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
 pub(super) const NOT_YET: &str = "This can't be used yet.";
 
 /// What USE says for an item (D-98): FireRed's own refusal where FireRed refuses it in the field (no field
 /// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
+    // The BICYCLE (FieldUseFunc_Bike) is used on the field itself: no line here, the riding answers (ride_field.rs).
+    if data.ids.get("ITEM_BICYCLE") == Some(&id) {
+        return String::new();
+    }
     // An item for a Pokemon (medicine, PP, RARE CANDY, stones, SACRED ASH) opens the chooser: no line (item_flow.rs).
     if matches!(firered_native_prototype::item_use::field_use(data, id), firered_native_prototype::item_use::FieldUse::Party | firered_native_prototype::item_use::FieldUse::Pouch(_)) {
         return String::new();
@@ -209,6 +281,7 @@ impl BagScreen {
             self.mode = Mode::List;
             return Effect::None;
         }
+        let acts = actions_for(pocket, self.registered_here);
         match (&mut self.mode, press) {
             (Mode::List, Press::Up) => self.cursors[pocket] = step(self.cursor(), true),
             (Mode::List, Press::Down) => self.cursors[pocket] = step(self.cursor(), false),
@@ -222,10 +295,10 @@ impl BagScreen {
             // USE, TOSS and CANCEL are drawn side by side: left and right move them (BL-3244).
             (Mode::Actions(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let Some(d) = press.dir() {
-                    *i = ACTIONS_SHAPE.step(*i, actions(pocket).len(), d, Wrap::Stops);
+                    *i = ACTIONS_SHAPE.step(*i, acts.len(), d, Wrap::Stops);
                 }
             }
-            (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
+            (Mode::Actions(i), Press::Confirm) => match acts[*i] {
                 // An item for a Pokemon says nothing here: the POKéMON screen opens to choose one (0.10.0 S-7).
                 Action::Use if use_says.is_empty() => {
                     self.mode = Mode::List;
@@ -237,6 +310,11 @@ impl BagScreen {
                     self.mode = Mode::Message(use_says.to_string());
                 }
                 Action::Toss => self.mode = Mode::TossCount(1),
+                // The toggle, and the list is back (Task_ItemMenuAction_ToggleSelect ends in Task_ItemMenuAction_Cancel).
+                Action::Register | Action::Deselect => {
+                    self.mode = Mode::List;
+                    return Effect::Register;
+                }
                 Action::Cancel | Action::Exit => self.mode = Mode::List,
             },
             (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
@@ -292,7 +370,8 @@ pub(super) fn controls(
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    (sim, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
+    mut ride: ResMut<super::ride_field::RideAsk>,
+    (sim, mut escape, mut fishing, roamers): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>),
     mut menu: ResMut<super::start_menu::StartMenu>,
 ) {
     bag.just_closed = false;
@@ -327,37 +406,65 @@ pub(super) fn controls(
         let list = items(&session, bag.pocket);
         let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
         let current = list.get(cursor).copied();
+        bag.registered_here = current.is_some_and(|(id, _)| session.state.registered_item == id);
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, session.state.player_name())).unwrap_or_default();
-        // A rod (FieldUseFunc_Rod, item_use.c 286-295): used facing water it starts fishing and the BAG closes; anywhere else
-        // FireRed's own refusal (Oak's line). All three rods are this one part (fishing_scene.rs).
+        // A REPEL (FieldUseFunc_Repel, item_use.c 550-571): its line is said in the BAG, which stays open.
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions(bag.pocket)[*i] == Action::Use) {
-            if let Some(rod_use) = current.and_then(|(id, _)| super::fishing_scene::rod_use(&session.data, &sim.world, &sim.game, id, fishing.busy() || roamers.touched())) {
-                match rod_use {
-                    super::fishing_scene::RodUse::Cast(rod) => {
-                        fishing.start = Some(rod);
-                        menu.leave_for_field();
-                        bag.open = false;
-                        bag.just_closed = true;
-                        bag.mode = Mode::List;
-                        hand.by_key();
+            if let Some((id, _)) = current {
+                let used = {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    firered_native_prototype::item_use::use_repel(data, state, id)
+                };
+                if let Some(used) = used {
+                    let player = session.state.player_name().to_string();
+                    bag.mode = Mode::Message(repel_line(used, &player, &name));
+                    if matches!(used, firered_native_prototype::item_use::RepelUse::Used { .. }) {
+                        super::sound_device::ask("item.repel");
                     }
-                    super::fishing_scene::RodUse::Refuse => {
-                        super::sound_device::ask("menu.refuse");
-                        bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
-                    }
+                    break;
+                }
+            }
+        }
+        // An item with a field use of its own: the use-function table (FIELD_USES).
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
+            let row = current.and_then(|(id, _)| {
+                let name = session.data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str())?;
+                FIELD_USES.iter().find(|(n, _)| *n == name).map(|(_, f)| (id, *f))
+            });
+            if let Some((id, field_use)) = row {
+                let mut scenes = FieldScenes { escape: &mut escape, fishing: &mut fishing, roaming_touched: roamers.touched() };
+                if field_use(&mut session, &sim, &mut scenes, id) {
+                    menu.leave_for_field();
+                    bag.open = false;
+                    bag.just_closed = true;
+                    bag.mode = Mode::List;
+                    hand.by_key();
+                } else {
+                    super::sound_device::ask("menu.refuse");
+                    bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
                 }
                 break;
             }
         }
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
+        if let (Effect::Register, Some((id, _))) = (effect.clone(), current) {
+            // The item on SELECT is this one, or none when it was.
+            session.state.registered_item = if session.state.registered_item == id { 0 } else { id };
+        }
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
             state.bag.remove(data, id, n);
         }
         if let (Effect::Choose, Some((id, _))) = (effect, current) {
+            // The BICYCLE leaves the menus and asks the field to get RED on or off (FieldUseFunc_Bike, ride_field.rs).
+            if session.data.ids.get("ITEM_BICYCLE") == Some(&id) {
+                ride.0 = Some(super::ride_field::Ask::Bicycle);
+                bag.open = false;
+                bag.just_closed = true;
+                bag.mode = Mode::List;
             // The POKéMON screen opens as the chooser; the BAG waits behind it (item_flow.rs).
-            if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
+            } else if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id) {
                 // The TM CASE and the BERRY POUCH open their own list (FieldUseFunc_TmCase, _BerryPouch).
                 bag.pocket = pouch;
                 bag.mode = Mode::List;
@@ -387,7 +494,8 @@ mod tests {
 
     #[test]
     fn toss_asks_how_many_then_confirms_and_key_items_have_no_toss() {
-        assert_eq!(actions(1), vec![Action::Use, Action::Cancel]);
+        assert_eq!(actions(1), vec![Action::Use, Action::Register, Action::Cancel]);
+    assert_eq!(actions_for(1, true), vec![Action::Use, Action::Deselect, Action::Cancel]);
         let mut b = BagScreen::default();
         b.open_bag();
         let potion = Some(("POTION", 3));
@@ -424,13 +532,36 @@ mod tests {
         assert_eq!(b.mode, Mode::List);
     }
 
+    /// A key item's menu is USE, REGISTER, CANCEL; REGISTER is the toggle (item_menu.c): the list is back and the bag is asked to put the item on SELECT, and
+    /// on the item that is on SELECT the same place reads DESELECT and does the same.
+    #[test]
+    fn register_is_the_second_choice_of_a_key_item_and_deselect_takes_its_place() {
+        let mut b = BagScreen::default();
+        b.open_bag();
+        b.pocket = 1;
+        b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), "");
+        assert_eq!(b.mode, Mode::Actions(0));
+        b.press(Press::Right, 1, Some(("BICYCLE", 1)), "");
+        assert_eq!(b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), ""), Effect::Register);
+        assert_eq!(b.mode, Mode::List);
+        b.registered_here = true;
+        b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), "");
+        b.press(Press::Right, 1, Some(("BICYCLE", 1)), "");
+        assert_eq!(actions_for(1, true)[1].label(), "DESELECT");
+        assert_eq!(b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), ""), Effect::Register);
+    }
+
     #[test]
     fn use_says_oak_s_line_tabs_wrap_and_b_closes() {
         // D-98: FireRed refuses a POKé BALL in the field (its line); it would use a POTION (not built yet).
         let data = Data::source();
         assert_eq!(use_line(&data, data.ids["ITEM_POKE_BALL"], "RED"), "OAK: RED! This isn't the time to use that!");
         assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), "", "a POTION opens the POKéMON screen to choose who");
-        assert_eq!(use_line(&data, data.ids["ITEM_REPEL"], "RED"), NOT_YET);
+        // A REPEL is built (repel_line; the BAG's own branch before this line is asked): the COIN CASE is still to come.
+        assert_eq!(use_line(&data, data.ids["ITEM_COIN_CASE"], "RED"), NOT_YET);
+        use firered_native_prototype::item_use::RepelUse;
+        assert_eq!(repel_line(RepelUse::Used { steps: 100 }, "RED", "REPEL"), "RED used the\nREPEL.\nWild POK\u{e9}MON will be repelled.");
+        assert_eq!(repel_line(RepelUse::Lingered, "RED", "REPEL"), "But the effects of a REPEL\nlingered from earlier.");
         let mut b = BagScreen::default();
         b.open_bag();
         let ball = Some(("POKé BALL", 5));

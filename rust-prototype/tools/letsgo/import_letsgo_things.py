@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bntx, gfbmdl, gfpak, import_letsgo_kit
+import bike_rule, bntx, gfbmdl, gfpak, import_letsgo_kit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -40,6 +40,56 @@ def exhibits():
 def model_key(name):
     """The catalog key of a thing: the rule of src/people_models.rs (parse)."""
     return 'thing_' + name
+
+
+BICYCLE_KEY = 'thing_bicycle'
+
+
+def bicycle(romfs, models, entries, failed):
+    """Let's Go's bicycle (RD-7, bike_rule.py) as the model RED rides when he has no Pokemon to ride: its own parts (frame, wheels, crank,
+    pedals) with the clips Idle, RideIdle and RideWalk. Made only where the people importer baked RED's motions on it (his entry's
+    `bicycle`): a bicycle without its rider is not a bicycle the game may offer. Returns the number of models made (0 or 1)."""
+    red = entries.get('red', {})
+    facts = red.get('bicycle')
+    entry = entries.get(BICYCLE_KEY)
+    if not facts or not {'Ride0000Idle', 'Ride0000Walk'} <= set(red.get('clips', [])):
+        if entry:
+            for k in ('rideable', 'bicycle'):
+                entry.pop(k, None)
+        print("things: no bicycle look (RED's motions on it were not made): the BICYCLE keeps FireRed's refusal line")
+        return 0
+    try:
+        parts, mesh, room = bike_rule.read_bicycle(romfs, ROOT)
+        folder = room.split('/')[0]
+        pack = os.path.join(romfs, 'bin', 'archive', 'field', folder + '.gfpak')
+        tex = tempfile.mkdtemp(prefix='bike_')
+        try:
+            for _, d in gfpak.read(pack):
+                if d[:4] == b'BNTX':
+                    bntx.export(d, tex)
+            dst = os.path.join(models, BICYCLE_KEY, BICYCLE_KEY + '.glb')
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            info = bike_rule.write_glb(parts, mesh, tex, dst + '.new')
+        finally:
+            shutil.rmtree(tex, ignore_errors=True)
+        os.replace(dst + '.new', dst)
+    except Exception as e:
+        failed.append((BICYCLE_KEY, e))
+        if entry:
+            for k in ('rideable', 'bicycle'):
+                entry.pop(k, None)
+        return 0
+    entry = entries.get(BICYCLE_KEY) or {'key': BICYCLE_KEY, 'file': 'models/%s/%s.glb' % (BICYCLE_KEY, BICYCLE_KEY)}
+    seconds = info['loop'] / float(bike_rule.FPS)
+    entry.update(letsgo_pack='bin/field/model/%s.gfbmdl' % room, clip_speed=[0, 0, 0], moves='static', bicycle=True, rideable=True,
+                 ride_scale=1.0, ride_speed=round(info['speed'], 3), ride_top_m=round(info['top'], 3), lift_m=0.0,
+                 ride_s={'RideIdle': 1.0, 'RideWalk': round(seconds, 4)}, clips=['Idle', 'RideIdle', 'RideWalk'],
+                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), extent=max(info['size']), size_m=info['size'])
+    entry.pop('height', None)
+    entry.pop('scale', None)
+    entries[BICYCLE_KEY] = entry
+    print(BICYCLE_KEY, 'size', info['size'], 'speed %.2f m/s, one crank turn %.3f s' % (info['speed'], seconds))
+    return 1
 
 
 def main(romfs):
@@ -111,12 +161,13 @@ def main(romfs):
                 shutil.rmtree(room_tex, ignore_errors=True)
     finally:
         shutil.rmtree(texdir, ignore_errors=True)
+    bikes = bicycle(romfs, models, entries, failed)
     keys = [e['key'] for e in manifest] + [k for k in entries if k not in {e['key'] for e in manifest}]
     json.dump([entries[k] for k in keys], open(manifest_path, 'w', encoding='utf8'), indent=2)
     for key, why in failed:
         print(key, 'not imported (drawn as a small post):', why)
-    print('things: %d of %d models made' % (len(made), len(THINGS) + len(exhibits())))
-    return len(made)
+    print('things: %d of %d models made%s' % (len(made), len(THINGS) + len(exhibits()), ' and the bicycle' if bikes else ''))
+    return len(made) + bikes
 
 
 if __name__ == '__main__':

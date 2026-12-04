@@ -1,0 +1,290 @@
+//! The S.S. ANNE leaving (0.13.0): the tasks and sprites of FireRed's `DoSSAnneDepartureCutscene` (src/ss_anne.c), frame for
+//! frame, as pure rules. ss_anne_screen.rs draws the ship, its wake and its smoke from them; field_screen.rs starts the scene
+//! at the special and holds the script (`waitstate`) until it is over.
+//!
+//! FireRed's frames (sixtieths of a second; the tasks run first in a frame, then the sprites' callbacks):
+//! - `DoSSAnneDepartureCutscene`: SE_SS_ANNE_HORN at once, a task that waits 50 frames (Task_SSAnneInit: `--data[0] == 0` from 50).
+//! - then the wake sprite is made behind the boat (CreateWakeBehindBoat: the boat's x plus 80 pixels) and Task_SSAnneRun runs
+//!   from the next frame: each frame `data[1]++` and `data[2]++`; at `data[1] == 70` a smoke sprite is made over the funnel
+//!   (CreateSmokeSprite: the boat's x plus 49 pixels, only when that x is not below -32) and the count starts over; when the
+//!   boat's x plus its x2 is below -120 pixels the horn sounds again and the task finishes, else the boat's x2 is set to
+//!   `-(data[2] / 5)` (a fifth of a pixel a frame; the position it reads is the one the frame before set).
+//! - Task_SSAnneFinish waits 40 frames (`++data[3] == 40`), frees the wake and the smoke and enables the script again.
+//! - the wake (WakeSpriteCallback) follows the boat's x plus 80, with its own x2 of `data[0] / 6` growing to 22 pixels, and is
+//!   destroyed when its x plus x2 is below -18; the smoke (SmokeSpriteCallback) drifts right by `data[0] / 4` pixels and is
+//!   destroyed when its animation ends (four pictures of 10, 20, 20 and 30 frames).
+//!
+//! Every position here is in the GBA screen's pixels, as FireRed counts them (16 to a tile), measured from the boat's own
+//! place at the start; the screen turns them into tiles. The boat's x on the screen at the start is the one a camera on the
+//! player gives it: the screen's middle (120) plus 16 for each tile the boat's cell lies right of the player's.
+
+/// SE_SS_ANNE_HORN (include/constants/songs.h).
+pub const SE_SS_ANNE_HORN: u16 = 249;
+/// Task_SSAnneInit's wait, in frames.
+pub const INIT_FRAMES: u32 = 50;
+/// A smoke sprite is made this often (frames).
+pub const SMOKE_EVERY: u32 = 70;
+/// Task_SSAnneFinish's wait, in frames.
+pub const FINISH_FRAMES: u32 = 40;
+/// The boat has gone when its x on the screen is below this (pixels).
+pub const GONE_BELOW: i32 = -120;
+/// The boat moves one pixel every this many frames.
+pub const BOAT_FRAMES_PER_PIXEL: u32 = 5;
+/// Where the wake is made behind the boat's x, and the smoke over it (pixels).
+pub const WAKE_BEHIND: i32 = 80;
+pub const SMOKE_OVER: i32 = 49;
+/// A smoke sprite is made only when its x is not below this.
+pub const SMOKE_FROM: i32 = -32;
+/// The wake spreads at one pixel every 6 frames, up to this many pixels; it is gone when its x is below `WAKE_GONE_BELOW`.
+pub const WAKE_SPREAD_FRAMES: u32 = 6;
+pub const WAKE_SPREAD_MAX: i32 = 22;
+pub const WAKE_GONE_BELOW: i32 = -18;
+/// The smoke drifts one pixel every this many frames, and lasts the four pictures of sSmokeAnim: 10 + 20 + 20 + 30.
+pub const SMOKE_DRIFT_FRAMES: u32 = 4;
+pub const SMOKE_LIFE: u32 = 10 + 20 + 20 + 30;
+/// The GBA screen's middle, where a camera on the player puts the player's tile (pixels), and a tile's size.
+pub const SCREEN_MIDDLE: i32 = 120;
+pub const TILE: i32 = 16;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Idle,
+    Init,
+    Run,
+    Finish,
+    Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Wake {
+    /// sprite->data[0].
+    spread: u32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Smoke {
+    /// Where it was made, from the boat's own place at the start (pixels), and sprite->data[0].
+    made_at: i32,
+    age: u32,
+}
+
+/// What a tick asks of the caller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tick {
+    /// The horn sounds this frame (the second one: the first is the special's own).
+    pub horn: bool,
+    /// The script may go on (ScriptContext_Enable).
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Departure {
+    phase: Phase,
+    /// Task data[0] counting down, then data[1], data[2], data[3].
+    wait: u32,
+    since_smoke: u32,
+    running: u32,
+    finishing: u32,
+    /// The boat sprite's x on the screen before it moves, and its x2 (pixels, 0 or below).
+    boat_x: i32,
+    x2: i32,
+    wake: Option<Wake>,
+    smokes: Vec<Smoke>,
+}
+
+/// The boat sprite's x on the screen when the camera is on the player: `boat` and `player` are map cells' x.
+pub fn boat_screen_x(boat: i32, player: i32) -> i32 {
+    SCREEN_MIDDLE + TILE * (boat - player)
+}
+
+impl Departure {
+    /// `DoSSAnneDepartureCutscene`: the task is made (the horn is the caller's: `SE_SS_ANNE_HORN`).
+    pub fn start(&mut self, boat_screen_x: i32) {
+        *self = Departure { phase: Phase::Init, wait: INIT_FRAMES, boat_x: boat_screen_x, ..Default::default() };
+    }
+    /// Nothing of it is left, its boat's place included (a new map, a script cut short).
+    pub fn clear(&mut self) {
+        *self = Departure::default();
+    }
+    /// It is running: the script waits.
+    pub fn active(&self) -> bool {
+        matches!(self.phase, Phase::Init | Phase::Run | Phase::Finish)
+    }
+    /// It has begun, and ended or not.
+    pub fn begun(&self) -> bool {
+        self.phase != Phase::Idle
+    }
+    /// How far the boat has slid from its own place (pixels, 0 or below). It stays where the scene left it.
+    pub fn boat_offset(&self) -> i32 {
+        self.x2
+    }
+    /// The wake's place from the boat's own place at the start (pixels), while it exists: the boat's x plus 80 plus its own x2.
+    pub fn wake_offset(&self) -> Option<i32> {
+        self.wake.map(|w| self.x2 + WAKE_BEHIND + wake_x2(w))
+    }
+    /// The smoke's puffs: their places from the boat's own place at the start (pixels) and their age in frames.
+    pub fn smoke_offsets(&self) -> Vec<(i32, u32)> {
+        self.smokes.iter().map(|s| (s.made_at + (s.age / SMOKE_DRIFT_FRAMES) as i32, s.age)).collect()
+    }
+    /// One frame: the task, then the sprites.
+    pub fn tick(&mut self) -> Tick {
+        let mut out = Tick::default();
+        match self.phase {
+            Phase::Idle | Phase::Done => return out,
+            // Task_SSAnneInit
+            Phase::Init => {
+                self.wait -= 1;
+                if self.wait == 0 {
+                    self.wake = Some(Wake { spread: 0 });
+                    self.phase = Phase::Run;
+                }
+            }
+            // Task_SSAnneRun
+            Phase::Run => {
+                self.since_smoke += 1;
+                self.running += 1;
+                if self.since_smoke == SMOKE_EVERY {
+                    self.since_smoke = 0;
+                    let x = self.boat_x + self.x2 + SMOKE_OVER;
+                    if x >= SMOKE_FROM {
+                        self.smokes.push(Smoke { made_at: self.x2 + SMOKE_OVER, age: 0 });
+                    }
+                }
+                if self.boat_x + self.x2 < GONE_BELOW {
+                    out.horn = true;
+                    self.phase = Phase::Finish;
+                } else {
+                    self.x2 = -((self.running / BOAT_FRAMES_PER_PIXEL) as i32);
+                }
+            }
+            // Task_SSAnneFinish
+            Phase::Finish => {
+                self.finishing += 1;
+                if self.finishing == FINISH_FRAMES {
+                    self.wake = None;
+                    self.smokes.clear();
+                    self.phase = Phase::Done;
+                    out.done = true;
+                }
+            }
+        }
+        // The sprites' callbacks, after the tasks.
+        if let Some(w) = self.wake.as_mut() {
+            if (w.spread / WAKE_SPREAD_FRAMES) < WAKE_SPREAD_MAX as u32 {
+                w.spread += 1;
+            }
+            let w = *w;
+            if self.boat_x + self.x2 + WAKE_BEHIND + wake_x2(w) < WAKE_GONE_BELOW {
+                self.wake = None;
+            }
+        }
+        for s in &mut self.smokes {
+            s.age += 1;
+        }
+        self.smokes.retain(|s| s.age < SMOKE_LIFE);
+        out
+    }
+}
+
+fn wake_x2(w: Wake) -> i32 {
+    (w.spread / WAKE_SPREAD_FRAMES) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A camera on the player puts a boat on the player's own tile at the screen's middle and each tile to its right 16 pixels on.
+    #[test]
+    fn the_boat_is_where_the_camera_puts_it() {
+        assert_eq!(boat_screen_x(30, 30), 120);
+        assert_eq!(boat_screen_x(30, 25), 200);
+        assert_eq!(boat_screen_x(30, 33), 72);
+    }
+
+    /// FireRed's own frame counts, for a boat that starts on the screen's middle: the wait of 50, the run until the boat's
+    /// x plus x2 is below -120 (the position of the frame before, so run frame k sees `-((k - 1) / 5)`: 1206 frames), the
+    /// horn on that frame, the 40 of the finish; and the smoke every 70 frames while its x is not below -32 (14 puffs).
+    #[test]
+    fn the_ship_leaves_on_firered_s_frames() {
+        let mut d = Departure::default();
+        assert!(!d.active() && !d.begun());
+        d.start(120);
+        assert!(d.active());
+        let (mut frames, mut horns, mut puffs) = (0u32, Vec::new(), 0usize);
+        let mut done_at = None;
+        while d.active() && frames < 10_000 {
+            frames += 1;
+            let t = d.tick();
+            if t.horn {
+                horns.push(frames);
+            }
+            if t.done {
+                done_at = Some(frames);
+            }
+            // A puff is one frame old at the end of the frame it was made in, and only then.
+            puffs += d.smoke_offsets().iter().filter(|p| p.1 == 1).count();
+        }
+        assert_eq!(horns, [50 + 1206], "the second horn is on run frame 1206, after the wait of 50");
+        assert_eq!(done_at, Some(50 + 1206 + 40), "and 40 frames after it the script goes on");
+        assert_eq!(puffs, 14, "run frames 70, 140 ... 980; the 15th would be over the screen's left edge");
+        assert!(!d.active() && d.begun());
+        assert_eq!(d.boat_offset(), -241, "it stays where the last frame that moved it left it (1205 / 5)");
+        assert!(d.wake_offset().is_none() && d.smoke_offsets().is_empty(), "the wake and the smoke are freed with the task");
+    }
+
+    /// The boat creeps a fifth of a pixel a frame; the wake and the smoke are made at FireRed's offsets and go with their rules.
+    #[test]
+    fn the_wake_and_the_smoke_follow_firered_s_rules() {
+        let mut d = Departure::default();
+        d.start(120);
+        for _ in 0..INIT_FRAMES {
+            d.tick();
+        }
+        // The wake was made on the frame the wait ended, 80 pixels behind the boat's own place.
+        assert_eq!(d.wake_offset(), Some(WAKE_BEHIND));
+        for _ in 0..5 {
+            d.tick();
+        }
+        // Run frame 5 sets x2 to -(5 / 5); the wake has spread one pixel (6 frames of its own).
+        assert_eq!(d.boat_offset(), -1);
+        assert_eq!(d.wake_offset(), Some(-1 + 80 + 1));
+        // The first puff is made on run frame 70, 49 pixels from the boat, at the x2 of the frame before (-13: 69 / 5).
+        for _ in 5..70 {
+            d.tick();
+        }
+        let puffs = d.smoke_offsets();
+        assert_eq!(puffs.len(), 1);
+        assert_eq!(puffs[0], (-13 + 49, 1), "one frame old after the callbacks of its own frame");
+        // It lasts 80 frames and drifts one pixel in four: at 79 it is still there, 19 pixels on; at 80 it is gone.
+        for _ in 0..78 {
+            d.tick();
+        }
+        assert!(d.smoke_offsets().contains(&(36 + 19, 79)), "{:?}", d.smoke_offsets());
+        d.tick();
+        assert!(d.smoke_offsets().iter().all(|p| p.1 < 79), "{:?}", d.smoke_offsets());
+    }
+
+    /// A boat far to the right (the player left of it) takes longer, one far to the left already below the screen's edge
+    /// goes at the first run frame, and a scene cleared is gone.
+    #[test]
+    fn a_cleared_scene_is_nothing_and_a_far_boat_takes_longer() {
+        let frames_for = |x: i32| {
+            let mut d = Departure::default();
+            d.start(x);
+            let mut n = 0;
+            while d.active() {
+                n += 1;
+                d.tick();
+            }
+            n
+        };
+        assert!(frames_for(200) > frames_for(120));
+        assert_eq!(frames_for(-200), 50 + 1 + 40, "already gone: the horn on the first run frame, then the finish");
+        let mut d = Departure::default();
+        d.start(120);
+        d.tick();
+        d.clear();
+        assert!(!d.active() && !d.begun() && d.boat_offset() == 0);
+    }
+}

@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The areas in story order, and which maps belong to each (the last one takes every other map).
-const AREAS: [(&str, &[&str]); 14] = [
+const AREAS: [(&str, &[&str]); 15] = [
     ("Pallet Town", &["pallet", "home", "bedroom", "rival_home", "lab"]),
     ("Route 1", &["route1"]),
     ("Viridian City", &["viridian", "viridian_*"]),
@@ -32,12 +32,13 @@ const AREAS: [(&str, &[&str]); 14] = [
     ("Route 4", &["route4", "route4_*"]),
     ("Cerulean City", &["cerulean", "cerulean_*"]),
     ("Route 24 and Route 25", &["route24", "route25", "route25_*"]),
-    ("Vermilion City, Route 5, Route 6 and Route 11", &["vermilion", "vermilion_*", "route5", "route5_*", "route6", "route6_*", "route11", "route11_*"]),
+    ("Route 5 and Route 6", &["route5", "route5_*", "route6", "route6_*", "underground_path_north_entrance", "underground_path_tunnel", "underground_path_south_entrance"]),
+    ("Vermilion City", &["vermilion", "vermilion_*", "ssanne_*"]),
     ("The rest of Kanto", &[]),
 ];
 
 /// The story the game plays today, by area: NEW GAME plays FireRed's story from Oak's welcome to the
-/// CASCADEBADGE and BILL's S.S. TICKET, and a line on Route 5 says where it ends for now (0.12.0). Changes with the story work
+/// THUNDERBADGE, and a line says where it ends for now (0.13.0). Changes with the story work
 /// (BL-2872).
 fn story(area: &str) -> &'static str {
     match area {
@@ -48,6 +49,8 @@ fn story(area: &str) -> &'static str {
         "Pewter City" => "Brock and the BOULDERBADGE",
         "Mt. Moon" => "TEAM ROCKET and the fossils",
         "Cerulean City" => "Your rival, Misty and the CASCADEBADGE",
+        "Route 5 and Route 6" => "The Rocket behind the robbed house and the Underground Path",
+        "Vermilion City" => "The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE",
         "Route 24 and Route 25" => "NUGGET BRIDGE and BILL",
         "Route 1" | "Route 2" | "Route 3" | "Route 4" => "Yes",
         _ => "Not yet",

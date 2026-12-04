@@ -1461,8 +1461,23 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
 # is set by the script's `removeobject` when the ship leaves; the manifest names that object, and the game draws this scene only while it is there.
 SHIPS = {
     'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl', at=(1813.0, 0.0, 8756.0),
-                      yaw=math.pi / 2, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
+                      yaw=math.pi / 2, leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
 }
+
+
+def glb_extent(path):
+    """The (min, max) corners, in the glb's own units, of every position a glb holds (the nodes' own places are not applied)."""
+    import struct
+    data = open(path, 'rb').read()
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    lo, hi = [1e30] * 3, [-1e30] * 3
+    for mesh in j['meshes']:
+        for prim in mesh['primitives']:
+            a = j['accessors'][prim['attributes']['POSITION']]
+            lo = [min(x, y) for x, y in zip(lo, a['min'])]
+            hi = [max(x, y) for x, y in zip(hi, a['max'])]
+    return lo, hi
 
 
 def make_ship(mid, rows, models, out, work):
@@ -1487,11 +1502,20 @@ def make_ship(mid, rows, models, out, work):
     open(tmp, 'wb').write(open(os.path.join(folder, spec['model']), 'rb').read())
     dst = os.path.join(out, '%s_ship.glb' % mid)
     gf2glb.convert(tmp, texdir, dst, root=root, place=(spec['at'], spec['yaw']))
+    # The ship of the leaving scene (ss_anne_screen.rs): the same model, its middle on its own origin at the waterline, its bow to the
+    # west (the model's bow is its -x end: the yaw above turns it to the south), as long as FireRed's picture of it (8 tiles).
+    free = os.path.join(work, 'ship_free.glb')
+    gf2glb.convert(tmp, texdir, free, root=(0.0, 0.0, SCALE), place=((0.0, 0.0, 0.0), 0.0))
+    lo, hi = glb_extent(free)
+    k = spec['leaving_tiles'] / ((hi[0] - lo[0]) * SCALE)
+    leave_dst = os.path.join(out, '%s_ship_leaving.glb' % mid)
+    gf2glb.convert(tmp, texdir, leave_dst, root=(0.0, 0.0, SCALE * k), place=((-(lo[0] + hi[0]) / 2, 0.0, -(lo[2] + hi[2]) / 2), 0.0))
     return [dict(path='letsgo/%s' % os.path.basename(pier_dst), source='bin/archive/field/%s/%s.gfpak (the pier)' % spec['pier'], pier=True,
                  sha256=hashlib.sha256(open(pier_dst, 'rb').read()).hexdigest()),
             dict(path='letsgo/%s' % os.path.basename(sea_dst), source='bin/archive/field/%s/%s.gfpak (the harbour sea)' % spec['sea'], sea=True,
                  sha256=hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest())], dict(path='letsgo/%s' % os.path.basename(dst), source='bin/demo/res/ev0440_ship (the S.S. ANNE)', ship=True,
                 gone_with=dict(map=spec['object'][0], graphics=spec['object'][1]),
+                leaving=dict(path='letsgo/%s' % os.path.basename(leave_dst), sha256=hashlib.sha256(open(leave_dst, 'rb').read()).hexdigest()),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
@@ -1507,6 +1531,15 @@ def main(romfs, out, work, only=None, log=print):
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         subprocess.run([sys.executable, '-I', released, romfs, out], check=True)
         only = [m for m, v in MAPS.items() if not v.get('released')]
+        # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
+        # were in it. A part made alone is what a whole run makes (a map is levelled to the maps made before it, read back from
+        # `out`; one made later is not yet there either way), so the files are the same ones.
+        order = [m for m in plan() if m in only]
+        cut = order.index('route25') + 1 if 'route25' in order else len(order)
+        for part in (order[:cut], order[cut:]):
+            if part:
+                subprocess.run([sys.executable, '-I', os.path.abspath(__file__), romfs, out] + part, check=True)
+        return
     maps = world()
     models = Models(romfs, work)
     path = os.path.join(out, 'scenery.json')
@@ -1545,5 +1578,5 @@ def main(romfs, out, work, only=None, log=print):
 
 
 if __name__ == '__main__':
-    work = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
+    work = os.environ.get('FR3D_LETSGO_WORK') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
     main(sys.argv[1], sys.argv[2], work, only=sys.argv[3:] or None)
