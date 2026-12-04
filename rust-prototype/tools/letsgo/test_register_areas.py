@@ -121,7 +121,7 @@ def test_vermilion_and_its_routes_are_placed_in_their_own_frames():
     assert rows[('vermilion', 'town006_00')]['how'].startswith('chain from route6')
     assert rows[('route6', 'road006_00')]['how'] == 'registration'
     assert rows[('route11', 'road011_1_00')]['how'].startswith('chain from vermilion')
-    assert rows[('route11', 'road011_2_00')]['how'] == 'registration' and rows[('route11', 'road011_2_00')]['band'][0] >= 50
+    assert ('route11', 'road011_2_00') not in rows  # weak east model left out: its sharpness 0.024 put a grey slab over the walk
     assert not any(r['model'] == 't006r0301_00' for r in t['models'])
 
 

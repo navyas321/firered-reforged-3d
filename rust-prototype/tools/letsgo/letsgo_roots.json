@@ -701,39 +701,6 @@
     0.691,
     0.412
    ]
-  },
-  {
-   "map": "route11",
-   "area": "area08",
-   "model": "road011_2_00",
-   "root": [
-    2.5,
-    -84.25
-   ],
-   "how": "registration",
-   "band": [
-    60,
-    72,
-    0,
-    20
-   ],
-   "cave": false,
-   "score": 0.311,
-   "registration": [
-    2.5,
-    -84.25
-   ],
-   "sharpness": 0.024,
-   "strip_scores": [
-    0.0,
-    0.0,
-    0.0,
-    0.0,
-    0.0,
-    0.068,
-    0.714,
-    0.618
-   ]
   }
  ]
 }
