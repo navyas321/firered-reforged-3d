@@ -83,6 +83,9 @@ pub struct When {
     pub op: Option<String>,
     #[serde(default)]
     pub value: Option<u16>,
+    /// A rule of the game (OPTION's RULES group) the person's presence depends on, with `set`: only "regional_forms" (FV-2).
+    #[serde(default)]
+    pub rule: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Script {
@@ -137,12 +140,15 @@ impl Cmp {
 pub enum Cond {
     Flag { id: u16, set: bool },
     Var { id: u16, op: Cmp, value: u16 },
+    /// The REGIONAL FORMS rule (FV-2) is on or off: the Alolan traders are there only while it is on.
+    RegionalForms { on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
         match *self {
             Self::Flag { id, set } => state.events.flag_get(id) == set,
             Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
+            Self::RegionalForms { on } => state.rules().regional_forms() == on,
         }
     }
 }
@@ -183,9 +189,10 @@ fn term16(name: &str, allowed: &[Access], what: &str) -> Result<u16, String> {
 pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
     p.when
         .iter()
-        .map(|w| match (&w.flag, &w.var) {
-            (Some(flag), None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
-            (None, Some(var)) => Ok(Cond::Var {
+        .map(|w| match (&w.flag, &w.var, w.rule.as_deref()) {
+            (Some(flag), None, None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
+            (None, None, Some("regional_forms")) => Ok(Cond::RegionalForms { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
                 value: w.value.ok_or("A variable condition says `value`")?,
@@ -378,12 +385,19 @@ impl Asm<'_> {
                     self.op("checkflag")?;
                     let n = term16(args[0], &[Read, Own], "a flag")?;
                     self.half(n);
-                } else {
+                } else if term(args.get(1).copied().unwrap_or(""))?.1 == Constant {
                     want(3)?;
                     self.op("compare_var_to_value")?;
                     let (var, value) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Constant], "a value")?);
                     self.half(var);
                     self.half(value);
+                } else {
+                    // A variable against a variable (the in-game trade's: the kind offered against the kind asked for).
+                    want(3)?;
+                    self.op("compare_var_to_var")?;
+                    let (var, other) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Read, Own, Scratch], "a variable")?);
+                    self.half(var);
+                    self.half(other);
                 }
                 self.op(jump)?;
                 self.bytes.push(condition);

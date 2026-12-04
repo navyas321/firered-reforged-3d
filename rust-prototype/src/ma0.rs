@@ -37,6 +37,7 @@ fn kind_of(all: &BattleData, id: &str, modern: bool) -> Result<battle::Species, 
         exp_yield: u32::from(n("expYield")),
         ev_yield: [n("evYield_HP"), n("evYield_Attack"), n("evYield_Defense"), n("evYield_Speed"), n("evYield_SpAttack"), n("evYield_SpDefense")],
         growth,
+        label: None,
     };
     if modern {
         kind.base = battle::modern_base(&name).ok_or_else(|| format!("{name}: not in Modern's table"))?;

@@ -248,6 +248,16 @@ pub fn gender_chip(p: &mut ChildSpawnerCommands, kit: &Kit, g: Gender) {
     .with_child(icon_image(kit, icon, t::SMALL_CHIP_H - t::SMALL_CHIP_PAD, t::ON_ACCENT));
 }
 
+/// FV-11: the word of a form beside the name ("ALOLAN"), in the type chips' shape.
+pub fn form_chip(p: &mut ChildSpawnerCommands, kit: &Kit, word: &str) {
+    p.spawn((
+        Node { height: px(t::TYPE_CHIP_H), padding: UiRect::horizontal(px(t::TYPE_CHIP_PAD)), align_items: AlignItems::Center, ..default() },
+        BackgroundColor(t::INK_SOFT),
+        round(t::TYPE_CHIP_H / 2.),
+    ))
+    .with_child(kit.text(t::TYPE_CHIP, word, t::on_colour(t::INK_SOFT)));
+}
+
 /// A type chip (FireRed's type index).
 pub fn type_chip(p: &mut ChildSpawnerCommands, kit: &Kit, ty: usize) {
     let colour = t::TYPE_COLOURS[ty.min(18)];

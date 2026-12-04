@@ -556,6 +556,14 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (169, "FUR COAT: its DEFENSE doubled against a hit (calculate_base_damage; data/abilities.ts furcoat)"),
     (81, "SNOW CLOAK: accuracy 3277/4096 at it in hail, no hail damage (accuracy_roll_with, weatherdamage; data/abilities.ts snowcloak)"),
     (207, "SURGE SURFER: speed doubled in ELECTRIC TERRAIN, which no move of this game makes: no effect (data/abilities.ts surgesurfer)"),
+    // FV-6d, the abilities of the Alolan forms (D-336, FV-6a to FV-6f): the same in both forms and under both rule sets, as they are
+    // FireRed's own or absent from it (no gate on `modern_abilities` but where the line says so).
+    (55, "HUSTLE: pokemon.c 2482-2483 (CalculateBaseDamage: the ATTACK x1.5), battle_script_commands.c 1073-1074 (accuracycheck: a physical move's accuracy x0.8); data/abilities.ts hustle"),
+    (82, "GLUTTONY: the stat-up and LANSAT berries eaten at half HP in place of a quarter (engine_items::normal; data/abilities.ts gluttony, berries' pinch threshold); FireRed has no GLUTTONY"),
+    (119, "FRISK: on coming in, each foe's held item is named (frisk; data/abilities.ts frisk onStart); FireRed has no FRISK"),
+    (130, "CURSED BODY: a damaging hit at it disables the move that hit, 3 in 10, none while the attacker has one disabled (cursed_body; data/abilities.ts cursedbody onDamagingHit); FireRed has no CURSED BODY"),
+    (143, "POISON TOUCH: a contact move of its holder poisons the target, 3 in 10 (ability_added_effects at MOVEEND_KINGSROCK_SHELLBELL; SHIELD DUST stops it as a secondary; data/abilities.ts poisontouch onSourceDamagingHit); FireRed has no POISON TOUCH"),
+    (221, "TANGLING HAIR: a contact hit at it lowers the attacker's SPEED by 1 (on_damage_ability_today; data/abilities.ts tanglinghair onDamagingHit)"),
     (53, "PICKUP: no battle read; battle_script_commands.c 9261-9287 (pickup, after a won battle: core State::pickup)"),
     (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
@@ -651,7 +659,7 @@ pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
     (52, "HYPER CUTTER", Forms::Same),
     (53, "PICKUP", Forms::Later(3)),
     (54, "TRUANT", Forms::Waiting),
-    (55, "HUSTLE", Forms::Waiting),
+    (55, "HUSTLE", Forms::Same),
     (56, "CUTE CHARM", Forms::Both),
     (57, "PLUS", Forms::Waiting),
     (58, "MINUS", Forms::Waiting),
@@ -1772,17 +1780,20 @@ fn told_percent(v: &serde_json::Value) -> u16 {
 /// today's form only (`modern_abilities`); the holder's ability gives the rows, `add_effects` applies them. STENCH
 /// (data/abilities.ts 4603-4619, onModifyMove): a flinch at 10% for every move that is not a status move. FireRed's STENCH
 /// adds nothing (no battle read: wild_encounter.c 340). Serene Grace and the abilities to come add their rows here.
-fn ability_added_effects(b: &Battle, r: &Run) -> Vec<(u8, u16)> {
+fn ability_added_effects(b: &Battle, data: &BattleData, r: &Run) -> Vec<(u8, u16)> {
     let mut out = Vec::new();
-    if !b.modern_abilities {
-        return out;
-    }
     let status_move = match battle::category(&r.move_id) {
         Some(c) => c == battle::Category::Status,
         None => r.mv.power == 0,
     };
-    if b.mons[r.actor].ability == 1 && !status_move {
+    if b.modern_abilities && b.mons[r.actor].ability == 1 && !status_move {
         out.push((8, 10)); // MOVE_EFFECT_FLINCH
+    }
+    // POISON TOUCH (data/abilities.ts poisontouch onSourceDamagingHit): a contact move poisons its target, 3 in 10; SHIELD DUST
+    // stops it as it stops a secondary (set_move_effect).
+    let contact = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT"));
+    if b.mons[r.actor].ability == 143 && contact && !status_move {
+        out.push((2, 30)); // MOVE_EFFECT_POISON
     }
     out
 }
@@ -1800,8 +1811,8 @@ fn carries(r: &Run, effect: u8) -> bool {
 /// later in this hit (the held KING'S ROCK) sees it; it is rolled again on the next hit of a multi-hit move. Each is the simulator's secondary roll (random(100) below the
 /// chance); the effect is set as a secondary (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that
 /// already moved leave it). Called where the move's damage was done, at MOVEEND_KINGSROCK_SHELLBELL.
-fn add_effects(b: &mut Battle, r: &mut Run) -> Result<(), String> {
-    for (effect, chance) in ability_added_effects(b, r) {
+fn add_effects(b: &mut Battle, data: &BattleData, r: &mut Run) -> Result<(), String> {
+    for (effect, chance) in ability_added_effects(b, data, r) {
         if carries(r, effect) {
             continue;
         }
@@ -1809,7 +1820,14 @@ fn add_effects(b: &mut Battle, r: &mut Run) -> Result<(), String> {
         if b.rng.told("secondary", told_percent) % 100 < chance {
             let (eff, scr, chooser, own) = (r.eff, r.scr, r.chooser, r.effect);
             r.effect = effect;
-            set_move_effect(b, r, false, false)?;
+            let then = set_move_effect(b, r, false, false)?;
+            // A status the ability gives says so (POISON TOUCH's "was poisoned!"): its script, run with this move's battlers.
+            if let (2, Then::Call(label) | Then::Goto(label)) = (effect, then) {
+                let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+                (s.foe, s.eff, s.scr, s.chooser, s.move_id) = (r.foe, r.eff, r.scr, r.chooser, r.move_id.clone());
+                s.pc = *data.labels.get(label).ok_or_else(|| format!("no label {label}"))?;
+                interpret(b, data, s, 0)?;
+            }
             (r.eff, r.scr, r.chooser, r.effect) = (eff, scr, chooser, own);
         }
     }
@@ -1826,6 +1844,10 @@ fn add_effects(b: &mut Battle, r: &mut Run) -> Result<(), String> {
 fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&'static str> {
     let (a, t) = (r.actor, r.foe);
     let contact = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT"));
+    // CURSED BODY (an added ability): any damaging hit, contact or not.
+    if b.mons[t].ability == 130 && r.out.result & NO_EFFECT == 0 && b.mons[a].hp != 0 && !r.self_hit && r.damaged[t] {
+        cursed_body(b, data, r);
+    }
     let holds = r.out.result & NO_EFFECT == 0
         && b.mons[a].hp != 0
         && !r.self_hit
@@ -1833,6 +1855,13 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
         && contact;
     if !holds {
         return None;
+    }
+    // TANGLING HAIR (data/abilities.ts tanglinghair onDamagingHit): no roll; the attacker's SPEED down one, as a stat change it is
+    // given (CLEAR BODY, MIST and the rest stop it as they stop any). Under both rule sets: an Alolan form already owned keeps it (FV-6f).
+    if b.mons[t].ability == 221 {
+        r.effect = 24 | AFFECTS_USER; // MOVE_EFFECT_SPD_MINUS_1
+        record_ability(b, t, 221);
+        return Some("BattleScript_ApplySecondaryEffect");
     }
     if b.modern_abilities {
         return on_damage_ability_today(b, data, r);
@@ -1867,6 +1896,33 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
         _ => return None,
     };
     give_by_ability(b, r, effect)
+}
+
+/// CURSED BODY (data/abilities.ts cursedbody onDamagingHit, today's form): a damaging hit at its holder disables the move that hit
+/// the holder for 3 in 10, unless a move of the attacker is disabled already, or the move is STRUGGLE or has no PP left; the
+/// disabling lasts as DISABLE's does (`disablelastusedattack`), with its line.
+fn cursed_body(b: &mut Battle, data: &BattleData, r: &mut Run) {
+    let (a, t) = (r.actor, r.foe);
+    if b.disabled_move[a].is_some() || r.move_id == battle::STRUGGLE || !chance_roll(b, "onDamagingHit:3/10", 3, 10) {
+        return;
+    }
+    let Some(slot) = b.mons[a].moves.iter().position(|m| *m == r.move_id) else { return };
+    if b.mons[a].pp[slot] == 0 {
+        return;
+    }
+    b.disabled_move[a] = Some(r.move_id.clone());
+    b.disable_timer[a] = if b.modern_details {
+        4
+    } else {
+        let n = b.rng.told("durationCallback:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+        (n & 3) as u8 + 2
+    };
+    record_ability(b, t, 130);
+    r.buff1 = data.move_names.get(&r.move_id).cloned().unwrap_or_else(|| r.move_id.trim_start_matches("MOVE_").replace('_', " "));
+    let foe = r.foe;
+    r.foe = a;
+    let _ = say(b, data, "STRINGID_PKMNMOVEWASDISABLED", r);
+    r.foe = foe;
 }
 
 /// The status a contact ability gives its user, by the effect's byte: AFFECTS_USER and the ability's marker, the
@@ -3138,7 +3194,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         // (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that already moved leave it).
                         r.added_flinch = false;
                         if had_effect && move_damage != 0 && r.out.damage != 0 && r.damaged[r.foe] && r.foe != actor {
-                            add_effects(b, &mut r)?;
+                            add_effects(b, data, &mut r)?;
                         }
                         // Today's rules: a move that carries a flinch already (its own, or one an ability added above) is given none by the
                         // KING'S ROCK (items.ts 3232).
@@ -3735,7 +3791,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     target.stages[6] = 6;
                 }
                 let powder = built_held(b, data, r.foe);
-                if !battle::accuracy_roll_held(&r.mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref()) {
+                let hustle = b.mons[actor].ability == 55 && battle::is_physical(b.split, &r.mv);
+                if !battle::accuracy_roll_hustle(&r.mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), hustle) {
                     r.out.result |= MISSED;
                     // gBattleCommunication[MISS_TYPE] (battle_script_commands.c 1094-1100): in a double battle a miss of a move that hits
                     // both foes or all three others says B_MSG_AVOIDED_ATK, "X avoided the attack!" (its own roll for each target).
@@ -6743,6 +6800,7 @@ pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     }
     intimidate(b, data)?;
     trace(b, data)?;
+    frisk(b, data)?;
     // Then ITEMEFFECT_ON_SWITCH_IN for each battler in the same order (battle_main.c 2893-2898, D-275).
     for &side in &order {
         items_switch_in(b, data, side)?;
@@ -6815,6 +6873,7 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
     if acts {
         intimidate(b, data)?;
         trace(b, data)?;
+        frisk(b, data)?;
     }
     // Cmd_switchineffects: then ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN) for the one switched in (D-275).
     items_switch_in(b, data, side)
@@ -6844,6 +6903,31 @@ fn on_switch_in(b: &mut Battle, side: usize) {
     if b.mons[side].ability == 36 {
         b.mons[side].status3 |= STATUS3_TRACE;
     }
+    // FRISK (an added ability; data/abilities.ts frisk onStart): marked as it comes in.
+    if b.mons[side].ability == 119 {
+        b.mons[side].status3 |= STATUS3_FRISK;
+    }
+}
+
+/// FRISK's mark (a bit of status3 no FireRed effect uses).
+const STATUS3_FRISK: u32 = 1 << 28;
+
+/// FRISK (data/abilities.ts frisk onStart): a marked holder names each foe's held item as it comes in ("X frisked Y and found
+/// its ITEM!"); a foe with none is not named. Run where TRACE is.
+fn frisk(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 119 && b.mons[i].status3 & STATUS3_FRISK != 0) {
+        b.mons[holder].status3 &= !STATUS3_FRISK;
+        let foes: &[usize] = if b.double { &[0, 2] } else { &[0] };
+        let found: Vec<usize> = foes.iter().map(|&flank| (battle::side_of(holder) ^ 1) + flank).filter(|&t| b.mons[t].hp != 0 && b.mons[t].held_item.is_some()).collect();
+        for t in found {
+            let mut r = script_run(data, "BattleScript_TraceActivates", holder, 0)?;
+            r.foe = t;
+            let item = &b.mons[t].held_item_name;
+            r.last_item = if item.is_empty() { b.mons[t].held_item.clone().unwrap_or_default().trim_start_matches("ITEM_").replace('_', " ") } else { item.clone() };
+            say(b, data, "STRINGID_MODERN_FRISK", &r)?;
+        }
+    }
+    Ok(())
 }
 
 /// STATUS3_TRACE (include/constants/battle.h 153).
@@ -13717,7 +13801,7 @@ mod tests {
             let w = want(id);
             assert_eq!((mv.power, mv.accuracy, mv.pp, mv.move_type), (w.0, w.1, w.2, w.3), "{id}");
         }
-        for s in &dm.species {
+        for s in dm.species.iter().filter(|s| s.label.is_none()) {
             let b: Vec<u16> = table["species"][format!("SPECIES_{}", s.name.to_ascii_uppercase())]["base_stats"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u16).collect();
             assert_eq!(s.base.to_vec(), b, "{}", s.name);
         }
@@ -13873,7 +13957,14 @@ mod tests {
                 *kinds.entry(a.to_string()).or_default() += 1;
             }
         }
-        let built = |name: &str| all.abilities.iter().position(|a| a == name).is_some_and(|i| ABILITIES_WHOLE.iter().any(|(id, _)| usize::from(*id) == i));
+        // An added ability has its number from Modern's table (the battle data holds them under MODERN BATTLES only).
+        let number = |name: &str| {
+            all.abilities.iter().position(|a| a == name).or_else(|| {
+                let table = battle::modern_table()["added_abilities"].as_object()?;
+                table.values().find(|a| format!("ABILITY_{}", a["name"].as_str().unwrap_or("").to_uppercase().replace([' ', '-'], "_")) == name)?["num"].as_u64().map(|n| n as usize)
+            })
+        };
+        let built = |name: &str| number(name).is_some_and(|i| ABILITIES_WHOLE.iter().any(|(id, _)| usize::from(*id) == i));
         let mut left: Vec<_> = kinds.iter().filter(|(a, _)| *a != "ABILITY_NONE" && !built(a)).collect();
         left.sort_by_key(|(a, n)| (!released.contains(*a), std::cmp::Reverse(**n)));
         let released_left = left.iter().filter(|(a, _)| released.contains(*a)).count();
@@ -14280,5 +14371,161 @@ mod tests {
         assert!(off.is_empty(), "off the engine: {off:?}");
         let named = missing(&all, "MOVE_TACKLE", &["attackcanceler"]);
         assert!(named.iter().any(|c| c.starts_with("accuracycheck")), "{named:?}");
+    }
+
+    /// FV-6d: the Alolan forms' abilities act in a battle, whichever rule set it follows (FV-6f: one already owned keeps it).
+    /// TANGLING HAIR lowers a contact attacker's SPEED, and says so; none for a move without contact.
+    #[test]
+    fn tangling_hair_lowers_the_speed_of_a_contact_attacker() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let go = |m: &str| {
+                let mut b = Battle::new(&d, 1);
+                b.flags = 3;
+                b.modern_abilities = modern;
+                b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+                b.mons[0].ability = 0;
+                b.mons[1] = mon(&d, "Diglett_Alola", 20, &["MOVE_GROWL"], &all);
+                b.mons[1].ability = 221;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &all, 0, false, serde_json::json!({})).unwrap();
+                b
+            };
+            let b = go("MOVE_TACKLE");
+            assert_eq!(b.mons[0].stages[2], 5, "SPEED one down (modern {modern}): {:?}", b.log);
+            assert!(b.log.iter().any(|l| l.contains("SPEED fell")), "{:?}", b.log);
+            assert_eq!(go("MOVE_EMBER").mons[0].stages[2], 6, "no contact, no change");
+        }
+    }
+
+    /// FV-6d: POISON TOUCH poisons the target of its holder's contact move, 3 in 10 (the roll below 30 of 100), and SHIELD DUST stops it.
+    #[test]
+    fn poison_touch_poisons_on_contact_at_three_in_ten() {
+        let (d, all) = data();
+        let go = |m: &str, roll: u16, shield: bool| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Grimer_Alola", 20, &[m], &all);
+            b.mons[0].ability = 143;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = if shield { 19 } else { 0 };
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            told_move(&mut b, &all, 0, false, serde_json::json!({ "secondary": roll })).unwrap();
+            b
+        };
+        let b = go("MOVE_TACKLE", 29, false);
+        assert_ne!(b.mons[1].status & (1 << 3), 0, "poisoned at the roll 29: {:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("was poisoned")), "{:?}", b.log);
+        assert_eq!(go("MOVE_TACKLE", 30, false).mons[1].status, 0, "not at 30");
+        assert_eq!(go("MOVE_EMBER", 0, false).mons[1].status & (1 << 3), 0, "no contact, no poison");
+        assert_eq!(go("MOVE_TACKLE", 0, true).mons[1].status, 0, "SHIELD DUST stops it");
+    }
+
+    /// FV-6d: CURSED BODY disables the move that hit its holder, 3 in 10, contact or not, and not again while one is disabled.
+    #[test]
+    fn cursed_body_disables_the_move_that_hit_it() {
+        let (d, all) = data();
+        let go = |m: &str, roll: u16| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m, "MOVE_GROWL"], &all);
+            b.mons[0].ability = 0;
+            b.mons[1] = mon(&d, "Marowak_Alola", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 130;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            told_move(&mut b, &all, 0, false, serde_json::json!({ "onDamagingHit:3/10": roll, "durationCallback:2-6": 3 })).unwrap();
+            b
+        };
+        let b = go("MOVE_EMBER", 2);
+        assert_eq!(b.disabled_move[0].as_deref(), Some("MOVE_EMBER"), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("EMBER") && l.contains("disabled")), "{:?}", b.log);
+        assert_eq!(go("MOVE_EMBER", 3).disabled_move[0], None, "not at 3 of 10");
+        assert_eq!(go("MOVE_GROWL", 0).disabled_move[0], None, "a move that did no damage");
+    }
+
+    /// FV-6d: FRISK names each foe's held item as its holder comes in, and nothing for a foe with none.
+    #[test]
+    fn frisk_names_the_foes_item_on_coming_in() {
+        let (d, all) = data();
+        let go = |item: bool| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Exeggutor_Alola", 40, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = 119;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            if item {
+                b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
+                b.mons[1].held_item_name = "ORAN BERRY".into();
+            }
+            battle_start(&mut b, &all).unwrap();
+            b.log
+        };
+        assert!(go(true).iter().any(|l| l == "EXEGGUTOR frisked Foe PIDGEY
+and found its ORAN BERRY!"), "{:?}", go(true));
+        assert!(!go(false).iter().any(|l| l.contains("frisked")));
+    }
+
+    /// FV-6d: GLUTTONY eats a quarter-HP berry at half HP.
+    #[test]
+    fn gluttony_eats_the_pinch_berries_at_half_hp() {
+        let (d, all) = data();
+        let core = crate::core::Data::source();
+        let liechi = crate::engine_items::held(&core, "ITEM_LIECHI_BERRY").unwrap();
+        let go = |ability: u8, hp: u16| {
+            let mut m = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+            m.ability = ability;
+            m.stats[0] = 100;
+            m.hp = hp;
+            crate::engine_items::normal(&mut m, &liechi, false, |_| 35, |_| false).is_some()
+        };
+        assert!(go(82, 50) && !go(0, 50), "at half HP only the GLUTTONY holder eats it");
+        assert!(go(0, 25) && go(82, 25), "at a quarter both do");
+        assert!(!go(82, 51));
+    }
+
+    /// FV-6d: HUSTLE, FireRed's own: half again the ATTACK of a physical move, and its accuracy at 80 in 100.
+    #[test]
+    fn hustle_raises_the_attack_and_lowers_the_accuracy() {
+        let (d, all) = data();
+        let plain = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        let mut hustler = plain.clone();
+        hustler.ability = 55;
+        let foe = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        let (a, b) = (battle::base_damage_in(&plain, &foe, 40, 0, false, true, 0, false), battle::base_damage_in(&hustler, &foe, 40, 0, false, true, 0, false));
+        assert!(b > a, "{a} {b}");
+        let tackle = &d.moves["MOVE_TACKLE"];
+        let hits = |hustle: bool| {
+            let mut rng = battle::Rng { state: 7, calls: 0 };
+            (0..4000).filter(|_| battle::accuracy_roll_hustle(tackle, 1, 3, &plain, &foe, &mut rng, 0, None, hustle)).count()
+        };
+        let (full, slow) = (hits(false), hits(true));
+        assert!(full > slow + 400, "{full} {slow}");
+    }
+
+    /// FV-6, FV-7, V2 (real path): a Pokemon of an Alolan form, made as a trade makes it, enters a battle with its form's own
+    /// ability (the bit of its personality value picks the second: TANGLING HAIR), and the ability acts on the foe's contact move.
+    #[test]
+    fn an_alolan_pokemon_battles_with_its_form_s_ability() {
+        let (d, all) = data();
+        let core = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 5, calls: 0 };
+        let diglett = core.ids["SPECIES_DIGLETT"];
+        let mut p = crate::core::Pokemon::create_form(&core, &mut rng, diglett, crate::forms::ALOLAN, 20, 31, Some(0x1A2B3C01), crate::core::OtId::Player, 12345).unwrap();
+        p.ability_num = 1;
+        let me = battle::Mon::from_pokemon(&d, &core, &p).unwrap();
+        assert_eq!(me.ability, 221, "the second of the form's two, TANGLING HAIR");
+        assert_eq!(me.name, "Diglett", "its kind's name");
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        b.mons[0].ability = 0;
+        b.mons[1] = me;
+        b.mons[1].stats[0] = 999;
+        b.mons[1].hp = 999;
+        told_move(&mut b, &all, 0, false, serde_json::json!({})).unwrap();
+        assert_eq!(b.mons[0].stages[2], 5, "the Alolan DIGLETT's ability lowered the attacker's SPEED: {:?}", b.log);
     }
 }

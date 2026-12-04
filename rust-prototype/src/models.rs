@@ -202,7 +202,17 @@ pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: 
         .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
         .map_or_else(|| format!("#{species}"), |(k, _)| firered_native_prototype::battle::kind_key_of(k.trim_start_matches("SPECIES_")))
 }
+/// FV-10: the model key of a kind's form: the kind's key and `_alola` for an Alolan form (`forms::Row::key`).
+pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, species: u16, form: u8) -> String {
+    let key = species_key(data, species);
+    if form == firered_native_prototype::forms::ALOLAN { format!("{key}_alola") } else { key }
+}
 impl Catalog {
+    /// A model's entry: the key's own, else (a form whose model is not imported yet: `rattata_alola`) its kind's, so the form is
+    /// drawn as the kind until its own model is there.
+    fn entry(&self, key: &str) -> Option<&Model> {
+        self.0.get(key).or_else(|| key.strip_suffix("_alola").and_then(|kind| self.0.get(kind)))
+    }
     /// Every imported Pokémon, in Pokédex order (the look report's list).
     pub(super) fn pokemon_keys(&self) -> Vec<String> {
         let mut keys: Vec<(u16, String)> = self.0.iter().filter(|(_, m)| m.dex > 0).map(|(k, m)| (m.dex, k.clone())).collect();
@@ -211,35 +221,35 @@ impl Catalog {
     }
     /// Drawn height in metres (1 when unknown).
     pub(super) fn height(&self, key: &str) -> f32 {
-        self.0.get(key).map_or(1., |m| m.height)
+        self.entry(key).map_or(1., |m| m.height)
     }
     /// Length of the kind's Idle clip in seconds.
     pub(super) fn idle_seconds(&self, key: &str) -> f32 {
-        self.0.get(key).map_or(1.4, |m| m.idle_s)
+        self.entry(key).map_or(1.4, |m| m.idle_s)
     }
     /// How high the kind usually floats, in metres (0 on the ground).
     pub(super) fn float_height(&self, key: &str) -> f32 {
-        self.0.get(key).map_or(0., |m| m.float_m)
+        self.entry(key).map_or(0., |m| m.float_m)
     }
     /// FT-9: the kind's turning envelope (radius, lowest, highest; metres, at the size it is drawn), when the import wrote it.
     pub(super) fn turn_envelope(&self, key: &str) -> Option<(f32, f32, f32)> {
-        self.0.get(key).and_then(|m| m.turn.map(|(r, lo, hi)| (r * m.scale, lo * m.scale, hi * m.scale)))
+        self.entry(key).and_then(|m| m.turn.map(|(r, lo, hi)| (r * m.scale, lo * m.scale, hi * m.scale)))
     }
     /// FT-8: the moment of the kind's Idle clip a portrait holds, in seconds (0 when the import did not say).
     pub(super) fn portrait_s(&self, key: &str) -> f32 {
-        self.0.get(key).map_or(0., |m| m.portrait_s)
+        self.entry(key).map_or(0., |m| m.portrait_s)
     }
     /// Roaming, it idles with Let's Go's field idle (not the battle one), and how high it floats in it.
     pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
-        self.0.get(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
+        self.entry(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
     }
     /// A thing's longest side in metres at its own size (0 when the import did not say).
     pub(super) fn extent(&self, key: &str) -> f32 {
-        self.0.get(key).map_or(0., |m| m.extent)
+        self.entry(key).map_or(0., |m| m.extent)
     }
     /// A thing's own width, height and depth in metres (zero when the import did not say).
     pub(super) fn size(&self, key: &str) -> Vec3 {
-        self.0.get(key).map_or(Vec3::ZERO, |m| m.size)
+        self.entry(key).map_or(Vec3::ZERO, |m| m.size)
     }
     pub(super) fn scene(&self, key: &str) -> Handle<Scene> {
         load_glb(&self.1, GltfAssetLabel::Scene(0).from_asset(self.path(key)))
@@ -247,7 +257,7 @@ impl Catalog {
     /// The model file's asset path. Every caller checks `has` first or takes the key from the catalog; a
     /// kind it does not hold gets a file that is not there, so it is not drawn (the game goes on).
     pub(super) fn path(&self, key: &str) -> String {
-        match self.0.get(key) {
+        match self.entry(key) {
             Some(m) => m.path.clone(),
             None => {
                 warn!("no model for {key}");
@@ -261,7 +271,7 @@ impl Catalog {
     /// How a roaming Pokémon with this model gets around (BL-2866), at its base-Speed pace (D-17).
     pub(super) fn movement(&self, key: &str) -> Option<firered_native_prototype::roam::Movement> {
         use firered_native_prototype::roam::Movement;
-        let m = self.0.get(key)?;
+        let m = self.entry(key)?;
         let speed = m.roam_speed.clamp(1.2, 2.2);
         Some(match m.moves.as_str() {
             "hop" => Movement::Hop(speed),
@@ -271,19 +281,19 @@ impl Catalog {
     }
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
-        self.0.contains_key(key)
+        self.entry(key).is_some()
     }
     /// Where the model's Throw clip lets the ball go (seconds into it); None for a model with no Throw clip.
     pub(super) fn throw_release(&self, key: &str) -> Option<f32> {
-        self.0.get(key).and_then(|m| m.throw_release)
+        self.entry(key).and_then(|m| m.throw_release)
     }
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
-        self.0.get(key).map_or(0, |m| m.dex)
+        self.entry(key).map_or(0, |m| m.dex)
     }
     /// RD-1: the kind can be ridden (the importer read it from the made files; nothing is listed here).
     pub(super) fn rideable(&self, key: &str) -> bool {
-        self.0.get(key).is_some_and(|m| m.rideable)
+        self.entry(key).is_some_and(|m| m.rideable)
     }
     /// RD-1: the Pokemon of Pokedex number `dex` as a mount for the land, if its made model carries the riding motions and the
     /// files do not make it a water rider (the manifest's `rideable` and `ride_medium`): the model's key, the Mount (its speed from the
@@ -294,14 +304,14 @@ impl Catalog {
     }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
-        self.0.get(key).map_or([0.; 2], |m| m.ride_s)
+        self.entry(key).map_or([0.; 2], |m| m.ride_s)
     }
     /// RD-6 (amended): the rider is never scaled; the MOUNT is drawn at the size its rider motions were made for, its own native
     /// size (the importer's `ride_scale` is drawn over native, so the factor is its inverse). Returns that factor for the mount and
     /// how high the rider's origin goes: the mount's raise at that factor, less his own raise, so the motions (made in the mount's
     /// root space) put him where Let's Go does.
     pub(super) fn rider_place(&self, kind: &str, rider: &str) -> Option<(f32, f32)> {
-        let (k, r) = (self.0.get(kind)?, self.0.get(rider)?);
+        let (k, r) = (self.entry(kind)?, self.entry(rider)?);
         let mount = 1. / k.ride_scale;
         Some((mount, mount * k.lift_m - r.lift_m))
     }
@@ -2316,7 +2326,7 @@ mod tests {
         let core = firered_native_prototype::core::Data::source();
         let battle = firered_native_prototype::battle::Data::source();
         let mut ids = std::collections::BTreeSet::new();
-        for kind in &battle.species {
+        for kind in battle.species.iter().filter(|s| s.label.is_none()) {
             let id = core.ids[&format!("SPECIES_{}", kind.name.to_ascii_uppercase())];
             assert_eq!(kind_key_of(&kind.name), super::species_key(&core, id), "{}", kind.name);
             ids.insert(id);
