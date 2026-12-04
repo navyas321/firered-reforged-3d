@@ -265,6 +265,12 @@ impl Team {
         self.waiting.clear();
         self.evolve = None;
     }
+    /// FLY's map was left with B (CB2_ReturnToPartyMenuFromFlyMap, region_map.c FreeFlyMap): the party menu again, the cursor on the
+    /// Pokemon whose FLY it was.
+    pub fn reopen_at(&mut self, slot: usize) {
+        self.open_at(false);
+        self.cursor = slot;
+    }
     fn close(&mut self) {
         self.open = false;
         self.picked = None;

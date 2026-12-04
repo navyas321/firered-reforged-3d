@@ -1438,6 +1438,13 @@ pub(super) fn update(
                 let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
                 transform.translation = at + Vec3::Y * 0.025;
                 transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                // FLY: under RED as the bird that carries him, up and away and back down at the landing; the Pokemon's own walking
+                // clip plays while it rises (the imported motions hold no flying clip), so its model is what rises.
+                if let Some(h) = fx.bird {
+                    transform.translation = s.displayed + Vec3::Y * (0.025 + h);
+                    transform.rotation = Quat::from_rotation_y(face.x.atan2(face.z));
+                    root.action = Some((1, now + 1.));
+                }
                 transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
                 if pose.attack && !root.attacked && root.ready {
                     root.attacked = true;

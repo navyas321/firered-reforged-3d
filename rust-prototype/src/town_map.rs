@@ -9,8 +9,8 @@
 //! region_map_layout_kanto.h LAYER_MAP (22 by 15); tools/import_world.py writes it, and the flags and heal locations, to
 //! data/world.json.
 //!
-//! The picture of FireRed's own map (the graphics/region_map tiles) is not drawn: the symbol table of the player's file has no
-//! region-map statics, so the importer cannot find the tiles. The screen draws the same grid as plain blocks.
+//! The picture of FireRed's own map (the graphics/region_map tiles) comes from the player's file (import_battle_art.py town_map_art, found by
+//! the symbol map's sTopBar_Pal to sKanto_Tilemap); the screen draws plain blocks of the same grid where the file's pictures are not there.
 use crate::escape::Destination;
 use crate::{Cell, World};
 use serde::Deserialize;

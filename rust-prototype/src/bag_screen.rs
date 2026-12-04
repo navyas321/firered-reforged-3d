@@ -219,7 +219,7 @@ fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, 
     match firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) {
         Ok(dest) => {
             let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
-            escape.begin(super::escape_scene::Begin { dest, line: Some(line) });
+            escape.begin(super::escape_scene::Begin { dest, line: Some(line), fly: false });
             true
         }
         Err(_) => false,

@@ -1,12 +1,13 @@
 //! The town map screen (0.15.0 R-8): the Kanto map FireRed's wall maps show (`special ShowTownMap`, field_specials.c 182-186,
 //! region_map.c InitRegionMapWithExitCB) and the map FLY chooses on (Task_FlyMap, region_map.c 3880-4000). The rules are
-//! town_map.rs. The picture is ours: FireRed's own region map tiles are not in the files the importer can read, so the same
-//! 22 by 15 grid of map sections is drawn as plain blocks (green: a town visited, red: not visited, tan: a route, blue: sea), with
-//! the name of the section under the cursor and a gold mark on the section the player is in.
+//! town_map.rs. The picture is FireRed's own, read from the player's file (import_battle_art.py town_map_art: assets/battle/town_map.png,
+//! the cursor's two frames and the player's icon), three times the GBA's size, each pixel sharp. Without it (the files were added before this
+//! picture was) the same 22 by 15 grid of map sections is drawn as plain blocks (green: a town visited, red: not visited, tan: a route,
+//! blue: sea). The name of the section under the cursor is under the picture.
 //!
-//! Wall map: B or A closes it and the script goes on (`waitstate`). FLY: A on a visited town starts the field move's scene and the
-//! escape effect to the town's heal location (field.fx and field.dig, as DIG does); on a town not visited A does nothing, as in
-//! FireRed. B leaves the map with nothing used up (FireRed goes back to the party menu; here the field is free again).
+//! Wall map: B or A closes it and the script goes on (`waitstate`). FLY: A on a visited town starts FLY's scene (the Pokemon comes out
+//! and carries RED up and away, the landing at the town's heal location: field.fx and field.dig, escape_scene.rs); on a town not visited A does nothing, as in
+//! FireRed. B leaves the map with nothing used up and goes back to the party menu, as FireRed does (FreeFlyMap).
 use super::persistence;
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, Kit};
@@ -17,6 +18,14 @@ use bevy::prelude::*;
 use firered_native_prototype::town_map::{self, Kind};
 
 const CELL: f32 = 28.;
+/// FireRed's picture is 240 by 160 pixels of the GBA; it is drawn three times as large, each pixel a sharp block.
+const SCALE: f32 = 3.;
+const PICTURE: &str = "battle/town_map.png";
+
+/// Whether the player's file gave the region map's pictures (the importer's town_map_art): without them the plain blocks are drawn.
+fn has_picture() -> bool {
+    super::models::asset_root().join(PICTURE).is_file()
+}
 
 #[derive(Resource, Default)]
 pub(super) struct TownMapScreen {
@@ -50,6 +59,7 @@ pub(super) fn controls(
     session: Res<persistence::Session>,
     mut s: ResMut<Simulation>,
     mut field: ResMut<field_screen::Field>,
+    mut team: ResMut<super::team_screen::Team>,
 ) {
     screen.just_closed = false;
     if !screen.open {
@@ -98,8 +108,10 @@ pub(super) fn controls(
         return;
     }
     if pressed(&[KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape]) {
-        if screen.fly.is_some() {
+        if let Some(slot) = screen.fly {
+            // Back to the party menu as FireRed does (FreeFlyMap: CB2_ReturnToPartyMenuFromFlyMap).
             s.game.script_locked = false;
+            team.reopen_at(slot);
         }
         close(&mut screen, &mut field, &mut hand);
         return;
@@ -121,7 +133,7 @@ pub(super) fn controls(
                 };
                 let target = s.game.position.offset(s.game.facing);
                 let move_id = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::FLY);
-                field.fx = Some(field_screen::FieldMoveFx::new(slot, mon.species, move_id, target));
+                field.fx = Some(field_screen::FieldMoveFx::flying(slot, mon.species, move_id, target));
                 field.dig = Some(dest);
                 close(&mut screen, &mut field, &mut hand);
             }
@@ -150,6 +162,8 @@ pub(super) fn draw(
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
+    server: Res<AssetServer>,
+    time: Res<Time>,
 ) {
     let screen = &mut *screen;
     if !screen.open {
@@ -165,7 +179,10 @@ pub(super) fn draw(
     let kinds: Vec<Vec<Kind>> = map.grid.iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
     let here = town_map::section_of(&s.world, &s.game.map).map(str::to_string);
     let pad_ui = pad.shows_pad();
-    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?}", screen.cursor);
+    let picture = has_picture();
+    // The cursor's two frames, 20 game frames each (sAnim_MapCursor).
+    let blink = if picture { (time.elapsed_secs() * 3.) as u32 % 2 } else { 0 };
+    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink}", screen.cursor);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -195,6 +212,21 @@ pub(super) fn draw(
             parts::screen_backdrop(root);
             parts::header(root, &kit, accent, Icon::Place, if fly { "FLY: WHERE TO?" } else { "TOWN MAP" }, |_| {});
             root.spawn(Node { flex_grow: 1., padding: UiRect::all(px(t::MARGIN)), justify_content: JustifyContent::Center, align_items: AlignItems::Start, ..default() }).with_children(|body| {
+                if picture {
+                    // FireRed's own map, the cursor and the player's icon where CreateMapCursor and CreatePlayerIcon put them: a sprite's
+                    // centre is 8 * x + 36 pixels, so its 16 by 16 corner is 8 * x + 28.
+                    let at = |x: i32, y: i32| (px((8. * x as f32 + 28.) * SCALE), px((8. * y as f32 + 28.) * SCALE));
+                    body.spawn((ImageNode::new(server.load(PICTURE)), Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() })).with_children(|p| {
+                        if let Some(sec) = here.as_deref() {
+                            if let Some((hx, hy)) = map.cell_of(sec) {
+                                let (left, top) = at(hx, hy);
+                                p.spawn((ImageNode::new(server.load("battle/town_map_player_red.png")), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
+                            }
+                        }
+                        let (left, top) = at(cx, cy);
+                        p.spawn((ImageNode::new(server.load(format!("battle/town_map_cursor_{blink}.png"))), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
+                    });
+                } else {
                 parts::panel(body, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, ..default() }, |p| {
                     for (y, row) in map.grid.iter().enumerate() {
                         p.spawn(Node { flex_direction: FlexDirection::Row, ..default() }).with_children(|r| {
@@ -209,6 +241,7 @@ pub(super) fn draw(
                         });
                     }
                 });
+                }
             });
             parts::help_line(root, &kit, &line);
             let mut items = vec![(back, "BACK")];

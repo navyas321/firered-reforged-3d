@@ -1890,6 +1890,10 @@ pub(super) struct FieldMoveFx {
     pub target: firered_native_prototype::Cell,
     pub frames: u32,
     released: bool,
+    /// FLY: the Pokemon stays out and carries RED (escape_scene.rs); `frames` stops at the end of its coming out.
+    pub flying: bool,
+    /// The height in tiles of the Pokemon carrying RED up and away (and down again), None while it stands beside him.
+    pub bird: Option<f32>,
 }
 
 /// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
@@ -1992,7 +1996,11 @@ fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Se
 impl FieldMoveFx {
     /// The scene's first frame for the Pokemon of party slot `slot` (a kind `species`) working `move_id` on `target`.
     pub(super) fn new(slot: usize, species: u16, move_id: u16, target: firered_native_prototype::Cell) -> Self {
-        Self { slot, species, move_id, target, frames: 0, released: false }
+        Self { slot, species, move_id, target, frames: 0, released: false, flying: false, bird: None }
+    }
+    /// FLY's scene: the same coming out, then the Pokemon stays and takes RED away.
+    pub(super) fn flying(slot: usize, species: u16, move_id: u16, target: firered_native_prototype::Cell) -> Self {
+        Self { flying: true, ..Self::new(slot, species, move_id, target) }
     }
 }
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
@@ -2181,7 +2189,10 @@ pub(super) fn update(
             let (selected, hold) = (field.selected, field.hold);
             field.pc.tick();
             field.teleporter.tick();
-            if let Some(fx) = field.fx.as_mut() {
+            if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
+                // FLY: out and standing; the escape scene ends it (escape_scene.rs).
+                fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
+            } else if let Some(fx) = field.fx.as_mut() {
                 fx.frames += 1;
                 if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on.
@@ -2868,6 +2879,8 @@ pub(super) fn update(
                                 target: simulation.game.position.offset(simulation.game.facing),
                                 frames: 0,
                                 released: false,
+                                flying: false,
+                                bird: None,
                             });
                         }
                     }

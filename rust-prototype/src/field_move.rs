@@ -73,6 +73,9 @@ pub const RELEASE: u32 = 62;
 pub const BACK_AT: u32 = 96;
 pub const BACK: u32 = 24;
 pub const END: u32 = BACK_AT + BACK;
+/// FLY (fldeff FLY_OUT: FlyOutFieldEffect_FieldMovePose, _ShowMon, _BirdLeaveBall, field_effect.c 3200-3290): the frame the Pokemon is out
+/// and the bird sets off with RED (the scene of fly_scene.rs); the Pokemon stays out from here, it does not go back.
+pub const FLY_OUT_FRAMES: u32 = 40;
 
 /// How the Pokemon stands at a frame of the scene: how large it is (0 inside the ball) and whether its attack plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
