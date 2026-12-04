@@ -123,7 +123,7 @@ def walk(fm, hj, top, path, ledge_cells):
     for p in pts:
         i, j = int(math.floor((p[0] + 0.5) * res)), int(math.floor((p[1] + 0.5) * res))
         if 0 <= j < len(top) and 0 <= i < len(top[0]) and top[j][i] is not None:
-            d = top[j][i] - ground(*p)
+            d = top[j][i] - ground((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)      # R24: the drawn ground's sample against the ground at that sample's own place (not at the player's, up to half a sample away on a steep slope)
             if d > UNDER:
                 under += 1
                 worst_under = max(worst_under, d)

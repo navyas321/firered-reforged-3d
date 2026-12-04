@@ -1275,7 +1275,13 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
 fn floor_height(own_clamped: f32, beyond: Option<f32>) -> f32 {
     beyond.map_or(own_clamped, |b| b.min(own_clamped))
 }
+fn skip(what: &str) -> bool {
+    std::env::var("FR3D_SKIP").is_ok_and(|v| v.split(',').any(|s| s == what))
+}
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+    if skip("floor") {
+        return;
+    }
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
@@ -2596,7 +2602,7 @@ pub(super) fn rebuild(
             TAG.with(|t| t.set(0));
         }
     }
-    if !inside {
+    if !inside && !skip("border") {
         spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
     }
     match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
