@@ -42,6 +42,8 @@ enum Step {
     HoldUntilJump(KeyCode, &'static str),
     /// Hold a direction until a trainer has seen him, then take the picture.
     HoldUntilSeen(KeyCode, &'static str),
+    /// The map's scripts on (a trainer's sight is a script of the field; the run's other steps are without).
+    ScriptsOn,
     /// The BAG, to the BICYCLE and USE.
     UseBicycle,
 }
@@ -94,7 +96,7 @@ impl RideSmoke {
         // Indoors the BICYCLE is refused with FireRed's line.
         script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Wait(60), Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
         // Last: ridden into a trainer's sight on Route 3.
-        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30)]);
+        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
         Self { result: enabled.then_some(result), script, ..default() }
     }
@@ -301,6 +303,11 @@ pub(super) fn drive(
             } else {
                 keys.press(k);
             }
+        }
+        Step::ScriptsOn => {
+            p.field_scripts = true;
+            p.actor_scenes = true;
+            sm.next();
         }
         Step::HoldUntilSeen(k, name) => {
             if field.sighting() {
