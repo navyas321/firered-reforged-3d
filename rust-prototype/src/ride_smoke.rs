@@ -56,6 +56,14 @@ enum Step {
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
+    SetupFame,
+    /// A key at the sign: the player faces it and presses A.
+    SignA,
+    /// A pressed whenever the sign's words are up, until the script has ended and the field is free.
+    Dismiss,
+    /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
+    UseFame,
 }
 
 #[derive(Resource, Default)]
@@ -79,6 +87,8 @@ pub(super) struct RideSmoke {
     /// The key that walks toward the trainer ToTrainer chose.
     chase: Option<KeyCode>,
     done: bool,
+    /// Frames the field has been free in a row (Dismiss).
+    free_for: u32,
     /// Checks the script must have made to pass.
     min_checks: usize,
 }
@@ -87,6 +97,9 @@ impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
             return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
+            return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 6, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -151,6 +164,16 @@ fn bicycle_script() -> Vec<Step> {
     v
 }
 
+/// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
+/// CHECKER and USE, A on OAK for his facts, B back out to the BAG. Pictures ride-fame-*.png.
+fn fame_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::SignA, Step::Wait(30), Step::Shot("ride-fame-01-sign"), Step::Dismiss, Step::Wait(30)];
+    v.extend([Step::UseFame, Step::Wait(60), Step::Check("USE on the FAME CHECKER opens the list"), Step::Shot("ride-fame-02-list")]);
+    v.extend([Step::Press(KeyCode::Space), Step::Wait(40), Step::Check("A on OAK shows his first fact"), Step::Shot("ride-fame-03-facts")]);
+    v.extend([Step::Press(KeyCode::ShiftLeft), Step::Wait(30), Step::Check("B goes back to the list"), Step::Press(KeyCode::ShiftLeft), Step::Wait(40), Step::Check("B closes it and the BAG is back"), Step::Shot("ride-fame-04-bag-back"), Step::Wait(10)]);
+    v
+}
+
 fn member(session: &mut persistence::Session, species: &str) {
     let id = session.data.ids[species];
     let m = Pokemon::create(&session.data, &mut session.state.rng, id, 20, 31, None, OtId::Player, session.state.trainer_id).expect("a Pokemon");
@@ -170,6 +193,7 @@ pub(super) fn drive(
     (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>)>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
+    fame: Res<super::fame_screen::FameScreen>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -263,6 +287,74 @@ pub(super) fn drive(
         Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
             sm.next();
+        }
+        Step::SetupFame => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            p.field_scripts = true;
+            member(&mut session, "SPECIES_PIDGEY");
+            let persistence::Session { data, state, .. } = &mut *session;
+            let id = data.ids["ITEM_FAME_CHECKER"];
+            let _ = state.bag.add(data, &mut state.events, id, 1);
+            let at = s.world.map("pallet").signs.iter().find(|x| x.script == "PalletTown_EventScript_OaksLabSign").map(|x| x.at).unwrap_or(Cell(13, 12));
+            s.place("pallet", Cell(at.0, at.1 + 1), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::SignA => {
+            if sm.t == 1 {
+                keys.press(KeyCode::Space);
+            } else {
+                sm.next();
+            }
+        }
+        Step::Dismiss => {
+            let busy = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some() || field.active();
+            if busy {
+                sm.free_for = 0;
+                if sm.t % 24 == 12 {
+                    keys.press(KeyCode::Space);
+                }
+            } else {
+                sm.free_for += 1;
+            }
+            if sm.free_for > 40 {
+                sm.next();
+            } else if sm.t > 1500 {
+                sm.check("the sign's script ends", false, "still busy".into());
+                sm.next();
+            }
+        }
+        Step::UseFame => {
+            let item = session.data.ids["ITEM_FAME_CHECKER"];
+            let on_item = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == item);
+            if !beat {
+                return;
+            }
+            let has_team = !session.state.party.is_empty();
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.sub {
+                0 => {
+                    keys.press(KeyCode::Enter);
+                    sm.sub = 1;
+                }
+                1 if !menu.open => keys.press(KeyCode::Enter),
+                1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Bag) => {
+                    keys.press(KeyCode::Space);
+                    sm.sub = 4;
+                }
+                1 => keys.press(KeyCode::ArrowDown),
+                4..=60 if !on_item => {
+                    keys.press(KeyCode::KeyE);
+                    sm.sub += 1;
+                }
+                4..=60 => sm.sub = 100,
+                100 | 101 => {
+                    keys.press(KeyCode::Space);
+                    sm.sub += 1;
+                }
+                _ => sm.next(),
+            }
         }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
@@ -467,6 +559,18 @@ pub(super) fn drive(
                 }
                 _ => sm.next(),
             }
+        }
+        Step::Check(name) if name.starts_with("USE on the FAME") || name.starts_with("A on OAK") || name.starts_with("B ") => {
+            let shown = super::fame_screen::shown(&session, &fame);
+            let (ok, detail) = match name {
+                "USE on the FAME CHECKER opens the list" => (fame.open && fame.page == super::fame_screen::Page::List && shown.names.first() == Some(&("OAK".to_string(), 1)) && bag.hidden, format!("open {} names {:?} bag hidden {}", fame.open, shown.names, bag.hidden)),
+                "A on OAK shows his first fact" => (fame.open && fame.page == super::fame_screen::Page::Facts && shown.found.first() == Some(&true) && shown.words.get(2).is_some_and(|w| w == "What does this person do?") && shown.words.get(3).is_some_and(|w| w.contains("RESEARCH LAB")), format!("{shown:?}")),
+                "B goes back to the list" => (fame.open && fame.page == super::fame_screen::Page::List, format!("open {} page {:?}", fame.open, fame.page)),
+                "B closes it and the BAG is back" => (!fame.open && bag.open && !bag.hidden, format!("fame open {} bag open {} hidden {}", fame.open, bag.open, bag.hidden)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
         }
         Step::Check(name) => {
             let party = &session.state.party;
