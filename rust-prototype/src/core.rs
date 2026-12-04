@@ -2355,7 +2355,7 @@ mod repel_tests {
         assert_eq!(state.coins, 0);
         assert!(state.add_coins(9990));
         assert!(state.add_coins(50), "room for some: the total stops at the top");
-        assert_eq!(state.coins, MAX_COINS);
+        assert_eq!(state.coins, super::MAX_COINS);
         assert!(!state.add_coins(1), "a full case takes nothing");
         assert!(state.remove_coins(9999) && state.coins == 0);
         assert!(!state.remove_coins(1) && state.coins == 0);
