@@ -916,6 +916,14 @@ pub(super) fn drive(
                     sm.case += 1;
                     return;
                 }
+                // D-8: the right foe must outlast the first turn (a level-80 TACKLE would end the battle in one), so the next
+                // command exists to picture with the left foe's place empty.
+                if case == Case::Twins {
+                    if let Some(m) = battle.battle.mons.get_mut(3) {
+                        m.stats[0] = 250;
+                        m.hp = 250;
+                    }
+                }
                 // The two people the field would draw (the smoke has no map's people): the pictures of the pair's two.
                 if let Some(st) = &stage {
                     battle.trainer_graphics = Some(st.people.0.to_string());
