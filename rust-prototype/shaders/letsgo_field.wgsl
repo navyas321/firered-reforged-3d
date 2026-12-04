@@ -64,6 +64,34 @@ struct LgParams {
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
     white: vec4<f32>, // x: mix of the lit colour to white (the evolution scene)
+    // A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show, y how far they have scrolled
+    // (metres), z one tile's length (metres), w 1 for the downward arrows; then the field, the arrows' edge and their middle.
+    stripe: vec4<f32>,
+    stripe_field: vec4<f32>,
+    stripe_edge: vec4<f32>,
+    stripe_middle: vec4<f32>,
+}
+
+// The tile of FireRed's stat stripes (graphics/battle_anims/masks/stat.png, 32 by 32 pixels, two arrows across): a field with
+// arrows pointing up (or down), an edge round each and a lighter middle. Drawn here as the arrow shape, in the palette's own colours.
+fn stat_stripes(uv: vec2<f32>, down: bool) -> vec3<f32> {
+    let x = fract(uv.x * 2.0) * 16.0;
+    var y = fract(uv.y) * 32.0;
+    if (down) {
+        y = 32.0 - y;
+    }
+    let d = abs(x - 8.0);
+    var m = -1.0;
+    if (d <= 8.0) {
+        let line = 4.0 + 1.1 * d;
+        m = min(y - line, line + 8.0 - y);
+    }
+    m = max(m, min(2.5 - d, min(y - 4.0, 26.0 - y)));
+    var col = lg.stripe_field.rgb;
+    if (m > 0.0) {
+        col = mix(lg.stripe_edge.rgb, lg.stripe_middle.rgb, smoothstep(0.0, 3.0, m));
+    }
+    return col;
 }
 
 // S-12: ONE buffer shared by every field material (letsgo_material::fade writes it once a frame, no material changes).
@@ -395,6 +423,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The evolution scene's white: the lit colour drawn all white (alpha kept).
     if (lg.white.x > 0.0) {
         out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0), clamp(lg.white.x, 0.0, 1.0)), out.color.a);
+    }
+    // A stat change's stripes: FireRed blends the stripes over the Pokemon (the field and arrows in the stat's colours, running up or down).
+    if (lg.kind == KIND_CHAR && lg.stripe.x > 0.0) {
+        let right = normalize(view_bindings::view.world_from_view[0].xyz);
+        let tile = lg.stripe.z;
+        let uv = vec2<f32>(dot(in.world_position.xyz, right) / tile, (lg.stripe.y - in.world_position.y) / tile);
+        out.color = vec4<f32>(mix(out.color.rgb, stat_stripes(uv, lg.stripe.w > 0.5), lg.stripe.x), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif

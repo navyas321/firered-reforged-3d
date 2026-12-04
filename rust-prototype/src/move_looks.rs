@@ -399,59 +399,94 @@ pub fn is_stat_look(id: &str) -> bool {
     id.starts_with("STAT_")
 }
 
-/// The colours of each stat's arrows (hot, own, dark): ours, one colour for each stat so the arrows say which stat moved.
-const STAT_RAMPS: [[[u8; 3]; 3]; 8] = [
-    [[255, 200, 170], [240, 70, 50], [110, 20, 20]],
-    [[200, 225, 255], [70, 130, 235], [20, 40, 110]],
-    [[255, 250, 180], [245, 205, 40], [120, 90, 10]],
-    [[255, 200, 235], [225, 80, 190], [100, 20, 90]],
-    [[200, 255, 200], [70, 200, 90], [15, 90, 30]],
-    [[255, 255, 255], [215, 225, 235], [90, 100, 120]],
-    [[225, 205, 255], [140, 90, 230], [50, 25, 110]],
-    [[255, 255, 255], [255, 230, 150], [160, 110, 40]],
+/// FireRed's colours of the stat change's stripes (graphics/battle_anims/masks/stat1.pal to stat8.pal): the field (palette entry 4),
+/// the arrows' edge (entry 8) and their middle (entry 1), by the stat's number in `AnimTask_StatsChange` (`animStatId`: ATK 0, DEF 1,
+/// ACC 2, SPEED 3, EVASION 4, SPATK 5, SPDEF 6, several 7). The colours are the stat's: a rise and a fall of one stat share them,
+/// only the arrows' direction and the way the stripes run tell which it is.
+pub const STAT_STRIPE_COLOURS: [[[u8; 3]; 3]; 8] = [
+    [[255, 255, 57], [255, 8, 8], [255, 255, 255]],
+    [[156, 255, 123], [0, 148, 0], [255, 255, 255]],
+    [[205, 156, 246], [131, 57, 180], [255, 255, 255]],
+    [[57, 255, 255], [65, 57, 205], [255, 255, 255]],
+    [[106, 246, 197], [0, 148, 98], [255, 255, 255]],
+    [[255, 189, 41], [255, 255, 255], [255, 8, 8]],
+    [[115, 222, 90], [255, 255, 255], [0, 148, 0]],
+    [[180, 180, 189], [98, 98, 106], [255, 255, 255]],
 ];
 
+/// FireRed's `animStatId` of each of `STAT_WORDS` (ATK, DEF, SPD, SPA, SPE, ACC, EVA); the several-stats look is 7.
+const STAT_ANIM_IDS: [usize; 7] = [0, 1, 3, 5, 6, 2, 4];
+
+/// What the stripes of a stat change look show (FireRed's AnimTask_StatsChange, battle_anim_utility_funcs.c): the arrows' colours, whether
+/// they point and run down (a fall) or up (a rise) and whether it is sharply (two stages: the stripes come in to 13/16 and stay 30
+/// frames, else 10/16 and 20).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatStripe {
+    pub colours: [[u8; 3]; 3],
+    pub down: bool,
+    pub sharply: bool,
+}
+
+/// The stripes of a stat look's id (`stat_look_id`); None for any other id.
+pub fn stat_stripe_of(id: &str) -> Option<StatStripe> {
+    let rest = id.strip_prefix("STAT_")?;
+    let (way, stat) = rest.split_once('_')?;
+    let (down, sharply) = match way {
+        "UP" => (false, false),
+        "UP2" => (false, true),
+        "DOWN" => (true, false),
+        "DOWN2" => (true, true),
+        _ => return None,
+    };
+    let anim = match STAT_WORDS.iter().position(|w| *w == stat) {
+        Some(i) => STAT_ANIM_IDS[i],
+        None if stat == "ALL" => 7,
+        None => return None,
+    };
+    Some(StatStripe { colours: STAT_STRIPE_COLOURS[anim], down, sharply })
+}
+
+/// How strongly the stripes show at game frame `f` of the look, as FireRed's StatsChangeAnimation_Step3 blends them (the blend's own
+/// number out of 16 grows one every two frames to 10 (13 sharply), holds 20 (30) frames, and goes down again at the same pace),
+/// and how far the stripes have scrolled by then in FireRed's pixels (3 a frame, up or down).
+pub fn stat_stripe_at(s: &StatStripe, f: f32) -> (f32, f32) {
+    let peak = if s.sharply { 13. } else { 10. };
+    let hold = if s.sharply { 30. } else { 20. };
+    let rise = 2. * peak;
+    let blend = if f < rise {
+        (f / 2.).floor()
+    } else if f < rise + hold {
+        peak
+    } else {
+        (peak - ((f - rise - hold) / 2.).floor()).max(0.)
+    };
+    (blend / 16., if s.down { -3. } else { 3. } * f)
+}
+
+/// The length in frames of a stat look: the stripes come in, hold and go out (FireRed's 60, sharply 82).
+pub fn stat_look_frames(sharply: bool) -> u32 {
+    if sharply { 82 } else { 60 }
+}
+
 impl Looks {
-    /// The row of a stat change's look (`stat_look_id`): coloured arrows rising (or falling) over the Pokemon's own model, bigger
-    /// for two stages. Built on the row of a stat-raising move for its place in the kit.
+    /// The row of a stat change's look (`stat_look_id`): it has no parts of the kit; the stripes over the Pokemon are the stage's
+    /// (`stat_stripe_of`). Built on the row of a stat-raising move for its place in the kit.
     pub fn stat_row(&self, id: &str) -> Option<Row> {
-        let rest = id.strip_prefix("STAT_")?;
-        let (way, stat) = rest.split_once('_')?;
-        let (down, big) = match way {
-            "UP" => (false, false),
-            "UP2" => (false, true),
-            "DOWN" => (true, false),
-            "DOWN2" => (true, true),
-            _ => return None,
-        };
-        let ramp = match STAT_WORDS.iter().position(|w| *w == stat) {
-            Some(i) => STAT_RAMPS[i],
-            None if stat == "ALL" => STAT_RAMPS[7],
-            None => return None,
-        };
+        let st = stat_stripe_of(id)?;
         let mut row = self.moves.get("MOVE_SWORDS_DANCE")?.clone();
         row.recipe = "stat_change".into();
         row.kind = "NORMAL".into();
-        row.size = if big { "medium".into() } else { "small".into() };
-        row.start = if down { "user.over".into() } else { "user.feet".into() };
-        row.end = if down { "user.feet".into() } else { "user.over".into() };
+        row.size = if st.sharply { "medium".into() } else { "small".into() };
+        row.start = "user.feet".into();
+        row.end = "user.over".into();
         row.body = "spot".into();
         row.motion = "plain".into();
-        (row.fast, row.hit, row.length, row.dir, row.multi, row.two_turn) = (false, 30, if big { 78 } else { 66 }, if down { -1 } else { 1 }, false, false);
+        (row.fast, row.hit, row.length, row.dir, row.multi, row.two_turn) = (false, 30, stat_look_frames(st.sharply), if st.down { -1 } else { 1 }, false, false);
         row.sound = Vec::new();
         row.why = "a stat stage changed".into();
         row.view = "user".into();
         row.push = 0.;
-        let picture = if down { "arrow_down" } else { "arrow_up" };
-        let (count, size) = if big { (30, 0.3) } else { (18, 0.22) };
-        let emitter = |picture: &str, count: u32, size: [f32; 2], t0: f32, life: f32, speed: f32| {
-            serde_json::json!({"kind": "emitter", "from": "start", "to": "start", "t0": t0, "t1": 0.85, "count": count, "life": life, "speed": speed,
-                "spread": 8, "size": size, "alpha": [1.0, 0.0], "ref": "user", "aim": "up", "gravity": 0.0, "picture": picture, "frames": 1,
-                "trail": false, "white": 0.1, "rises": true, "dense": false, "inward": false, "area": 0.4, "min_screen": 0.03,
-                "dense_kind": "sparks", "blend": "add", "ramp": ramp})
-        };
-        let parts = serde_json::json!([emitter(picture, count, [size, size * 0.8], 0.0, 0.42, 0.9), emitter("spark", count / 2, [0.08, 0.02], 0.1, 0.35, 0.6)]);
-        row.parts = serde_json::from_value(parts).ok()?;
+        row.parts = Vec::new();
         Some(row)
     }
 }

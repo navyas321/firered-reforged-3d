@@ -619,7 +619,8 @@ pub(super) fn drive(
                     sm.failures.push(format!("{id}: the charge turn moved a Pokemon ({:?})", director.player.body));
                 }
                 sm.max_t = sm.max_t.max(l.t);
-                sm.parts_max = sm.parts_max.max(parts.iter().count());
+                // A stat change's look is the stripes over its Pokemon (the stage's own, no kit part): they count as what it drew.
+                sm.parts_max = sm.parts_max.max(parts.iter().count() + usize::from(director.player.screen_fx.stripe.as_ref().is_some_and(|s| s.alpha > 0.)));
                 if sm.pictures {
                     // Both models in frame: the pictures are all taken from the main view.
                     force_main = true;
