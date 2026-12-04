@@ -223,8 +223,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
-        Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
-        Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
+        Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
         Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
         Mode::List => vec![p(a, "OK"), p(b, "BACK")],
     }

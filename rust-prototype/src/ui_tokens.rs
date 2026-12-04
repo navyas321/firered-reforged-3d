@@ -249,6 +249,13 @@ pub const SELECTED_SHIFT: f32 = 18.;
 /// A picked-up card is lifted this much, with a stronger shadow.
 pub const PICKED_LIFT: f32 = 6.;
 pub const SHADOW_PICKED: Shadow = (11., 24., SHADOW_DARK);
+/// The card being moved (SWITCH) wears its own halo, not the selector's accent ring: a gold glow that breathes softly, on the card and on its
+/// portrait disc. Its alpha swings between these two over `MOVE_HALO_SECS`.
+pub const MOVE_HALO: (u8, u8, u8) = (255, 196, 40);
+pub const MOVE_HALO_ALPHA: (f32, f32) = (0.45, 0.95);
+pub const MOVE_HALO_SECS: f32 = 1.6;
+pub const MOVE_HALO_BLUR: f32 = 26.;
+pub const MOVE_HALO_SPREAD: f32 = 5.;
 
 // Part sizes (design section 4).
 pub const CARD_W: f32 = 420.;

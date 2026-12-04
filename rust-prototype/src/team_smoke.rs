@@ -391,8 +391,20 @@ pub(super) fn drive(
             sm.step = 50;
             sm.wait = 10;
         }
-        // A on slot 1 picks it up (after the picture, so it shows the team as it opens).
+        // A on slot 1 opens its actions (SUMMARY first); right to SWITCH; A picks it up (after the picture, so it shows the team as it opens).
         50 => {
+            keys.press(KeyCode::Space);
+            sm.step = 36;
+            sm.wait = 4;
+        }
+        36 => {
+            sm.check("A on a card focuses SUMMARY, it does not pick up", team.mode == team_screen::Mode::Actions(0) && team.picked.is_none(), format!("{:?}, picked {:?}", team.mode, team.picked));
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 37;
+            sm.wait = 4;
+        }
+        37 => {
+            keys.release(KeyCode::ArrowRight);
             keys.press(KeyCode::Space);
             sm.step = 6;
             sm.wait = 4;
@@ -405,7 +417,9 @@ pub(super) fn drive(
         // Released between presses.
         8 => {
             keys.release(KeyCode::ArrowDown);
-            sm.check("A picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
+            sm.check("SWITCH picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
+            // The picture of the screen mid-move: the picked card in its own halo, the selector ring on slot 3.
+            shot(sm, &mut c, "team-move");
             keys.press(KeyCode::Space);
             sm.step = 9;
             sm.wait = 4;
