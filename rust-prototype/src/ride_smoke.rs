@@ -299,10 +299,10 @@ pub(super) fn drive(
             session.state.play = Some(Play::Story);
             p.wild_encounters = false;
             p.roaming = false;
-            member(&mut session, "SPECIES_CHARMANDER");
-            member(&mut session, "SPECIES_PIDGEY");
-            for m in session.state.party.iter_mut() {
-                m.level = 5;
+            for species in ["SPECIES_CHARMANDER", "SPECIES_PIDGEY"] {
+                let id = session.data.ids[species];
+                let m = Pokemon::create(&session.data, &mut session.state.rng, id, 5, 31, None, OtId::Player, session.state.trainer_id).expect("a Pokemon");
+                session.state.party.push(m);
             }
             sm.money = session.state.money;
             s.place("route5_daycare", Cell(3, 5), Some(Cell(0, -1)));
