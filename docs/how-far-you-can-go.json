@@ -82,9 +82,9 @@
   {
     "area": "Mt. Moon",
     "buildings": "None",
-    "lets_go_scenery": "In part",
+    "lets_go_scenery": "Yes",
     "rooms_built": "No buildings",
-    "state": "Partly done",
+    "state": "Done",
     "story": "TEAM ROCKET and the fossils",
     "walk_around": "Yes",
     "wild_battles": "Yes"
@@ -145,7 +145,7 @@
     "lets_go_scenery": "In part",
     "rooms_built": "2 of 69",
     "state": "Partly done",
-    "story": "Not yet",
+    "story": "The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE",
     "walk_around": "Most of it",
     "wild_battles": "In part"
   }

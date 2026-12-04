@@ -8,7 +8,7 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
 
 > [!IMPORTANT]
-> **This is a work in progress.** The game is built from Pallet Town to Vermilion City: the story runs from Professor Oak's welcome to LT. SURGE's THUNDERBADGE, and Let's Go's scenery and rooms are being fitted area by area. See [how far you can go today](#how-far-you-can-go-today).
+> **This is a work in progress.** The game is built from Pallet Town to Vermilion City: the story runs from Professor Oak's welcome to ERIKA's RAINBOWBADGE and the POKé FLUTE, and Let's Go's scenery and rooms are being fitted area by area. See [how far you can go today](#how-far-you-can-go-today).
 >
 > **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
@@ -17,7 +17,7 @@
 Other ways to play FireRed on a PC are mostly one of two things: the original game made to run on a PC, still flat, or a new 3D game with battle rules of its own. This is FireRed's own game, rule for rule, in a 3D world where the wild Pokémon are out in the open.
 
 - **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code. Battles are FireRed's own: an engine plays FireRed's battle scripts, for every one of its 354 moves.
-- **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story through Mt. Moon, Cerulean City and the S.S. ANNE to Misty's CASCADEBADGE and LT. SURGE's THUNDERBADGE, with each scene's own music and fades. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
+- **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story through Mt. Moon, Cerulean City and the S.S. ANNE to Misty's CASCADEBADGE LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER and ERIKA's RAINBOWBADGE, with each scene's own music and fades. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
 - **Every move has its own look and sound.** Each of FireRed's moves plays its own beat in battle: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's own sound cues, screen shakes and flashes at FireRed's frames.
 - **Battles shown as FireRed shows them.** Each turn plays in FireRed's order and pace, the HP bar runs down at FireRed's speed, Let's Go's own Poké Ball opens, rocks and clicks, and the experience bar fills after a win. A battle opens the way Let's Go opens it, in FireRed's reds and oranges; a trainer stands behind their Pokémon and throws each ball; and the lines wait for your button where FireRed's do.
 - **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, more of them where the grass is large, and you walk into one to battle it. Now and then one steps out of the grass and goes back. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
@@ -72,13 +72,13 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
 | Pewter City | Done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
 | Route 3 | Done | Yes | Yes | No buildings | Yes |
-| Mt. Moon | Partly done | TEAM ROCKET and the fossils | In part | No buildings | Yes |
+| Mt. Moon | Done | TEAM ROCKET and the fossils | Yes | No buildings | Yes |
 | Route 4 | Done | Yes | Yes | All 2 | Yes |
 | Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 9 | No wild Pokémon |
 | Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
-| Route 5 and Route 6 | Partly done | The Rocket behind the robbed house and the Underground Path | Yes | 4 of 6 | Yes |
-| Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 31 of 33 | No wild Pokémon |
-| The rest of Kanto | Partly done | Not yet | In part | 2 of 69 | In part |
+| Route 5 and Route 6 | Partly done | The Rocket behind the robbed house and the Underground Path | Not yet | 4 of 6 | Yes |
+| Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Not yet | 31 of 33 | No wild Pokémon |
+| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 2 of 69 | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
@@ -87,7 +87,7 @@ The areas that are not done can still be walked: every place in the table is rea
 ## What's coming
 
 - **A real world:** more rooms built with Let's Go's furniture, and the north and west of Kanto fitted with its scenery.
-- **The story goes on** after the THUNDERBADGE, with the road east of Vermilion City.
+- **The story goes on** after the RAINBOWBADGE and the POKé FLUTE, with the Cycling Road and Saffron City.
 - **Battles worth watching:** Mega Evolution and Alolan forms.
 
 ## Install
@@ -180,7 +180,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup. An update makes again by itself what a new version makes differently, when your files are still where they were. If they have moved, open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after Brock's BOULDERBADGE; a line on Route 3 tells you so. Past that the game is not built yet: you can walk on, but FireRed's Cut trees and the two sleeping Snorlax aren't there to block the way. Rock Tunnel is dark until you use FLASH from the Pokémon screen. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Buildings whose rooms are not yet built (see the table) use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after the RAINBOWBADGE and the POKé FLUTE; a line on Route 13 or Route 17 tells you so. Past that the game is not built yet: you can walk on, but Saffron City is closed. Dark caves are dark until you use FLASH from the Pokémon screen. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Buildings whose rooms are not yet built (see the table) use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 
