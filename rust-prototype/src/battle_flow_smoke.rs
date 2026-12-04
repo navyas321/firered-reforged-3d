@@ -662,6 +662,10 @@ pub(super) fn drive(
             }
         }
     }
+    // Where the run stands every ten seconds or so, so a run that stops names the step it stood at (the errors log).
+    if sm.frames % 600 == 0 {
+        eprintln!("[battle-flow] frame {} stage {:?} case {} battle active {} waiting for a button {} last line {:?}", sm.frames, sm.stage, tag, battle.active, director.waiting_for_button(), director.player.shown.last());
+    }
     match sm.stage {
         Stage::Starter => {
             if session.state.party.is_empty() {
