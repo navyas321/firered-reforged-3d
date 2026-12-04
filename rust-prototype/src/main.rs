@@ -119,6 +119,7 @@ mod shop_draw;
 mod shop_screen;
 mod shop_smoke;
 mod ride_smoke;
+mod stutter_smoke;
 mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
@@ -480,11 +481,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 29] = [
+const TEST_FLAGS: [&str; 30] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--stutter-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -637,6 +638,8 @@ fn main() {
     let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
     // Riding in the field, played with real key events (R6), see ride_smoke.
     let ride_smoke = args.iter().any(|a| a == "--ride-smoke");
+    // The frame time of every frame over borders and doors, as the player walks them, see stutter_smoke.
+    let stutter_smoke = args.iter().any(|a| a == "--stutter-smoke");
     // 0.12.0 (own scenes): a Story game's gift from the girl in Cerulean City, see own_smoke.
     let own_smoke = args.iter().any(|a| a == "--own-smoke");
     // 0.10.5: the Pewter Museum's fossil exhibits read as a player reads them, see exhibit_smoke.
@@ -881,6 +884,17 @@ fn main() {
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
+    }
+    if stutter_smoke {
+        // The player's own way of playing: free movement, the third-person camera, every setting as a player has it, nothing
+        // that starts a battle (the walk must not be stopped).
+        prefs.path = base.join("stutter-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.free_move = true;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = true;
     }
     if battle_flow || battle_looks {
         prefs.path = base.join("battle-flow-config.ini");
@@ -1354,6 +1368,8 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
+        .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
+        .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
         .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .insert_resource(own_smoke::OwnSmoke::new(own_smoke, base.join("own-smoke-result.json")))
