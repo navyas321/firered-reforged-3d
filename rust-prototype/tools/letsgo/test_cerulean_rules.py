@@ -255,3 +255,16 @@ if __name__ == '__main__':
         if n.startswith('test_'):
             fn()
             print('ok', n)
+
+
+def test_ce9_a_building_of_a_carried_model_is_drawn_by_exactly_one_map():
+    import area_rules
+    parts = [dict(key=(0, 1), kind='building', centre=(5.0, 5.0)), dict(key=(1, 1), kind='building', centre=(30.0, 5.0)),
+             dict(key=(2, 1), kind='prop', centre=(30.0, 6.0)), dict(key=(3, 1), kind='ground', centre=(30.0, 7.0)),
+             dict(key=(4, 1), kind='bridge', centre=(5.0, 7.0))]
+    west = lambda c: -0.5 <= c[0] <= 23.5          # two maps of one frame: the model is drawn on both
+    east = lambda c: 23.5 < c[0] <= 47.5
+    drawn = lambda inside: {p['key'] for p in parts if p['kind'] == 'building' or p['kind'] == 'prop'} - area_rules.parts_beyond(parts, inside)
+    assert drawn(west) == {(0, 1)} and drawn(east) == {(1, 1), (2, 1)}
+    assert not (drawn(west) & drawn(east))
+    assert area_rules.parts_beyond(parts, west) == {(1, 1), (2, 1)}          # ground and bridge pieces keep their own rules

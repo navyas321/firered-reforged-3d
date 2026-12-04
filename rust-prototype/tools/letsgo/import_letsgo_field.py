@@ -90,6 +90,17 @@ def plan():
     return out
 
 
+def carried_models():
+    """CE-8/CE-9: the models the table puts on more than one map."""
+    seen, out = {}, set()
+    for rows in plan().values():
+        for name in {r['model'] for r in rows}:
+            if name in seen:
+                out.add(name)
+            seen[name] = True
+    return out
+
+
 def same_frame(maps, root, frm, to):
     """The root of map `to` in the Let's Go frame `root` of map `frm`, from FireRed's connection between them."""
     tx, tz, s = root
@@ -1104,6 +1115,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             # outside the map is a piece of the model with no place in FireRed (Viridian Forest's own south gate stands beyond
             # its edge and was not used: its roof floated in the sky).
             gone = gone | {p['key'] for p in md['aparts'] if p['kind'] == 'building' and not inside(p['centre'])}
+        if not md['cave'] and md['row']['model'] in carried_models():
+            # CE-9: a model drawn by two maps draws on each only the pieces that stand on that map's own cells (Cerulean's town004_00
+            # was drawn whole over Route 24 too: every building twice)
+            gone = gone | area_rules.parts_beyond(md['aparts'], inside)
         placed = taken.get(rec['name'], set())
         old = md['grid']
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
