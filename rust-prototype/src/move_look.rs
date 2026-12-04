@@ -70,6 +70,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
         let kinds: std::collections::BTreeSet<&str> = looks.moves.values().map(|r| r.kind.as_str()).collect();
         for kind in kinds {
             rows.push((kind, looks.charge_turn.parts.as_slice()));
+            // The Mega Evolution scene is worn in the colour of its form's first type.
+            rows.push((kind, move_looks::mega_scene_parts()));
         }
         for (kind, parts) in rows {
             let ramp = move_looks::type_ramp(kind);

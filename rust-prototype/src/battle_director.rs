@@ -97,6 +97,10 @@ pub(super) enum Beat {
     UntilLookEnd,
     /// The engine's own word that a side is away from the stage (FLY, DIG, DIVE, BOUNCE) or back.
     Away { side: usize, away: bool },
+    /// A Mega Evolution (MG-10): the scene between its two lines, a look on the Pokemon of `side` (the stones glow, the sphere of
+    /// light closes round it, its model changes inside the sphere to the form's `key`, the sphere breaks, it cries, the Mega mark
+    /// shines). With the scenes off (`Player::scenes`) it is the model changing at once. `shiny`: the form's shiny model.
+    Mega { side: usize, key: String, shiny: bool },
     /// Waits for what the stage started (waitanimation, waitstate).
     WaitAct,
     /// The health bar of a side runs from `from` to `to` (FireRed's pace); the number follows.
@@ -402,6 +406,10 @@ impl Beat {
 /// Frames of Special_LevelUp's healthbox flash (AnimTask_FlashHealthboxOnLevelUp: 8 up and 8 down in steps of 2), the bar full.
 const LEVEL_UP_FRAMES: u32 = 16;
 
+/// The Mega Evolution scene's sounds that come before the break, as a part of the scene's length (MG-10): the stones glow as it
+/// begins, the sphere of light closes round the Pokemon. FireRed's own effects, as nothing of Let's Go's is played here.
+const MEGA_SOUNDS: [(f32, &str); 2] = [(0., "stat.up"), (0.12, "ghost.teleport")];
+
 /// The look playing: which move, who and at whom, and how far in (seconds at 1x, whatever the game's speed) of how long.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Look {
@@ -457,12 +465,18 @@ pub(super) struct BoxMon {
     pub hp: u16,
     pub max: u16,
     pub status: u32,
+    /// The model it wears beyond its kind's own: a Mega Evolution's key (with the shiny suffix for a shiny one); None as itself.
+    pub form: Option<String>,
 }
 
 impl BoxMon {
     /// The kind's key by the one rule (battle::kind_key_of), never the name the box shows.
     pub fn kind_key(&self) -> String {
         firered_native_prototype::battle::kind_key_of(&self.species)
+    }
+    /// The key of the model that draws it: its form's, else its kind's.
+    pub fn model_key(&self) -> String {
+        self.form.clone().unwrap_or_else(|| self.kind_key())
     }
 }
 
@@ -824,8 +838,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 beats.push(Beat::Gone(usize::from(*side)));
             }
             ShowEvent::ReturnToBall { side, ball } => beats.push(Beat::Recall(usize::from(*side), *ball)),
-            ShowEvent::SwitchInAnim { side, name, species, level, hp, max, status, ball } => {
-                beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
+            ShowEvent::SwitchInAnim { side, name, species, level, hp, max, status, ball, form } => {
+                beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status, form: form.clone() }, *ball));
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
             ShowEvent::BallDodged { ball } => beats.push(Beat::Dodge(*ball)),
@@ -847,6 +861,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             | ShowEvent::Status2Animation { .. }
             | ShowEvent::MakeVisible { .. }
             | ShowEvent::Fanfare { .. } => {}
+            // MG-10: the scene between the two lines.
+            ShowEvent::MegaEvolve { side, key, shiny } => beats.push(Beat::Mega { side: usize::from(*side), key: key.clone(), shiny: *shiny }),
             // Cmd_playfaintcry: the FAINT cry of the Pokemon on that side (PlayerHandleFaintingCry -25,
             // OpponentHandleFaintingCry 25).
             ShowEvent::PlayFaintCry { side } => beats.push(Beat::Cry(usize::from(*side), CryMode::Faint)),
@@ -1069,6 +1085,11 @@ pub(super) struct Player {
     pub look_serial: u32,
     /// How many sounds the last look asked for (the hidden run "every move plays" fails a look that asked none).
     pub look_cues: usize,
+    /// The scenes play (the game's character animation, on the 3D stage; the game sets it every frame): off, a Mega Evolution's model
+    /// changes at once and its scene is not shown (MG-10).
+    pub scenes: bool,
+    /// The forms worn since the game last took them: their keys (no shiny suffix), for the POKéDEX's second look (MG-14).
+    pub looks_seen: Vec<String>,
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
     pub body: [Vec3; 4],
@@ -1287,9 +1308,28 @@ impl Player {
     /// (`directed`: a switch changes it where the ball opens, not before), else the battle's battler. The battle
     /// model and the camera's height both read it.
     pub fn kind_on(&self, side: usize, directed: bool, battle: &firered_native_prototype::battle::Battle) -> String {
-        match self.box_of(side).filter(|_| directed) {
-            Some(b) => b.kind_key(),
-            None => firered_native_prototype::battle::kind_key_of(&self.shown_species(battle, side)),
+        let (kind, form) = match self.box_of(side).filter(|_| directed) {
+            Some(b) => (b.kind_key(), b.form.clone()),
+            None => {
+                let kind = firered_native_prototype::battle::kind_key_of(&self.shown_species(battle, side));
+                // The form the battle's Pokemon wears (a Mega Evolution stays while it is Mega, and again on coming back in).
+                let form = battle.mons.get(side).filter(|m| m.kind_key() == kind).and_then(|m| m.form_key());
+                (kind, form)
+            }
+        };
+        match form {
+            Some(form) => super::models::drawn_key(&form, &kind),
+            None => kind,
+        }
+    }
+    /// The Pokemon on `side` wears the model of its form from here on (a Mega Evolution's, at its scene's moment).
+    fn wear(&mut self, side: usize, key: String) {
+        let plain = key.strip_suffix(firered_native_prototype::mega::SHINY).unwrap_or(&key).to_string();
+        if !self.looks_seen.contains(&plain) {
+            self.looks_seen.push(plain);
+        }
+        if let Some(b) = self.boxes.get_mut(side).and_then(Option::as_mut) {
+            b.form = Some(key);
         }
     }
     /// The kind whose picture or model stands on `side`'s spot now: the battle's own (`Battle::shown_species`), the unveiled
@@ -1314,13 +1354,13 @@ impl Player {
             let veiled = side == 1 && battle.ghost == Ghost::Unveiled && !self.unveiled;
             // Until the SILPH SCOPE has run, the foe is the GHOST in its box too (the real one waits in `veil`).
             let name = if veiled { "GHOST".to_owned() } else { m.name.clone() };
-            self.boxes[side] = Some(BoxMon { side, name, species: self.shown_species_with(battle, side, picture), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
+            self.boxes[side] = Some(BoxMon { side, name, species: self.shown_species_with(battle, side, picture), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, form: if veiled { None } else { m.form_key() } });
             if let Some(ball) = self.balls.get_mut(side) {
                 *ball = m.poke_ball;
             }
             if side == 1 {
                 self.ghost_cry = (battle.ghost != Ghost::None).then(|| m.species.clone());
-                self.veil = veiled.then(|| BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
+                self.veil = veiled.then(|| BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, form: None });
             }
         }
     }
@@ -1624,6 +1664,43 @@ impl Player {
             Beat::View(_) | Beat::MoveLook { .. } | Beat::Away { .. } => true,
             Beat::UntilHit => self.look.as_ref().is_none_or(|l| l.t >= l.hit_secs),
             Beat::UntilLookEnd => self.look.is_none(),
+            // MG-10: the Mega Evolution scene is a look on the Pokemon (move_look.rs draws it from `move_looks::mega_scene`'s row, in
+            // the kit's own parts); the model changes at the row's `hit`, inside the closed sphere of light, with the sphere's sounds
+            // (the stones glow, it closes, it breaks) and the cry as it breaks. The scenes off: the model changes at once.
+            Beat::Mega { side, key, shiny } => {
+                use firered_native_prototype::move_looks;
+                let wears = if *shiny { format!("{key}{}", firered_native_prototype::mega::SHINY) } else { key.clone() };
+                match move_looks::mega_scene(key).filter(|_| self.scenes) {
+                    None => {
+                        self.wear(*side, wears);
+                        true
+                    }
+                    Some(row) => {
+                        if before <= 0. {
+                            self.look_view = Some(self.view);
+                            self.view = Some(View::Side(*side));
+                            self.look_serial = self.look_serial.wrapping_add(1);
+                            self.look_cues = MEGA_SOUNDS.len() + 1;
+                        }
+                        let (length, swap) = (row.length_secs(), row.hit_secs());
+                        for (part, hook) in MEGA_SOUNDS {
+                            self.at(before, part * length, Ask::Hook(hook));
+                        }
+                        if before < swap && self.t >= swap {
+                            self.wear(*side, wears);
+                            self.sounds.push(Ask::Hook("ball.open"));
+                            if let Some(b) = self.boxes[*side].as_ref() {
+                                self.sounds.push(Ask::Cry { species: b.species.clone(), mode: CryMode::Normal, pan: side_pan(*side) });
+                            }
+                        }
+                        let done = self.t >= length;
+                        if !done {
+                            self.look = Some(Look { serial: self.look_serial, side: *side, target: *side, move_id: format!("{}{key}", move_looks::MEGA_SCENE), at_self: true, charging: false, turn: 0, t: self.t, length, row_length: length, hit_secs: swap, delay: 0. });
+                        }
+                        done
+                    }
+                }
+            }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
                 let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
@@ -2088,7 +2165,7 @@ pub(super) fn run(
     mut screen: ResMut<battle_screen::Screen>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     p: Res<Preferences>,
-    session: Res<super::persistence::Session>,
+    mut session: ResMut<super::persistence::Session>,
     time: Res<Time>,
     (catalog, stages): (Res<super::models::Catalog>, Res<super::battle_stage::Stages>),
     sound: Option<ResMut<super::sound_device::SoundPlayer>>,
@@ -2169,6 +2246,7 @@ pub(super) fn run(
             d.player.snap(&screen.battle);
         }
         d.player.speed = f32::from(p.game_speed.max(1));
+        d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
         d.player.release = release_times(&catalog, &screen, on, lesson.flatten());
@@ -2186,6 +2264,12 @@ pub(super) fn run(
                 // Keys held through the battle do not carry over as a step on the field.
                 keys.reset_all();
             }
+        }
+    }
+    // MG-14: a form seen (the player's own Mega Evolution, or the foe's) is a look on its kind's POKéDEX page.
+    if !d.player.looks_seen.is_empty() {
+        for key in std::mem::take(&mut d.player.looks_seen) {
+            session.state.pokedex.see_look(&key);
         }
     }
     // W-3: what the show asked for goes to the sound player, a cry by the kind's internal number.
@@ -2782,7 +2866,7 @@ fainted!".into(), id: None },
         [a, b, None, None]
     }
     fn mon(side: usize, species: &str, hp: u16, max: u16, status: u32) -> Option<BoxMon> {
-        Some(BoxMon { side, name: species.to_uppercase(), species: species.into(), level: 10, hp, max, status })
+        Some(BoxMon { side, name: species.to_uppercase(), species: species.into(), level: 10, hp, max, status, form: None })
     }
 
     /// #180's read (LG-50): every one of the 151 kinds of the battle data finds its cry number by its key, and a key
@@ -2921,7 +3005,7 @@ fainted!".into(), id: None },
     #[test]
     fn a_pokemon_sent_out_comes_with_the_ball_and_its_cry() {
         let out = |hp: u16, status: u32| {
-            let e = ShowEvent::SwitchInAnim { side: 0, name: "BULBASAUR".into(), species: "Bulbasaur".into(), level: 5, hp, max: 40, status, ball: 4 };
+            let e = ShowEvent::SwitchInAnim { side: 0, name: "BULBASAUR".into(), species: "Bulbasaur".into(), level: 5, hp, max: 40, status, ball: 4, form: None };
             sounds_of(vec![e], [None, None])
         };
         let cry = |mode| Ask::Cry { species: "Bulbasaur".into(), mode, pan: -25 };
@@ -3222,7 +3306,7 @@ fainted!".into(), id: None },
     /// A held button changes no beat's length (D-462): a send-out, and a press does not skip it.
     #[test]
     fn holding_changes_no_beat_and_a_press_does_not_skip_a_send_out() {
-        let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
+        let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0, form: None };
         let steps = |held: bool, press: bool| {
             let mut p = Player::default();
             p.begin(vec![Beat::SendOut(mon.clone(), 4)]);
@@ -3348,7 +3432,7 @@ fainted!".into(), id: None },
         }
         assert_eq!(p.view, Some(View::Main));
         // The foe's next Pokemon (a send-out in a later turn) is no opening: no close or mid shot.
-        let mon = BoxMon { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0 };
+        let mon = BoxMon { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, form: None };
         p.chosen(vec![Beat::SendOut(mon, 4), Beat::Choose]);
         while !p.choosing() {
             p.step(dt, p.waiting_for_button(), false);
@@ -3559,7 +3643,7 @@ fainted!".into(), id: None },
     fn a_bar_runs_down_at_firered_s_pace_and_the_number_follows() {
         let mut p = Player::default();
         p.begin(vec![Beat::Bar { side: 1, from: 100, to: 40, max: 100 }, Beat::Line("after".into()), Beat::Choose]);
-        p.boxes[1] = Some(BoxMon { side: 1, name: "PIDGEY".into(), species: "Pidgey".into(), level: 3, hp: 100, max: 100, status: 0 });
+        p.boxes[1] = Some(BoxMon { side: 1, name: "PIDGEY".into(), species: "Pidgey".into(), level: 3, hp: 100, max: 100, status: 0, form: None });
         let mut frames = 0;
         let mut last = 100;
         while !p.showing_line() {
@@ -3680,10 +3764,10 @@ fainted!".into(), id: None },
     fn after_a_switch_the_kind_on_the_spot_is_the_one_now_in_battle() {
         for side in [0u8, 1] {
             let mut p = Player::default();
-            let old = BoxMon { side: usize::from(side), name: "BULBASAUR".into(), species: "Bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
+            let old = BoxMon { side: usize::from(side), name: "BULBASAUR".into(), species: "Bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0, form: None };
             let events = vec![
                 ShowEvent::ReturnToBall { side, ball: 4 },
-                ShowEvent::SwitchInAnim { side, name: "SKY".into(), species: "Pidgey".into(), level: 3, hp: 15, max: 15, status: 0, ball: 4 },
+                ShowEvent::SwitchInAnim { side, name: "SKY".into(), species: "Pidgey".into(), level: 3, hp: 15, max: 15, status: 0, ball: 4, form: None },
             ];
             p.begin(vec![Beat::Choose]);
             p.step(0.01, false, false);
@@ -3762,7 +3846,7 @@ fainted!".into(), id: None },
             assert!(!out_in_close, "after {rocks} rocks the Pokemon came out in the close shot");
             assert!(came_out, "after {rocks} rocks the Pokemon came out, in the wide view");
         }
-        let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
+        let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0, form: None };
         let (sent, _) = views(vec![Beat::SendOut(mon, 4), Beat::Choose]);
         assert!(!sent.contains(&Some(View::Ball)), "a send-out keeps the wide view: {sent:?}");
     }
@@ -3886,7 +3970,7 @@ fainted!".into(), id: None },
     fn a_level_gained_shows_in_the_box_as_the_full_bar_empties() {
         let mut p = Player::default();
         p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true, stats: Some((14, 16)) }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
-        p.boxes[0] = Some(BoxMon { side: 0, name: "Pidgey".into(), species: "pidgey".into(), level: 5, hp: 10, max: 10, status: Default::default() });
+        p.boxes[0] = Some(BoxMon { side: 0, name: "Pidgey".into(), species: "pidgey".into(), level: 5, hp: 10, max: 10, status: Default::default(), form: None });
         let level = |p: &Player| p.boxes[0].as_ref().map(|b| b.level);
         let (mut steps, mut filling) = (0, 0);
         while !p.showing_line() && steps < 2000 {
@@ -3998,5 +4082,118 @@ added to the POKéDEX.".into()), Beat::Flow(FlowStage::Dex), Beat::Flow(FlowStag
         let page_only = gotcha_beats(base(), "Pidgey", true, false);
         assert_eq!(page_only[2], Beat::Flow(FlowStage::Dex));
         assert!(page_only.contains(&Beat::Line("Pidgey was added to your team.".into())));
+    }
+
+    /// The engine's own events of a first turn in which CHARIZARD holding `stone` Mega Evolves against VENUSAUR (the rule on, the
+    /// Key Stone in the bag), and the battle after it. `shiny`: its trainer id and personality make it shiny.
+    fn mega_turn(stone: &str, shiny: bool) -> (firered_native_prototype::battle::Battle, Vec<ShowEvent>) {
+        use firered_native_prototype::battle::{Battle, Mon};
+        firered_native_prototype::engine::set_modern(true);
+        let d = firered_native_prototype::battle::Data::source();
+        let all = firered_native_prototype::engine::active().expect("the battle data");
+        let make = |kind: &str, held: Option<&str>| {
+            let index = d.species.iter().position(|s| s.name == kind).unwrap();
+            let mut m = Mon::create_at_level(&d, index, 50, [31; 6], [0; 6], 0).unwrap();
+            m.moves = vec!["MOVE_SCRATCH".to_string()];
+            m.pp = vec![all.moves["MOVE_SCRATCH"].pp as u8];
+            (m.ot_id, m.personality) = (0, if shiny { 0 } else { 8 });
+            if let Some(s) = held {
+                m.held_item = Some(s.to_string());
+                m.held_item_name = s.trim_start_matches("ITEM_").replace('_', " ");
+            }
+            m
+        };
+        let mut b = Battle::new(&d, 3);
+        b.is_wild = false;
+        b.flags = 3;
+        b.mons[0] = make("Charizard", Some(stone));
+        b.mons[1] = make("Venusaur", None);
+        b.mega.rule = true;
+        b.mega.key_stone[0] = true;
+        b.mega_choose(true);
+        b.play(&d, 0).unwrap();
+        let events = b.show_events();
+        (b, events)
+    }
+    fn says(b: &Beat, part: &str) -> bool {
+        Player::text(b).is_some_and(|t| t.contains(part))
+    }
+    /// A player with the two boxes shown and `beats` chosen, its scenes `on`: stepped a frame at a time until the beats are done.
+    /// For every frame: the look's id (if any), the first box's form, and what the director asked for.
+    fn play_mega(beats: Vec<Beat>, on: bool) -> (Player, Vec<(Option<String>, Option<String>)>, Vec<Ask>) {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.scenes = on;
+        for _ in 0..3000 {
+            if p.choosing() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        p.boxes = four([mon(0, "charizard", 150, 150, 0), mon(1, "venusaur", 150, 150, 0)]);
+        p.sounds.clear();
+        p.chosen(beats);
+        let (mut frames, mut asked) = (Vec::new(), Vec::new());
+        for _ in 0..1200 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+            frames.push((p.look.as_ref().map(|l| l.move_id.clone()), p.boxes[0].as_ref().and_then(|b| b.form.clone())));
+            if p.choosing() {
+                break;
+            }
+        }
+        (p, frames, asked)
+    }
+
+    /// MG-10: the engine's events put the scene between the two lines; the scene is a look on the Pokemon whose model changes to the
+    /// form's inside the look (not before it, not after), with the cry as the sphere breaks; the Pokemon wears the form from there
+    /// on and in the battle's own state; and with the scenes off the model changes at once and no look is shown.
+    #[test]
+    fn a_mega_evolution_is_a_scene_between_its_two_lines_and_the_model_changes_inside_it() {
+        let (b, events) = mega_turn("ITEM_CHARIZARDITE_X", false);
+        let beats = turn_beats(&events, false, "VENUSAUR", true);
+        let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("{beats:#?}"));
+        let (react, scene, done) = (at(&|b| says(b, "KEY STONE")), at(&|b| matches!(b, Beat::Mega { .. })), at(&|b| says(b, "Mega Evolved")));
+        assert!(react < scene && scene < done, "{beats:#?}");
+        assert_eq!(beats[scene], Beat::Mega { side: 0, key: "charizard_mega_x".into(), shiny: false });
+        let scene_beats = vec![beats[scene].clone()];
+
+        let (p, frames, asked) = play_mega(scene_beats.clone(), true);
+        let first = frames.iter().position(|(look, _)| look.as_deref() == Some("MEGA:charizard_mega_x")).expect("the look plays");
+        let swapped = frames.iter().position(|(_, form)| form.is_some()).expect("the model changes");
+        let last = frames.iter().rposition(|(look, _)| look.is_some()).unwrap();
+        assert!(first < swapped && swapped < last, "the model changes inside the look: {first} {swapped} {last}");
+        assert!(frames[..swapped].iter().all(|(_, form)| form.is_none()), "its own model until then");
+        assert_eq!(frames[last].1.as_deref(), Some("charizard_mega_x"));
+        assert!(asked.iter().any(|a| matches!(a, Ask::Cry { .. })), "it cries as the sphere breaks: {asked:?}");
+        assert!(p.look.is_none() && p.looks_seen == vec!["charizard_mega_x".to_string()], "the form is seen for the POKéDEX");
+
+        // The battle's own state keeps it: its model is the form's after the turn, and again on coming back in.
+        assert_eq!(b.mons[0].form_key().as_deref(), Some("charizard_mega_x"));
+        assert_eq!(p.kind_on(0, false, &b), "charizard_mega_x");
+        let back = ShowEvent::SwitchInAnim { side: 0, name: "CHARIZARD".into(), species: "Charizard".into(), level: 50, hp: 150, max: 150, status: 0, ball: 4, form: b.mons[0].form_key() };
+        let sent = beats_of(&[back], false, "", Some(true));
+        assert!(sent.iter().any(|b| matches!(b, Beat::SendOut(m, _) if m.model_key() == "charizard_mega_x")), "{sent:#?}");
+
+        // Scenes off: at once, no look.
+        let (p, frames, _) = play_mega(scene_beats, false);
+        assert!(frames.iter().all(|(look, _)| look.is_none()), "no scene");
+        assert_eq!(frames[0].1.as_deref(), Some("charizard_mega_x"));
+        assert!(p.looks_seen.contains(&"charizard_mega_x".to_string()));
+    }
+
+    /// MG-10: a shiny Pokemon's form is the form's shiny model (and is the same form for the POKéDEX); the other stone's form is
+    /// the other form.
+    #[test]
+    fn a_shiny_mega_wears_the_forms_shiny_model() {
+        let (b, events) = mega_turn("ITEM_CHARIZARDITE_Y", true);
+        let beats = turn_beats(&events, false, "VENUSAUR", true);
+        let scene = beats.iter().find(|b| matches!(b, Beat::Mega { .. })).cloned().expect("the scene");
+        assert_eq!(scene, Beat::Mega { side: 0, key: "charizard_mega_y".into(), shiny: true });
+        let (p, frames, _) = play_mega(vec![scene], true);
+        assert_eq!(frames.last().unwrap().1.as_deref(), Some("charizard_mega_y_shiny"));
+        assert_eq!(p.looks_seen, vec!["charizard_mega_y".to_string()]);
+        assert_eq!(b.mons[0].form_key().as_deref(), Some("charizard_mega_y_shiny"));
+        assert_eq!(p.kind_on(0, false, &b), "charizard_mega_y_shiny");
     }
 }

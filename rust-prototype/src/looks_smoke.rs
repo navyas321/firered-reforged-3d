@@ -21,6 +21,9 @@ use std::path::PathBuf;
 /// The moments of a look (parts of its length) the six stills are taken at: the start, the way out, the hit, just after it,
 /// the way back and the end.
 const STILLS: [f32; 6] = [0.05, 0.2, 0.4, 0.0, -1.0, 0.97];
+/// The stills of a Mega Evolution scene (MG-10), as parts of its length: the stones glow, the light gathers, the sphere closes, the
+/// model changes inside it (the row's `hit`, half), the sphere breaks, the flash, the rings, the mark.
+const SCENE_STILLS: [f32; 8] = [0.05, 0.2, 0.34, 0.48, 0.54, 0.62, 0.78, 0.97];
 /// A look not over after this many frames of the game stands stuck.
 const STUCK_FRAMES: u32 = 4000;
 /// A frame longer than this while a look plays fails the run (nothing is built or compiled for the first time during a look).
@@ -424,7 +427,8 @@ pub(super) fn drive(
                 finish(sm, &session, &mut exit);
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
-                time.set_relative_speed(if sm.sheet || !sm.when.is_empty() || !sm.times.is_empty() { 1. } else if sm.pictures { 0.15 } else { 6. });
+                let scene_run = sm.moves.iter().any(|m| m.0.starts_with(move_looks::MEGA_SCENE));
+                time.set_relative_speed(if sm.sheet || !sm.when.is_empty() || !sm.times.is_empty() { 1. } else if sm.pictures && scene_run { 0.4 } else if sm.pictures { 0.15 } else { 6. });
                 // From here no shared material may be made: the battle's start made every one the rows can ask for.
                 sm.made_start = mats.made;
                 sm.made_seen = mats.made;
@@ -491,7 +495,9 @@ pub(super) fn drive(
                 }
                 return;
             }
-            let Some(row) = move_looks::looks().row_for(&id, false) else {
+            // A Mega Evolution's scene (`MEGA:charizard_mega_x`) is played from the engine's own event, as the director gets it.
+            let scene = id.strip_prefix(move_looks::MEGA_SCENE);
+            let Some(row) = scene.map_or_else(|| move_looks::looks().row_for(&id, false), move_looks::mega_scene) else {
                 sm.failures.push(format!("{id}: no row"));
                 sm.at += 1;
                 return;
@@ -530,6 +536,7 @@ pub(super) fn drive(
                 if row.length_secs() > move_looks::MAX_LOOK_SECS {
                     sm.failures.push(format!("{id}: its look runs {:.2} s", row.length_secs()));
                 }
+                let mega = scene.map(|key| ShowEvent::MegaEvolve { side: side as u8, key: key.to_string(), shiny: false });
                 // A stat change's look (`STAT_UP_ATK`, `STAT_DOWN2_SPD`, `STAT_UP_ALL`): the engine's own event for it, played on the side.
                 let stat_event = || {
                     let rest = id.strip_prefix("STAT_").unwrap_or("");
@@ -545,6 +552,7 @@ pub(super) fn drive(
                     }
                 };
                 let events = match kind {
+                    Kind::Plain | Kind::Cut if mega.is_some() => mega.into_iter().collect(),
                     Kind::Plain | Kind::Cut => vec![event(false, true, 0)],
                     Kind::NoEffect => vec![event(false, false, 0)],
                     // The engine counts a multi-hit move's animations up from 0; a two-turn move's charge is 0 and its release 1.
@@ -619,12 +627,12 @@ pub(super) fn drive(
                     let hit = l.hit_secs / l.length;
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
                     while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
-                        let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
+                        let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }
-                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
+                    let plan: &[f32] = if !sm.times.is_empty() { &[] } else if scene.is_some() { &SCENE_STILLS } else if sm.late { &[-1.0] } else if sm.sheet || sm.when == "hit" { &[0.0] } else { &STILLS };
                     // `--battle-looks-when`: the one still is taken when the asked screen task shows (or, if it never does, near the end).
                     let fx = &director.player.screen_fx;
                     let shaking = fx.camera != [0.; 3] || fx.ground != [0.; 3] || director.player.mon_pose.iter().any(|p| p.offset.iter().any(|v| v.abs() > 0.05));
@@ -636,7 +644,7 @@ pub(super) fn drive(
                         _ => false,
                     };
                     if !sm.when.is_empty() && sm.when != "hit" && sm.stills == 0 && (fx_on || u >= 0.93) {
-                        let name = format!("looks-{}-{}-{}-{}-1{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), if fx_on { "" } else { "-notasked" });
+                        let name = format!("looks-{}-{}-{}-{}-1{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), if fx_on { "" } else { "-notasked" });
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
                         sm.stills = 1;
@@ -645,7 +653,7 @@ pub(super) fn drive(
                         if !(sm.stills < plan.len() && u >= at(plan[sm.stills])) {
                             break;
                         }
-                        let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
+                        let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
                         sm.stills += 1;
@@ -736,7 +744,7 @@ pub(super) fn drive(
                 sm.sub += 1;
                 sm.injected = false;
                 sm.cut_done = false;
-            } else if sm.move_frames > STUCK_FRAMES {
+            } else if sm.move_frames > if scene.is_some() { 4 * STUCK_FRAMES } else { STUCK_FRAMES } {
                 sm.failures.push(format!("{id} ({kind:?}): its look did not end (looks seen {}, parts {})", sm.serials.len(), sm.parts_max));
                 sm.sub += 1;
                 sm.injected = false;

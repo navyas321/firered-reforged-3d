@@ -76,7 +76,9 @@ pub enum ShowEvent {
     /// returntoball / returnatktoball: the Pokemon goes back into its ball.
     ReturnToBall { side: u8, ball: u16 },
     /// switchinanim: the Pokemon comes out of its ball; what the battle box shows of it as it stands.
-    SwitchInAnim { side: u8, name: String, species: String, level: u16, hp: u16, max: u16, status: u32, ball: u16 },
+    /// `form` is the model key it wears beyond its kind's own (a Mega Evolution's, `_shiny` after it for a shiny one): None for a
+    /// Pokemon that is not in a form, and so for every Pokemon of a battle without the Mega Evolution rule.
+    SwitchInAnim { side: u8, name: String, species: String, level: u16, hp: u16, max: u16, status: u32, ball: u16, form: Option<String> },
     /// The catch's five beats (WS-5): the throw (the ball item's number), one rock per shake, then the click or the
     /// break-out.
     BallThrow { ball: u16 },
@@ -98,6 +100,9 @@ pub enum ShowEvent {
     BallDodged { ball: u16 },
     /// The engine's own state: the side is away from the stage (semi-invulnerable: FLY, DIG, DIVE, BOUNCE) or back.
     AwayChanged { side: u8, away: bool },
+    /// A Mega Evolution (MG-10, G2): the scene between its two lines. `key` is the form (`charizard_mega_x`), whose model the
+    /// Pokemon on `side` has from here on (`shiny`: its shiny model, the form's own shiny textures).
+    MegaEvolve { side: u8, key: String, shiny: bool },
 }
 
 impl ShowEvent {
@@ -123,7 +128,7 @@ impl ShowEvent {
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
             Self::ExpBar { .. } | Self::AwayChanged { .. } | Self::LevelUpStats { .. } => return None,
-            Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } => return None,
+            Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } | Self::MegaEvolve { .. } => return None,
         })
     }
 }

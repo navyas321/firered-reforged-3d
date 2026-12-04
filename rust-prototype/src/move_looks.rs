@@ -374,6 +374,9 @@ impl Looks {
         if is_stat_look(move_id) {
             return self.stat_row(move_id);
         }
+        if let Some(key) = move_id.strip_prefix(MEGA_SCENE) {
+            return mega_scene(key);
+        }
         let mut row = self.moves.get(move_id)?.clone();
         if charging {
             let c = &self.charge_turn;
@@ -465,6 +468,74 @@ pub fn stat_rows() -> Vec<Row> {
         }
     }
     rows
+}
+
+/// The id the director gives the look of a Mega Evolution (MG-10): this and the form's key (`MEGA:charizard_mega_x`). Its row is
+/// not a move's: `mega_scene` makes it from the pieces below, in the same parts as every move's, so the one stage draws it.
+pub const MEGA_SCENE: &str = "MEGA:";
+
+/// The pieces of the Mega Evolution scene, in the row's own parts (a piece's times are parts of the 300 frames at 60 a second,
+/// 5 seconds, and the form's model is put on at frame 150, the row's `hit`). The order of what happens is Let's Go's own
+/// timeline for its Mega Evolution (em000_0.bseq, read by tools/letsgo/lg_timeline.py: a storm and fire round the Pokemon, a
+/// start and energy at the user, the ball of light appearing, the ball's break model, the shine and the burst, then the Mega
+/// mark and its aura), its pieces here are the kit's, as Let's Go's particle files are not drawn by this game: the stones
+/// glow (frames 0 to 100), light gathers (30 to 150), the sphere of light closes round the Pokemon (36 to 162, the model
+/// changes inside it at 150), the sphere breaks with a flash, rings and a burst (150 to 246), a shine rises, and the mark
+/// shines over its head (204 to 300).
+const MEGA_SCENE_PARTS: &str = r#"[
+ {"kind":"mesh","shape":"glow","from":"start","to":"start","t0":0.0,"t1":0.34,"r":0.2,"ref":"user","grow":[0.8,1.4],"alpha":[0.95,0.95],"pulse":true,"white":0.7},
+ {"kind":"emitter","from":"end","to":"start","t0":0.0,"t1":0.22,"count":16,"life":0.14,"speed":0.3,"spread":10,"size":[0.08,0.02],"alpha":[1,0.4],"ref":"user","aim":"path","gravity":0,"picture":"spark","frames":1,"trail":false,"white":0.7,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"emitter","from":"start","to":"start","t0":0.1,"t1":0.5,"count":28,"life":0.22,"speed":0.5,"spread":60,"size":[0.05,0.012],"alpha":[0.9,0],"ref":"user","aim":"up","gravity":-0.15,"picture":"spark","frames":1,"trail":false,"white":0.6,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"mesh","shape":"sphere","from":"start","to":"start","t0":0.12,"t1":0.54,"r":0.62,"ref":"user","grow":[0.25,1.0],"alpha":[0.1,0.95],"white":0.9},
+ {"kind":"mesh","shape":"glow","from":"start","to":"start","t0":0.12,"t1":0.54,"r":0.8,"ref":"user","grow":[0.5,1.3],"alpha":[0.0,0.9],"white":1.0},
+ {"kind":"mesh","shape":"ring","from":"start","to":"start","t0":0.14,"t1":0.5,"r":0.55,"ref":"user","grow":[1.3,0.7],"alpha":[0.0,0.8],"pulse":true,"plane":"ground","count":3,"lag":0.1,"white":0.9},
+ {"kind":"mesh","shape":"glow","from":"start","to":"start","t0":0.5,"t1":0.68,"r":1.0,"ref":"user","grow":[0.7,1.9],"alpha":[1.0,0.0],"white":1.0},
+ {"kind":"mesh","shape":"sphere","from":"start","to":"start","t0":0.54,"t1":0.68,"r":0.62,"ref":"user","grow":[1.0,1.8],"alpha":[0.9,0.0],"white":0.9},
+ {"kind":"mesh","shape":"ring","from":"start","to":"start","t0":0.5,"t1":0.82,"r":0.5,"ref":"user","grow":[0.6,2.6],"alpha":[1.0,0.0],"plane":"screen","count":2,"lag":0.07,"white":0.9},
+ {"kind":"emitter","from":"start","to":"start","t0":0.5,"t1":0.56,"count":36,"life":0.32,"speed":1.5,"spread":180,"size":[0.1,0.02],"alpha":[1,0],"ref":"user","aim":"out","gravity":0.5,"picture":"shard","frames":1,"trail":false,"white":0.6,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"emitter","from":"start","to":"start","t0":0.54,"t1":0.95,"count":30,"life":0.3,"speed":0.35,"spread":70,"size":[0.09,0.015],"alpha":[1,0],"ref":"user","aim":"up","gravity":-0.2,"picture":"spark","frames":1,"trail":false,"white":0.8,"rises":false,"dense":false,"blend":"add","ramp":[[255,255,255],[255,238,190],[170,130,255]]},
+ {"kind":"mesh","shape":"ring","from":"end","to":"end","t0":0.68,"t1":1.0,"r":0.24,"ref":"user","grow":[0.4,1.0],"alpha":[1.0,1.0],"pulse":true,"plane":"screen","white":0.8},
+ {"kind":"mesh","shape":"glow","from":"end","to":"end","t0":0.68,"t1":1.0,"r":0.3,"ref":"user","grow":[0.6,1.1],"alpha":[0.8,0.8],"pulse":true,"white":0.9}
+]"#;
+
+/// A type's name from FireRed's own number for it (the order of the battle's type table, 9 the unnamed ???).
+pub fn type_name_of(number: u8) -> &'static str {
+    const NAMES: [&str; 18] = [
+        "NORMAL", "FIGHTING", "FLYING", "POISON", "GROUND", "ROCK", "BUG", "GHOST", "STEEL", "???", "FIRE", "WATER", "GRASS", "ELECTRIC",
+        "PSYCHIC", "ICE", "DRAGON", "DARK",
+    ];
+    NAMES.get(usize::from(number)).copied().unwrap_or("NORMAL")
+}
+
+/// The row of the Mega Evolution scene of the form `key` (MG-10): the pieces above, light in the colour of the form's first type,
+/// on the Pokemon's centre and over its head, the Pokemon staying on its spot. Its `hit` is the moment the model changes. None
+/// for a key that is no form.
+pub fn mega_scene(key: &str) -> Option<Row> {
+    static ROW: OnceLock<Row> = OnceLock::new();
+    let form = crate::mega::form_named(key)?;
+    let mut row = ROW
+        .get_or_init(|| {
+            serde_json::from_value(serde_json::json!({
+                "recipe": "aura", "type": "NORMAL", "size": "medium", "start": "user.center", "end": "user.over", "body": "spot",
+                "motion": "bite", "fast": false, "hit": 150, "length": 300, "dir": 1, "multi": false, "two_turn": false,
+                "why": "the Mega Evolution scene (MG-10)", "parts": [], "view": "user", "push": 0.0,
+            }))
+            .map(|r: Row| Row { parts: mega_scene_parts().to_vec(), ..r })
+            .expect("the Mega Evolution scene's row")
+        })
+        .clone();
+    row.kind = type_name_of(form.types[0]).to_string();
+    Some(row)
+}
+
+/// The scene's pieces, read once (the same for every form: only the light's colour differs by the row's type).
+pub fn mega_scene_parts() -> &'static [Piece] {
+    static PARTS: OnceLock<Vec<Piece>> = OnceLock::new();
+    PARTS.get_or_init(|| {
+        let parts: Vec<Piece> = serde_json::from_str(MEGA_SCENE_PARTS).expect("the Mega Evolution scene's pieces");
+        check_pieces("the Mega Evolution scene", &parts).expect("the Mega Evolution scene's pieces are in time");
+        parts
+    })
 }
 
 /// Every piece's times are inside the look, in order, and an emitter makes a sensible number of particles.
@@ -597,6 +668,32 @@ mod tests {
         assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
         assert_eq!(second.length, fly.length);
         assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());
+    }
+
+    /// MG-10: the Mega Evolution scene has a row for each of the 15 forms, in the colour of the form's first type, the model
+    /// changing inside the sphere (after it has closed, before it breaks) and the scene inside the six seconds a look may last;
+    /// the row's joints are the file's; a key that is no form has none; and a move's id is never taken for a scene's.
+    #[test]
+    fn every_mega_form_has_a_scene_that_changes_the_model_inside_the_sphere() {
+        let looks = looks();
+        for f in crate::mega::forms() {
+            let id = format!("{MEGA_SCENE}{}", f.key);
+            let row = looks.row_for(&id, false).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(row.kind, type_name_of(f.types[0]), "{id}");
+            assert!(TYPES.contains(&row.kind.as_str()), "{id}: {}", row.kind);
+            assert!(row.length_secs() <= MAX_LOOK_SECS && row.hit < row.length, "{id}");
+            // The sphere (the first sphere piece) closes before the model changes and breaks after it.
+            let spheres: Vec<&Part> = row.parts.iter().filter_map(|p| if let Piece::Mesh(m) = p { Some(m).filter(|m| m.shape == Shape::Sphere) } else { None }).collect();
+            let at = row.hit as f32 / row.length as f32;
+            assert!(spheres[0].t1 > at && spheres[0].t0 < at && spheres[1].t0 >= at, "{id}: the model changes while the sphere is whole");
+            for a in [&row.start, &row.end] {
+                assert!(anchor(a).is_some_and(|a| looks.joints.contains_key(&a.joint)), "{id}: {a}");
+            }
+            check_pieces(&id, &row.parts).unwrap();
+            assert_eq!(length_secs(&id, false), row.length_secs());
+        }
+        assert!(looks.row_for("MEGA:pikachu", false).is_none() && looks.row_for("MOVE_TACKLE", false).is_some());
+        assert!(looks.row("MEGA:charizard_mega_x").is_none(), "a scene is no move's row");
     }
 
     /// A row that points at nothing the file holds is refused with its move named, never played.
