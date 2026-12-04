@@ -1532,6 +1532,8 @@ pub struct AiView {
     pub encored: [bool; 2],
     pub party_status: [[u32; 6]; 2],
     pub weather: u16,
+    /// BATTLE_TYPE_DOUBLE (if_not_double_battle).
+    pub double: bool,
     pub protect_uses: [u8; 2],
     pub first_turn: [u8; 2],
     /// E-1c point 4 (AI-2): what the engine's battle now holds, read by the decisions as the source reads it, user
@@ -1776,8 +1778,24 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
 }
 /// `choose_as` with what the decisions see of the battle (`AiView`).
 pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView) -> Result<AiDecision, String> {
+    // A single battle's target is fixed: gBattlerTarget = gBattlerAttacker ^ BIT_SIDE with no draw
+    // (battle_ai_script_commands.c 326-330).
+    choose_picking(data, user, rng, split, |_| (foe, view))
+}
+/// `choose_in` for a decision whose target is picked after the four simulated rolls, as BattleAI_SetupAIData does
+/// (battle_ai_script_commands.c 302-324: the loop draws `simulatedRNG` for each move, then in a double battle
+/// `gBattlerTarget = Random() & BIT_FLANK`). `pick` runs at that point, with the battle's generator, and answers the
+/// target and what the decision sees; in a single battle it draws nothing.
+pub fn choose_picking<'a>(
+    data: &Data,
+    user: &Mon,
+    rng: &mut Rng,
+    split: bool,
+    pick: impl FnOnce(&mut Rng) -> (&'a Mon, AiView),
+) -> Result<AiDecision, String> {
     let mut scores = [0; 4];
     let simulated = std::array::from_fn(|_| 100 - rng.next() % 16);
+    let (foe, view) = pick(rng);
     for i in 0..user.moves.len() {
         // BattleAI_SetupAIData (battle_ai_script_commands.c 302-308): a move CheckMoveLimitations rules out (no PP,
         // DISABLE, TORMENT, TAUNT) starts at 0.
@@ -1914,8 +1932,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     }
                     // Cmd_get_turn_count (931-935): gBattleResults.battleTurnCounter.
                     "get_turn_count" => result = view.turn.to_string(),
-                    // if_not_double_battle: is_double_battle (1806-1811) is 0 in a single battle, the only kind.
-                    "if_not_double_battle" => jump = true,
+                    // if_not_double_battle: is_double_battle (1806-1811) is gBattleTypeFlags & BATTLE_TYPE_DOUBLE, and the macro
+                    // jumps when that is 0 (asm/macros/battle_ai_script.inc 590-593).
+                    "if_not_double_battle" => jump = !view.double,
                     "if_in_hwords" | "if_not_in_hwords" => {
                         let found = result_in_hword_list(data, &a[0], &result)?;
                         jump = if op == "if_in_hwords" { found } else { !found };
@@ -3572,45 +3591,124 @@ impl Battle {
     /// What the trainers' decisions see of the battle (AiView): the user is the foe (side 1), the target the
     /// player.
     pub fn ai_view(&self) -> AiView {
+        self.ai_view_for(1, 0)
+    }
+    /// `ai_view` for the battler `user` deciding against `target` (D-6, B-11): every per-battler value is read at its own
+    /// battler, every per-side one at the battler's side. A single battle's (1, 0) is the old view, field for field.
+    /// In a double the party counts leave out BOTH of a side's battlers on the field (Cmd_count_alive_pokemon,
+    /// battle_ai_script_commands.c 1099-1120: `battlerOnField1` and `battlerOnField2`), and the party's statuses are the
+    /// whole party's, the battlers' own current ones in their slots (Cmd_if_status_in_party, 1284-1334 reads gEnemyParty or
+    /// gPlayerParty by the argument alone: the trainer's for AI_USER, the player's otherwise).
+    pub fn ai_view_for(&self, user: usize, target: usize) -> AiView {
         let all = crate::engine::active();
+        let sides = [side_of(user), side_of(target)];
+        let ends = [user, target];
         AiView {
+            double: self.double,
             recorded_ability: self.ability_record,
-            side_status: [1, 0].map(|side| {
+            side_status: sides.map(|side| {
                 u32::from(self.reflect_turns[side] != 0)
                     | u32::from(self.light_screen_turns[side] != 0) << 1
                     | u32::from(self.safeguard_turns[side] != 0) << 5
                     | u32::from(self.mist_turns[side] != 0) << 8
             }),
             turn: self.turn,
-            user_limited: std::array::from_fn(|i| i < self.mons[1].moves.len() && self.is_limited(1, i)),
-            disabled: [self.disabled_move[1].is_some(), self.disabled_move[0].is_some()],
-            encored: [self.encored_move[1].is_some(), self.encored_move[0].is_some()],
-            alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
-            party_status: [1, 0].map(|side| {
+            user_limited: std::array::from_fn(|i| i < self.mons[user].moves.len() && self.is_limited(user, i)),
+            disabled: ends.map(|b| self.disabled_move[b].is_some()),
+            encored: ends.map(|b| self.encored_move[b].is_some()),
+            alive_others: sides.map(|side| {
+                if self.double {
+                    self.reserve(side).len() as u8
+                } else {
+                    self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8
+                }
+            }),
+            party_status: sides.map(|side| {
                 let mut all = [u32::MAX; 6];
-                let standing = std::iter::once((self.mons[side].hp, self.mons[side].status)).chain(self.party_others[side].iter().copied());
-                for (slot, (hp, status)) in standing.take(6).enumerate() {
+                let standing: Vec<(u16, u32)> = if self.double {
+                    (0..self.party_order[side].len().min(6))
+                        .map(|i| match self.battlers().find(|&b| side_of(b) == side && self.party_active[b] == i) {
+                            Some(b) => (self.mons[b].hp, self.mons[b].status),
+                            None => (self.party_order[side][i].hp, self.party_order[side][i].status),
+                        })
+                        .collect()
+                } else {
+                    std::iter::once((self.mons[side].hp, self.mons[side].status)).chain(self.party_others[side].iter().copied()).collect()
+                };
+                for (slot, (hp, status)) in standing.into_iter().take(6).enumerate() {
                     if hp != 0 {
                         all[slot] = status;
                     }
                 }
                 all
             }),
-            target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[0])),
+            target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[target])),
             weather: self.weather,
             damage_weather: if all.is_some() && crate::engine::weather_has_effect2(self) { self.weather } else { 0 },
             speed_weather: if all.is_some() && crate::engine::weather_has_effect(self) { self.weather } else { 0 },
             modern_status: self.modern_status,
             random_turn: self.random_turn,
-            protect_uses: [self.protect_uses[1], self.protect_uses[0]],
-            first_turn: [self.first_turn[1], self.first_turn[0]],
-            stockpile: [self.stockpile[1], self.stockpile[0]],
-            taunted: [self.taunt_timer[1] != 0, self.taunt_timer[0] != 0],
-            hold_effect: [1, 0].map(|side| {
-                all.and_then(|all| crate::engine::mon_held(all, &self.mons[side])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
+            protect_uses: ends.map(|b| self.protect_uses[b]),
+            first_turn: ends.map(|b| self.first_turn[b]),
+            stockpile: ends.map(|b| self.stockpile[b]),
+            taunted: ends.map(|b| self.taunt_timer[b] != 0),
+            hold_effect: ends.map(|b| {
+                all.and_then(|all| crate::engine::mon_held(all, &self.mons[b])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
             }),
-            used_item: [1, 0].map(|side| self.used_held_item[side].clone().unwrap_or_else(|| "ITEM_NONE".to_string())),
+            used_item: ends.map(|b| self.used_held_item[b].clone().unwrap_or_else(|| "ITEM_NONE".to_string())),
         }
+    }
+    /// The trainer's two battlers decide in a double battle (D-6, B-11): battler 1, then battler 3, each as FireRed's
+    /// OpponentHandleChooseMove does (battle_controller_opponent.c 1367-1397), answered as the `DoubleAction`s
+    /// `play_double` takes (index 0 the foe on the left, 1 the one on the right). A place with nobody in it does nothing
+    /// and draws nothing. A battler held to a move (a locked one, ENCORE) or with none to use is never asked
+    /// (battle_main.c 3155-3160; the controller runs only when a choice is made), so it gets `slot` 0 and a target the turn
+    /// draws as GetMoveTarget does; `play_double` swaps in the real move. Otherwise, in the source's order of draws:
+    /// - BattleAI_SetupAIData (battle_ai_script_commands.c 302-324): one `simulatedRNG` draw for each of the four moves, then
+    ///   ONE target for the whole decision, `Random() & BIT_FLANK` (the player's left, 0, or right, 2), the other one when
+    ///   that place is absent (gAbsentBattlerFlags). A single battle has no such draw (326-330).
+    /// - The four moves are scored against that target with `choose_in`'s scripts (the decision's `AiView` reads the user
+    ///   and that target); the best score's ties are broken by one more draw, `Random() % numOfBestMoves` (408).
+    /// - Then the aim (1376-1384): a USER or USER_OR_SELECTED move at the battler itself; a BOTH move at the player's left,
+    ///   the right when the left is absent; any other move at the target the draw gave.
+    pub fn foe_double_choices(&mut self, data: &Data) -> Result<[DoubleAction; 2], String> {
+        self.last_ai = None;
+        let left = self.foe_double_choice(data, 1)?;
+        let right = self.foe_double_choice(data, 3)?;
+        Ok([left, right])
+    }
+    /// One foe battler's decision (`foe_double_choices`): battler 1 or 3.
+    pub fn foe_double_choice(&mut self, data: &Data, b: usize) -> Result<DoubleAction, String> {
+        if !self.double || !matches!(b, 1 | 3) {
+            return Err("foe_double_choice is for a foe battler (1 or 3) of a double battle (Battle::from_double)".into());
+        }
+        let all = engine_data()?;
+        if self.absent[b] || self.mons[b].hp == 0 {
+            return Ok(DoubleAction::Nothing);
+        }
+        if self.locked_slot(b).is_some() || self.no_usable_move(b) || self.encore_slot(b).is_some() {
+            return Ok(DoubleAction::Move { slot: 0, target: None });
+        }
+        let views = [self.ai_view_for(b, 0), self.ai_view_for(b, 2)];
+        let (mons, absent) = (&self.mons, self.absent);
+        let mut aimed = 0;
+        let ai = choose_picking(data, &mons[b], &mut self.rng, self.split, |rng| {
+            // gBattlerTarget = (Random() & BIT_FLANK), flipped when that place is absent (battle_ai_script_commands.c 317-324).
+            aimed = usize::from(rng.next() & 2);
+            if absent[aimed] {
+                aimed ^= 2;
+            }
+            (&mons[aimed], views[aimed / 2].clone())
+        })?;
+        let slot = ai.slot;
+        let kind = all.moves.get(&self.mons[b].moves[slot]).map(|m| m.target.as_str()).unwrap_or_default();
+        let target = match kind {
+            "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => b,
+            "MOVE_TARGET_BOTH" => if self.absent[0] { 2 } else { 0 },
+            _ => aimed,
+        };
+        self.last_ai = Some(ai);
+        Ok(DoubleAction::Move { slot, target: Some(target) })
     }
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
         // A trainer's Pokemon chooses by FireRed's decision scripts; while a comparison case is told (MA-0), the case
