@@ -425,13 +425,12 @@ impl StorySmoke {
             beats.truncate(stop + 1);
         }
         // FR3D_STORY_SHOES: the RUNNING SHOES proof (0.17.0). `modern` is a NEW GAME to Pallet Town and B held; `firered` is LOAD GAME on a
-        // saved game of the FireRed original preset in Pewter City (FR3D_STORY_FROM), B held, BROCK, the aide, B held.
+        // saved game of the FireRed original preset in Pewter City (FR3D_STORY_FROM), B held, the aide, B held (the saved game is after BROCK's win, with the aide waiting at the east of the city).
         let shoes = std::env::var("FR3D_STORY_SHOES").ok();
         if shoes.as_deref() == Some("modern") {
             beats = BEATS.iter().take(3).chain(SHOES_MODERN.iter()).collect();
         } else if shoes.as_deref() == Some("firered") {
-            let brock = BEATS.iter().find(|b| b.name == "Brock's BOULDERBADGE");
-            beats = SHOES_FIRERED.iter().take(1).chain(brock).chain(SHOES_FIRERED.iter().skip(1)).collect();
+            beats = SHOES_FIRERED.iter().collect();
         } else if from.is_some() {
             // A run from a saved state plays the beats after the one the state was saved at (FR3D_STORY_AFTER names it; the
             // default is the first half's end, Cerulean City).
