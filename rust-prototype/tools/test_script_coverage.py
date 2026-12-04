@@ -60,7 +60,6 @@ NOT_YET_GROUPS = {
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
         'Field_AskSaveTheGame': "the Centers' Cable Club rooms (link play): saving before a link",
-        'HasEnoughMonsForDoubleBattle': "the Centers' Cable Club rooms (link play)",
         'LoadPlayerBag': "the Centers' Cable Club rooms (link play)",
         'SavePlayerParty': "the Centers' Cable Club rooms (link play)",
         'SetCableClubWarp': "the Centers' Cable Club rooms (link play)",

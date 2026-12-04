@@ -1665,6 +1665,11 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
                 if state.events.flag_get(0x500 + trainer_id) {
                     continue;
                 }
+                // trainer_see.c CheckTrainer 111-115: a double trainer (the command's mode byte 4) does not see a player
+                // without two usable Pokemon; talking to him still gives his own refusal line.
+                if vm.peek_battle_mode(data) == Some(4) && firered_native_prototype::field::mons_state_to_doubles(&state.party) != 0 {
+                    continue;
+                }
             }
         }
         for d in 1..=actor.object.trainer_sight as i32 {
@@ -2967,6 +2972,11 @@ pub(super) fn update(
                         trainer,
                         flags,
                     } => {
+                        // Mode 4 is a double battle (trainerbattle_double): the field's double is D-7's, so until it is
+                        // built this is a named error and never a single battle.
+                        if mode == 4 {
+                            return Err("double battles are not built".into());
+                        }
                         start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
                         battle.battle.ground = rule_ground(&simulation);
                         field.waiting = Some(Host::TrainerBattle {
@@ -3317,7 +3327,10 @@ pub(super) fn update(
                             let (trainer, mode) = field.vm.as_ref().map_or((0, 0), |vm| (vm.battle_trainer, vm.battle_mode));
                             field.start_encounter_music(&session.data, trainer, mode);
                         }
+                        // The trainer's walk to the player (trainer_see.c): the one talked to stands beside him already,
+                        // and one who saw him has walked up (field_screen's sighting).
                         "NullFieldSpecial"
+                        | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
                         | "SetFlavorTextFlagFromSpecialVars"
                         | "QuestLog_CutRecording"
@@ -4504,6 +4517,68 @@ mod trainer_battle_tests {
         assert_eq!(story_end_in(&both, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"));
         st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_THUNDER"));
         assert!(story_end_in(&both, "route9", st).is_none(), "once");
+    }
+
+    /// R-2 D-2 (C-1 to C-6): the Twins of Route 8 are double trainers (trainerbattle mode 4). With one usable Pokemon,
+    /// standing in a twin's sight starts nothing (trainer_see.c CheckTrainer) and talking shows her own "not enough"
+    /// line, no battle (EventScript_NotEnoughMonsForDoubleBattle); with two usable the script reaches the battle command
+    /// in mode 4.
+    #[test]
+    fn twins_refuse_with_one_able_pokemon() {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route8");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "route8", &session.state, &[]).unwrap();
+        let core = firered_native_prototype::core::Data::source();
+        let mut mon = |hp: u16| {
+            let mut m = Pokemon::create(&core, &mut session.state.rng, 4, 40, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            m.hp = hp;
+            m
+        };
+        let (able, fainted) = (mon(30), mon(0));
+        for (script, intro, not_enough, trainer) in [
+            ("Route8_EventScript_Anne", "Route8_Text_AnneIntro", "Route8_Text_AnneNotEnoughMons", 484u16),
+            ("Route8_EventScript_Eli", "Route8_Text_EliIntro", "Route8_Text_EliNotEnoughMons", 484u16),
+        ] {
+            let (i, at, facing) = field
+                .actors
+                .actors
+                .iter()
+                .enumerate()
+                .find(|(_, a)| a.object.script == script)
+                .map(|(i, a)| (i, a.at, a.facing))
+                .expect("the twin stands on Route 8");
+            let player = firered_native_prototype::Cell(at.0 + facing.0, at.1 + facing.1);
+            // (party, whether the twin sees the player, the lines shown when talked to, the battle started)
+            let cases: [(Vec<Pokemon>, bool); 3] = [(vec![able.clone()], false), (vec![able.clone(), fainted.clone()], false), (vec![able.clone(), able.clone()], true)];
+            for (party, sees) in cases {
+                session.state.party = party.clone();
+                let seen = first_seeing(&field.actors, &field.data, &world, "route8", player, &session.state).map(|x| x.0);
+                assert_eq!(seen, sees.then_some(i), "{script} with {} Pokemon, {} usable", party.len(), party.iter().filter(|p| p.hp != 0).count());
+                let mut vm = Vm::start(&field.data, script).unwrap();
+                let (mut shown, mut battle) = (vec![], None);
+                for _ in 0..96 {
+                    match vm.run(&field.data, &core, &mut session.state, 32).unwrap() {
+                        Step::Host(Host::Message(a)) => shown.push(a),
+                        Step::Host(Host::TrainerBattle { mode, trainer, .. }) => {
+                            battle = Some((mode, trainer));
+                            break;
+                        }
+                        Step::End => break,
+                        _ => {}
+                    }
+                }
+                if sees {
+                    assert_eq!(battle, Some((4, trainer)), "{script}: two usable Pokemon reach the double battle");
+                    assert_eq!(shown, [field.data.label(intro).unwrap()], "{script}: her intro");
+                } else {
+                    assert_eq!(battle, None, "{script}: no battle");
+                    assert_eq!(shown, [field.data.label(not_enough).unwrap()], "{script}: her own refusal line, nothing else");
+                }
+            }
+        }
     }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
