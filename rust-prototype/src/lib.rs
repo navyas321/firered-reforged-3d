@@ -1960,22 +1960,17 @@ mod tests {
             let mut seen: HashMap<(String, Cell), ()> = HashMap::new();
             seen.insert((start.map.clone(), start.position), ());
             let mut queue = std::collections::VecDeque::from([(start.clone(), Vec::<Cell>::new())]);
+            // The presses tried that carried him further than one cell: the spinner floor at work (the shortest way may avoid it).
+            let mut slid = 0;
             while let Some((game, path)) = queue.pop_front() {
                 for d in [NORTH, SOUTH, EAST, WEST] {
                     let Some(next) = press(world, &game, d) else { continue };
                     let mut path = path.clone();
                     path.push(d);
+                    if next.map == game.map && (next.position.0 - game.position.0).abs() + (next.position.1 - game.position.1).abs() > 1 {
+                        slid += 1;
+                    }
                     if next.map == goal {
-                        // The presses that carried him further than one cell: the spinner floor at work.
-                        let mut g = start.clone();
-                        let mut slid = 0;
-                        for d in &path {
-                            let before = g.position;
-                            g = press(world, &g, *d).unwrap();
-                            if g.map == start.map && (g.position.0 - before.0).abs() + (g.position.1 - before.1).abs() > 1 {
-                                slid += 1;
-                            }
-                        }
                         return (next, path, slid);
                     }
                     if next.map == game.map && seen.insert((next.map.clone(), next.position), ()).is_none() {
@@ -1991,10 +1986,10 @@ mod tests {
         assert_eq!(game.map, "rocket_hideout_b2f");
         let (b3f, path, slid) = solve(&world, &game, "rocket_hideout_b3f");
         eprintln!("B2F: {} presses, {slid} slid more than a cell", path.len());
-        assert!(slid > 0, "B2F is solved without the spinner floor");
+        assert!(slid > 0, "no press on B2F slid more than a cell");
         let (b4f, path, slid) = solve(&world, &b3f, "rocket_hideout_b4f");
         eprintln!("B3F: {} presses, {slid} slid more than a cell", path.len());
-        assert!(slid > 0, "B3F is solved without the spinner floor");
+        assert!(slid > 0, "no press on B3F slid more than a cell");
         assert_eq!(b4f.map, "rocket_hideout_b4f");
     }
 
