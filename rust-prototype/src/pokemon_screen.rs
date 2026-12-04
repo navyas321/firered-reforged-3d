@@ -389,7 +389,11 @@ pub(super) fn draw(
                 gender: start_menu::gender(data, p),
                 status: if p.hp == 0 { Some("FNT") } else { start_menu::status_word(p.status) },
                 portrait: Some(portraits.picture(i)),
-                tag: (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+                // A move tutor's chooser marks each card ABLE or NOT ABLE (party_menu.c, CanLearnTutorMove), as FireRed's boxes do.
+                tag: match team.tutor {
+                    Some(tutor) => Some(if data.can_learn_tutor(p.species, tutor) { "ABLE" } else { "NOT ABLE" }),
+                    None => (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+                },
             };
             let state = if team.picked == Some(i) {
                 CardState::PickedUp

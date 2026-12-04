@@ -54,7 +54,7 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
     };
     match bag.mode {
         _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
-        Mode::Message(_) => vec![p(a, "OK")],
+        Mode::Message(_) | Mode::Mail => vec![p(a, "OK")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
         Mode::TossConfirm(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::Actions(_) => vec![p(bag_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
@@ -73,6 +73,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     shops: Res<super::shop_screen::ShopScreen>,
+    server: Res<AssetServer>,
 ) {
     let draw = &mut *draw;
     if !bag.open || bag.hidden {
@@ -180,6 +181,23 @@ pub(super) fn draw(
                     },
                 );
             });
+            // A mail's card (FieldUseFunc_Mail): FireRed's own picture over the whole screen, as ReadMail draws it, until A or B; where the
+            // picture has not been made (Setup's FireRed import is older), a plain box says so.
+            if bag.mode == Mode::Mail {
+                let card = current.and_then(|(id, _)| bag_screen::mail_card(data, id));
+                root.spawn((
+                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+                    BackgroundColor(Color::BLACK),
+                    GlobalZIndex(t::MENU_Z + 1),
+                ))
+                .with_children(|m| match card.filter(|c| super::models::asset_root().join(c).exists()) {
+                    Some(file) => {
+                        // 240 x 160 as the screen is: the whole height, in FireRed's 3 : 2.
+                        m.spawn((ImageNode::new(server.load(file)), Node { height: percent(100.), aspect_ratio: Some(1.5), ..default() }));
+                    }
+                    None => parts::question_box(m, &kit, "There is nothing to read on this MAIL.", t::DIALOG_W, None),
+                });
+            }
             // Toss's questions and the messages, in the middle of the screen.
             if let Some(question) = &shown.dialog {
                 let cue = matches!(bag.mode, Mode::Message(_)).then(|| shown.prompts.first().map(|(g, _)| g.as_str())).flatten();

@@ -25,6 +25,7 @@ pub mod game_flags;
 pub mod gym_beams;
 pub mod intro;
 pub mod item_use;
+pub mod itemfinder;
 pub mod learn;
 pub mod list_move;
 pub mod own_scenes;
