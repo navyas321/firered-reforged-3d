@@ -18,6 +18,9 @@ pub struct Species {
     /// The kind's growth curve (gExperienceTables index), from the core data.
     #[serde(default)]
     pub growth: usize,
+    /// FV-1: what the battle shows as the kind's name when `name` is a form's key ("Rattata_Alola" shows RATTATA).
+    #[serde(skip)]
+    pub label: Option<String>,
 }
 #[derive(Clone, Deserialize)]
 pub struct Move {
@@ -111,13 +114,15 @@ fn numbers_of(m: &serde_json::Value) -> Option<(u16, u16, u8, Option<u8>, i32)> 
 
 /// A kind's newest types in Modern's table, by its battle name (MB-7: CLEFAIRY FAIRY, ...); one type twice.
 pub fn modern_kind_types(name: &str) -> Option<[u8; 2]> {
-    let t = modern_table()["species"].get(format!("SPECIES_{}", name.to_ascii_uppercase()))?["types"].as_array()?;
+    let key = format!("SPECIES_{}", name.to_ascii_uppercase());
+    let t = modern_table()["species"].get(&key).or_else(|| modern_table()["alolan_forms"].get(&key))?["types"].as_array()?;
     Some([t.first()?.as_u64()? as u8, t.get(1)?.as_u64()? as u8])
 }
 
 /// A kind's base stats in Modern's table, by its battle name (`Bulbasaur`): FireRed's order.
 pub fn modern_base(name: &str) -> Option<[u16; 6]> {
-    let stats = modern_table()["species"].get(format!("SPECIES_{}", name.to_ascii_uppercase()))?["base_stats"].as_array()?;
+    let key = format!("SPECIES_{}", name.to_ascii_uppercase());
+    let stats = modern_table()["species"].get(&key).or_else(|| modern_table()["alolan_forms"].get(&key))?["base_stats"].as_array()?;
     let mut out = [0u16; 6];
     for (o, s) in out.iter_mut().zip(stats) {
         *o = s.as_u64()? as u16;
@@ -210,6 +215,20 @@ impl Data {
                     }
                 }
             }
+        }
+        // FV-1: each Alolan form is a kind of the battle data of its own, keyed by its kind's name and `_Alola` (the key the
+        // models and portraits are found by), with its kind's default moves and yields and its own stats, types and abilities;
+        // the battle shows the kind's name (`label`).
+        for row in core.forms.all() {
+            let kanto_name = core.species_id_name(row.kind).replace(' ', "_");
+            let Some(kanto) = data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&kanto_name)).cloned() else { continue };
+            let mut form = kanto.clone();
+            form.name = format!("{}_Alola", kanto.name);
+            form.label = Some(kanto.name.clone());
+            form.base = row.species.base;
+            form.abilities = row.species.abilities;
+            form.types = row.types_firered;
+            data.species.push(form);
         }
         data.growth_tables = core.experience.clone();
         for (name, mv) in &mut data.moves {
@@ -567,7 +586,7 @@ impl Mon {
             };
         }
         Ok(Self {
-            name: species.name.clone(),
+            name: species.label.clone().unwrap_or_else(|| species.name.clone()),
             species: species.name.clone(),
             level,
             stats,
@@ -622,15 +641,20 @@ impl Mon {
         }
     }
     pub fn gain_level_steps(&mut self, data: &Data, index: usize) -> Vec<(u16, u16, u16)> {
+        self.gain_level_stats(data, index).into_iter().map(|(level, hp, max_hp, _, _)| (level, hp, max_hp)).collect()
+    }
+    /// `gain_level_steps` with the stats before and after each level too (what the level-up window shows, Cmd_drawlvlupbox).
+    pub fn gain_level_stats(&mut self, data: &Data, index: usize) -> Vec<(u16, u16, u16, [u16; 6], [u16; 6])> {
         let table = data
             .growth_tables
             .get(data.species[index].growth)
             .unwrap_or(&data.experience);
         let mut reached = Vec::new();
         while self.level < 100 && table.get(usize::from(self.level) + 1).is_some_and(|&need| self.experience >= need) {
+            let before = self.stats;
             self.level += 1;
             self.recalculate(data, index);
-            reached.push((self.level, self.hp, self.stats[0]));
+            reached.push((self.level, self.hp, self.stats[0], before, self.stats));
         }
         reached
     }
@@ -666,15 +690,19 @@ impl Mon {
             .find(|(k, v)| **v == pokemon.species && k.starts_with("SPECIES_"))
             .map(|(k, _)| k.strip_prefix("SPECIES_").unwrap_or(k))
             .ok_or_else(|| format!("Unknown species {}", pokemon.species))?;
+        // FV-1: a form is the battle data's kind of its own, "Rattata_Alola" (`core.forms`).
+        let species_name = match core_data.forms.row(pokemon.species, pokemon.form) {
+            Some(row) => row.key.clone(),
+            None => species_name.to_string(),
+        };
         let species_index = data
             .species
             .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(species_name))
+            .position(|s| s.name.eq_ignore_ascii_case(&species_name))
             .ok_or_else(|| format!("Battle data missing species {species_name}"))?;
         let species = &data.species[species_index];
         let core_species = core_data
-            .species
-            .get(&pokemon.species)
+            .kind_row(pokemon.species, pokemon.form)
             .ok_or_else(|| format!("Core data missing species {}", pokemon.species))?;
         let ability = core_species
             .abilities
@@ -694,8 +722,8 @@ impl Mon {
             .and_then(serde_json::Value::as_str)
             == Some("HOLD_EFFECT_DOUBLE_PRIZE");
         let poison_immune = ability == 17
-            || core_data.species_has_type(pokemon.species, 3)?
-            || core_data.species_has_type(pokemon.species, 8)?;
+            || core_data.kind_has_type(pokemon.species, pokemon.form, 3)?
+            || core_data.kind_has_type(pokemon.species, pokemon.form, 8)?;
         let moves: Vec<String> = pokemon
             .moves
             .iter()
@@ -731,7 +759,7 @@ impl Mon {
             evs[i] = u16::from(pokemon.evs[i]);
         }
         Ok(Self {
-            name: pokemon.nickname.clone().unwrap_or_else(|| species.name.clone()),
+            name: pokemon.nickname.clone().unwrap_or_else(|| species.label.clone().unwrap_or_else(|| species.name.clone())),
             species: species.name.clone(),
             level: u16::from(pokemon.level),
             stats: pokemon.stats,
@@ -1001,6 +1029,10 @@ fn base_damage_core(
     if engine && !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
         attack /= 2;
     }
+    // HUSTLE (pokemon.c 2482-2483; data/abilities.ts hustle onModifyAtk): half again the ATTACK of a physical move.
+    if engine && physical && attacker.ability == 55 {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -1014,6 +1046,8 @@ fn base_damage_core(
     } else {
         stage(defender.stats[defense_stat], defender.stages[defense_stage])
     };
+    // FUR COAT (an Alolan ability, FV-6f: owned under FireRed's rules too): a physical hit's DEFENSE doubled, after its stage.
+    let def = if engine && physical && defender.ability == 169 { def * 2 } else { def };
     let mut damage = atk * power as u32 * (2 * attacker.level as u32 / 5 + 2) / def / 50;
     // CalculateBaseDamage halves only the physical branch, before its final +2.
     if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
@@ -1095,6 +1129,9 @@ pub fn base_damage_modern_spread(attacker: &Mon, defender: &Mon, power: u16, mov
     // THICK FAT, FireRed's rule under both rule sets (D-380): the SP. ATK of a special FIRE or ICE move halved.
     if !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
         attack /= 2;
+    }
+    if physical && attacker.ability == 55 {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
@@ -1365,7 +1402,7 @@ pub fn accuracy_roll(
     // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
     // list, in accuracy_roll_in).
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None, false)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
@@ -1395,9 +1432,25 @@ pub fn accuracy_roll_held(
     weather: u16,
     target_item: Option<&crate::engine_items::Held>,
 ) -> bool {
+    accuracy_roll_hustle(mv, actor, flags, attacker, defender, rng, weather, target_item, false)
+}
+/// `accuracy_roll_held` for a mover with HUSTLE using a physical move (`hustle`, which the caller works out under the rules'
+/// split): the chance 80 in 100 of itself, after the stages (battle_script_commands.c 1073-1074).
+#[allow(clippy::too_many_arguments)]
+pub fn accuracy_roll_hustle(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+    target_item: Option<&crate::engine_items::Held>,
+    hustle: bool,
+) -> bool {
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
         || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item, hustle)
 }
 #[allow(clippy::too_many_arguments)]
 fn accuracy_roll_with(
@@ -1411,6 +1464,7 @@ fn accuracy_roll_with(
     script_skips_accuracy: bool,
     engine: bool,
     target_item: Option<&crate::engine_items::Held>,
+    hustle: bool,
 ) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
@@ -1441,6 +1495,11 @@ fn accuracy_roll_with(
             accuracy = accuracy * 130 / 100;
         }
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
+            accuracy = accuracy * 80 / 100;
+        }
+        // HUSTLE (battle_script_commands.c 1073-1074; data/abilities.ts hustle: 3277/4096 for a physical move): a physical move
+        // of its holder at 80 in 100 of its accuracy.
+        if hustle {
             accuracy = accuracy * 80 / 100;
         }
         // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
@@ -3142,12 +3201,21 @@ impl Battle {
     /// with its own line for a SMOKE BALL (read first) and RUN AWAY (HandleEndTurn_RanFromBattle). Today's
     /// rules keep their own path (D-221).
     pub fn run(&mut self) -> RunResult {
+        self.run_from(true)
+    }
+    /// "Use next POKéMON?" answered NO (BattleScript_HandleFaintedMon, battle_scripts_1.s; Cmd_jumpifplayerran): the fainted
+    /// battler tries to run with TryRunFromBattle alone, so none of the choice's checks (IsRunningFromBattleImpossible) come
+    /// first. It gets away (the battle ends as RAN) or "Can't escape!" and the party screen follows.
+    pub fn run_after_faint(&mut self) -> RunResult {
+        self.run_from(false)
+    }
+    fn run_from(&mut self, at_choice: bool) -> RunResult {
         if !self.is_wild {
             self.say("Cannot run from a trainer battle!", Some("STRINGID_NORUNNINGFROMTRAINERS"));
             return RunResult::Failed;
         }
         let engine = crate::engine::active();
-        if let Some(all) = engine {
+        if let Some(all) = engine.filter(|_| at_choice) {
             let (chooser, by) = crate::engine::run_impossible(self, 0);
             if chooser != 0 {
                 let (line, id) = match by {
@@ -4241,13 +4309,13 @@ impl Battle {
         self.say(gained_exp_line(&p_name, gain, traded), Some("STRINGID_PKMNGAINEDEXP"));
         // WS-7: the bar fills, a level at a time (Task_GiveExpWithExpBar), each level gained ending a fill.
         let table = data.growth_tables.get(data.species[player_idx].growth).unwrap_or(&data.experience).clone();
-        let mut levels = self.mons[0].gain_level_steps(data, player_idx).into_iter();
+        let mut levels = self.mons[0].gain_level_stats(data, player_idx).into_iter();
         for (from, to, max, level_up) in crate::show::exp_fills(&table, level_before, exp_before, self.mons[0].experience) {
             if !level_up {
                 self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: None });
                 continue;
             }
-            let Some((level, hp, max_hp)) = levels.next() else {
+            let Some((level, hp, max_hp, stats_before, stats_after)) = levels.next() else {
                 let now = (self.mons[0].hp, self.mons[0].stats[0]);
                 self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up, stats: Some(now) });
                 break;
@@ -4256,6 +4324,8 @@ impl Battle {
             // BattleScript_LevelUp: the level-up fanfare, then the line.
             self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
             self.say(grew_line(&p_name, level), Some("STRINGID_PKMNGREWTOLV"));
+            // BattleScript_LevelUp's drawlvlupbox: the window of the gains, then of the new stats.
+            self.show(ShowEvent::LevelUpStats { side: 0, before: stats_before, after: stats_after });
         }
     }
     /// The end of the turn (engine::end_of_turn, in FireRed's order); then the faints, the first in that order resolved
@@ -4991,6 +5061,12 @@ mod tests {
         let fanfare = at(&|e| matches!(e, ShowEvent::Fanfare { .. }));
         let grew = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_PKMNGREWTOLV"));
         assert!(gained < full && full < fanfare && fanfare < grew, "{events:#?}");
+        // Cmd_drawlvlupbox: the stats before and after follow the "grew" line, the gains the panel's rows are worked from.
+        let stats = at(&|e| matches!(e, ShowEvent::LevelUpStats { side: 0, .. }));
+        assert!(stats > grew, "{events:#?}");
+        // The last one ends on the stats the Pokemon has now.
+        let stats = events.iter().rposition(|e| matches!(e, ShowEvent::LevelUpStats { side: 0, .. })).unwrap();
+        assert!(matches!(&events[stats], ShowEvent::LevelUpStats { before, after, .. } if after[0] > before[0] && after[0] == b.mons[0].stats[0]), "{:?}", events[stats]);
         assert!(matches!(events[full], ShowEvent::ExpBar { side: 0, from, to, max, .. } if to == max && from + 1 == to), "{:?}", events[full]);
         // The box takes the new current and maximum HP with the level (Task_UpdateLvlInHealthbox redraws it all).
         let now = (b.mons[0].hp, b.mons[0].stats[0]);
@@ -5034,7 +5110,8 @@ mod tests {
     #[test]
     fn every_kind_is_made_at_5_and_50() {
         let fire = Data::source();
-        assert_eq!(fire.species.len(), 151);
+        // The 151 kinds and the 18 Alolan forms the data has beside them (FV-1: each a kind of the battle data with a label).
+        assert_eq!((fire.species.iter().filter(|s| s.label.is_none()).count(), fire.species.len()), (151, 169));
         for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
             let mut beyond_today = 0;
             for (index, kind) in rules.species.iter().enumerate() {
@@ -5587,6 +5664,47 @@ mod tests {
         let mut again = Battle::wild(&d, me.clone(), foe.clone(), 45, 7);
         assert_eq!(fire.catch(4).unwrap(), again.catch(4).unwrap());
         assert_eq!(fire.rng.calls, again.rng.calls);
+    }
+    /// Catch fairness (LEFT-OUT row 22): FireRed's catch formula (Cmd_handleballthrow: odds = catch rate * ball / 10 * (3 max - 2 hp)
+    /// / (3 max), doubled asleep or frozen and half as much again poisoned, burned or paralysed; a shake passes when a draw is below
+    /// 1048560 / sqrt(sqrt(16711680 / odds)); four shakes catch) thrown 10,000 times for each case, every throw its own seed. The
+    /// rates asked of it are worked by hand from those lines (the first: odds 255 / 3 = 85, a shake passes 49931 of 65536 times, a catch
+    /// is that to the fourth power, 33.69%), never read back from the code; a throw may stray from them by five standard deviations.
+    #[test]
+    fn ten_thousand_throws_catch_as_often_as_firereds_formula_says() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        // (what, catch rate, ball, the foe's HP of 100, its status, the catch's chance worked by hand)
+        let cases: [(&str, u16, u16, u16, u32, f64); 6] = [
+            ("rate 255, POKe BALL, full HP", 255, 4, 100, 0, 0.3369),
+            ("rate 45, POKe BALL, full HP", 45, 4, 100, 0, 0.0625),
+            ("rate 45, GREAT BALL, full HP", 45, 3, 100, 0, 0.0927),
+            ("rate 45, ULTRA BALL, full HP", 45, 2, 100, 0, 0.1233),
+            ("rate 45, POKe BALL, 1 HP", 45, 4, 1, 0, 0.1975),
+            ("rate 45, POKe BALL, full HP, asleep", 45, 4, 100, 2, 0.1233),
+        ];
+        const THROWS: u32 = 10_000;
+        for (what, rate, ball, hp, status, expected) in cases {
+            let mut target = foe.clone();
+            (target.stats[0], target.hp, target.status) = (100, hp, status);
+            let caught = (0..THROWS)
+                .filter(|i| {
+                    let mut b = Battle::wild(&d, me.clone(), target.clone(), rate, i.wrapping_mul(2_654_435_761).wrapping_add(12_345));
+                    b.catch(ball).unwrap()
+                })
+                .count() as f64;
+            let seen = caught / f64::from(THROWS);
+            let sigma = (expected * (1.0 - expected) / f64::from(THROWS)).sqrt();
+            assert!((seen - expected).abs() < 5.0 * sigma + 0.0005, "{what}: caught {seen:.4} of {THROWS}, FireRed's formula says {expected:.4} (5 sigma = {:.4})", 5.0 * sigma);
+        }
+        // Weaker is never easier: the same foe at full HP, then at half, then at 1, is caught more and more often.
+        let rate_at = |hp: u16| {
+            let mut target = foe.clone();
+            (target.stats[0], target.hp) = (100, hp);
+            (0..2_000u32).filter(|i| Battle::wild(&d, me.clone(), target.clone(), 45, i.wrapping_mul(2_654_435_761).wrapping_add(99)).catch(4).unwrap()).count()
+        };
+        assert!(rate_at(100) < rate_at(50) && rate_at(50) < rate_at(1));
     }
     #[test]
     fn run_attempts_and_basic_ball_rng_follow_source_order() {

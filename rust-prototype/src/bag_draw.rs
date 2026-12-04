@@ -55,6 +55,8 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
     match bag.mode {
         _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Message(_) | Mode::Mail => vec![p(a, "OK")],
+        // GIVE from a card's ITEM menu: A gives the highlighted item at once.
+        Mode::List if bag.give.is_some() => vec![p(a, "GIVE"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
         Mode::TossConfirm(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::Actions(_) => vec![p(bag_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
@@ -113,7 +115,7 @@ pub(super) fn draw(
         dialog,
         prompts: prompts(&bag, pad.shows_pad(), &pad),
     };
-    let state = format!("{shown:?} {:?} {cursor}", bag.mode);
+    let state = format!("{shown:?} {:?} {cursor} {:?}", bag.mode, bag.give);
     if draw.drawn.as_ref() == Some(&state) {
         return;
     }

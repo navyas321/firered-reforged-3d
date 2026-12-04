@@ -126,14 +126,18 @@ pub(super) fn controls(
         let section = t.section(screen.cursor.0, screen.cursor.1).to_string();
         match town_map::fly_destination(&s.world, &section, |f| session.state.events.flag_get(f)) {
             Ok(dest) => {
-                let Some(mon) = session.state.party.get(slot) else {
+                // `slot` is the card FLY was chosen on. Who flies you (FH-17, FH-18): that card's Pokemon when it knows FLY, else the first
+                // team Pokemon on FLY's learner list, else the lent PIDGEOT.
+                let fly = firered_native_prototype::field_move::FLY;
+                let who = firered_native_prototype::field_move::doer_from_card(&session.data, &session.state, fly, slot);
+                let Some((who, species)) = who.and_then(|d| d.species(&session.state.party).map(|sp| (d, sp))) else {
                     s.game.script_locked = false;
                     close(&mut screen, &mut field, &mut hand);
                     return;
                 };
                 let target = s.game.position.offset(s.game.facing);
-                let move_id = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::FLY);
-                field.fx = Some(field_screen::FieldMoveFx::flying(slot, mon.species, move_id, target));
+                let move_id = firered_native_prototype::field_move::move_id(&session.data, fly);
+                field.fx = Some(field_screen::FieldMoveFx::flying(who.slot(), species, move_id, target));
                 field.dig = Some(dest);
                 close(&mut screen, &mut field, &mut hand);
             }
@@ -182,7 +186,9 @@ pub(super) fn draw(
     let picture = has_picture();
     // The cursor's two frames, 20 game frames each (sAnim_MapCursor).
     let blink = if picture { (time.elapsed_secs() * 3.) as u32 % 2 } else { 0 };
-    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink}", screen.cursor);
+    // The fly icon's two pictures (sAnim_FlyIcon: 30 frames, then 60).
+    let flap = if picture && fly { town_map::fly_icon_frame((time.elapsed_secs() * 60.) as u32) } else { 0 };
+    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink} {flap}", screen.cursor);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -217,6 +223,11 @@ pub(super) fn draw(
                     // centre is 8 * x + 36 pixels, so its 16 by 16 corner is 8 * x + 28.
                     let at = |x: i32, y: i32| (px((8. * x as f32 + 28.) * SCALE), px((8. * y as f32 + 28.) * SCALE));
                     body.spawn((ImageNode::new(server.load(PICTURE)), Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() })).with_children(|p| {
+                        // CreateFlyIcons: on FLY's map an icon on every visited town's cell, under the player's icon and the cursor.
+                        for (ix, iy) in map.fly_icons(fly, |f| session.state.events.flag_get(f)) {
+                            let (left, top) = at(ix, iy);
+                            p.spawn((ImageNode::new(server.load(format!("battle/town_map_fly_{flap}.png"))), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
+                        }
                         if let Some(sec) = here.as_deref() {
                             if let Some((hx, hy)) = map.cell_of(sec) {
                                 let (left, top) = at(hx, hy);

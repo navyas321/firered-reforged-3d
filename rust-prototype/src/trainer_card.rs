@@ -1,7 +1,8 @@
 //! The Trainer Card (menu look step L5, BL-2980; designs BL-2961 section 5, BL-2871 5.3): the start menu's
 //! RED entry. A gold header and one wide panel styled as a card with FireRed's labels (trainer_card.c):
 //! NAME, IDNo., MONEY, POKéDEX (the number caught), TIME, and the eight badges as discs that fill in once
-//! won (FLAG_BADGE01_GET to FLAG_BADGE08_GET). A or B closes it and the menu comes back. The date the
+//! won (FLAG_BADGE01_GET to FLAG_BADGE08_GET). A turns the card over (trainer_card.c: A flips it) to its back: the name and the
+//! photo the Game Corner's printer left, six icons in the print's tint (photo.rs); B closes it and the menu comes back. The date the
 //! adventure started (BL-2871 5.3) needs a save field and comes with M2's save fields.
 use super::persistence;
 use super::ui_icons::{Icon, Icons};
@@ -23,6 +24,10 @@ pub(super) struct Shown {
     pub badges: [bool; 8],
     /// RED's picture is drawn beside the facts (BL-3025 point 4); without his model the card has none.
     pub picture: bool,
+    /// The card's back, turned over by A: the photo of six icons with the print's tint (photo.rs); `kinds` are all 0 before one is printed.
+    pub back: bool,
+    pub photo_tint: u16,
+    pub photo_kinds: [u16; 6],
 }
 
 #[derive(Resource, Default)]
@@ -32,6 +37,8 @@ pub(super) struct TrainerCard {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
+    /// The card is turned over to its back.
+    pub back: bool,
 }
 
 impl TrainerCard {
@@ -57,18 +64,25 @@ pub(super) fn shown(session: &persistence::Session) -> Shown {
         ],
         badges,
         picture: false,
+        back: false,
+        photo_tint: st.events.var_get(firered_native_prototype::photo::TINT_VAR).unwrap_or(0),
+        photo_kinds: firered_native_prototype::photo::icons(|v| st.events.var_get(v).unwrap_or(0)),
     }
 }
 
-/// A or B (Space, Enter, Shift, Backspace, Esc) closes the card.
+/// A (Space, Enter) turns the card over and back (trainer_card.c: A flips it); B (Shift, Backspace, Esc) closes it.
 pub(super) fn controls(mut card: ResMut<TrainerCard>, keys: Res<ButtonInput<KeyCode>>, mut hand: ResMut<super::hand_back::HandBack>) {
     card.just_closed = false;
     if !card.open || hand.keys_used() {
         return;
     }
-    if [KeyCode::Space, KeyCode::Enter, KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape].iter().any(|k| keys.just_pressed(*k)) {
+    if [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape].iter().any(|k| keys.just_pressed(*k)) {
         card.open = false;
+        card.back = false;
         card.just_closed = true;
+        hand.by_key();
+    } else if [KeyCode::Space, KeyCode::Enter].iter().any(|k| keys.just_pressed(*k)) {
+        card.back = !card.back;
         hand.by_key();
     }
 }
@@ -82,6 +96,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     portraits: Res<super::portraits::Portraits>,
+    server: Res<AssetServer>,
 ) {
     let card = &mut *card;
     if !card.open {
@@ -95,6 +110,7 @@ pub(super) fn draw(
     let mut shown = shown(&session);
     let picture = portraits.trainer();
     shown.picture = picture.is_some();
+    shown.back = card.back;
     let pad_ui = pad.shows_pad();
     let state = format!("{shown:?} {pad_ui}");
     if card.drawn.as_ref() == Some(&state) {
@@ -107,6 +123,7 @@ pub(super) fn draw(
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Gold;
     let back = if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK };
+    let turn = if pad_ui { pad.name(Gb::South) } else { super::prompt_keys::OK };
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
@@ -133,6 +150,24 @@ pub(super) fn draw(
                     body,
                     Node { width: px(t::CARD_PANEL_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
                     |p| {
+                        if shown.back {
+                            // The back (PrintAllOnCardBack): the name, then the photo's six icons, an empty place where the print has none.
+                            if let Some((label, value)) = shown.rows.first() {
+                                p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                                    r.spawn(kit.text(t::ROW_NAME, label.clone(), t::INK_SOFT));
+                                    r.spawn(kit.text(t::DETAIL_NUMBER, value.clone(), t::INK));
+                                });
+                            }
+                            let cast = firered_native_prototype::photo::cast(shown.photo_tint);
+                            let tint = Color::srgb(cast[0], cast[1], cast[2]);
+                            p.spawn(Node { justify_content: JustifyContent::SpaceBetween, padding: UiRect::top(px(t::CARD_ROW_GAP)), ..default() }).with_children(|r| {
+                                for kind in shown.photo_kinds {
+                                    let picture = (kind != 0).then(|| portraits.of_kind(&server, &super::models::species_key(&session.data, kind)));
+                                    parts::box_slot_tinted(r, &kit, picture, false, false, accent, tint);
+                                }
+                            });
+                            return;
+                        }
                         for (label, value) in &shown.rows {
                             p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
                                 r.spawn(kit.text(t::ROW_NAME, label.clone(), t::INK_SOFT));
@@ -156,8 +191,15 @@ pub(super) fn draw(
                 );
             });
             let won: Vec<&str> = BADGES.iter().zip(shown.badges).filter(|(_, w)| *w).map(|(n, _)| *n).collect();
-            parts::help_line(root, &kit, &if won.is_empty() { "No BADGES yet.".to_string() } else { won.join(", ") });
-            parts::prompt_bar(root, &kit, &[(back, "BACK")]);
+            let line = if shown.back {
+                if shown.photo_kinds.iter().all(|k| *k == 0) { "No photo has been printed.".to_string() } else { "The photo from the Game Corner's printer.".to_string() }
+            } else if won.is_empty() {
+                "No BADGES yet.".to_string()
+            } else {
+                won.join(", ")
+            };
+            parts::help_line(root, &kit, &line);
+            parts::prompt_bar(root, &kit, &[(turn, "TURN OVER"), (back, "BACK")]);
         })
         .id();
     card.root = Some(root);

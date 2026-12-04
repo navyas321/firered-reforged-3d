@@ -19,6 +19,8 @@ pub(super) struct Screen {
     pub switch_to: Option<(usize, bool)>,
     /// The team slot of the Pokémon in battle (kept by the field).
     pub party_slot: usize,
+    /// "Use next POKéMON?" is up (a wild battle's faint with another Pokémon left).
+    pub use_next: Option<UseNext>,
     /// "Forget which move?" questions left at the end of a battle, asked one at a time (BL-2967).
     pub learn: std::collections::VecDeque<LearnAsk>,
     /// Team slots that gained a level in this battle: each is looked at for evolution once the battle has
@@ -203,6 +205,23 @@ pub(super) fn learn_lines(
     lines
 }
 
+/// "Use next POKéMON?" (STRINGID_USENEXTPKMN, BattleScript_HandleFaintedMon): asked when the player's Pokémon fainted in a wild
+/// battle and another can go on. YES opens the party screen; NO tries to run (Cmd_jumpifplayerran). Both presets ask it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct UseNext {
+    /// 0 YES, 1 NO: the cursor (YES first, as FireRed's yes/no box).
+    pub cursor: usize,
+    /// The answer, once given; the field acts on it.
+    pub answer: Option<bool>,
+    /// The first Pokémon able to go on (the chooser's cursor), and whether it is the only one (it goes in by itself).
+    pub first: usize,
+    pub single: bool,
+}
+/// YES and NO side by side, stopping at their ends.
+const NEXT_SHAPE: Shape = firered_native_prototype::list_move::YES_NO;
+/// The question's line (battle_message.c sText_UseNextPkmn).
+pub(super) const USE_NEXT_LINE: &str = "Use next POKéMON?";
+
 /// The open team chooser.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct TeamPick {
@@ -282,6 +301,7 @@ impl Screen {
             summary_of: None,
             switch_to: None,
             party_slot: 0,
+            use_next: None,
             learn: Default::default(),
             evolve_after: Vec::new(),
             opening: Vec::new(),
@@ -861,6 +881,11 @@ impl Screen {
                 }
             }
             Action::Forget(choice) => self.answer_learn(choice, session),
+            Action::UseNext(yes) => {
+                if let Some(u) = self.use_next.as_mut().filter(|u| u.answer.is_none()) {
+                    u.answer = Some(yes);
+                }
+            }
             Action::Move(slot) => {
                 // BL-3150 BATON PASS: who it passes to is chosen in the middle of the move, as FireRed's openpartyscreen asks
                 // (after "used BATON PASS!", only when the move gets there): in a world battle the turn is played on a copy
@@ -1044,6 +1069,8 @@ pub(super) enum Action {
     Slot(usize),
     /// "Forget which move?": 0-3 a move, 4 "Do not learn" (BL-2967).
     Forget(usize),
+    /// "Use next POKéMON?": true YES, false NO.
+    UseNext(bool),
     /// The BAG (0.10.0 S-7): its button, a row of its list (one page of BAG_PAGE), and BACK.
     Bag,
     BagItem(usize),
@@ -1176,6 +1203,9 @@ const LEARN_SHAPE: Shape = Shape::Grid(3);
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
 pub(super) struct LearnRow;
+/// YES and NO of "Use next POKéMON?", shown instead of the actions while it is asked.
+#[derive(Component)]
+pub(super) struct NextRow;
 /// The row of team slots shown instead of the actions while the chooser is open.
 #[derive(Component)]
 pub(super) struct SlotRow;
@@ -1317,6 +1347,11 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
             battle_button(row, Action::BagBack, "");
         });
+        // "Use next POKéMON?": YES and NO.
+        panel.spawn((NextRow, Node { display: Display::None, ..super::ui_parts::choice_node(NEXT_SHAPE) })).with_children(|row| {
+            battle_button(row, Action::UseNext(true), "");
+            battle_button(row, Action::UseNext(false), "");
+        });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
         panel.spawn((LearnRow, Node { display: Display::None, ..super::ui_parts::choice_node(LEARN_SHAPE) })).with_children(|row| {
             for choice in 0..5 {
@@ -1353,7 +1388,28 @@ pub(super) fn controls(
     // "Forget which move?" has the keys while a move waits (BL-2967): 1-4 forget that move, 5 does not
     // learn; or arrows and Space (D-pad and A). Shift or Esc (B) moves the cursor to "Do not learn". A
     // controller's direct buttons (X, Y, LB, RB) highlight a move, and the same button again forgets it.
-    if !screen.learn.is_empty() {
+    if screen.use_next.as_ref().is_some_and(|u| u.answer.is_none()) {
+        // "Use next POKéMON?": 1 YES, 2 NO; or left and right with Space (D-pad and A); Shift or Esc (B) is NO, as FireRed's
+        // yes/no box has it.
+        let mut chosen = if keys.just_pressed(KeyCode::Digit1) {
+            Some(true)
+        } else if keys.just_pressed(KeyCode::Digit2) || keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(u) = screen.use_next.as_mut() {
+            if let Some(d) = super::menu_repeat::arrow(&keys) {
+                u.cursor = NEXT_SHAPE.step(u.cursor, 2, d, Wrap::Stops);
+            }
+            if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+                chosen = Some(u.cursor == 0);
+            }
+        }
+        if let Some(yes) = chosen {
+            screen.act(Action::UseNext(yes), &mut session);
+        }
+    } else if !screen.learn.is_empty() {
         const DIGITS: [KeyCode; 5] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
         let jumped = super::gamepad::FORGET_JUMP.iter().position(|k| keys.just_pressed(*k));
@@ -1557,6 +1613,7 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
         // The chooser has a button for each Pokémon in the team, and no empty ones.
         Action::Slot(slot) => slot < party,
         Action::Forget(_) => true,
+        Action::UseNext(_) => integrated,
         Action::Bag | Action::BagItem(_) | Action::BagBack => integrated,
     }
 }
@@ -1760,9 +1817,9 @@ pub(super) fn draw(
         Local<(usize, bool)>,
         Query<(&Action, &mut Visibility, &mut BackgroundColor, &mut Node), With<Button>>,
         Res<super::persistence::Session>,
-        Query<(&mut Node, Has<SlotRow>, Has<LearnRow>, Has<BagRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>, With<BagRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
+        Query<(&mut Node, Has<SlotRow>, Has<LearnRow>, Has<BagRow>, Has<NextRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>, With<BagRow>, With<NextRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
         Query<(&KeyText, &mut Text), (Without<ButtonLabel>, Without<MonLabel>, Without<Log>, Without<Status>, Without<Header>, Without<Subtitle>)>,
-        Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>)>,
+        Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>, Without<NextRow>)>,
         // The status badges (BL-3224): the slots, and what each shows now.
         (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; CHOOSER_BADGES + 6]>, Query<(Entity, &BadgeSlot)>),
     ),
@@ -1804,6 +1861,8 @@ pub(super) fn draw(
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
     // "Forget which move?" (BL-2967), shown while the buttons are up.
     let learning = if screen.integrated && director.choosing() { screen.learn.front().cloned() } else { None };
+    // "Use next POKéMON?", shown while the buttons are up and until it is answered.
+    let asking = if screen.integrated && director.choosing() { screen.use_next.clone().filter(|u| u.answer.is_none()) } else { None };
     let can_switch = can_switch(screen.integrated, screen.battle.winner.is_none(), !switch_targets(&screen, &session).is_empty());
     // The BAG's list, and a PP item's move (0.10.0 S-7), shown while the buttons are up.
     let bagging = if screen.integrated && director.choosing() { screen.bag.clone() } else { None };
@@ -1817,17 +1876,19 @@ pub(super) fn draw(
     // The ball button (CH-4, CH-5): the selected ball, its count, and whether more than one kind is carried.
     let (ball, ball_count, several) = ball_button(&session);
     let ball_name = super::bag_screen::item_name(&session.data, ball);
-    for (mut node, slots, learn_row, bag_row) in &mut rows {
-        let row = if learning.is_some() || moving.is_some() {
-            (false, true, false)
+    for (mut node, slots, learn_row, bag_row, next_row) in &mut rows {
+        let row = if asking.is_some() {
+            (false, false, false, true)
+        } else if learning.is_some() || moving.is_some() {
+            (false, true, false, false)
         } else if picking.is_some() {
-            (true, false, false)
+            (true, false, false, false)
         } else if bagging.is_some() {
-            (false, false, true)
+            (false, false, true, false)
         } else {
-            (false, false, false)
+            (false, false, false, false)
         };
-        let want = if (slots, learn_row, bag_row) == row { Display::Flex } else { Display::None };
+        let want = if (slots, learn_row, bag_row, next_row) == row { Display::Flex } else { Display::None };
         if node.display != want {
             node.display = want;
         }
@@ -1898,6 +1959,7 @@ pub(super) fn draw(
                 Action::Close | Action::Reset => false,
                 Action::Slot(slot) => up && *slot < party,
                 Action::Forget(_) => up && (learning.is_some() || moving.is_some()),
+                Action::UseNext(_) => up && asking.is_some(),
                 Action::BagItem(i) => up && bagging.is_some() && bag_start + *i < bag_list.len(),
                 Action::BagBack => up && bagging.is_some(),
                 _ => up,
@@ -1922,6 +1984,12 @@ pub(super) fn draw(
             }
             if let (Action::BagItem(i), Some(b)) = (action, &bagging) {
                 let c = if bag_start + *i == b.cursor().min(bag_list.len().saturating_sub(1)) { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
+            }
+            if let (Action::UseNext(yes), Some(u)) = (action, &asking) {
+                let c = if usize::from(!*yes) == u.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
                 if bg.0 != c {
                     bg.0 = c;
                 }
@@ -2072,7 +2140,11 @@ pub(super) fn draw(
         let back = if ui { format!("{}: Back", n(Gb::East)) } else { "Any key: Back".to_string() };
         format!("{}   {back}", summary_text(&session.data, m))
     });
-    let prompt = stats.or(forget).or(restoring).or_else(|| picking.as_ref().map(|team| {
+    let next_prompt = asking.as_ref().map(|_| {
+        let help = if ui { format!("D-pad left/right + {}: Choose   {}: NO", n(Gb::South), n(Gb::East)) } else { "1 YES, 2 NO, or left/right + Space   Shift: NO".to_string() };
+        format!("{USE_NEXT_LINE}   {help}")
+    });
+    let prompt = stats.or(forget).or(restoring).or(next_prompt).or_else(|| picking.as_ref().map(|team| {
         if team.item.is_some() {
             let help = if ui { format!("{} + {}: Use   {}: Back", SLOT_SHAPE.keys(true), n(Gb::South), n(Gb::East)) } else { format!("1-6, or {} + Space: Use   Shift: Back", SLOT_SHAPE.keys(false)) };
             return format!("{}   {help}", team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string));
@@ -2116,7 +2188,7 @@ pub(super) fn draw(
         }
     }
     for mut text in &mut status {
-        text.0 = if picking.is_some() || learning.is_some() || bagging.is_some() || moving.is_some() {
+        text.0 = if picking.is_some() || learning.is_some() || bagging.is_some() || moving.is_some() || asking.is_some() {
             String::new()
         } else if screen.integrated && !director.choosing() {
             // The director plays the lines and returns by itself.
@@ -2221,6 +2293,17 @@ pub(super) fn draw(
                 // LT is the stats button (held with a Pokemon's button), so the fifth has no direct button of its own.
                 let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).filter(|b| **b != super::gamepad::STATS_BUTTON).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
                 (key, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
+            }
+            Action::UseNext(yes) => {
+                if asking.as_ref().is_some_and(|u| u.cursor == usize::from(!yes)) {
+                    c = super::ui_tokens::ON_ACCENT;
+                }
+                if asking.is_none() {
+                    (String::new(), String::new())
+                } else {
+                    let key = if !ui { (if yes { "1" } else { "2" }).to_string() } else if yes { n(Gb::South).to_string() } else { n(Gb::East).to_string() };
+                    (key, (if yes { "YES" } else { "NO" }).to_string())
+                }
             }
             Action::Forget(choice) if moving.is_some() => {
                 let m = moving.as_ref().expect("checked");
@@ -2543,7 +2626,7 @@ mod tests {
                 .fold(0., f32::max)
         };
         let rules = firered_native_prototype::battle::Data::source();
-        let longest_kind = rules.species.iter().map(|s| s.name.to_uppercase()).max_by(|a, b| width(a, 22.).total_cmp(&width(b, 22.))).unwrap();
+        let longest_kind = rules.species.iter().map(|s| s.label.clone().unwrap_or_else(|| s.name.clone()).to_uppercase()).max_by(|a, b| width(a, 22.).total_cmp(&width(b, 22.))).unwrap();
         let ten_widest = "W".repeat(10);
         let badge = t::BATTLE_BADGE_H * t::BADGE_ASPECT;
         // A card's lines: the name line (the name, the level, the badge after it, a gap of 10), the HP line of the player's, the HP bar,

@@ -197,6 +197,11 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "A Mega Evolution is done (MG-11, G2): the later games' line in FireRed's letter case",
     ),
     (
+        "STRINGID_MODERN_FRISK",
+        "{B_ATK_NAME_WITH_PREFIX} frisked {B_DEF_NAME_WITH_PREFIX}\nand found its {B_LAST_ITEM}!",
+        "FRISK naming a foe's held item (the Alolan forms' abilities, FV-6d): FireRed has no FRISK",
+    ),
+    (
         "STRINGID_MODERN_STEALTH_ROCK_FREE",
         "{B_ATK_NAME_WITH_PREFIX} blew away\\nthe pointed stones!",
         "RAPID SPIN clearing STEALTH ROCK (Modern's added moves, D-374)",
@@ -206,7 +211,35 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
 impl BattleData {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = crate::made(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+        let mut data: Self = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        data.add_forms()?;
+        Ok(data)
+    }
+    /// FV-1: each Alolan form is a kind of the engine's data, "SPECIES_RATTATA_ALOLA": its kind's row with the form's base
+    /// stats, FireRed-era types, abilities and weight, so the places that read a battler's kind by its key (weight, friendship,
+    /// gender, BEAT UP) find the form.
+    fn add_forms(&mut self) -> Result<(), String> {
+        use serde_json::json;
+        let forms = crate::battle::modern_table()["alolan_forms"].as_object().ok_or("no Alolan forms in Modern's table")?;
+        for (constant, row) in forms {
+            let kanto = self.species.get(row["base_species"].as_str().ok_or_else(|| format!("{constant}: no kind"))?).cloned().ok_or_else(|| format!("{constant}: its kind is not in the battle data"))?;
+            let mut form = kanto;
+            let stats = &row["base_stats"];
+            for (key, i) in [("baseHP", 0), ("baseAttack", 1), ("baseDefense", 2), ("baseSpeed", 3), ("baseSpAttack", 4), ("baseSpDefense", 5)] {
+                form.insert(key.into(), json!(stats[i].as_u64().ok_or_else(|| format!("{constant}: {key}"))?));
+            }
+            let types: Vec<&str> = row["types_firered"].as_array().into_iter().flatten().filter_map(|t| crate::battle::TYPE_NAMES.get(t.as_u64()? as usize).copied()).collect();
+            form.insert("types".into(), json!(types));
+            let abilities: Vec<String> = row["abilities"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(|a| format!("ABILITY_{}", a.to_uppercase().replace([' ', '-'], "_"))).collect();
+            form.insert("abilities".into(), json!([abilities.first().cloned().unwrap_or_default(), abilities.get(1).or(abilities.first()).cloned().unwrap_or_default()]));
+            form.insert("weight".into(), json!(row["weight_hg"]));
+            self.species.insert(constant.clone(), form);
+        }
+        // FRISK's line, for a battle under FireRed's rules too: an owned form keeps its ability there (FV-6f).
+        for (id, text, _) in ADDED_LINES.iter().filter(|(id, _, _)| *id == "STRINGID_MODERN_FRISK") {
+            self.strings.insert((*id).to_string(), (*text).to_string());
+        }
+        Ok(())
     }
     /// MB-2 (D-303, EM-13a): this data with Modern's numbers for every move (power, accuracy, PP, type, priority:
     /// battle::modern_numbers), what the engine reads when Modern's table is on. MOVE_NONE keeps its zeros; Err
@@ -382,7 +415,8 @@ mod tests {
         let d = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
         assert_eq!(d.moves.len() - 1, 354, "moves (and MOVE_NONE)");
         assert_eq!(d.effects.len(), 214, "move effects");
-        assert_eq!(d.species.len(), 386, "kinds");
+        // The 386 of the original and the 18 Alolan forms (FV-1) the game adds beside them.
+        assert_eq!((d.species.len(), d.species.keys().filter(|k| k.ends_with("_ALOLA")).count()), (386 + 18, 18), "kinds");
         assert_eq!(d.abilities.len() - 1, 77, "abilities (and ABILITY_NONE)");
         assert_eq!(d.hold_effects.len(), 67, "hold effects");
         for (name, m) in &d.moves {
@@ -399,7 +433,8 @@ mod tests {
         assert_eq!(d.item_holds["ITEM_LEFTOVERS"].0, "HOLD_EFFECT_LEFTOVERS");
         // Every line a script prints is there: 374 in the table, OAK's nine (battle_message.c 507-515, by their own
         // names) and the two opening lines the game asks for a page wait (380, 388), and every id an id table names.
-        assert_eq!(d.strings.len(), 374 + 9 + 2);
+        // (and FRISK's line, which a form's ability needs under FireRed's rules too).
+        assert_eq!(d.strings.len(), 374 + 9 + 2 + 1);
         assert_eq!(d.strings["STRINGID_ATTACKMISSED"], r"{B_ATK_NAME_WITH_PREFIX}'s\nattack missed!", "control codes as written");
         assert_eq!(d.string_tables["gMissStringIds"][0], "STRINGID_ATTACKMISSED");
         // The commands M2 has to build: the original has 249; the scripts use most of them.

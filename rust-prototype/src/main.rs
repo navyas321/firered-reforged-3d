@@ -58,6 +58,8 @@ mod launcher;
 mod launcher_smoke;
 mod story_smoke;
 mod story_smoke_cascade;
+mod story_smoke_flute;
+mod story_smoke_thunder;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -107,6 +109,7 @@ mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
+mod level_up_panel;
 mod town_map_screen;
 mod trainer_card;
 mod report;
@@ -1256,6 +1259,7 @@ fn main() {
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .add_systems(Update, after_catch::draw)
+        .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
         .init_resource::<boxes_screen::BoxesScreen>()
@@ -1417,7 +1421,7 @@ fn main() {
                 models::update,
                 (music::update, sound_device::output).chain(),
                 hud,
-                (battle_screen::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
+                (battle_screen::draw, level_up_panel::draw, battle_screen::caught_mark, battle_screen::cards, battle_screen::fit_command_bar, battle_stage::hud_style).chain(),
                 (
                     font_safe_text,
                     font_safe_spans,
@@ -1723,6 +1727,12 @@ fn input(
             r.nickname_catch = Some(!r.nickname_after_catch());
             session.state.rules = Some(r);
         }
+        // REGIONAL FORMS (FV-2): the Alolan forms and their traders, or FireRed's Kanto kinds alone.
+        if pick == Some(KeyCode::F32) {
+            let mut r = session.state.rules();
+            r.regional_forms = Some(!r.regional_forms());
+            session.state.rules = Some(r);
+        }
         // FREE PREMIER BALL (BL-3276): a PREMIER BALL thrown in for every ten POKé BALLS bought, or none.
         if pick == Some(KeyCode::F31) {
             let mut r = session.state.rules();
@@ -1730,7 +1740,7 @@ fn input(
             session.state.rules = Some(r);
         }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
-        if pick == Some(KeyCode::F32) {
+        if pick == Some(KeyCode::F33) {
             let mut r = session.state.rules();
             r.mega = Some(!r.mega_evolution());
             session.state.rules = Some(r);
@@ -2552,4 +2562,10 @@ mod play_tests {
         assert!(before.contains("actor_scenes=0"));
         let _ = std::fs::remove_file(&path);
     }
+}
+
+/// GetCurrentRegionMapSectionId: the map section the player stands in, kept where the core rules read it (the place a Pokemon is met,
+/// and the extra friendship when it grows fond there).
+fn keep_region_section(s: Res<Simulation>) {
+    firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
 }

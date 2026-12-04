@@ -88,7 +88,7 @@ fn shape(root: &mut ChildSpawnerCommands, kit: &Kit, (x, y, w, h): (f32, f32, f3
 
 /// The keyboard's drawing: each keycap's key(s) and where it stands. Its label is the key's name and it is lit when a binding of
 /// the page has that key; the test checks the caps against the bindings both ways.
-const CAPS: [(&[KeyCode], (f32, f32, f32, f32)); 30] = [
+const CAPS: [(&[KeyCode], (f32, f32, f32, f32)); 31] = [
     (&[KeyCode::KeyQ], (10., 8., 44., 38.)),
     (&[KeyCode::KeyM], (170., 8., 44., 38.)),
     (&[KeyCode::KeyW], (60., 8., 44., 38.)),
@@ -96,6 +96,7 @@ const CAPS: [(&[KeyCode], (f32, f32, f32, f32)); 30] = [
     (&[KeyCode::KeyA], (10., 52., 44., 38.)),
     (&[KeyCode::KeyS], (60., 52., 44., 38.)),
     (&[KeyCode::KeyD], (110., 52., 44., 38.)),
+    (&[KeyCode::KeyX], (176., 8., 44., 38.)),
     (&[KeyCode::ArrowUp], (230., 8., 44., 38.)),
     (&[KeyCode::ArrowLeft], (184., 52., 44., 38.)),
     (&[KeyCode::ArrowDown], (230., 52., 44., 38.)),

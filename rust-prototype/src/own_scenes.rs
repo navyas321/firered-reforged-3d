@@ -19,12 +19,31 @@ pub struct File {
     pub people: Vec<Person>,
     pub scripts: Vec<Script>,
     pub texts: Vec<Text>,
+    /// FireRed scripts that begin by going to an own script (`merge_scripts`): how a person FireRed made says more.
+    #[serde(default)]
+    pub hooks: Vec<Hook>,
+}
+/// A FireRed script label whose first command becomes `goto <to>`: the own script does what FireRed's did after its own words (the
+/// way into it is the only change to FireRed's bytes, and `firered_len` still names where they end).
+#[derive(Deserialize)]
+pub struct Hook {
+    pub label: String,
+    pub to: String,
 }
 /// THE RESERVED RANGE, the one place it is written (own scenes and every later piece that needs a flag or a variable of the
 /// game's own take from here; a test fails a number outside it or taken twice).
 /// Flags: FireRed's unused 0x4A7 to 0x4AF (flags.h FLAG_UNUSED_0x4A7 to _0x4AF). Taken: the rows of game-flags.json, one list
 /// (0x4A7 to 0x4AF today, the whole range: a new flag needs a wider range); the rest are free (`free_flags`).
 pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
+/// 0.16.0: the range was full, so the range grows by single flags FireRed names "FLAG_0x..." in flags.h's own "Unused?" run (0x0AF to
+/// 0x0F3, no script, object or table of FireRed's reads one: game_flags.rs's test scans for it). Taken: 0x0AF (the LINKING CORD from
+/// BILL); every flag of this list is added here with its row in game-flags.json.
+/// Taken since: 0x0B0 to 0x0B5 and 0x0B7 to 0x0BA (the ten Alolan traders; 0x0B6 is skipped, the scan finds a false hit on it).
+pub const EXTRA_FLAGS: [u16; 11] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA];
+/// Whether a number is one of the game's own flags' places (the range or the list beside it).
+pub fn is_reserved_flag(n: u16) -> bool {
+    FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
+}
 /// Variables: FireRed's unused VAR_0x40BD to VAR_0x40C6 (vars.h), which no script of FireRed's reads or writes (a test scans the
 /// archive). Taken: `TAKEN_VARIABLES` (none today), every other number of the range is free (`free_variables`).
 pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
@@ -32,7 +51,7 @@ pub const VARIABLES: std::ops::RangeInclusive<u16> = 0x40BD..=0x40C6;
 pub const TAKEN_VARIABLES: [(&str, u16); 0] = [];
 /// The numbers of FLAGS no row of game-flags.json has.
 pub fn free_flags() -> Vec<u16> {
-    FLAGS.filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
+    FLAGS.chain(EXTRA_FLAGS).filter(|n| !crate::game_flags::all().iter().any(|f| f.id() == *n)).collect()
 }
 /// The numbers of VARIABLES not in TAKEN_VARIABLES.
 pub fn free_variables() -> Vec<u16> {
@@ -83,6 +102,9 @@ pub struct When {
     pub op: Option<String>,
     #[serde(default)]
     pub value: Option<u16>,
+    /// A rule of the game (OPTION's RULES group) the person's presence depends on, with `set`: only "regional_forms" (FV-2).
+    #[serde(default)]
+    pub rule: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Script {
@@ -137,12 +159,15 @@ impl Cmp {
 pub enum Cond {
     Flag { id: u16, set: bool },
     Var { id: u16, op: Cmp, value: u16 },
+    /// The REGIONAL FORMS rule (FV-2) is on or off: the Alolan traders are there only while it is on.
+    RegionalForms { on: bool },
 }
 impl Cond {
     pub fn holds(&self, state: &State) -> bool {
         match *self {
             Self::Flag { id, set } => state.events.flag_get(id) == set,
             Self::Var { id, op, value } => state.events.var_get(id).is_ok_and(|v| op.holds(v, value)),
+            Self::RegionalForms { on } => state.rules().regional_forms() == on,
         }
     }
 }
@@ -183,9 +208,10 @@ fn term16(name: &str, allowed: &[Access], what: &str) -> Result<u16, String> {
 pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
     p.when
         .iter()
-        .map(|w| match (&w.flag, &w.var) {
-            (Some(flag), None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
-            (None, Some(var)) => Ok(Cond::Var {
+        .map(|w| match (&w.flag, &w.var, w.rule.as_deref()) {
+            (Some(flag), None, None) => Ok(Cond::Flag { id: term16(flag, &[Access::Read, Access::Own], "a condition's flag")?, set: w.set.ok_or("A flag condition says `set`")? }),
+            (None, None, Some("regional_forms")) => Ok(Cond::RegionalForms { on: w.set.ok_or("A rule condition says `set`")? }),
+            (None, Some(var), None) => Ok(Cond::Var {
                 id: term16(var, &[Access::Read, Access::Own, Access::Scratch], "a condition's variable")?,
                 op: Cmp::of(w.op.as_deref().ok_or("A variable condition says `op`")?)?,
                 value: w.value.ok_or("A variable condition says `value`")?,
@@ -337,6 +363,38 @@ impl Asm<'_> {
                 let a = self.label(args[0])?;
                 self.word(a);
             }
+            // asm/macros/event.inc checkitemspace: itemId (a halfword), quantity (a halfword); the answer is VAR_RESULT.
+            "checkitemspace" => {
+                want(2)?;
+                self.op(cmd)?;
+                let (item, amount) = (term16(args[0], &[Constant], "an item")?, term16(args[1], &[Constant], "a count")?);
+                self.half(item);
+                self.half(amount);
+            }
+            // asm/macros/event.inc giveitem_msg msg, item, amount=1, fanfare=MUS_LEVEL_UP: additem, then msgreceiveditem (loadword 0, msg;
+            // setorcopyvar VAR_0x8000 item, VAR_0x8001 amount, VAR_0x8002 fanfare; callstd STD_RECEIVED_ITEM, which is 9).
+            "giveitem_msg" => {
+                if args.len() < 2 || args.len() > 4 {
+                    return Err("giveitem_msg takes a text, an item, a count and a fanfare".into());
+                }
+                let item = term16(args[1], &[Constant], "an item")?;
+                let amount = term16(args.get(2).copied().unwrap_or("1"), &[Constant], "a count")?;
+                let fanfare = term16(args.get(3).copied().unwrap_or("MUS_LEVEL_UP"), &[Constant], "a fanfare")?;
+                self.op("additem")?;
+                self.half(item);
+                self.half(amount);
+                self.op("loadword")?;
+                self.bytes.push(0);
+                let a = self.label(args[0])?;
+                self.word(a);
+                for (var, value) in [(0x8000u16, item), (0x8001, amount), (0x8002, fanfare)] {
+                    self.op("setorcopyvar")?;
+                    self.half(var);
+                    self.half(value);
+                }
+                self.op("callstd")?;
+                self.bytes.push(STD_RECEIVED_ITEM);
+            }
             "givemon" => {
                 if args.len() < 2 || args.len() > 3 {
                     return Err("givemon takes a species, a level and (as FireRed's) an item".into());
@@ -378,12 +436,19 @@ impl Asm<'_> {
                     self.op("checkflag")?;
                     let n = term16(args[0], &[Read, Own], "a flag")?;
                     self.half(n);
-                } else {
+                } else if term(args.get(1).copied().unwrap_or(""))?.1 == Constant {
                     want(3)?;
                     self.op("compare_var_to_value")?;
                     let (var, value) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Constant], "a value")?);
                     self.half(var);
                     self.half(value);
+                } else {
+                    // A variable against a variable (the in-game trade's: the kind offered against the kind asked for).
+                    want(3)?;
+                    self.op("compare_var_to_var")?;
+                    let (var, other) = (term16(args[0], &[Read, Own, Scratch], "a variable")?, term16(args[1], &[Read, Own, Scratch], "a variable")?);
+                    self.half(var);
+                    self.half(other);
                 }
                 self.op(jump)?;
                 self.bytes.push(condition);
@@ -395,6 +460,9 @@ impl Asm<'_> {
         Ok(())
     }
 }
+
+/// STD_RECEIVED_ITEM (asm/macros/event.inc 65): the standard script that says a received item's line and plays its fanfare.
+const STD_RECEIVED_ITEM: u8 = 9;
 
 /// What the own scenes add to the script archive: where it starts, the bytes, the own labels' addresses, the texts by
 /// address, and the names of the FireRed commands the scripts are made of.
@@ -465,6 +533,24 @@ pub fn merge_scripts(data: &mut Scripts) {
     data.bytes.extend(built.bytes);
     data.labels.extend(built.labels);
     data.texts.extend(built.texts);
+    apply_hooks(data).unwrap_or_else(|e| panic!("own-scenes.json: {e}"));
+}
+
+/// Each hook: the first command of the FireRed script at `label` (a `loadword`, six bytes, in the scripts hooked today) becomes
+/// `goto to`; nothing else of FireRed's bytes changes.
+fn apply_hooks(data: &mut Scripts) -> Result<(), String> {
+    let handler = |name: &str| data.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(name)).map(|i| i as u8).ok_or_else(|| format!("FireRed has no command {name}"));
+    let (goto, loadword) = (handler("goto")?, handler("loadword")?);
+    for h in &file().hooks {
+        let at = *data.labels.get(&h.label).ok_or_else(|| format!("hook: no label {}", h.label))? as usize;
+        let to = *data.labels.get(&h.to).ok_or_else(|| format!("hook: no label {}", h.to))?;
+        if at >= data.firered_len || data.bytes[at] != loadword {
+            return Err(format!("hook {}: not a FireRed script that begins with loadword", h.label));
+        }
+        data.bytes[at] = goto;
+        data.bytes[at + 1..at + 5].copy_from_slice(&to.to_le_bytes());
+    }
+    Ok(())
 }
 
 /// Puts the built people among their maps' own (called by `actors::Data::source`): the same rows as FireRed's people, so the
@@ -607,13 +693,15 @@ mod tests {
         let (vars_lo, vars_hi) = (u32::from(*VARIABLES.start()), u32::from(*VARIABLES.end()));
         assert!((0x20..0x800).contains(FLAGS.start()) && (0x4000 + 0x10..0x8000).contains(VARIABLES.start()), "outside the temporary flags and variables, below the system's");
         for flag in crate::game_flags::all() {
-            assert!(FLAGS.contains(&flag.id()), "{} outside the range", flag.name);
+            assert!(is_reserved_flag(flag.id()), "{} outside the range", flag.name);
         }
+        // The extra flags are FireRed's own "FLAG_0x..." unused ones, outside the temporary flags and below the system's.
+        assert!(EXTRA_FLAGS.iter().all(|n| (0x20..0x800).contains(n) && !FLAGS.contains(n)));
         // Taken and free make the whole range, no number twice (the next scene takes from the free ones).
-        assert_eq!(free_flags().len() + crate::game_flags::all().len(), FLAGS.count());
+        assert_eq!(free_flags().len() + crate::game_flags::all().len(), FLAGS.clone().count() + EXTRA_FLAGS.len());
         assert_eq!(free_variables().len() + TAKEN_VARIABLES.len(), VARIABLES.count());
         assert!(TAKEN_VARIABLES.iter().all(|(n, v)| n.starts_with("VAR_GAME_") && VARIABLES.contains(v)));
-        // R-11 took the last two free flags (0x4AE, 0x4AF); the next piece that needs one widens the range with a design's say-so.
+        // R-11 took the last two free flags (0x4AE, 0x4AF); 0.16.0 took 0x0AF of the extra list; the next piece that needs one adds to it.
         assert!(!free_variables().is_empty());
         let scripts = Scripts::source();
         let firered = &scripts.bytes[..scripts.firered_len];
