@@ -286,6 +286,8 @@ impl Data {
         let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/core.json"))).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
         crate::added_moves::add_to(&mut data).expect("Modern's added moves");
+        // MG-3: the KEY STONE and the 15 Mega Stones.
+        crate::mega::add_items(&mut data).expect("the Mega Stones");
         // FV-1: the Alolan forms and their traders, after the moves their level-up lists name.
         crate::forms::add_to(&mut data).expect("The Alolan forms");
         // 0.16.0: the LINKING CORD (added_items.rs).
@@ -1046,6 +1048,10 @@ pub struct Pokedex {
     pub national_enabled: bool,
     pub unown_personality: u32,
     pub spinda_personality: u32,
+    /// The forms' keys seen (`charizard_mega_x`): a form is a look on its kind's page, never a number of its own (MG-14, FV-8). A
+    /// save from before the forms has none.
+    #[serde(default)]
+    pub looks: Vec<String>,
     /// FV-8: the forms seen besides the Kanto form, as (kind, form), in the order they were first seen. Optional in the
     /// save: absent when none, so every older save loads unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1059,11 +1065,22 @@ impl Default for Pokedex {
             national_enabled: false,
             unown_personality: 0,
             spinda_personality: 0,
+            looks: Vec::new(),
             forms_seen: Vec::new(),
         }
     }
 }
 impl Pokedex {
+    /// A form is seen (a Mega Evolution in the player's own battle, or fought).
+    pub fn see_look(&mut self, key: &str) {
+        if !self.has_look(key) {
+            self.looks.push(key.to_string());
+        }
+    }
+    /// Whether the form `key` has been seen.
+    pub fn has_look(&self, key: &str) -> bool {
+        self.looks.iter().any(|k| k == key)
+    }
     fn flag(flags: &[u8], national: u16) -> bool {
         let index = usize::from(national.saturating_sub(1));
         flags
@@ -1506,6 +1523,11 @@ pub struct Rules {
     /// OFF is FireRed's. On in Modern, off in FireRed original. Missing from a save made before it: it follows CATCH FORMULA's row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub premier_bonus: Option<bool>,
+    /// MEGA EVOLUTION (MG-1): ON, a Pokemon holding its Mega Stone can Mega Evolve in battle once the player has the KEY STONE
+    /// (today's games' rule); OFF, stones do nothing and nobody Mega Evolves, as in FireRed. On in Modern, off in FireRed original.
+    /// Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mega: Option<bool>,
     /// REGIONAL FORMS (FV-2): ON, the Alolan forms can be met and received (the traders of the Pokemon Centers, forms.rs);
     /// OFF, as in FireRed, none can: a form already owned stays the player's and keeps working. On in Modern, off in FireRed
     /// original. Missing from a save made before it: it follows MODERN BATTLES' row.
@@ -1527,10 +1549,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -1551,11 +1573,15 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), ..self }
     }
     /// REGIONAL FORMS' value (FV-2): the row's own, else what MODERN BATTLES says (a save from before the row).
     pub fn regional_forms(self) -> bool {
         self.regional_forms.unwrap_or(self.split)
+    }
+    /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn mega_evolution(self) -> bool {
+        self.mega.unwrap_or(self.split)
     }
     /// FREE PREMIER BALL's value: the row's own, else CATCH FORMULA's (a save from before the row).
     pub fn premier_ball_bonus(self) -> bool {
@@ -2507,6 +2533,30 @@ mod repel_tests {
         // Task_FieldPoisonEffect: the mosaic on each frame the task runs.
         let frames: Vec<Option<u8>> = (0..11).map(field_poison_mosaic).collect();
         assert_eq!(frames, [Some(1), Some(2), Some(3), Some(4), Some(5), Some(4), Some(3), Some(2), Some(1), Some(0), None]);
+    }
+    /// MG-1: MEGA EVOLUTION is ON in Modern and OFF in FireRed original; one change shows Custom; a save from before the row
+    /// follows MODERN BATTLES (nothing is written for it), and the row survives a save and a load.
+    #[test]
+    fn the_mega_evolution_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(Rules::modern().mega_evolution() && !Rules::firered().mega_evolution());
+        assert_eq!(Rules { mega: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { mega: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        // A save from before the row: Modern's rows are Modern's all through, FireRed original's are FireRed's.
+        let old_modern = Rules { mega: None, ..Rules::modern() };
+        let old_firered = Rules { mega: None, ..Rules::firered() };
+        assert!(old_modern.mega_evolution() && !old_firered.mega_evolution());
+        assert_eq!((old_modern.preset(), old_firered.preset()), (Preset::Modern, Preset::FireRed));
+        let custom = Rules { split: false, mega: None, ..Rules::modern() };
+        assert!(!custom.mega_evolution(), "it follows MODERN BATTLES");
+        let text = r#"{"boxes_from_menu":true,"remember_moves":true,"split":true,"autosave":true,"exp_share":true}"#;
+        let loaded: Rules = serde_json::from_str(text).unwrap();
+        assert_eq!(loaded.mega, None);
+        assert!(loaded.mega_evolution());
+        let absent: Rules = serde_json::from_str(&serde_json::to_string(&old_modern).unwrap()).unwrap();
+        assert_eq!(absent.mega, None, "a missing row is not written");
+        let kept: Rules = serde_json::from_str(&serde_json::to_string(&Rules { mega: Some(false), ..Rules::modern() }).unwrap()).unwrap();
+        assert_eq!(kept.mega, Some(false));
     }
     /// CT-6a, CH-9: the CATCH FORMULA row is MODERN in Modern and FIRERED in FireRed original; a save from before it gets
     /// MODERN only when its other rows are exactly Modern's (and says so once), else FIRERED; a row missing is not written.

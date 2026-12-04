@@ -47,6 +47,9 @@ const KIND_WAVE: u32 = 6;
 const KIND_SKY: u32 = 7;
 const KIND_CHAR: u32 = 8;
 const KIND_FIRE: u32 = 9;
+/// The gas of Gastly, Koffing and Weezing (BL-2931 E2, D-82): the smoke-mask mesh drawn see-through, its
+/// mask atlas as soft edges, the fill's smoke texture in two sliding layers, the kind's own colours.
+const KIND_GAS: u32 = 10;
 /// Brightness of a fully sun-lit white surface after exposure (see shader `L`).
 const LIGHT_REF: f32 = 1.2;
 /// x: shadow colour gain, y: rim gain, z: overall gain, w: vertex colour on plain objects.
@@ -63,11 +66,14 @@ const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 pub(super) struct CharShading {
     pub letsgo: bool,
     pub classic_colour: bool,
+    /// The model effects the import keeps (BL-2931: the gas of Gastly, Koffing and Weezing): drawn by default,
+    /// and hidden only with `--no-model-effects`.
+    pub effects: bool,
 }
 
 impl Default for CharShading {
     fn default() -> Self {
-        Self { letsgo: false, classic_colour: true }
+        Self { letsgo: false, classic_colour: true, effects: true }
     }
 }
 
@@ -75,11 +81,13 @@ impl CharShading {
     /// From `--char-shading <classic | classic-colour | letsgo>`; without it (or with any other value),
     /// the default.
     pub(super) fn from_args(args: &[String]) -> Self {
-        match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
-            Some("classic") => Self { letsgo: false, classic_colour: false },
-            Some("letsgo") => Self { letsgo: true, classic_colour: false },
+        let effects = !args.iter().any(|a| a == "--no-model-effects");
+        let shading = match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
+            Some("classic") => Self { letsgo: false, classic_colour: false, effects },
+            Some("letsgo") => Self { letsgo: true, classic_colour: false, effects },
             _ => Self::default(),
-        }
+        };
+        Self { effects, ..shading }
     }
 
     /// The switch's name, as the pictures and reports record it.
@@ -135,6 +143,13 @@ pub(super) struct LgParams {
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
     white: Vec4,
+    /// A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show (0 none, 1 all), y how far they
+    /// have scrolled (metres), z the length of one tile (metres), w 1 for the downward arrows. The three colours: the field, the
+    /// arrows' edge, their middle (linear).
+    stripe: Vec4,
+    stripe_field: Vec4,
+    stripe_edge: Vec4,
+    stripe_middle: Vec4,
 }
 
 /// S-12: the fade's line, in ONE buffer every field material reads (a = eye and strength, b = head and radius): the system
@@ -360,6 +375,9 @@ pub(super) fn swap(
             if *kind == KIND_SKY {
                 c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
+            if *kind == KIND_GAS {
+                gas_entity(&mut c, entity, shading.effects);
+            }
             continue;
         }
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&extras.value) else {
@@ -462,6 +480,10 @@ pub(super) fn swap(
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::ZERO,
+                    stripe: Vec4::ZERO,
+                    stripe_field: Vec4::ZERO,
+                    stripe_edge: Vec4::ZERO,
+                    stripe_middle: Vec4::ZERO,
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -481,6 +503,17 @@ pub(super) fn swap(
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
+        if kind == KIND_GAS {
+            gas_entity(&mut c, entity, shading.effects);
+        }
+    }
+}
+
+/// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
+fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
+    c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+    if !effects {
+        c.entity(entity).insert(Visibility::Hidden);
     }
 }
 
@@ -535,6 +568,19 @@ pub(super) fn fade(
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
 pub(super) fn set_white(m: &mut FieldMaterial, amount: f32) {
     m.extension.p.white.x = amount.clamp(0., 1.);
+}
+
+/// A stat change's stripes on this material (a character's): `alpha` how much they show (0 takes them off), `scroll` how far they have
+/// run and `tile` the length of one tile (metres), `down` the downward arrows, `colours` (sRGB) the field, the edge and the middle.
+pub(super) fn set_stripe(m: &mut FieldMaterial, alpha: f32, scroll: f32, tile: f32, down: bool, colours: [[u8; 3]; 3]) {
+    let lin = |c: [u8; 3]| {
+        let l = bevy::color::LinearRgba::from(bevy::color::Color::srgb_u8(c[0], c[1], c[2]));
+        Vec4::new(l.red, l.green, l.blue, 1.)
+    };
+    m.extension.p.stripe = Vec4::new(alpha.clamp(0., 1.), scroll, tile.max(0.01), if down { 1. } else { 0. });
+    m.extension.p.stripe_field = lin(colours[0]);
+    m.extension.p.stripe_edge = lin(colours[1]);
+    m.extension.p.stripe_middle = lin(colours[2]);
 }
 
 /// Settings toggle: flip the shading flag on every field material.
@@ -796,8 +842,10 @@ mod tests {
         assert_eq!(of(&["game.exe"]), CharShading::default());
         assert_eq!(of(&["game.exe"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading", "classic-colour"]).name(), "classic-colour");
-        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false });
-        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false });
+        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: true });
+        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false, effects: true });
+        assert!(of(&["game.exe"]).effects, "the gas is drawn by default");
+        assert_eq!(of(&["game.exe", "--no-model-effects", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: false });
         // A misspelt or missing value keeps the default.
         assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");

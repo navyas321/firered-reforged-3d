@@ -377,6 +377,12 @@ pub(super) fn drive(
             sm.wait = 20;
         }
         5 => {
+            // The pictures of the new team are drawn first (the cards show a letter until they are): the pictures below show models.
+            sm.step_frames += 1;
+            if !pictures.done && sm.step_frames < 900 {
+                return;
+            }
+            sm.step_frames = 0;
             sm.check(
                 "six-Pokemon team: six cards, the nickname, the PC count",
                 team.open && shown.cards.len() == 6 && names.iter().any(|n| n == "SKY") && shown.pc.as_deref() == Some("1 in the PC"),
@@ -391,8 +397,20 @@ pub(super) fn drive(
             sm.step = 50;
             sm.wait = 10;
         }
-        // A on slot 1 picks it up (after the picture, so it shows the team as it opens).
+        // A on slot 1 opens its actions (SUMMARY first); right to SWITCH; A picks it up (after the picture, so it shows the team as it opens).
         50 => {
+            keys.press(KeyCode::Space);
+            sm.step = 36;
+            sm.wait = 4;
+        }
+        36 => {
+            sm.check("A on a card focuses SUMMARY, it does not pick up", team.mode == team_screen::Mode::Actions(0) && team.picked.is_none(), format!("{:?}, picked {:?}", team.mode, team.picked));
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 37;
+            sm.wait = 4;
+        }
+        37 => {
+            keys.release(KeyCode::ArrowRight);
             keys.press(KeyCode::Space);
             sm.step = 6;
             sm.wait = 4;
@@ -405,7 +423,14 @@ pub(super) fn drive(
         // Released between presses.
         8 => {
             keys.release(KeyCode::ArrowDown);
-            sm.check("A picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
+            sm.check("SWITCH picks slot 1 up", team.picked == Some(0) && team.cursor == 2, format!("picked {:?}, cursor {}", team.picked, team.cursor));
+            // The picture of the screen mid-move: the picked card in its own halo, the selector ring on slot 3.
+            shot(sm, &mut c, "team-move");
+            sm.step = 54;
+            sm.wait = 12;
+        }
+        // The picture is taken before this A moves the card.
+        54 => {
             keys.press(KeyCode::Space);
             sm.step = 9;
             sm.wait = 4;
@@ -943,6 +968,12 @@ pub(super) fn drive(
         62 => {
             let b = &bag_shown.shown;
             sm.check("A on an item: USE, GIVE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            // USE, GIVE, TOSS, CANCEL (FireRed's sContextMenuItems_ItemsPocket; GIVE came with the held items): two to the right is TOSS.
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 58;
+            sm.wait = 6;
+        }
+        58 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 63;
             sm.wait = 6;
@@ -997,16 +1028,17 @@ pub(super) fn drive(
             sm.step = 84;
             sm.wait = 10;
         }
+        // A on a ball opens GIVE, TOSS, CANCEL, no USE (item_menu.c sContextMenuItems_BallsPocket); B closes it.
         71 => {
-            keys.press(KeyCode::Space);
+            let b = &bag_shown.shown;
+            sm.check("A on a ball: GIVE, TOSS, CANCEL, no USE", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            shot(sm, &mut c, "bag-use");
             sm.step = 72;
             sm.wait = 10;
         }
         72 => {
-            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
-            sm.check("USE where it can't be: Oak's line", d.ends_with("This isn't the time to use that!"), d);
-            shot(sm, &mut c, "bag-use");
-            sm.step = 85;
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 300;
             sm.wait = 10;
         }
         // 0.10.0 S-7: a POTION from the Bag. The chooser asks who; on the fainted lead it "won't have any effect" and is kept;
@@ -1811,7 +1843,10 @@ pub(super) fn drive(
             let Some(run) = evo.run.clone() else {
                 // The script's lines and its YES / NO answer with A; once the scene has been, the script ends on its own.
                 if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
-                    if sm.frames % 8 == 0 {
+                    // Every fourth call, not every eighth frame: a step with a wait runs on every second frame, so a frame count that is
+                    // odd here never hit a multiple of eight and the trade's first line was never answered.
+                    sm.step_frames += 1;
+                    if sm.step_frames % 4 == 0 {
                         keys.press(KeyCode::Space);
                     }
                     sm.wait = 1;

@@ -91,17 +91,74 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
     true
 }
 
+/// D-260: how far a kit tree's crown reaches from where it stands (tiles), by kit kind (Pallet's tree, its second kind,
+/// the small tree): where at least two thirds of the ground under it is covered, measured from the kit's own meshes
+/// (tools/world_gaps_report.py `kit_tree_samples`, yaw and size jitter included).
+pub const KIT_TREE_REACH: [f32; 3] = [0.8, 0.8, 0.55];
+/// A blocked cell's side shows what blocks it when at least this much of its band (the half of the cell nearest the
+/// edge it shares with a cell one walks on) is covered (D-260; tools/letsgo/wall_faces.py FACE_SHOWN).
+pub const FACE_SHOWN: f32 = 0.5;
+/// Samples to a tile side (tools/letsgo/world_fit.py SUB).
+const SUB: i32 = 4;
+
+/// Where each kit tree stands and how far it reaches: `tree_spot` of every even anchor no Let's Go tree stands near,
+/// with the kind `kit_tree` gives it among `kinds`.
+pub fn kit_tree_spots(m: &Map, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Vec2, f32)> {
+    let mut out = Vec::new();
+    for z in (0..m.height() as i32).step_by(2) {
+        for x in (0..m.width() as i32).step_by(2) {
+            if let Some((tx, tz)) = tree_spot(m, x, z, centred) {
+                let at = Vec2::new(tx, tz);
+                if !lg_trees.iter().any(|t| t.distance(at) < LG_TREE_NEAR) {
+                    let (_, kind) = kit_tree(x, z, kinds);
+                    out.push((at, KIT_TREE_REACH[kind.min(KIT_TREE_REACH.len() - 1)]));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// D-260: whether a blocked cell has a side that borders a cell one walks on and that the kit trees' crowns leave under
+/// FACE_SHOWN covered: one walks up to it and stops with nothing standing at the edge. Where the sample centres of the
+/// side's band lie is the importer's (`wall_faces.rect_samples`).
+pub fn bare_face(m: &Map, x: i32, z: i32, spots: &[(Vec2, f32)]) -> bool {
+    [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().any(|(dx, dz)| {
+        if !matches!(tile(m, x + dx, z + dz), b'.' | b'p' | b'g' | b'f' | b'L') {
+            return false;
+        }
+        // The band: from the cell's middle to the shared edge, along the whole side.
+        let (x0, x1) = if dx > 0 { (x as f32, x as f32 + 0.5) } else if dx < 0 { (x as f32 - 0.5, x as f32) } else { (x as f32 - 0.5, x as f32 + 0.5) };
+        let (z0, z1) = if dz > 0 { (z as f32, z as f32 + 0.5) } else if dz < 0 { (z as f32 - 0.5, z as f32) } else { (z as f32 - 0.5, z as f32 + 0.5) };
+        let (mut n, mut hit) = (0, 0);
+        for sx in ((x0 + 0.5) * SUB as f32).floor() as i32..((x1 + 0.5) * SUB as f32).ceil() as i32 {
+            for sz in ((z0 + 0.5) * SUB as f32).floor() as i32..((z1 + 0.5) * SUB as f32).ceil() as i32 {
+                let p = Vec2::new((sx as f32 + 0.5) / SUB as f32 - 0.5, (sz as f32 + 0.5) / SUB as f32 - 0.5);
+                if p.x < x0 || p.x > x1 || p.y < z0 || p.y > z1 {
+                    continue;
+                }
+                n += 1;
+                hit += spots.iter().any(|(s, reach)| s.distance(p) <= *reach) as i32;
+            }
+        }
+        n > 0 && (hit as f32 / n as f32) < FACE_SHOWN
+    })
+}
+
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
 /// area's model covers (0 without one); `kit_pass`: whether the kit pieces are placed from the cells on this map;
-/// `lg_trees`: the Let's Go trees kept on it; `centred`: the map stands on Let's Go's ground (`tree_spot`).
-pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool) -> Vec<(Cell, Filler)> {
+/// `lg_trees`: the Let's Go trees kept on it; `centred`: the map stands on Let's Go's ground (`tree_spot`); `kinds`:
+/// how many kit tree kinds there are. D-260: a kit tree's cell whose crown leaves a side one meets it from bare gets the
+/// undergrowth too, as a cell nothing covers does.
+pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Cell, Filler)> {
+    let spots = if kit_pass { kit_tree_spots(m, lg_trees, centred, kinds) } else { Vec::new() };
     let mut out = Vec::new();
     for z in 0..m.height() as i32 {
         for x in 0..m.width() as i32 {
             if tile(m, x, z) != b'X' {
                 continue;
             }
-            if kit_pass && kit_covers(m, x, z, lg_trees, centred) {
+            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none() && bare_face(m, x, z, &spots)) {
                 continue;
             }
             if cover(x, z) >= SHOWN {
@@ -132,33 +189,55 @@ pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &
         .collect()
 }
 
-/// How far a bush filler reaches from its centre at full size (Let's Go's small tree at 0.6 is about 1.3 tiles
-/// across, with its size jitter up to 1.08).
-pub const BUSH_REACH: f32 = 0.7;
+/// How far a bush filler reaches from its centre at full size: its crown fills its own cell and spills at most
+/// SPILL beyond it (D-260: a fill never reaches into the cells one walks on, so the walk-through count does not
+/// rise). Let's Go's small tree at BUSH_SCALE with its size jitter up to 1.08.
+pub const BUSH_REACH: f32 = 0.56;
+
+/// The most a filler's crown reaches past the edge of its cell (tiles).
+pub const SPILL: f32 = 0.22;
+
+/// The scale of a bush filler (presentation.rs): Let's Go's small tree at 0.48.
+pub const BUSH_SCALE: f32 = 0.48;
+
+/// A cave (MAP_TYPE_UNDERGROUND) keeps its released look in this release (its fillers are as they were: the small tree at
+/// CAVE_BUSH_SCALE, reaching CAVE_BUSH_REACH, moving up to CAVE_SHIFT from a building; its invisible walls are for the look
+/// release of the cave's own boulders).
+pub const CAVE_BUSH_SCALE: f32 = 0.6;
+pub const CAVE_BUSH_REACH: f32 = 0.7;
+pub const CAVE_SHIFT: f32 = 0.45;
+
+/// Whether a map is a cave.
+pub fn is_cave(m: &Map) -> bool {
+    m.map_type == "MAP_TYPE_UNDERGROUND"
+}
 
 /// Where a bush filler for `cell` stands and how big (1 is full size), so that it stays clear of every building's
 /// drawn box (x0, x1, z0, z1; M1: no undergrowth inside a building). It moves away from a box it would reach into, by
-/// up to 0.45 of a tile, and is made smaller when that is not enough.
-pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]]) -> (f32, f32, f32) {
+/// up to 0.3 of a tile, and is made smaller when that is not enough or when its crown would reach more than SPILL
+/// past its cell.
+pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool) -> (f32, f32, f32) {
     let (mut x, mut z) = (cell.0 as f32, cell.1 as f32);
-    const SHIFT: f32 = 0.45;
+    // A cave's bush is as it was (no spill cap).
+    let (reach, shift, spill) = if cave { (CAVE_BUSH_REACH, CAVE_SHIFT, f32::MAX / 4.) } else { (BUSH_REACH, 0.3, SPILL) };
     for b in boxes {
         let [x0, x1, z0, z1] = *b;
         // The box beside the cell along one axis (the cell's centre is outside the box).
-        let over_z = z > z0 - BUSH_REACH && z < z1 + BUSH_REACH;
-        let over_x = x > x0 - BUSH_REACH && x < x1 + BUSH_REACH;
-        if over_z && x < x0 && x0 - x < BUSH_REACH {
-            x = (x0 - BUSH_REACH).max(cell.0 as f32 - SHIFT);
-        } else if over_z && x > x1 && x - x1 < BUSH_REACH {
-            x = (x1 + BUSH_REACH).min(cell.0 as f32 + SHIFT);
-        } else if over_x && z < z0 && z0 - z < BUSH_REACH {
-            z = (z0 - BUSH_REACH).max(cell.1 as f32 - SHIFT);
-        } else if over_x && z > z1 && z - z1 < BUSH_REACH {
-            z = (z1 + BUSH_REACH).min(cell.1 as f32 + SHIFT);
+        let over_z = z > z0 - reach && z < z1 + reach;
+        let over_x = x > x0 - reach && x < x1 + reach;
+        if over_z && x < x0 && x0 - x < reach {
+            x = (x0 - reach).max(cell.0 as f32 - shift);
+        } else if over_z && x > x1 && x - x1 < reach {
+            x = (x1 + reach).min(cell.0 as f32 + shift);
+        } else if over_x && z < z0 && z0 - z < reach {
+            z = (z0 - reach).max(cell.1 as f32 - shift);
+        } else if over_x && z > z1 && z - z1 < reach {
+            z = (z1 + reach).min(cell.1 as f32 + shift);
         }
     }
     let gap = boxes.iter().map(|b| box_gap(x, z, b)).fold(f32::MAX, f32::min);
-    (x, z, (gap / BUSH_REACH).clamp(0.3, 1.))
+    let off = (x - cell.0 as f32).abs().max((z - cell.1 as f32).abs());
+    (x, z, (gap / reach).clamp(0.3, 1.).min((0.5 + spill - off) / reach))
 }
 
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
@@ -680,7 +759,7 @@ mod tests {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let mut filled = 0;
         for m in world.maps.iter().filter(|m| !m.indoor) {
-            let f = fillers(m, &|_, _| 0., true, &[], true);
+            let f = fillers(m, &|_, _| 0., true, &[], true, 3);
             filled += f.len();
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
@@ -937,6 +1016,28 @@ mod tests {
         assert!(seen >= 4);
     }
 
+    /// D-260: a kit tree whose crown leaves a side one meets its cell from bare gets the undergrowth too; a tree that covers
+    /// every such side, or a cell no one walks up to, does not.
+    #[test]
+    fn a_kit_tree_that_leaves_a_side_bare_gets_undergrowth() {
+        // A row of trees along the top of an open lawn: one 2x2 block (cells 0..1) with a tree over its blocked cells' middle.
+        let mut m = map(&["XXXXXXXX", "XXXXXXXX", "........"], vec![0x0e; 24]);
+        m.tree_metatiles = Some(vec![0x0e]);
+        let spots = kit_tree_spots(&m, &[], true, 3);
+        assert_eq!(spots.len(), 4, "a tree to each 2x2 block of the two blocked rows");
+        // The tree stands between rows 0 and 1; its south side's band (row 1's lower half) is 0.5 to 1 away from it.
+        let reach = KIT_TREE_REACH[kit_tree(0, 0, 3).1];
+        assert!(bare_face(&m, 0, 1, &[(Vec2::new(0.5, 0.5), reach.min(0.4))]), "a crown that stops short leaves the side bare");
+        assert!(!bare_face(&m, 0, 1, &[(Vec2::new(0.5, 1.5), 1.2)]), "a crown over the side shows it");
+        assert!(!bare_face(&m, 0, 0, &[]), "a cell no open cell borders has no side to show");
+        // Through fillers: with the real spots, every blocked cell of the row that borders the lawn is either under a crown or filled.
+        let f = fillers(&m, &|_, _| 0., true, &[], true, 3);
+        for x in 0..8 {
+            assert!(!bare_face(&m, x, 1, &spots) || f.iter().any(|c| c.0 == Cell(x, 1)), "cell {x} of the lawn's edge shows nothing");
+        }
+        assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
+    }
+
     #[test]
     fn only_a_blocked_cell_gets_a_tree() {
         // A 2x2 block of tree metatiles all open: no tree; one of them blocked: a tree over it.
@@ -986,10 +1087,11 @@ mod tests {
         let tree = 0x0e | 1 << 10;
         let m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
         let none = |_: i32, _: i32| 0.;
-        assert_eq!(fillers(&m, &none, true, &[], false), vec![(Cell(3, 0), Filler::Bush)]);
+        // D-260: the tree stands over the block's middle; the block's cell (1, 0) has an open side its crown leaves bare, so it gets undergrowth too.
+        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);
         // A Let's Go tree beside the block: no kit tree there, and nothing of the Let's Go tree counted here.
         let near = [Vec2::new(0.5, 0.5)];
-        assert_eq!(fillers(&m, &none, true, &near, false).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
+        assert_eq!(fillers(&m, &none, true, &near, false, 3).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
         // On Let's Go ground a block's tree stands over its blocked cells only; a block of walkable tree tops has none.
         assert_eq!(tree_spot(&m, 0, 0, true), Some((0.5, 0.)), "two blocked tree cells in row 0");
         assert_eq!(tree_spot(&m, 0, 0, false), Some((0.5, 0.5)));
@@ -997,9 +1099,9 @@ mod tests {
         assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
         // The area covers (3, 0) well enough: nothing to fill.
         let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
-        assert!(fillers(&m, &area, true, &[], false).is_empty());
+        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush)]);
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
-        assert_eq!(fillers(&m, &none, false, &[], false).len(), 4);
+        assert_eq!(fillers(&m, &none, false, &[], false, 3).len(), 4);
     }
 
     #[test]
@@ -1015,16 +1117,16 @@ mod tests {
 
     #[test]
     fn a_bush_beside_a_building_stays_clear_of_it() {
-        // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north and is smaller;
+        // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north a little and is smaller;
         // one far from it stands in its cell at full size.
         let house = [[4.5, 9.7, 4.35, 7.9]];
-        let (x, z, s) = bush_spot(Cell(7, 4), &house);
+        let (x, z, s) = bush_spot(Cell(7, 4), &house, false);
         assert_eq!(x, 7.);
-        assert!((z - 3.65).abs() < 1e-4, "{z}");
+        assert!((z - 3.79).abs() < 1e-4, "{z}");
         assert!(z + BUSH_REACH * s <= 4.35 + 1e-4, "clear of the box: {z} {s}");
-        assert_eq!(bush_spot(Cell(1, 1), &house), (1., 1., 1.));
+        assert_eq!(bush_spot(Cell(1, 1), &house, false), (1., 1., 1.));
         // Beside the box's east side.
-        let (x, _, s) = bush_spot(Cell(10, 6), &house);
+        let (x, _, s) = bush_spot(Cell(10, 6), &house, false);
         assert!(x - BUSH_REACH * s >= 9.7 - 1e-4, "{x} {s}");
     }
 
@@ -1032,7 +1134,7 @@ mod tests {
     fn fence_cells_take_the_fence_along_their_run() {
         let fence = 0x284 | 1 << 10;
         let m = map(&["XXX", "..X", "..X"], vec![fence, fence, fence, 1, 1, fence, 1, 1, fence]);
-        let f = fillers(&m, &|_, _| 0., false, &[], false);
+        let f = fillers(&m, &|_, _| 0., false, &[], false, 3);
         assert_eq!(f[0], (Cell(0, 0), Filler::Fence { along_x: true }));
         assert_eq!(f.last().copied(), Some((Cell(2, 2), Filler::Fence { along_x: false })));
     }
