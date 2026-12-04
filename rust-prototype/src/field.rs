@@ -203,6 +203,9 @@ pub enum Host {
         flags: u16,
     },
     WildBattle,
+    /// `dowildbattle` (scrcmd.c 1945-1950): the battle `setwildbattle` made is fought and the script goes on when it is over
+    /// (the special `GetBattleOutcome` then says how it ended).
+    DoWildBattle,
     /// The money box (showmoneybox, updatemoneybox: shown; hidemoneybox: hidden), scrcmd.c ScrCmd_*moneybox.
     MoneyBox(bool),
     /// The shop (pokemart): the address of its item list, .2byte item ids ending with ITEM_NONE.
@@ -953,6 +956,9 @@ impl Vm {
                 }
                 return Ok(Some(Host::Special { name, destination }));
             }
+            // ScrCmd_dowildbattle (scrcmd.c 1945-1950): StartScriptedWildBattle() (battle_setup.c 310-318) then ScriptContext_Stop();
+            // the script is taken up again by the battle's return to the field (CB2_EndScriptedWildBattle, battle_setup.c 437-445).
+            "dowildbattle" => return Ok(Some(Host::DoWildBattle)),
             // ScrCmd_setwildbattle (scrcmd.c 1935-1943): CreateScriptedWildMon(species, level, item), the operands as written.
             "setwildbattle" => {
                 let species = self.half(data)?;

@@ -117,9 +117,6 @@ NOT_YET_GROUPS = {
     },
     'the PCs (the engine script EventScript_PC)': {
     },
-    'the town map (wall maps)': {
-        'ShowTownMap': 'EventScript_WallTownMap (the engine starts it at a wall map): the TOWN MAP screen',
-    },
     'Seagallop (the Sevii ferry)': {
         'IsPlayerLeftOfVermilionSailor': 'VermilionCity_EventScript_CheckSeagallopPresent (only once VAR_MAP_SCENE_VERMILION_CITY is 3 and the Sevii Islands are reached)',
         'GetSeagallopNumber': 'VermilionCity_EventScript_CheckSeagallopPresent',

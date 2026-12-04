@@ -539,6 +539,26 @@ pub fn would_do_nothing(data: &Data, item: u16, mon: &Pokemon, slot: usize, batt
     apply(data, item, &mut copy, slot, bt.as_mut()).no_effect
 }
 
+/// The POKe FLUTE itself (ITEM_POKE_FLUTE: fieldUseFunc FieldUseFunc_PokeFlute, battleUseFunc BattleUseFunc_PokeFlute).
+pub fn is_poke_flute(data: &Data, item: u16) -> bool {
+    data.ids.get("ITEM_POKE_FLUTE") == Some(&item)
+}
+
+/// FieldUseFunc_PokeFlute (item_use.c 359-385): every Pokemon of the team gets ITEM_AWAKENING's effect (a table-based item use, the
+/// same one an AWAKENING makes), and the answer is whether any of them was woken (`wokeSomeoneUp`): "Played the POKe FLUTE.", the
+/// fanfare and "The POKe FLUTE awakened sleeping POKeMON." when one was, else "Played the POKe FLUTE. Now, that's a catchy tune!".
+/// The flute is a key item: it is never used up.
+pub fn use_poke_flute(data: &Data, party: &mut [Pokemon]) -> bool {
+    let Some(&awakening) = data.ids.get("ITEM_AWAKENING") else { return false };
+    let mut woke = false;
+    for (slot, mon) in party.iter_mut().enumerate() {
+        if !apply(data, awakening, mon, slot, None).no_effect {
+            woke = true;
+        }
+    }
+    woke
+}
+
 /// The words of the table, raw (`Text::item_words`).
 pub fn word<'a>(data: &'a Data, name: &str) -> &'a str {
     data.text.item_words.get(name).map_or("", String::as_str)
@@ -676,8 +696,11 @@ pub enum BattleBag {
     Ball,
     /// BattleUseFunc_BerryPouch ("Open"): the BERRY POUCH's list, the BAG's pocket 4.
     Pouch(usize),
-    /// A battle use FireRed has that the engine does not carry out yet (POKe DOLL, FLUFFY TAIL, POKe FLUTE, the ENIGMA
-    /// BERRY): the BAG answers with FireRed's "not the time to use that" line, nothing is used.
+    /// BattleUseFunc_PokeFlute (item_use.c 749-753): the BAG closes and the use is the turn (HandleAction_UseItem,
+    /// battle_main.c 4165-4168: BattleScript_UsePokeFlute); it is a key item and is never used up.
+    Flute,
+    /// A battle use FireRed has that the engine does not carry out yet (POKe DOLL, FLUFFY TAIL, the ENIGMA BERRY): the BAG
+    /// answers with FireRed's "not the time to use that" line, nothing is used.
     NotBuilt,
     /// No battle use (battleUsage 0: the TM CASE, a TM, a key item, a held item, most berries): FireRed's menu offers
     /// CANCEL only, after "{item} is selected."
@@ -695,6 +718,7 @@ pub fn battle_bag(data: &Data, item: u16) -> BattleBag {
         "BattleUseFunc_StatBooster" => BattleBag::StatBooster,
         "BattleUseFunc_PokeBallEtc" => BattleBag::Ball,
         "BattleUseFunc_BerryPouch" => BattleBag::Pouch(4),
+        "BattleUseFunc_PokeFlute" => BattleBag::Flute,
         _ => BattleBag::NotBuilt,
     }
 }
@@ -1071,9 +1095,11 @@ sharply rose!".to_string()]);
         assert_eq!(of("ITEM_ULTRA_BALL"), BattleBag::Ball);
         assert_eq!(of("ITEM_BERRY_POUCH"), BattleBag::Pouch(4));
         // A battle use the engine does not carry out yet: the line, never a silent nothing.
-        for n in ["ITEM_POKE_DOLL", "ITEM_FLUFFY_TAIL", "ITEM_POKE_FLUTE", "ITEM_ENIGMA_BERRY"] {
+        for n in ["ITEM_POKE_DOLL", "ITEM_FLUFFY_TAIL", "ITEM_ENIGMA_BERRY"] {
             assert_eq!(of(n), BattleBag::NotBuilt, "{n}");
         }
+        // The POKe FLUTE's battle use is carried out (Battle::use_poke_flute).
+        assert_eq!(of("ITEM_POKE_FLUTE"), BattleBag::Flute);
         // No battle use in the table: the TM CASE, a TM, a key item, a berry that is only held.
         for n in ["ITEM_TM_CASE", "ITEM_TM01", "ITEM_BICYCLE", "ITEM_POMEG_BERRY", "ITEM_REPEL"] {
             assert_eq!(of(n), BattleBag::NoUse, "{n}");

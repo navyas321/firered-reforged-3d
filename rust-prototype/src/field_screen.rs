@@ -82,6 +82,8 @@ pub(super) struct Field {
     pub(super) text_wait: TextWait,
     /// The wild battle about to start is a fished one: on water, for the conditions that ask (the DIVE BALL under MODERN).
     pub(super) wild_on_water: bool,
+    /// gBattleOutcome (include/constants/battle.h 76-85) of the last battle a script waited for: what `GetBattleOutcome` answers.
+    pub(super) battle_outcome: u16,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
     /// multiple choice that follows (cleared by closemessage).
     last_page: String,
@@ -119,6 +121,10 @@ pub(super) struct Field {
     /// DIG chosen in the party card: where it takes the player. The escape effect (escape_scene.rs) starts from it once the
     /// Pokemon's scene is released.
     pub(super) dig: Option<firered_native_prototype::escape::Destination>,
+    /// The town map screen (town_map_screen.rs): 1 asked for (a script's `ShowTownMap`, or FLY chosen in the party card), 2 open, 0
+    /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
+    pub(super) town_map: u8,
+    pub(super) town_map_fly: Option<usize>,
     /// What the running script's lock / lockall / release did to the people (actors::Hold).
     hold: firered_native_prototype::actors::Hold,
     before_game: Option<firered_native_prototype::Game>,
@@ -251,6 +257,7 @@ impl Field {
             message_ack: false,
             text_wait: TextWait::Button,
             wild_on_water: false,
+            battle_outcome: 0,
             last_page: String::new(),
             comparison: 0,
             actors: Actors::default(),
@@ -282,6 +289,8 @@ impl Field {
             field_move: None,
             fx: None,
             dig: None,
+            town_map: 0,
+            town_map_fly: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
@@ -1202,6 +1211,22 @@ fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::
 /// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots the engine cured this turn
 /// (Battle::party_healed, by party index) lose their status in the team, the player's and the trainer's bench; the one
 /// in battle goes back with the battle's own state. Then the record is cleared.
+/// FLAG_SYS_SPECIAL_WILD_BATTLE (include/constants/flags.h 1334: SYS_FLAGS + 0x7): set by a script around the battle of a static
+/// Pokemon (the SNORLAX, the legendary birds) so the map's OnResume script removes it.
+const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
+
+/// gBattleOutcome for a script's `GetBattleOutcome` (include/constants/battle.h 76-85): B_OUTCOME_WON 1, B_OUTCOME_LOST 2,
+/// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
+fn battle_outcome(battle: &firered_native_prototype::battle::Battle) -> u16 {
+    match battle.winner {
+        Some(0) if battle.caught => 7,
+        Some(0) => 1,
+        Some(1) => 2,
+        Some(2) => 4,
+        _ => 0,
+    }
+}
+
 fn party_heal_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State) {
     let healed = std::mem::take(&mut battle.party_healed);
     for (i, p) in state.party.iter_mut().enumerate() {
@@ -2270,6 +2295,14 @@ pub(super) fn update(
             // ends the script; else VAR_RESULT says whether the player did not win (TRUE: run, or the like), and the script,
             // still holding the player, goes on with it.
             let outcome = battle.battle.winner;
+            field.battle_outcome = battle_outcome(&battle.battle);
+            // The map's OnResume script (Route12_OnResume, Route16_OnResume: battle-return, field_control and the static Pokemon's maps
+            // all the same): with FLAG_SYS_SPECIAL_WILD_BATTLE set it takes the object the player talked to out of the map
+            // (`removeobject VAR_LAST_TALKED`), which also sets that object's own hide flag. A whiteout leaves the map instead.
+            if outcome != Some(1) && session.state.events.flag_get(FLAG_SYS_SPECIAL_WILD_BATTLE) {
+                let last = field.selected;
+                field.actors.remove(last, &mut session.state);
+            }
             if outcome == Some(1) {
                 field.stop();
                 simulation.game.script_locked = false;
@@ -2606,7 +2639,7 @@ pub(super) fn update(
                 }
                 // A field move's scene: the script (`waitstate`, `waitfieldeffect`) goes on when the effect is released.
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
-                    if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
                 }
@@ -2955,7 +2988,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if field.town_map != 0 || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
@@ -3039,6 +3072,23 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WildBattle => return Ok(()),
+                    // dowildbattle (scrcmd.c 1945-1950, battle_setup.c 310-318): the Pokemon `setwildbattle` made (CreateScriptedWildMon,
+                    // pokemon.c: random IVs, the player as its trainer, the held item as written) is fought with the first able Pokemon
+                    // of the team; the script goes on when the battle is over, the outcome kept for `GetBattleOutcome`.
+                    Host::DoWildBattle => {
+                        let (species, level, item) = field.vm.as_ref().and_then(|vm| vm.wild).ok_or("dowildbattle with no setwildbattle before it")?;
+                        let slot = session.state.party.iter().position(|p| p.hp > 0).ok_or("No able Pokemon for the battle")?;
+                        let name = session.data.species_label(species);
+                        let mut made = {
+                            let Session { data, state, .. } = &mut *session;
+                            firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, level, 32, None, firered_native_prototype::core::OtId::Player, state.trainer_id)?
+                        };
+                        if item != 0 {
+                            made.held_item = item;
+                        }
+                        begin_wild_battle_as(&name, level, slot, Ghost::None, Some(made), &mut field, &mut simulation, &mut session, &mut battle)?;
+                        return Ok(());
+                    }
                     Host::OldManLesson => return Ok(()),
                     Host::Special { name, destination } => match name.as_str() {
                         // The PC (pc.inc, B-17): the list of PCs the flags give, the storage (the boxes, the script waits for them),
@@ -3321,6 +3371,14 @@ pub(super) fn update(
                             };
                             begin_wild_battle_as("MAROWAK", level, slot, ghost, made, &mut field, &mut simulation, &mut session, &mut battle)?;
                             return Ok(());
+                        }
+                        // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
+                        "ShowTownMap" => {
+                            field.town_map = 1;
+                        }
+                        // GetBattleOutcome (field_specials.c 153-156): gBattleOutcome of the battle that just ended.
+                        "GetBattleOutcome" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), field.battle_outcome)?;
                         }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
@@ -6888,6 +6946,9 @@ mod gym_leader_text_tests {
 
 #[cfg(test)]
 mod tower_tests;
+
+#[cfg(test)]
+mod flute_tests;
 
 #[cfg(test)]
 mod vermilion_gym_tests {

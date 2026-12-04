@@ -3098,6 +3098,54 @@ impl Battle {
         self.end_action_by_player();
         crate::engine::player_uses_item(self, engine_data()?)
     }
+    /// The player's use of the POKe FLUTE as the turn's action (HandleAction_UseItem, battle_main.c 4165-4168, then
+    /// BattleScript_UsePokeFlute, battle_scripts_2.s 192-208, with Cmd_various VARIOUS_CHECK_POKEFLUTE, battle_script_commands.c
+    /// 6157-6204): everyone in battle that is not SOUNDPROOF is woken and loses its NIGHTMARE; every sleeping Pokemon of either
+    /// party that is not SOUNDPROOF loses its status (AILMENT_FNT, 7, is the sleep mask). Whether the player's own party held a
+    /// sleeper picks the lines: "{PLAYER} played the {ITEM}.", the fanfare and "The POKeMON hearing the FLUTE awoke!", or
+    /// "{PLAYER} played the {ITEM}. Now, that's a catchy tune!". The flute is a key item: nothing is used up, and the foe's turn
+    /// follows (the caller's `enemy_turn`).
+    pub fn use_poke_flute(&mut self, player: &str, item_name: &str) -> Result<(), String> {
+        const SOUNDPROOF: u8 = 43;
+        const SLEEP: u32 = 7;
+        const NIGHTMARE: u32 = 1 << 27;
+        self.end_action_by_player();
+        let active = self.party_active[0];
+        let mut woke = self.mons[0].status & SLEEP != 0 && self.mons[0].ability != SOUNDPROOF;
+        for (i, m) in self.party_order[0].iter().enumerate() {
+            if i != active && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
+                woke = true;
+            }
+        }
+        for side in 0..2 {
+            if self.mons[side].ability != SOUNDPROOF {
+                self.mons[side].status &= !SLEEP;
+                self.mons[side].status2 &= !NIGHTMARE;
+            }
+            let active = self.party_active[side];
+            let mut healed = 0u8;
+            for (i, m) in self.party_order[side].iter_mut().enumerate() {
+                if i != active && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
+                    m.status = 0;
+                    healed |= 1 << i;
+                }
+            }
+            self.party_healed[side] |= healed;
+        }
+        let data = engine_data()?;
+        let said = |id: &str| crate::engine::text_of(data, id, &[("{B_PLAYER_NAME}", player), ("{B_LAST_ITEM}", item_name)]).ok_or_else(|| format!("The line {id} is missing from the battle data."));
+        if woke {
+            let played = said("STRINGID_POKEFLUTE")?;
+            self.say(played, Some("STRINGID_POKEFLUTE"));
+            self.show(ShowEvent::Fanfare { song: "MUS_POKE_FLUTE".into() });
+            let awoke = said("STRINGID_MONHEARINGFLUTEAWOKE")?;
+            self.say(awoke, Some("STRINGID_MONHEARINGFLUTEAWOKE"));
+        } else {
+            let catchy = said("STRINGID_POKEFLUTECATCHY")?;
+            self.say(catchy, Some("STRINGID_POKEFLUTECATCHY"));
+        }
+        Ok(())
+    }
     /// CH-3: the throw as FireRed's script says it (BattleScript_ThrowBall, battle_scripts_2.s 54-128): "{PLAYER} used
     /// {ITEM}!" (STRINGID_PLAYERUSEDITEM) first, then Cmd_handleballthrow (`catch`). A ball the rules cannot throw (the
     /// SAFARI BALL, until the Safari Zone) is refused before anything is said.

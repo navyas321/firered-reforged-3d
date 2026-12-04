@@ -692,6 +692,19 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             }
             _ => line(fm::CANT_USE_HERE),
         }
+    } else if k == fm::FLY {
+        // SetUpFieldMove_Fly (party_menu.c 4180) and Task_FlyMap (region_map.c): only where the map's type allows flying (a route, a
+        // town, a city, an ocean route; town_map.rs); the card closes and the town map opens for the choice of a visited town
+        // (town_map_screen.rs). Else FireRed's "Can't use that here."
+        if firered_native_prototype::town_map::allows_fly(&s.world, &s.game.map) && s.world.town_map.is_some() {
+            field.town_map = 1;
+            field.town_map_fly = Some(team.cursor);
+            s.game.script_locked = true;
+            team.close();
+            None
+        } else {
+            line(fm::CANT_USE_HERE)
+        }
     } else {
         line(fm::NOT_BUILT)
     };

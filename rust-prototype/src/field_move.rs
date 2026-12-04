@@ -29,6 +29,7 @@ pub const FIELD_MOVES: [(&str, &str); 12] = [
 ];
 pub const FLASH: usize = 0;
 pub const CUT: usize = 1;
+pub const FLY: usize = 2;
 pub const DIG: usize = 8;
 /// The last field move that is an HM: those need a badge (`fieldMove <= FIELD_MOVE_WATERFALL`).
 const LAST_HM: usize = 6;

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod escape;
+pub mod town_map;
 pub mod fishing;
 pub mod added_moves;
 pub mod battle;
@@ -362,12 +363,22 @@ pub struct World {
     /// None where this game does not have that map yet.
     #[serde(default)]
     pub respawns: Vec<Respawn>,
+    /// The Kanto town map and what FLY needs of it (town_map.rs).
+    #[serde(default)]
+    pub town_map: Option<town_map::TownMap>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Respawn {
     pub map: Option<String>,
     pub x: i32,
     pub y: i32,
+    /// The heal location itself, where FLY lands (heal_locations.json "map", "x", "y").
+    #[serde(default)]
+    pub fly_map: Option<String>,
+    #[serde(default)]
+    pub fly_x: i32,
+    #[serde(default)]
+    pub fly_y: i32,
 }
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {

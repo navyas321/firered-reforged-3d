@@ -366,6 +366,23 @@ impl Screen {
                 }
                 return;
             }
+            // BattleUseFunc_PokeFlute (item_use.c 749-753): the BAG closes and the use is the turn; the flute is a key item and
+            // stays in the BAG. The foe's turn follows.
+            iu::BattleBag::Flute => {
+                let name = super::bag_screen::item_name(&session.data, item);
+                let player = session.state.player_name().to_string();
+                self.bag = None;
+                self.error.clear();
+                match self.battle.use_poke_flute(&player, &name) {
+                    Ok(()) => {
+                        if let Err(e) = self.battle.enemy_turn(&self.data) {
+                            self.error = e;
+                        }
+                    }
+                    Err(e) => self.error = e,
+                }
+                return;
+            }
             // A battle use FireRed has and the engine does not carry out yet: FireRed's "not the time" line (item_use.c
             // PrintNotTheTimeToUseThat); nothing is used.
             iu::BattleBag::NotBuilt => super::bag_screen::cant_use_line(session.state.player_name()),

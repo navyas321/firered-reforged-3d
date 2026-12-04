@@ -102,6 +102,9 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("escape.land", Sound::Effect("SE_CLICK")),
     // item_use.c FieldUseFunc_Repel 554: PlaySE(SE_REPEL) as a REPEL is used.
     ("item.repel", Sound::Effect("SE_REPEL")),
+    // item_use.c Task_PlayPokeFlute 389: PlayFanfareByFanfareNum(FANFARE_POKE_FLUTE) once the flute has awakened someone, in the BAG
+    // and in the battle's BattleScript_PokeFluteWakeUp (`fanfare MUS_POKE_FLUTE`).
+    ("item.flute", Sound::Fanfare("MUS_POKE_FLUTE")),
 ];
 
 /// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.

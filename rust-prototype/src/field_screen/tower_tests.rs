@@ -7,7 +7,7 @@ use firered_native_prototype::{
     Cell, Game, Input,
 };
 
-const VAR_TEMP_1: u16 = 0x4001;
+pub(super) const VAR_TEMP_1: u16 = 0x4001;
 const VAR_MAP_SCENE_POKEMON_TOWER_6F: u16 = 0x4059;
 const FLAG_HIDE_TOWER_FUJI: u16 = 0x34;
 const FLAG_HIDE_POKEHOUSE_FUJI: u16 = 0x35;
@@ -15,7 +15,7 @@ const FLAG_RESCUED_MR_FUJI: u16 = 0x23C;
 
 /// The game on `map` with a level 60 CHARMANDER in the team, the SILPH SCOPE in the bag when `scope`, every trainer of the map
 /// already fought but those in `leave` (by script label); the entry is over and the player stands on `at`.
-fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
+pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
     let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
     let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
     let mut game = Game::new(&world, map);
@@ -91,7 +91,7 @@ fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::Pat
     (app, dir)
 }
 
-fn frame(app: &mut App, press: bool) {
+pub(super) fn frame(app: &mut App, press: bool) {
     app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
     keys.reset_all();
@@ -102,18 +102,18 @@ fn frame(app: &mut App, press: bool) {
     app.update();
 }
 
-fn idle(app: &App) -> bool {
+pub(super) fn idle(app: &App) -> bool {
     let field = app.world().resource::<Field>();
     let game = &app.world().resource::<Simulation>().game;
     !field.active() && !field.entering() && !field.sighting() && game.dialogue.is_none() && !game.script_locked && game.pending_script.is_none()
 }
 
-fn battle_on(app: &App) -> bool {
+pub(super) fn battle_on(app: &App) -> bool {
     app.world().resource::<super::super::battle_screen::Screen>().active
 }
 
 /// Runs frames, A on every fourth, until nothing is going on or a battle has begun; the lines said are collected.
-fn settle(app: &mut App, said: &mut Vec<String>) {
+pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
     for n in 0..6000u32 {
         frame(app, n % 4 == 0);
         if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
@@ -131,13 +131,13 @@ fn settle(app: &mut App, said: &mut Vec<String>) {
 }
 
 /// The script starts as a coordinate trigger or a person's would start it.
-fn start(app: &mut App, label: &str) {
+pub(super) fn start(app: &mut App, label: &str) {
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     sim.game.pending_script = Some((label.to_string(), "Original map scene".into()));
     sim.game.script_locked = true;
 }
 
-fn at(app: &mut App, cell: Cell) {
+pub(super) fn at(app: &mut App, cell: Cell) {
     let mut sim = app.world_mut().resource_mut::<Simulation>();
     let sim = &mut *sim;
     sim.game.position = cell;
@@ -149,16 +149,16 @@ fn at(app: &mut App, cell: Cell) {
     sim.game.motion = None;
 }
 
-fn var(app: &App, id: u16) -> u16 {
+pub(super) fn var(app: &App, id: u16) -> u16 {
     app.world().resource::<Session>().state.events.var_get(id).unwrap()
 }
 
-fn flag(app: &App, id: u16) -> bool {
+pub(super) fn flag(app: &App, id: u16) -> bool {
     app.world().resource::<Session>().state.events.flag_get(id)
 }
 
 /// The battle on screen is over with `winner` (0 the player's, 2 a run), as the battle screen leaves it when it closes.
-fn end_battle(app: &mut App, winner: usize) {
+pub(super) fn end_battle(app: &mut App, winner: usize) {
     let mut screen = app.world_mut().resource_mut::<super::super::battle_screen::Screen>();
     match winner {
         2 => {
@@ -293,7 +293,7 @@ fn the_marowak_battle_is_a_ghost_without_the_scope_and_marowak_with_it() {
 
 /// The map's people as the import wrote them: World::load keeps only the ones free play places (no hide flag), and the Tower's
 /// grunts and MR. FUJI are hidden behind story flags.
-fn raw_npcs(map: &str) -> Vec<(String, Cell)> {
+pub(super) fn raw_npcs(map: &str) -> Vec<(String, Cell)> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
     let m = v["maps"].as_array().unwrap().iter().find(|m| m["id"] == map).expect("the map");
     m["npcs"].as_array().unwrap().iter().map(|n| (n["script"].as_str().unwrap_or("").to_string(), Cell(n["at"][0].as_i64().unwrap() as i32, n["at"][1].as_i64().unwrap() as i32))).collect()
