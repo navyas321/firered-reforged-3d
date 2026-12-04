@@ -4933,7 +4933,7 @@ mod trainer_battle_tests {
         };
         let (forced, chosen) = (run(true), run(false));
         assert_eq!(forced.0, chosen.0, "one write-back: the same party record");
-        assert_eq!((forced.1, forced.2, forced.3), (1, 1, [None, None]));
+        assert_eq!((forced.1, forced.2, forced.3), (1, 1, [None, None, None, None]));
         assert_eq!((chosen.1, chosen.2), (1, 1));
         // The trainer's side: RICK's CATERPIE dragged in (party index 1), WEEDLE back on the bench in its place.
         let mut game = firered_native_prototype::Game::new(&world, "route1");
