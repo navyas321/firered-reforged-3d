@@ -7711,20 +7711,13 @@ mod gym_leader_text_tests {
         assert!(decode_pages("A {PLUS} B$", &[], &names).is_err());
     }
 
+    /// Every gym leader built so far (BROCK, MISTY, LT. SURGE, ERIKA) is fought through the real path: A on the leader, his intro read,
+    /// and the battle that begins is his, with his team. ERIKA's gym's trainers are fought already and its cut trees are not in the way.
     #[test]
-    fn brock_can_be_fought() {
+    fn every_gym_leader_built_so_far_can_be_fought() {
         talk_to("pewter_gym", "PewterCity_Gym_EventScript_Brock", "TRAINER_LEADER_BROCK");
-    }
-
-    #[test]
-    fn misty_can_be_fought() {
         talk_to("cerulean_gym", "CeruleanCity_Gym_EventScript_Misty", "TRAINER_LEADER_MISTY");
-    }
-
-    /// R-10: ERIKA, started through the real path (A on her, her intro read, the battle begins and is hers); her gym's seven trainers
-    /// are fought already and the gym's cut trees are not in her way.
-    #[test]
-    fn erika_can_be_fought() {
+        talk_to("vermilion_gym", "VermilionCity_Gym_EventScript_LtSurge", "TRAINER_LEADER_LT_SURGE");
         talk_to("celadon_gym", "CeladonCity_Gym_EventScript_Erika", "TRAINER_LEADER_ERIKA");
     }
 
