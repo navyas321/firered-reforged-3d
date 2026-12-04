@@ -4672,15 +4672,25 @@ mod trainer_battle_tests {
                     let mut single = start;
                     let want = choose_in(&rules, &b.mons[foe], &b.mons[target], &mut single, b.split, b.ai_view_for(foe, target)).unwrap();
                     let single_draws = single.calls - start.calls;
-                    assert_eq!(single_draws, 5, "the Twins' scripts draw only the four rolls and the tie-break, so the target draw is the only shift");
                     assert_eq!(want.simulated, simulated);
-                    // numOfBestMoves as C builds it, and the draw after the target and the scripts.
-                    let (mut n, mut best, mut list) = (1usize, want.scores[0], [0usize; 8]);
+                    // Now the battle's own: one draw more than the single call made (the target's).
+                    let action = b.foe_double_choice(&rules, foe).unwrap();
+                    assert_eq!(b.rng.calls - start.calls, single_draws + 1, "one draw more than a single battle's decision (round {round}, battler {foe})");
+                    let got = b.last_ai.clone().unwrap();
+                    assert_eq!(got.simulated, simulated, "round {round}, battler {foe}");
+                    // A script that draws (the same stream, one place later) may score differently; with none beyond the
+                    // tie-break, the scores are the single call's.
+                    if single_draws == 5 {
+                        assert_eq!(got.scores, want.scores, "round {round}, battler {foe}: scored against battler {target}");
+                    }
+                    // numOfBestMoves as C builds it (with the duplicate a better later move leaves), and the last draw of the
+                    // decision, read off the generator, picks the slot.
+                    let (mut n, mut best, mut list) = (1usize, got.scores[0], [0usize; 8]);
                     for i in 1..4 {
-                        if best < want.scores[i] {
-                            (n, best, list[0]) = (1, want.scores[i], i);
+                        if best < got.scores[i] {
+                            (n, best, list[0]) = (1, got.scores[i], i);
                         }
-                        if best == want.scores[i] {
+                        if best == got.scores[i] {
                             list[n] = i;
                             n += 1;
                         }
@@ -4690,12 +4700,8 @@ mod trainer_battle_tests {
                         tail.next();
                     }
                     let slot = list[usize::from(tail.next()) % n];
-                    // Now the battle's own.
-                    let action = b.foe_double_choice(&rules, foe).unwrap();
-                    assert_eq!(b.rng.calls - start.calls, single_draws + 1, "one draw more than a single battle's decision (round {round}, battler {foe})");
-                    assert_eq!(b.rng.state, tail.state, "the last draw is the tie-break, as the decomp draws it");
-                    let got = b.last_ai.clone().unwrap();
-                    assert_eq!((got.scores, got.simulated), (want.scores, simulated), "round {round}, battler {foe}: scored against battler {target}");
+                    assert_eq!(b.rng.state, tail.state, "the last draw is the tie-break");
+                    assert_eq!(got.slot, slot);
                     let id = b.mons[foe].moves[slot].clone();
                     let kind = firered_native_prototype::engine::active().unwrap().moves[&id].target.clone();
                     let aim = match kind.as_str() {
