@@ -64,6 +64,8 @@ enum Step {
     Dismiss,
     /// The battery is full again (a save's value: a hundred steps walked).
     Charge,
+    /// Until the use has emptied the battery (the effect has run its frames).
+    UntilEmpty,
     /// Skip this many steps ahead when BEN is ready for a rematch.
     SkipIfBenReady(usize),
     /// BEN's cell and the key at him: stand beside him facing him.
@@ -176,10 +178,10 @@ fn bicycle_script() -> Vec<Step> {
 /// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
 fn seeker_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60),
-        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::Wait(100), Step::Shot("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
+        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::Wait(8), Step::Shot("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
     // Until BEN answers "!!": the device used again each time.
     for _ in 0..12 {
-        let block = [Step::Charge, Step::UseSeeker, Step::Wait(130), Step::Dismiss];
+        let block = [Step::Charge, Step::UseSeeker, Step::Wait(30), Step::UntilEmpty, Step::Dismiss];
         v.push(Step::SkipIfBenReady(block.len()));
         v.extend(block);
     }
@@ -315,6 +317,11 @@ pub(super) fn drive(
             state.vs_seeker.battery = 100;
             s.place("route3", Cell(17, 5), Some(Cell(0, -1)));
             sm.next();
+        }
+        Step::UntilEmpty => {
+            if session.state.vs_seeker.battery == 0 || sm.t > 900 {
+                sm.next();
+            }
         }
         Step::Charge => {
             session.state.vs_seeker.battery = 100;
