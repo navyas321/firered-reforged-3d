@@ -345,6 +345,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (t > 0.02 && t < 0.8 && above > 0.3 && side < 3.2 - 1.6 * t) {
             discard;
         }
+        // And whatever stands up in front of the lens, to the sides as well (a rail or a plank across the corner of the picture): within
+        // four metres of the camera's place, ahead of it, above the strip's ground by a fifth of a metre.
+        let toward = normalize(flat);
+        let rel = vec2<f32>(in.world_position.x - a.x, in.world_position.z - a.z);
+        if (dot(rel, toward) > -0.5 && length(rel) < 4.2 && in.world_position.y - a.y > 0.2) {
+            discard;
+        }
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
