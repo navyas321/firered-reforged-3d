@@ -68,7 +68,7 @@ pub(super) const MOVES_MENU: [&str; 3] = ["REMEMBER A MOVE", "FORGET A MOVE", "C
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) enum Mode {
-    /// The cards: A opens the actions (or, in party order, picks up).
+    /// The cards: A opens the actions (FireRed's order: SUMMARY, SWITCH, NICKNAME, ... CANCEL), also when opened by X / T.
     #[default]
     List,
     /// The panel's actions, with the highlighted one.
@@ -119,7 +119,7 @@ pub(super) struct Team {
     pub actions: Vec<Action>,
     /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
     pub move_cursor: usize,
-    /// Opened straight into party order (X / T, D-40): A on a card picks it up.
+    /// Opened by X / T (D-40). A on a card opens its actions as everywhere (the owner, 2026-12-04); only the BOXES key reads it.
     pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
     pub just_closed: bool,
@@ -343,7 +343,6 @@ impl Team {
             (Mode::List, Press::Confirm) => match self.picked.take() {
                 Some(from) if from != self.cursor => return Effect::Swap(from, self.cursor),
                 Some(_) => {}
-                None if self.order => self.picked = Some(self.cursor),
                 None => self.mode = Mode::Actions(0),
             },
             (Mode::List, Press::Back) => {
@@ -972,17 +971,25 @@ mod tests {
 
     #[test]
     fn party_order_picks_up_swaps_puts_back_and_closes() {
-        // X / T (D-40): A picks up at once.
+        // X / T (D-40) and the start menu alike: A opens the card's actions with SUMMARY focused, never SWAP at once; SWITCH then a second A
+        // picks the card up ("Move to where?"), and A on another card moves it.
         let mut t = Team::default();
         t.open_at(true);
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::None);
-        assert_eq!(t.picked, Some(0));
+        assert_eq!((t.mode.clone(), t.picked, t.list()[0]), (Mode::Actions(0), None, Action::Summary), "A on a card focuses SUMMARY");
+        t.press(Press::Right, 3, "A");
+        assert_eq!(t.list()[1], Action::Switch);
+        t.press(Press::Confirm, 3, "A");
+        assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(0)), "SWITCH picks it up");
         t.press(Press::Down, 3, "A");
         t.press(Press::Down, 3, "A");
         assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::Swap(0, 2));
         assert_eq!(t.picked, None);
         // B with a slot picked up puts it back and keeps the screen open; B again closes.
         t.press(Press::Confirm, 3, "A");
+        t.press(Press::Right, 3, "A");
+        t.press(Press::Confirm, 3, "A");
+        assert!(t.picked.is_some());
         t.press(Press::Back, 3, "A");
         assert!(t.open && t.picked.is_none());
         t.press(Press::Back, 3, "A");
@@ -992,6 +999,9 @@ mod tests {
         t.press(Press::Up, 6, "A");
         assert_eq!(t.cursor, 5);
         t.press(Press::Confirm, 6, "A");
+        t.press(Press::Right, 6, "A");
+        t.press(Press::Confirm, 6, "A");
+        assert_eq!(t.picked, Some(5));
         t.press(Press::Close, 6, "A");
         assert!(!t.open && t.picked.is_none());
     }

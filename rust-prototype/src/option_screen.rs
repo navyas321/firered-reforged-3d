@@ -64,6 +64,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyG, "3D BATTLE STAGE", "Battles on a 3D stage with models. Off: the flat battle screen."),
         // BL-3098 (D-255): read once at start; the game never changes it by itself.
         row(KeyCode::F20, "GPU PREPROCESSING", "Turn it OFF if the game closes with an error as it starts."),
+        // DENSE PARTICLES (F34, 0.11.0 L7) has no row until the particles show in a battle (the library's emitters are made but not drawn there yet):
+        // the setting stays off, and only an old settings file can turn it on.
     ]),
     ("CONTROLS", &[
         row(KeyCode::Digit3, "CAMERA WITH THE MOUSE OR STICK", "Look around with the mouse or the right stick. Off: a fixed camera above."),
@@ -521,6 +523,12 @@ mod tests {
         assert_eq!(help_for(r, false), r.help);
         assert_eq!(help_for(r, true), "This takes effect the next time you start the game.");
         assert!(!ACTIONS.contains(&KeyCode::F20));
+    }
+
+    /// DENSE PARTICLES is not on the menu until it draws in a battle: no row names it, and the key it had is on no row.
+    #[test]
+    fn dense_particles_is_not_on_the_menu_until_it_draws() {
+        assert!(all().all(|x| x.label != "DENSE PARTICLES" && x.key != KeyCode::F34));
     }
 
     /// The new row name and both of its help lines are no wider than texts the screen already shows (the
