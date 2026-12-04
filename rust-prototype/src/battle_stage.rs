@@ -1456,7 +1456,8 @@ pub(super) fn clear_strip(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
-    meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &Visibility), With<Mesh3d>>,
+    meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &Visibility, Option<&MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
+    art: Res<super::presentation::Art>,
     (drawn, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<&ChildOf>),
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
@@ -1494,8 +1495,9 @@ pub(super) fn clear_strip(
     // place) and what lies flat on the ground stay. The bounds are the mesh's own, not its kind; people and Pokemon are not scene parts.
     let lens = Vec2::new(a.x, a.z);
     let toward = along.normalize_or_zero();
+    let foe_at = Vec2::new(b.x, b.z);
     let ground = layout.person(0).y;
-    for (e, gt, aabb, v) in &meshes {
+    for (e, gt, aabb, v, material) in &meshes {
         if *v == Visibility::Hidden {
             continue;
         }
@@ -1503,10 +1505,24 @@ pub(super) fn clear_strip(
         let half = Vec3::from(aabb.half_extents) * gt.scale();
         let (lo, hi) = (Vec2::new(centre.x - half.x, centre.z - half.z), Vec2::new(centre.x + half.x, centre.z + half.z));
         let near = lens.clamp(lo, hi);
-        if near == lens || centre.y + half.y < ground + FLAT_GROUND {
+        // (What the lens stands over is no obstacle: bounds that hold its place and reach down to the strip's ground. A ledge lip's merged mesh
+        // holds the place of the lens but is no ground.)
+        let holds = [lens, foe_at, Vec2::new(layout.person(0).x, layout.person(0).z)].iter().any(|p| p.clamp(lo, hi) == *p);
+        let reaches_ground = centre.y - half.y <= ground + FLAT_GROUND;
+        let stands_over = reaches_ground && (holds || half.x.max(half.z) > 6.) && !material.is_some_and(|m| art.is_lip(&m.0));
+        if stands_over || centre.y + half.y < ground + FLAT_GROUND {
             continue;
         }
-        if !((near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR) {
+        // In the lens zone, or across the corridor from the camera to the foe (wide near the camera, narrowing towards the foe): its box
+        // comes within the width at some point of the line, and the piece rises over the strip's ground by a third of a metre.
+        let in_zone = (near - lens).dot(toward) > -0.5 && (near - lens).length() < NEAR_LENS_CLEAR;
+        let across = centre.y + half.y > ground + STRIP_CLEAR_RISE
+            && (1..=16).any(|k| {
+                let u = k as f32 / 20.;
+                let p = lens + (foe_at - lens) * u;
+                u < 0.8 && p.clamp(lo, hi).distance(p) < STRIP_CLEAR_NEAR + 0.2 - 1.6 * u
+            });
+        if !(in_zone || across) {
             continue;
         }
         // A part of the game's own drawing: itself or a parent carries the marker.
@@ -1528,6 +1544,8 @@ pub(super) fn clear_strip(
 }
 /// What lies lower than this above the strip's ground is flat ground, not something standing in the lens, in metres.
 const FLAT_GROUND: f32 = 0.15;
+/// What must rise over the strip's ground to stand in the corridor, in metres.
+const STRIP_CLEAR_RISE: f32 = 0.3;
 /// How near the lens a game-drawn block must stand to be hidden from a battle's picture, in metres.
 const NEAR_LENS_CLEAR: f32 = 4.2;
 /// Half the width of the strip the grass is cleared from, in metres (the row's own half width, with a little over).
