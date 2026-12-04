@@ -1137,7 +1137,11 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
 /// neighbour at their shared edge and blends it out over the three rows nearest it (WR-7's three rows).
 pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &models::Scenery, id: &str) -> impl Fn(f32, f32) -> [f32; 3] + use<> {
     const ROWS: f32 = 3.;
+    /// The kit's soil (orange) against Let's Go's cave floor (a dusty tan), as linear colour factors: the ground the game fills in a cave
+    /// is soil (ground_kind) wearing this, so it meets the model's own floor (measured on Diglett's Cave's floor against the soil picture).
+    const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
     let m = world.map(id);
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
     let (w, h) = (m.width() as f32, m.height() as f32);
     // (direction of this map's edge, tint, fade over ROWS or not)
     let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
@@ -1158,7 +1162,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
-            None => [1., 1., 1.],
+            None => if cave { CAVE_FLOOR_TINT } else { [1., 1., 1.] },
             Some((_, t, false)) => *t,
             Some((dir, t, true)) => {
                 let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
