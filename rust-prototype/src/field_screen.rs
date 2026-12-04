@@ -116,6 +116,8 @@ pub(super) struct Field {
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
     pub(super) field_move: Option<(u16, usize)>,
+    /// The kind of the lent default Pokemon a field move chosen on a card runs with (field_move.rs FH-18; its slot is LENT_SLOT).
+    pub(super) field_lent: Option<u16>,
     /// The field move's scene while it plays.
     pub(super) fx: Option<FieldMoveFx>,
     /// DIG chosen in the party card: where it takes the player. The escape effect (escape_scene.rs) starts from it once the
@@ -319,6 +321,7 @@ impl Field {
             encounter: None,
             mon_pic: None,
             field_move: None,
+            field_lent: None,
             fx: None,
             dig: None,
             town_map: 0,
@@ -721,7 +724,7 @@ fn note_text_song(field: &mut Field, simulation: &Simulation, script_music: &mut
 /// bar never disagree (OW-3).
 pub(super) fn note_device(mut field: ResMut<Field>, pad: Res<super::gamepad::Pad>) {
     let named: std::collections::HashMap<String, String> =
-        super::field_hud::prompts(pad.shows_pad(), &pad, false).into_iter().map(|(glyph, action)| (action, glyph)).collect();
+        super::field_hud::prompts(pad.shows_pad(), &pad, false, None).into_iter().map(|(glyph, action)| (action, glyph)).collect();
     if field.buttons != named {
         field.buttons = named;
     }
@@ -2553,10 +2556,47 @@ pub(super) fn update(
         let lines = top_up_balls(&mut session);
         simulation.game.dialogue = Some((name, lines, 0));
     }
+    // FLASH is a technique (field_move.rs FH-6, FH-15): in a dark cave, once it is on, its Pokemon comes out and lights the cave by itself;
+    // nothing is chosen. The same scene a card's FLASH starts (below, `flash_use`), with FH-17's Pokemon.
+    if field.vm.is_none()
+        && field.fx.is_none()
+        && !field.flash_use
+        && simulation.game.pending_script.is_none()
+        && field_takes_keys(&field, &simulation.game)
+        && firered_native_prototype::flash::due(simulation.world.map(&simulation.game.map), &session.data, &session.state)
+    {
+        if let Some(who) = firered_native_prototype::field_move::doer(&session.data, &session.state, firered_native_prototype::field_move::FLASH, None) {
+            if let Some(species) = who.species(&session.state.party) {
+                let target = simulation.game.position.offset(simulation.game.facing);
+                let move_id = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::FLASH);
+                field.fx = Some(FieldMoveFx::new(who.slot(), species, move_id, target));
+                field.flash_use = true;
+                simulation.game.script_locked = true;
+            }
+        }
+    }
     let started = if let Some((script, name)) = simulation.game.pending_script.take().map(|(script, name)| (saffron_gate_in(script, SAFFRON_BUILT), name)) {
         field.before = Some(session.state.clone());
         field.before_game = Some(simulation.game.clone());
         field.before_actors = Some(field.actors.clone());
+        // FH-5 (Modern): A at a small tree with CUT on cuts it at once, no question: FireRed's own effect script, as the card's CUT runs it.
+        let script = match (script.as_str(), firered_native_prototype::field_move::tree_visit(&session.data, &session.state)) {
+            ("EventScript_CutTree", Some((effect, who))) => {
+                let ahead = simulation.game.position.offset(simulation.game.facing);
+                match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.script == "EventScript_CutTree") {
+                    Some(tree) => {
+                        field.field_move = Some((tree.object.local_id, who.slot()));
+                        field.field_lent = match who {
+                            firered_native_prototype::field_move::Doer::Lent(species) => Some(species),
+                            firered_native_prototype::field_move::Doer::Team(_) => None,
+                        };
+                        effect.to_string()
+                    }
+                    None => script.clone(),
+                }
+            }
+            _ => script.clone(),
+        };
         // The object a script is about: the one chosen (a field move in the party card), else the one of this script standing in
         // front of the player (two trees share a script), else the first.
         let ahead = simulation.game.position.offset(simulation.game.facing);
@@ -2595,6 +2635,7 @@ pub(super) fn update(
                 // gFieldEffectArguments[0] = GetCursorSelectionMonId() (fldeff_cut.c FieldCallback_CutTree).
                 if let Some((_, slot)) = field.field_move.take() {
                     vm.field_effect_arguments[0] = slot as i16;
+                    vm.lent = field.field_lent.take();
                 }
                 field.vm = Some(vm);
                 field.stood = Some((simulation.game.map.clone(), simulation.game.position));
@@ -3377,10 +3418,12 @@ pub(super) fn update(
                     // RED; the script's `waitstate` waits for its release.
                     Host::DoFieldEffect(FLDEFF_USE_CUT_ON_TREE) => {
                         let slot = field.vm.as_ref().map_or(0, |v| usize::try_from(v.field_effect_arguments[0]).unwrap_or(0));
-                        if let Some(m) = session.state.party.get(slot) {
+                        // The Pokemon of that party slot, or the technique's lent default (field_move.rs FH-18) for LENT_SLOT.
+                        let species = session.state.party.get(slot).map(|m| m.species).or_else(|| field.vm.as_ref().and_then(|v| v.lent).filter(|_| slot == firered_native_prototype::field_move::LENT_SLOT));
+                        if let Some(species) = species {
                             field.fx = Some(FieldMoveFx {
                                 slot,
-                                species: m.species,
+                                species,
                                 move_id: firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::CUT),
                                 target: simulation.game.position.offset(simulation.game.facing),
                                 frames: 0,
