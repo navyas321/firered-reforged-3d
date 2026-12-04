@@ -55,8 +55,8 @@ MAPS = {
     'route22': dict(),
     'route4': dict(),
     'cerulean': dict(),
-    'route24': dict(),
-    'route25': dict(),
+    'route24': dict(north=True),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
+    'route25': dict(north=True),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -899,6 +899,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     """Import one map; kept_by_model holds what every model read so far keeps standing ({model: (area, things,
     rocks)}), from which SF-6 fills a blocking cell in RC-3's order."""
     fm = maps[mid]
+    north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seams = area_rules.band_seams([r['band'] for r in rows], w, h)
     md_list = []
@@ -940,7 +941,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         if decks:
             dshift = deck_shift(fm, md_list[0]['grid'], md_list[0]['res'], new, res)
             for (j, i), y in decks.items():
-                new[j][i] = round(y + dshift, 3)
+                # R24: a deck's own steps dive under the terrain at a bridge's end (Route 24's north end: 0.6 below the ground, a pit one walked
+                # into): the walking surface is the deck where it is above FireRed's ground there, else the ground.
+                new[j][i] = max(new[j][i], round(y + dshift, 3)) if north else round(y + dshift, 3)
         offset, residuals = edge_level(fm, new, res, maps, made, log, later)
         bridge_o = offset + dshift
         new = [[round(v + offset, 3) for v in row] for row in new]
@@ -1338,7 +1341,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     things_by_model += [(n, v[1]) for n, v in others]
     rocks_by_model += [(n, v[2]) for n, v in others]
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
-                                      ground=lambda x, z: terrain.sample(res, grid, x, z))
+                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures

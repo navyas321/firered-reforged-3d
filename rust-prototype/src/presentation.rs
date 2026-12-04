@@ -1311,6 +1311,12 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
                 idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             }
         }
+        if std::env::var("FR3D_FLOOR_DEBUG").is_ok() {
+            let west: Vec<String> = (-14..=0).map(|x| format!("{x}:{:.1}", at(x as f32 - 0.5, h as f32 / 2.))).collect();
+            let nb: Vec<String> = (-14..=0).map(|x| format!("{x}:{:?}", beyond(x as f32 - 0.5, h as f32 / 2.))).collect();
+            let north: Vec<String> = (-14..=0).map(|z| format!("{z}:{:.1}/{:?}", at(w as f32 / 2., z as f32 - 0.5), beyond(w as f32 / 2., z as f32 - 0.5))).collect();
+            eprintln!("[FLOOR] {} {w}x{h} west edge heights at mid row {:?} beyond {:?} north {:?} border {} floor quads {}", m.id, west, nb, north, m.border.len(), pos.len() / 4);
+        }
         let n = pos.len();
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)

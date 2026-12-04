@@ -8,7 +8,8 @@ tile of a ledge cell), the samples with a step over 0.3, and the samples where t
 (the player under the ground) by more than 0.05.
 
 usage: python -I walk_proof.py <assets/letsgo dir> [world.json [map id ...]]
-A cave floor is walked from every way to every other (ladder to ladder, MC-3); other maps from the first way in.
+A cave floor is walked from every way to every other (ladder to ladder, MC-3); other maps between every two ways (R24: the ways of an
+edge are its runs of open cells). A pair with no walk between them (a strip FireRed walls off) is left out.
 """
 import collections
 import json
@@ -65,8 +66,15 @@ def ways(fm, maps):
                     keep.append(cell)
             cells = keep or cells
         cells = [cell for cell in cells if area_rules.walkable(fm, *cell)]
-        if cells:
-            out.append((f"edge {c['direction']} to {c['map']}", cells[len(cells) // 2]))
+        # R24: one way for each run of open cells (Route 24's edge to Cerulean City opens on two strips the bridge's rails keep apart).
+        runs = []
+        for cell in cells:
+            if runs and abs(runs[-1][-1][0] - cell[0]) + abs(runs[-1][-1][1] - cell[1]) == 1:
+                runs[-1].append(cell)
+            else:
+                runs.append([cell])
+        for run in runs:
+            out.append((f"edge {c['direction']} to {c['map']}", run[len(run) // 2]))
     for wp in fm['warps']:
         if wp['map'] in maps:
             out.append((f"warp to {wp['map']}", tuple(wp['at'])))
@@ -151,7 +159,9 @@ def main(out, world_path, only=()):
         longest, worst, big, under, deepest = 0, 0.0, 0, 0, 0.0
         n_ways = 0
         # From the first way in (the first connection, else the first door) to every other way out.
-        pairs = ([(x, y) for x in spots for y in spots if x is not y] if entry.get('cave') else [(spots[0], other) for other in spots[1:]]) if spots else []
+        # R24: every way to every other (a map's ways are not all on one side of a ledge or a rail), the ones that join walked once.
+        pairs = ([(x, y) for x in spots for y in spots if x is not y] if entry.get('cave') else
+                 [(a, b) for i, a in enumerate(spots) for b in spots[i + 1:]]) if spots else []
         for (na, a), (nb, b) in pairs:
             path = shortest(fm, a, b)
             if path is None:

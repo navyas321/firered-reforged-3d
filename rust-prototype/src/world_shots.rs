@@ -112,6 +112,15 @@ impl WorldShots {
     }
 }
 
+/// The map and place a shot's place is in: past the edge of its map, the map that joins there (FireRed's connection), else as given.
+fn resolve(world: &firered_native_prototype::World, map: &str, x: f32, z: f32) -> (String, f32, f32) {
+    let cell = Cell(x.round() as i32, z.round() as i32);
+    match world.destination(map, cell) {
+        Some((m, c)) if m != map => (m, x + (c.0 - cell.0) as f32, z + (c.1 - cell.1) as f32),
+        _ => (map.to_string(), x, z),
+    }
+}
+
 /// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
 pub(super) fn drive(
     mut c: Commands,
@@ -140,12 +149,14 @@ pub(super) fn drive(
     };
     w.since += time.delta_secs();
     if !w.placed {
-        let new_map = s.game.map != shot.map;
+        // A place past the map's edge is a place of the map beyond it (the player never stands past an edge: the game crosses it).
+        let (map, x, z) = resolve(&s.world, &shot.map, shot.x, shot.z);
+        let new_map = s.game.map != map;
         if new_map {
-            s.place(&shot.map, Cell(shot.x.round() as i32, shot.z.round() as i32), Some(Cell(0, -1)));
+            s.place(&map, Cell(x.round() as i32, z.round() as i32), Some(Cell(0, -1)));
         }
-        s.free.position = [shot.x, shot.z];
-        s.game.position = Cell(shot.x.round() as i32, shot.z.round() as i32);
+        s.free.position = [x, z];
+        s.game.position = Cell(x.round() as i32, z.round() as i32);
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
         // The player faces the way the camera looks, as when walking away from it.
@@ -174,6 +185,16 @@ pub(super) fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shot_past_a_maps_edge_stands_on_the_map_beyond() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        // Route 24 is 40 tiles tall and Cerulean City joins its south edge 12 tiles to the west: (11, 45) is Cerulean's (23, 5).
+        assert_eq!(resolve(&world, "route24", 11., 45.), ("cerulean".to_string(), 23., 5.));
+        assert_eq!(resolve(&world, "route24", 11., 20.), ("route24".to_string(), 11., 20.));
+        // Past an edge nothing joins: as given.
+        assert_eq!(resolve(&world, "route24", -3., 20.), ("route24".to_string(), -3., 20.));
+    }
 
     #[test]
     fn shots_parse_and_the_compass_turns_the_camera() {

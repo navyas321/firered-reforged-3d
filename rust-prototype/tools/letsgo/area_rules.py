@@ -17,6 +17,7 @@ import world_fit
 
 TREE_REACH = 0.6   # parts of one tree lie within 60 units of each other (terrain.tree_filter's trunk rule)
 BOULDER = 2.5      # a rock part no wider than this (cells) is a thing of its own (SF-6's "its rock")
+ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
 def walkable(fm, x, z):
@@ -622,7 +623,7 @@ def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=()):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
     return bool(reaches(fm, t, x, z, k, ground, taken, ways))
 
-def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
+def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0):
     """SF-6, S-3: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
     same area's, then any; nearest first) at its own size, the first whose low geometry stands on no cell one walks
     on and covers no way in (SF-5a, SF-6a, ways_in); if none can, the first of them at 0.75 that does; if none does,
@@ -641,6 +642,12 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
             if kind not in pools:
                 if kind == 'rock':
                     pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
+                    if min_rock:
+                        # R24: the pieces a cell's rock can be: whole rocks (at least `min_rock` across, with a body), when the models have any
+                        whole = [s for s in pools[kind] if max(s[1]['parts'][0]['bbox'][1] - s[1]['parts'][0]['bbox'][0],
+                                                               s[1]['parts'][0]['bbox'][3] - s[1]['parts'][0]['bbox'][2]) >= min_rock
+                                 and has_a_body(s[1]['parts'][0]) and not is_cliff_face(s[1]['parts'][0])]
+                        pools[kind] = whole or pools[kind]
                 else:
                     pools[kind] = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
             pool = pools[kind]
