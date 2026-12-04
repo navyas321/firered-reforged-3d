@@ -862,14 +862,27 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
 pub(super) struct Kit {
     pub ready: bool,
 }
+/// How many ring maps (the ones beyond what is drawn) may be loading at once (BL-3287). Measured on this game: every
+/// map's scenes decoding at once peaked at 19 GB of commit; one map at a time peaked at 8.6 GB but the first picture came
+/// 20 s later and a teleport waited 58 s. A map's decode holds its meshes and textures before upload, so the in-flight
+/// maps bound the peak; three is the starting budget until the measured 2, 3 and 4 (FR3D_RING_LOADS, for that
+/// measurement only) say which one is best.
+pub(super) const RING_LOADS_IN_FLIGHT: usize = 3;
+/// `RING_LOADS_IN_FLIGHT`, or FR3D_RING_LOADS when that holds a number from 1 to 16 (a measurement's switch).
+pub(super) fn ring_loads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("FR3D_RING_LOADS").ok().and_then(|v| v.parse().ok()).filter(|n| (1..=16).contains(n)).unwrap_or(RING_LOADS_IN_FLIGHT))
+}
 /// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
 /// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
 /// map's scenes were loaded at startup and held for the whole run.
 #[derive(Resource, Default)]
 pub(super) struct SceneResidency {
     pub handles: HashMap<String, Vec<Handle<Scene>>>,
-    /// The ring maps still to load, nearest first: one at a time, each once the ones before it have loaded, so the
-    /// decoding of many maps' meshes and textures never happens at once (BL-3287: the peak was every map's at once).
+    /// The maps drawn: loaded first, all at once.
+    pub now: Vec<String>,
+    /// The ring maps still to load, nearest first: once every drawn map has loaded, at most `RING_LOADS_IN_FLIGHT` at a
+    /// time (BL-3287: the peak was every map's decode at once).
     pub queue: Vec<String>,
 }
 impl SceneResidency {
@@ -877,6 +890,7 @@ impl SceneResidency {
     /// maps (drawn) are loaded at once; the ring maps wait in the queue for `step`.
     pub fn keep(&mut self, now: &[String], ring: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
         self.handles.retain(|id, _| now.contains(id) || ring.contains(id));
+        self.now = now.to_vec();
         for id in now {
             if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
@@ -884,16 +898,24 @@ impl SceneResidency {
         }
         self.queue = ring.iter().filter(|id| !self.handles.contains_key(*id) && paths.contains_key(*id)).cloned().collect();
     }
-    /// Loads the next queued ring map, when every scene held so far (`loaded` says) has loaded. True when one was started.
-    pub fn step(&mut self, paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, loaded: &dyn Fn(&Handle<Scene>) -> bool) -> bool {
-        if self.queue.is_empty() || !self.handles.values().flatten().all(|h| loaded(h)) {
-            return false;
+    /// Loads queued ring maps, nearest first, while fewer than `limit` maps are still loading (`loaded` says whether a
+    /// scene has) and every drawn map has loaded. Returns how many were started.
+    pub fn step(&mut self, limit: usize, paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, loaded: &dyn Fn(&Handle<Scene>) -> bool) -> usize {
+        let done = |hs: &Vec<Handle<Scene>>| hs.iter().all(|h| loaded(h));
+        if self.queue.is_empty() || !self.now.iter().all(|id| self.handles.get(id).is_none_or(&done)) {
+            return 0;
         }
-        let id = self.queue.remove(0);
-        if let Some(files) = paths.get(&id) {
-            self.handles.insert(id, files.iter().map(|f| load(f)).collect());
+        let mut flying = self.handles.values().filter(|hs| !done(*hs)).count();
+        let mut started = 0;
+        while flying < limit && !self.queue.is_empty() {
+            let id = self.queue.remove(0);
+            if let Some(files) = paths.get(&id) {
+                self.handles.insert(id, files.iter().map(|f| load(f)).collect());
+                flying += 1;
+                started += 1;
+            }
         }
-        true
+        started
     }
 }
 fn load_scenery() -> Scenery {
@@ -1890,7 +1912,7 @@ mod tests {
     #[test]
     fn the_scenes_held_are_the_wanted_maps_only() {
         use super::SceneResidency;
-        use bevy::prelude::Handle;
+        use bevy::prelude::{Handle, Scene};
         use std::cell::Cell;
         let paths: std::collections::HashMap<String, Vec<String>> = [("a", 2), ("b", 1), ("c", 3), ("d", 0)]
             .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
@@ -1907,15 +1929,22 @@ mod tests {
         assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
         held.keep(&[], &[], &paths, &load);
         assert!(held.handles.is_empty(), "nothing wanted, nothing held");
-        // The ring loads one map at a time, each after everything held has loaded; a map in the ring is not dropped.
+        // The ring loads up to `limit` maps at a time, nearest first, once the drawn maps have loaded.
         asked.set(0);
         held.keep(&ids(&["a"]), &ids(&["b", "c", "d", "x"]), &paths, &load);
         assert_eq!((held.handles.len(), held.queue.len(), asked.get()), (1, 3, 2), "a now; b, c and d wait (x has no entry)");
-        assert!(!held.step(&paths, &load, &|_| false), "while a scene is still loading, no new map starts");
+        let done = Cell::new(false);
+        let loaded = |_: &Handle<Scene>| done.get();
+        assert_eq!(held.step(2, &paths, &load, &loaded), 0, "while a drawn scene is still loading, no ring map starts");
         assert_eq!(asked.get(), 2);
-        assert!(held.step(&paths, &load, &|_| true));
-        assert_eq!((held.handles.len(), held.queue.len(), asked.get()), (2, 2, 3), "b started");
-        assert!(held.step(&paths, &load, &|_| true) && held.step(&paths, &load, &|_| true) && !held.step(&paths, &load, &|_| true), "c and d started, then the queue is empty");
+        done.set(true);
+        assert_eq!(held.step(2, &paths, &load, &loaded), 2, "a budget of two starts the two nearest ring maps");
+        assert_eq!((held.queue.clone(), asked.get()), (ids(&["d"]), 6), "b and c started, d waits");
+        done.set(false);
+        assert_eq!(held.step(2, &paths, &load, &loaded), 0, "drawn maps not loaded: nothing more starts");
+        done.set(true);
+        assert_eq!(held.step(1, &paths, &load, &loaded), 1);
+        assert!(held.queue.is_empty());
         held.keep(&ids(&["b"]), &ids(&["c"]), &paths, &load);
         let mut kept: Vec<&String> = held.handles.keys().collect();
         kept.sort();

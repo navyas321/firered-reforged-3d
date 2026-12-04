@@ -2389,7 +2389,7 @@ pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str
     (now, ring)
 }
 /// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
-/// every map it draws is held; the ring beyond loads one map at a time. Inside a building the outdoor maps stay held: the
+/// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
 /// door out opens onto them.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
@@ -2410,7 +2410,7 @@ pub(super) fn keep_scenes(
             held.keep(&now, &ring, &scenery.scenes, &load);
         }
     }
-    held.step(&scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
+    held.step(models::ring_loads(), &scenery.scenes, &load, &|h| server.is_loaded_with_dependencies(h));
 }
 pub(super) fn rebuild(
     mut c: Commands,
