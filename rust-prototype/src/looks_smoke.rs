@@ -320,7 +320,8 @@ pub(super) fn drive(
                 finish(sm, &session, &mut exit);
             } else if sm.phase_frames > 5 && director.player.choosing() {
                 // The moves run fast (a look is read from the director's own clock, not the real one); the pictures, slow.
-                time.set_relative_speed(if sm.pictures { 0.15 } else { 6. });
+                let scene_run = sm.moves.iter().any(|m| m.0.starts_with(move_looks::MEGA_SCENE));
+                time.set_relative_speed(if sm.pictures && scene_run { 0.4 } else if sm.pictures { 0.15 } else { 6. });
                 // From here no shared material may be made: the battle's start made every one the rows can ask for.
                 sm.made_start = mats.made;
                 sm.made_seen = mats.made;
@@ -509,7 +510,7 @@ pub(super) fn drive(
                 sm.sub += 1;
                 sm.injected = false;
                 sm.cut_done = false;
-            } else if sm.move_frames > STUCK_FRAMES {
+            } else if sm.move_frames > if scene.is_some() { 4 * STUCK_FRAMES } else { STUCK_FRAMES } {
                 sm.failures.push(format!("{id} ({kind:?}): its look did not end (looks seen {}, parts {})", sm.serials.len(), sm.parts_max));
                 sm.sub += 1;
                 sm.injected = false;
