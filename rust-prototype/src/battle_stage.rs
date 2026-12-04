@@ -1456,6 +1456,7 @@ pub(super) fn clear_strip(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
+    blocks: Query<(Entity, &Transform, &Visibility), (With<super::presentation::Geometry>, With<Mesh3d>, Without<super::presentation::Sway>)>,
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
     if !(screen.active && battle_strip::world_battle()) {
@@ -1486,7 +1487,23 @@ pub(super) fn clear_strip(
             hidden.push(e);
         }
     }
+    // The blocks the game itself draws for what the field has (a ledge's log, a rail) that stand up within four metres of the lens,
+    // ahead of it or to its sides, at or above the strip's ground: they would cross the corner of the picture.
+    let lens = Vec2::new(a.x, a.z);
+    let toward = along.normalize_or_zero();
+    for (e, t, v) in &blocks {
+        if *v == Visibility::Hidden || t.scale.max_element() > 6. {
+            continue;
+        }
+        let rel = Vec2::new(t.translation.x, t.translation.z) - lens;
+        if rel.dot(toward) > -0.5 && rel.length() < NEAR_LENS_CLEAR && t.translation.y > layout.person(0).y - 0.3 {
+            c.entity(e).insert(Visibility::Hidden);
+            hidden.push(e);
+        }
+    }
 }
+/// How near the lens a game-drawn block must stand to be hidden from a battle's picture, in metres.
+const NEAR_LENS_CLEAR: f32 = 4.2;
 /// Half the width of the strip the grass is cleared from, in metres (the row's own half width, with a little over).
 const STRIP_CLEAR_HALF_WIDTH: f32 = 1.8;
 /// And near the camera, where what stands in front of the lens is cleared in a wider way.
