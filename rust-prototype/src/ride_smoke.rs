@@ -56,6 +56,22 @@ enum Step {
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
+    /// 0.17.0 (`FR3D_RIDE_SMOKE=seeker`): a Story game on Route 3 beside BEN (fought), the VS SEEKER in the bag, its battery full.
+    SetupSeeker,
+    /// The BAG, to the VS SEEKER and USE (the start menu's own rows, then the pocket, A, A on USE).
+    UseSeeker,
+    /// Wait until the device's scene has ended and the field is free (A on any line it says).
+    Dismiss,
+    /// The battery is full again (a save's value: a hundred steps walked).
+    Charge,
+    /// Skip this many steps ahead when BEN is ready for a rematch.
+    SkipIfBenReady(usize),
+    /// BEN's cell and the key at him: stand beside him facing him.
+    FaceBen,
+    /// A press, then wait for the rematch's battle to begin.
+    UntilBattle,
+    /// The rematch is won as the field reads it.
+    WinBattle,
 }
 
 #[derive(Resource, Default)]
@@ -79,6 +95,7 @@ pub(super) struct RideSmoke {
     /// The key that walks toward the trainer ToTrainer chose.
     chase: Option<KeyCode>,
     done: bool,
+    free_for: u32,
     /// Checks the script must have made to pass.
     min_checks: usize,
 }
@@ -87,6 +104,9 @@ impl RideSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("bicycle") {
             return Self { result: enabled.then_some(result), script: bicycle_script(), min_checks: 5, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("seeker") {
+            return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 5, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -151,6 +171,23 @@ fn bicycle_script() -> Vec<Step> {
     v
 }
 
+/// 0.17.0, the VS SEEKER from the player's own keys: the BAG's USE on the device on Route 3 beside BEN; the marks over the trainers and the
+/// battery emptied; used again (the battery refilled as a save's value) until BEN wants a rematch; A on him begins his stronger team's battle;
+/// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
+fn seeker_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60),
+        Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::Wait(100), Step::Shot("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
+    // Until BEN answers "!!": the device used again each time.
+    for _ in 0..12 {
+        let block = [Step::Charge, Step::UseSeeker, Step::Wait(130), Step::Dismiss];
+        v.push(Step::SkipIfBenReady(block.len()));
+        v.extend(block);
+    }
+    v.extend([Step::Check("BEN is ready for a rematch"), Step::Place("route3", 17, 5, Cell(0, -1)), Step::Wait(10), Step::Shot("ride-seeker-04-ben-ready"), Step::FaceBen, Step::UntilBattle, Step::Check("A on him begins his stronger team's battle"), Step::WinBattle, Step::Wait(120),
+        Step::Dismiss, Step::Check("the win sets the team's flag and takes his readiness away"), Step::Shot("ride-seeker-05-after"), Step::Wait(10)]);
+    v
+}
+
 fn member(session: &mut persistence::Session, species: &str) {
     let id = session.data.ids[species];
     let m = Pokemon::create(&session.data, &mut session.state.rng, id, 20, 31, None, OtId::Player, session.state.trainer_id).expect("a Pokemon");
@@ -170,6 +207,7 @@ pub(super) fn drive(
     (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>)>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
+    vs: Res<super::vs_seeker_scene::VsSeekerScene>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -263,6 +301,105 @@ pub(super) fn drive(
         Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
             sm.next();
+        }
+        Step::SetupSeeker => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARMANDER");
+            let persistence::Session { data, state, .. } = &mut *session;
+            let id = data.ids["ITEM_VS_SEEKER"];
+            let _ = state.bag.add(data, &mut state.events, id, 1);
+            state.events.flag_set(0x292);
+            state.events.flag_set(0x500 + 89);
+            state.vs_seeker.battery = 100;
+            s.place("route3", Cell(17, 5), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::Charge => {
+            session.state.vs_seeker.battery = 100;
+            sm.next();
+        }
+        Step::SkipIfBenReady(n) => {
+            if session.state.vs_seeker.is_ready(9) {
+                sm.at += n;
+            }
+            sm.next();
+        }
+        Step::FaceBen => {
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+            if let Some(at) = ben {
+                s.place("route3", Cell(at.0, at.1 + 1), Some(Cell(0, -1)));
+            }
+            if sm.t >= 10 {
+                keys.press(KeyCode::Space);
+                sm.next();
+            }
+        }
+        Step::UntilBattle => {
+            if battle.active {
+                sm.next();
+            } else if sm.t > 1500 {
+                sm.next();
+            } else if sm.t % 24 == 12 {
+                keys.press(KeyCode::Space);
+            }
+        }
+        Step::WinBattle => {
+            if sm.t < 30 {
+                return;
+            }
+            battle.battle.winner = Some(0);
+            battle.active = false;
+            sm.next();
+        }
+        Step::Dismiss => {
+            let busy = vs.busy() || s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some() || field.active() || battle.active;
+            if busy {
+                sm.free_for = 0;
+                if sm.t % 24 == 12 && !battle.active && (s.game.dialogue.is_some() || s.game.pending_script.is_some()) {
+                    keys.press(KeyCode::Space);
+                }
+            } else {
+                sm.free_for += 1;
+            }
+            if sm.free_for > 40 {
+                sm.next();
+            } else if sm.t > 1500 {
+                sm.check("the field is free again", false, "still busy".into());
+                sm.next();
+            }
+        }
+        Step::UseSeeker => {
+            let item = session.data.ids["ITEM_VS_SEEKER"];
+            let on_item = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == item);
+            if !beat {
+                return;
+            }
+            let has_team = !session.state.party.is_empty();
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.sub {
+                0 => {
+                    keys.press(KeyCode::Enter);
+                    sm.sub = 1;
+                }
+                1 if !menu.open => keys.press(KeyCode::Enter),
+                1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Bag) => {
+                    keys.press(KeyCode::Space);
+                    sm.sub = 4;
+                }
+                1 => keys.press(KeyCode::ArrowDown),
+                4..=60 if !on_item => {
+                    keys.press(KeyCode::KeyE);
+                    sm.sub += 1;
+                }
+                4..=60 => sm.sub = 100,
+                100 | 101 => {
+                    keys.press(KeyCode::Space);
+                    sm.sub += 1;
+                }
+                _ => sm.next(),
+            }
         }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
@@ -467,6 +604,19 @@ pub(super) fn drive(
                 }
                 _ => sm.next(),
             }
+        }
+        Step::Check(name) if name.starts_with("the use empties") || name.starts_with("BEN is ready") || name.starts_with("A on him") || name.starts_with("the win sets") => {
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.emote_kind);
+            let flags = &session.state.events;
+            let (ok, detail) = match name {
+                "the use empties the battery and marks BEN" => (session.state.vs_seeker.battery == 0 && ben.is_some_and(|k| k != 0), format!("battery {} BEN's mark {:?}", session.state.vs_seeker.battery, ben)),
+                "BEN is ready for a rematch" => (session.state.vs_seeker.is_ready(9), format!("ready {:?}", session.state.vs_seeker.ready)),
+                "A on him begins his stronger team's battle" => (battle.active, format!("battle {} waiting on {}", battle.active, field.waiting_on())),
+                "the win sets the team's flag and takes his readiness away" => (flags.flag_get(0x500 + 101) && !session.state.vs_seeker.is_ready(9), format!("flag {} ready {:?}", flags.flag_get(0x500 + 101), session.state.vs_seeker.ready)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
         }
         Step::Check(name) => {
             let party = &session.state.party;
