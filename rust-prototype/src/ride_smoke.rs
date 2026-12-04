@@ -46,6 +46,8 @@ enum Step {
     ScriptsOn,
     /// Until the map's Let's Go scenery is drawn (its scenes built and fitted): a picture before that shows the kit's stand-in trees.
     Scenery,
+    /// Stand on Route 3 on a cell in line with a trainer who stands still, two cells beyond his sight, and walk toward him.
+    ToTrainer,
     /// The BAG, to the BICYCLE and USE.
     UseBicycle,
 }
@@ -68,6 +70,8 @@ pub(super) struct RideSmoke {
     battle_seen: bool,
     /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
     sighted: bool,
+    /// The key that walks toward the trainer ToTrainer chose.
+    chase: Option<KeyCode>,
     done: bool,
 }
 
@@ -100,7 +104,7 @@ impl RideSmoke {
         // Indoors the BICYCLE is refused with FireRed's line.
         script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Wait(60), Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
         // Last: ridden into a trainer's sight on Route 3.
-        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30)]);
+        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30), Step::ToTrainer, Step::Wait(20)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
         Self { result: enabled.then_some(result), script, ..default() }
     }
@@ -312,6 +316,33 @@ pub(super) fn drive(
                 keys.press(k);
             }
         }
+        Step::ToTrainer => {
+            let map = s.world.map(&s.game.map);
+            let mut found = None;
+            for a in field.actors.actors.iter().filter(|a| a.present && a.object.trainer_type != 0 && a.facing != Cell(0, 0)) {
+                let (f, n) = (a.facing, a.object.trainer_sight as i32);
+                let start = Cell(a.at.0 + f.0 * (n + 2), a.at.1 + f.1 * (n + 2));
+                let clear = (1..=n + 2).all(|d| map.walkable(Cell(a.at.0 + f.0 * d, a.at.1 + f.1 * d)));
+                if clear && map.in_bounds(start) {
+                    found = Some((start, f));
+                    break;
+                }
+            }
+            match found {
+                Some((start, f)) => {
+                    sm.chase = Some(match (-f.0, -f.1) {
+                        (-1, 0) => KeyCode::ArrowLeft,
+                        (1, 0) => KeyCode::ArrowRight,
+                        (0, -1) => KeyCode::ArrowUp,
+                        _ => KeyCode::ArrowDown,
+                    });
+                    let map_id = s.game.map.clone();
+                    s.place(&map_id, start, Some(Cell(-f.0, -f.1)));
+                }
+                None => eprintln!("[ride-smoke] no trainer with a clear line to walk along"),
+            }
+            sm.next();
+        }
         Step::Scenery => {
             // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
             let all = scenes.iter().all(|(_, fitted)| fitted.is_some());
@@ -335,7 +366,7 @@ pub(super) fn drive(
                 sm.check("a trainer sees him while he rides", false, format!("no sighting: on {} at {:?}, scripts {}, locked {}, trainers {seers}", s.game.map, s.game.position, p.field_scripts, s.game.script_locked));
                 sm.next();
             } else {
-                keys.press(k);
+                keys.press(sm.chase.unwrap_or(k));
             }
         }
         Step::UseBicycle => {
