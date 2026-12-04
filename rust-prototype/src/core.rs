@@ -1748,6 +1748,16 @@ impl State {
         self.settle_aide_scene();
         false
     }
+    /// The player's own switch from Modern to FireRed original (D-557): before the aide's scene point (BROCK not yet beaten, FLAG_BADGE01_GET;
+    /// the aide's trigger cells are not live before it) the shoes the rules gave are taken back, so FireRed's scene plays and gives them;
+    /// after it they stay. A Free play game has no story to play the scene in and keeps them. Never run by a load. True when taken back.
+    pub fn take_back_rules_shoes(&mut self) -> bool {
+        if self.play() != Play::Story || !self.has_running_shoes() || self.events.flag_get(0x820) {
+            return false;
+        }
+        self.events.flag_clear(FLAG_SYS_B_DASH);
+        true
+    }
     /// With the flag set the aide has nothing to give (see give_running_shoes).
     pub fn settle_aide_scene(&mut self) {
         if self.has_running_shoes() && self.events.var_get(VAR_MAP_SCENE_PEWTER_CITY) == Ok(1) {

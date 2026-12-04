@@ -1674,7 +1674,7 @@ fn input(
         // The RULES group (BL-2989 G1): the preset row sets every rule; a rule row on its own.
         if pick == Some(KeyCode::F13) {
             let r = session.state.rules();
-            session.state.rules = Some(r.step_preset(i32::from(pad.option_dir)));
+            session.switch_rules(&mut s.game, r.step_preset(i32::from(pad.option_dir)));
         }
         if pick == Some(KeyCode::F14) {
             let mut r = session.state.rules();

@@ -322,6 +322,16 @@ impl Session {
         }
         given
     }
+    /// The player's own change of the rules (the PRESET row): Modern to FireRed original before the aide's scene point takes the shoes
+    /// back (State::take_back_rules_shoes), so FireRed's scene gives them; every other change keeps what he has. A load never comes here.
+    pub fn switch_rules(&mut self, game: &mut Game, rules: firered_native_prototype::core::Rules) {
+        use firered_native_prototype::core::Preset;
+        let before = self.state.rules().preset();
+        self.state.rules = Some(rules);
+        if before != Preset::FireRed && rules.preset() == Preset::FireRed && self.state.take_back_rules_shoes() {
+            game.running_shoes = false;
+        }
+    }
     /// Whether `follow_shoes` would change anything (the frame's check, so a quiet frame touches nothing).
     pub fn shoes_pending(&self, game: &Game) -> bool {
         let has = self.state.has_running_shoes();
@@ -1262,6 +1272,49 @@ mod tests {
             session.follow_shoes(&mut game);
             assert_eq!(ticks(&game), 8, "{rules:?}: with FireRed's flag he runs");
         }
+    }
+
+    /// D-557: a new game, the switch to FireRed original at once (before the aide's scene point) takes the shoes back: B held does not run; once
+    /// BROCK is beaten the aide's trigger cell fires (FireRed's scene), its script sets FireRed's flag, and he runs. A switch after the scene
+    /// point keeps them.
+    #[test]
+    fn switching_to_firered_original_at_the_start_leaves_the_shoes_to_the_aide() {
+        use firered_native_prototype::{core::{Rules, FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY, FLAG_SYS_B_DASH, VAR_MAP_SCENE_PEWTER_CITY}, EAST, Input};
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let ticks = |game: &Game| {
+            let mut g = Game::new(&world, "pallet");
+            g.running_shoes = game.running_shoes;
+            g.facing = EAST;
+            g.tick(&world, Input { direction: Some(EAST), run: true, interact: false });
+            g.motion.unwrap().duration
+        };
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        session.follow_shoes(&mut game);
+        assert_eq!(ticks(&game), 8, "Modern: he runs");
+        session.switch_rules(&mut game, Rules::firered());
+        session.follow_shoes(&mut game);
+        assert_eq!((ticks(&game), session.state.has_running_shoes()), (16, false), "switched at once: he walks");
+        // BROCK's win (PewterCity_Gym/scripts.inc 16, 18), then the aide's trigger cell fires FireRed's scene, which sets the flag.
+        session.state.events.var_set(VAR_MAP_SCENE_PEWTER_CITY, 1).unwrap();
+        session.state.events.flag_clear(FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY);
+        session.state.events.flag_set(0x820);
+        session.follow_shoes(&mut game);
+        let data = firered_native_prototype::actors::Data::source();
+        let fired = data.maps["pewter"].coord_at(firered_native_prototype::Cell(46, 22), 3, &session.state).unwrap().map(|c| c.script.clone());
+        assert_eq!(fired.as_deref(), Some("PewterCity_EventScript_RunningShoesAideTriggerMid"), "the aide's scene plays");
+        session.state.events.flag_set(FLAG_SYS_B_DASH);
+        session.follow_shoes(&mut game);
+        assert_eq!(ticks(&game), 8, "after the scene he runs");
+        // After the scene point the switch keeps them.
+        let mut kept = Game::new(&world, "pallet");
+        let mut later = Session::begin(Default::default(), &mut kept, &world, Play::Story, &intro);
+        later.follow_shoes(&mut kept);
+        later.state.events.flag_set(0x820);
+        later.switch_rules(&mut kept, Rules::firered());
+        later.follow_shoes(&mut kept);
+        assert_eq!((ticks(&kept), later.state.has_running_shoes()), (8, true), "switched after BROCK: kept");
     }
 
     /// The shoes are only ever given, never taken: Original to Modern gives them (and FireRed's flag, so the aide's scene never plays);
